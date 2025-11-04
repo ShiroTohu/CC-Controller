@@ -9,7 +9,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard] (>=0.121.0,<0.122.0)",
-    "sqlmodel (>=0.0.27,<0.0.28)"
+    "sqlmodel (>=0.0.27,<0.0.28)",
+    "websockets (>=15.0.1,<16.0.0)"
 ]
 
 
