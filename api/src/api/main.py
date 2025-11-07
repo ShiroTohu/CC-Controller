@@ -1,18 +1,17 @@
+from datetime import datetime
 from typing import Union, Annotated
 
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, Path
 from fastapi.websockets import WebSocket
-from sqlmodel import SQLModel, Field, Table, create_engine, Session
+from sqlmodel import SQLModel, Field, Table, create_engine, Session, select
 
-app = FastAPI()
-
-class Map(SQLModel, Table=True):
+class Block(SQLModel, Table=True):
     id: int = Field(default=None, primary_key=True)
     x: int
     y: int
     z: int
-    block: str
-    direction: str
+    name: str
+    direction: str | None = None
 
 class Computer(SQLModel, Table=True):
     id: int = Field(default=None, primary_key=True)
@@ -21,7 +20,9 @@ class Computer(SQLModel, Table=True):
     x: int
     y: int
     z: int
-    direction: str
+    direction: str | None = None
+    online: bool = Field(default=False)
+    lastOnline: datetime = Field(default=datetime.now())
 
 sqlite_file_name = "database.db"
 sqlite_url = f"sqlite:///{sqlite_file_name}"
@@ -37,29 +38,33 @@ def get_session():
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
+app = FastAPI()
+
 @app.on_event("startup")
 def on_startup():
     create_db_and_tables()
 
 
 @app.get("map/", tags=["map"])
-def get_map_data(map: Map):
+def get_map_data():
     return map
 
 @app.put("map/add/", tags=["map"])
-def add_block(map: Map):
-    return map
+def add_block(block: Block):
+    return block
 
 @app.delete("map/remove/", tags=["map"])
-def remove_block(map: Map):
-    return map
+def remove_block(block: Block):
+    return block
 
 @app.get("computers/", tags=["computer"])
-def get_computers():
+def get_computers(session: SessionDep) -> list[Computer]:
+    computers = session.exec(select(Computer)).all()
+
     return computers
 
 @app.put("computer/{id}/execute/", tags=["computer"])
-def execute(id: int):
+def execute(id: Annotated[int, Path(title="The ID of the computer to run the command on")]):
     return id
 
 @app.websocket("computer/ws")
