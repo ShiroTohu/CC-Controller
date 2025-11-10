@@ -93,6 +93,11 @@ async def execute(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to send command: {str(e)}")
 
+@app.get("/computer/install.lua", tags=["computer"])
+def download_installer():
+    """Install a computer"""
+    return FileResponse(path="install.lua")
+
 @app.websocket("/computer/ws")
 async def computer_websocket_endpoint(websocket: WebSocket, id: int):
     await websocket.accept()
