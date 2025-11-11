@@ -6,6 +6,7 @@ from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import get_settings
+from app.api.v1.router import api_router
 from app.core.database import create_db_and_tables
 from app.core.logging import setup_logging
 from app.websockets import computer, client

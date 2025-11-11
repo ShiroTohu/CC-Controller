@@ -4,6 +4,7 @@ from fastapi import HTTPException, status
 
 from app.models.blocks import Block
 from app.schemas.block import BlockCreate, BlockUpdate
+from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 
