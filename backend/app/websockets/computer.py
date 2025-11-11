@@ -1,27 +1,38 @@
+"""WebSocket endpoint for ComputerCraft computer connections."""
 from fastapi import APIRouter
 from fastapi.websockets import WebSocket, WebSocketDisconnect
 
+from app.websockets.manager import computer_manager
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
 router = APIRouter()
 
-active_computers: dict[int, WebSocket] = {}
 
 @router.websocket("/computer/ws")
 async def computer_websocket_endpoint(websocket: WebSocket, id: int):
-    await websocket.accept()
+    """
+    WebSocket endpoint for ComputerCraft computers to connect.
     
-    # Store the connection
-    active_computers[id] = websocket
-    print(f"Computer {id} connected. Active computers: {list(active_computers.keys())}")
+    Args:
+        websocket: The WebSocket connection
+        id: The computer's unique ID
+    """
+    await computer_manager.connect(id, websocket)
     
     try:
         while True:
             # Receive data from computer (e.g., status updates, results)
             data = await websocket.receive_text()
-            print(f"Computer {id} sent: {data}") 
+            logger.info(f"Computer {id} sent: {data}")
+            
+            # TODO: Process computer messages here
+            # Could be status updates, command results, errors, etc.
+            
     except WebSocketDisconnect:
-        print(f"Computer {id} disconnected")
+        logger.info(f"Computer {id} disconnected")
+    except Exception as e:
+        logger.error(f"Error in computer {id} WebSocket: {e}")
     finally:
-        # Remove connection when disconnected
-        if id in active_computers:
-            del active_computers[id]
-        print(f"Active computers: {list(active_computers.keys())}")
+        await computer_manager.disconnect(id)

@@ -1,8 +1,77 @@
-from app.routers import computers, blocks
-
+"""Main FastAPI application."""
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-app = FastAPI()
+from app.core.config import get_settings
+from app.core.database import create_db_and_tables
+from app.core.logging import setup_logging
+from app.websockets import computer, client
+from app.exceptions.handlers import (
+    http_exception_handler,
+    validation_exception_handler,
+    general_exception_handler
+)
 
-app.include_router(computers.router)
-app.include_router(blocks.router)
+# Initialize settings and logging
+settings = get_settings()
+setup_logging()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Application lifespan handler.
+    
+    Runs on startup and shutdown.
+    """
+    # Startup
+    create_db_and_tables()
+    yield
+    # Shutdown (cleanup if needed)
+
+
+# Create FastAPI application
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    description="API for managing ComputerCraft computers and blocks",
+    lifespan=lifespan,
+    debug=settings.debug
+)
+
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Register exception handlers
+app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
+app.add_exception_handler(Exception, general_exception_handler)
+
+# Include API v1 routes
+app.include_router(api_router, prefix=settings.api_v1_prefix)
+
+# Include WebSocket routes (not versioned)
+app.include_router(computer.router)
+app.include_router(client.router)
+
+
+@app.get("/", tags=["root"])
+def read_root():
+    """Root endpoint - API information."""
+    return {
+        "name": settings.app_name,
+        "version": settings.app_version,
+        "status": "operational",
+        "docs_url": "/docs",
+        "api_v1_prefix": settings.api_v1_prefix
+    }
+
