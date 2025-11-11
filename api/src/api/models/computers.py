@@ -1,7 +1,7 @@
 from datetime import datetime
-from sqlmodel import SQLModel, Field, Table
+from sqlmodel import SQLModel, Field
 
-class Computer(SQLModel, Table=True):
+class Computer(SQLModel, table=True):
     id: int = Field(default=None, primary_key=True)
     computerLabel: str = Field(default="")
     computerType: str = Field(default="")
@@ -11,4 +11,3 @@ class Computer(SQLModel, Table=True):
     direction: str | None = None
     online: bool = Field(default=False)
     lastOnline: datetime = Field(default=datetime.now())
-

@@ -1,10 +1,8 @@
-from fastapi import APIRouter
-from sqlmodel import SQLModel, Field, Table
+from sqlmodel import SQLModel, Field
 
-class Block(SQLModel, Table=True):
-    id: int = Field(default=None, primary_key=True)
-    x: int
-    y: int
-    z: int
+class Block(SQLModel, table=True):
+    x: int = Field(primary_key=True)
+    y: int = Field(primary_key=True)
+    z: int = Field(primary_key=True)
     name: str
     direction: str | None = None

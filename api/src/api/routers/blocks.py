@@ -1,21 +1,28 @@
 from fastapi import APIRouter
 from sqlmodel import select
-from api.src.api.models.blocks import Block
+from api.models.blocks import Block
 
-router = APIRouter()
+router = APIRouter(
+    prefix="/blocks",
+    tags=["blocks"]
+)
 
-@router.get("/map/", tags=["map"])
+@router.get("/")
 def get_map_data() -> list[Block]:
     """Get the map data"""
     return session.exec(select(Block)).all()
 
-@router.put("/map/add/", tags=["map"])
+@router.post("/")
 def add_block(block: Block):
-    """Add a block to the map"""
+    """Add a block to the map""" 
     return block
 
-@router.delete("/map/remove/", tags=["map"])
+@router.delete("/")
 def remove_block(block: Block):
     """Remove a block from the map"""
     return block
 
+@router.put("/")
+def update_block(block: Block):
+    """Update a block on the map"""
+    return block

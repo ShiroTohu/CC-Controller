@@ -1,24 +1,32 @@
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, Body, FileResponse
+from fastapi import APIRouter, HTTPException, Path, Body
+from fastapi.responses import FileResponse
+
 from sqlmodel import select
-from api.main import SessionDep, Computer, active_computers
 
-router = APIRouter()
+from api.dependencies import SessionDep
+from api.models.computers import Computer
+from api.websockets.computer import active_computers
 
-@router.get("/computers/", tags=["computer"])
+router = APIRouter(
+    prefix="/computers",
+    tags=["computers"]
+)
+
+@router.get("/")
 def get_computers(session: SessionDep) -> list[Computer]:
     """Get all computers"""
     computers = session.exec(select(Computer)).all()
 
     return computers
 
-@router.get("/computers/active/", tags=["computer"])
+@router.get("/active/")
 def get_active_computers():
     """Get list of currently connected computer IDs"""
     return {"active_computer_ids": list(active_computers.keys()), "count": len(active_computers)}
 
-@router.put("/computer/{id}/execute/", tags=["computer"])
+@router.put("/{id}/execute/")
 async def execute(
     id: Annotated[int, Path(title="The ID of the computer to run the command on")],
     command: Annotated[str, Body(title="The command to run on the computer")]
@@ -36,7 +44,7 @@ async def execute(
         raise HTTPException(status_code=500, detail=f"Failed to send command: {str(e)}")
 
 # TODO: Possibly change the slugs to computer installer
-@router.get("/computer/install.lua", tags=["computer"])
+@router.get("/install.lua")
 def download_installer():
     """Install a computer"""
     return FileResponse(path="install.lua")
