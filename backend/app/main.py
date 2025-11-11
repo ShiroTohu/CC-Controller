@@ -1,4 +1,4 @@
-from api.routers import computers, blocks
+from app.routers import computers, blocks
 
 from fastapi import FastAPI
 

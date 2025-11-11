@@ -5,9 +5,9 @@ from fastapi.responses import FileResponse
 
 from sqlmodel import select
 
-from api.dependencies import SessionDep
-from api.models.computers import Computer
-from api.websockets.computer import active_computers
+from app.dependencies import SessionDep
+from app.models.computers import Computer
+from app.websockets.computer import active_computers
 
 router = APIRouter(
     prefix="/computers",

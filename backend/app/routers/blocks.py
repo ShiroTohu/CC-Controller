@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 from sqlmodel import select
-from api.models.blocks import Block
+from app.models.blocks import Block
+from app.dependencies import SessionDep
 
 router = APIRouter(
     prefix="/blocks",
