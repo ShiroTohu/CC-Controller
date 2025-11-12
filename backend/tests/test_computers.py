@@ -1,0 +1,244 @@
+"""Tests for computer API endpoints."""
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import Session
+
+from app.models.computers import Computer
+
+
+def test_read_root(client: TestClient):
+    """Test the root endpoint returns API information."""
+    response = client.get("/")
+    assert response.status_code == 200
+    data = response.json()
+    assert "name" in data
+    assert "version" in data
+    assert "status" in data
+    assert data["status"] == "operational"
+
+
+def test_create_computer(client: TestClient, session: Session):
+    """Test creating a new computer."""
+    computer_data = {
+        "label": "Test Computer",
+        "type": "computer",
+        "x": 100,
+        "y": 64,
+        "z": 200,
+        "direction": "north"
+    }
+    response = client.post("/api/v1/computers/", json=computer_data)
+    assert response.status_code == 201
+    
+    data = response.json()
+    assert data["label"] == computer_data["label"]
+    assert data["type"] == computer_data["type"]
+    assert data["x"] == computer_data["x"]
+    assert data["y"] == computer_data["y"]
+    assert data["z"] == computer_data["z"]
+    assert data["direction"] == computer_data["direction"]
+    assert "id" in data
+    assert "online" in data
+    assert "last_online" in data
+
+
+def test_create_computer_minimal(client: TestClient):
+    """Test creating a computer with minimal required fields."""
+    computer_data = {
+        "x": 0,
+        "y": 0,
+        "z": 0,
+    }
+    response = client.post("/api/v1/computers/", json=computer_data)
+    assert response.status_code == 201
+    
+    data = response.json()
+    assert data["label"] == ""
+    assert data["type"] == "computer"
+    assert data["x"] == 0
+    assert data["y"] == 0
+    assert data["z"] == 0
+
+
+def test_create_computer_invalid_direction(client: TestClient):
+    """Test creating a computer with an invalid direction."""
+    computer_data = {
+        "label": "Test Computer",
+        "type": "computer",
+        "x": 100,
+        "y": 64,
+        "z": 200,
+        "direction": "invalid_direction"
+    }
+    response = client.post("/api/v1/computers/", json=computer_data)
+    assert response.status_code == 422  # Validation error
+
+
+def test_get_all_computers(client: TestClient, session: Session):
+    """Test getting all computers."""
+    # Create some test computers
+    computer1 = Computer(label="Computer 1", type="computer", x=1, y=1, z=1)
+    computer2 = Computer(label="Computer 2", type="turtle", x=2, y=2, z=2)
+    session.add(computer1)
+    session.add(computer2)
+    session.commit()
+    
+    response = client.get("/api/v1/computers/")
+    assert response.status_code == 200
+    
+    data = response.json()
+    assert len(data) >= 2
+    assert any(c["label"] == "Computer 1" for c in data)
+    assert any(c["label"] == "Computer 2" for c in data)
+
+
+def test_get_computer_by_id(client: TestClient, session: Session):
+    """Test getting a specific computer by ID."""
+    computer = Computer(label="Test Computer", type="computer", x=100, y=64, z=200)
+    session.add(computer)
+    session.commit()
+    session.refresh(computer)
+    
+    response = client.get(f"/api/v1/computers/{computer.id}")
+    assert response.status_code == 200
+    
+    data = response.json()
+    assert data["id"] == computer.id
+    assert data["label"] == "Test Computer"
+    assert data["x"] == 100
+    assert data["y"] == 64
+    assert data["z"] == 200
+
+
+def test_get_computer_not_found(client: TestClient):
+    """Test getting a non-existent computer returns 404."""
+    response = client.get("/api/v1/computers/99999")
+    assert response.status_code == 404
+    assert "not found" in response.json()["detail"].lower()
+
+
+def test_update_computer(client: TestClient, session: Session):
+    """Test updating a computer."""
+    computer = Computer(label="Old Label", type="computer", x=1, y=1, z=1)
+    session.add(computer)
+    session.commit()
+    session.refresh(computer)
+    
+    update_data = {
+        "label": "New Label",
+        "x": 10,
+        "y": 10,
+        "z": 10,
+        "direction": "south"
+    }
+    response = client.put(f"/api/v1/computers/{computer.id}", json=update_data)
+    assert response.status_code == 200
+    
+    data = response.json()
+    assert data["id"] == computer.id
+    assert data["label"] == "New Label"
+    assert data["x"] == 10
+    assert data["y"] == 10
+    assert data["z"] == 10
+    assert data["direction"] == "south"
+
+
+def test_update_computer_partial(client: TestClient, session: Session):
+    """Test partially updating a computer (only some fields)."""
+    computer = Computer(label="Original", type="computer", x=1, y=1, z=1)
+    session.add(computer)
+    session.commit()
+    session.refresh(computer)
+    
+    update_data = {"label": "Updated Label"}
+    response = client.put(f"/api/v1/computers/{computer.id}", json=update_data)
+    assert response.status_code == 200
+    
+    data = response.json()
+    assert data["label"] == "Updated Label"
+    assert data["x"] == 1  # Should remain unchanged
+    assert data["y"] == 1
+    assert data["z"] == 1
+
+
+def test_delete_computer(client: TestClient, session: Session):
+    """Test deleting a computer."""
+    computer = Computer(label="To Delete", type="computer", x=1, y=1, z=1)
+    session.add(computer)
+    session.commit()
+    session.refresh(computer)
+    computer_id = computer.id
+    
+    response = client.delete(f"/api/v1/computers/{computer_id}")
+    assert response.status_code == 204
+    
+    # Verify it's deleted
+    response = client.get(f"/api/v1/computers/{computer_id}")
+    assert response.status_code == 404
+
+
+def test_get_active_computers(client: TestClient, session: Session):
+    """Test getting only active/online computers."""
+    computer1 = Computer(label="Online", type="computer", x=1, y=1, z=1, online=True)
+    computer2 = Computer(label="Offline", type="computer", x=2, y=2, z=2, online=False)
+    session.add(computer1)
+    session.add(computer2)
+    session.commit()
+    
+    response = client.get("/api/v1/computers/active/")
+    assert response.status_code == 200
+    
+    data = response.json()
+    # Only online computers should be returned
+    assert all(c["online"] for c in data)
+    labels = [c["label"] for c in data]
+    assert "Online" in labels
+    assert "Offline" not in labels
+
+
+def test_get_connection_stats(client: TestClient, session: Session):
+    """Test getting connection statistics."""
+    computer1 = Computer(label="Online", type="computer", x=1, y=1, z=1, online=True)
+    computer2 = Computer(label="Offline", type="computer", x=2, y=2, z=2, online=False)
+    session.add(computer1)
+    session.add(computer2)
+    session.commit()
+    
+    response = client.get("/api/v1/computers/stats/")
+    assert response.status_code == 200
+    
+    data = response.json()
+    assert "total" in data
+    assert "online" in data
+    assert "offline" in data
+    assert data["total"] >= 2
+    assert data["online"] >= 1
+    assert data["offline"] >= 1
+
+
+def test_execute_command(client: TestClient, session: Session):
+    """Test executing a command on a computer."""
+    computer = Computer(label="Test", type="computer", x=1, y=1, z=1, online=True)
+    session.add(computer)
+    session.commit()
+    session.refresh(computer)
+    
+    command_data = {"command": "print('Hello World')"}
+    response = client.post(f"/api/v1/computers/{computer.id}/execute", json=command_data)
+    
+    # The actual response depends on websocket availability
+    # We should at least check it doesn't crash
+    assert response.status_code in [200, 400, 503]  # 200 success, 400/503 if computer not connected
+
+
+def test_execute_command_empty(client: TestClient, session: Session):
+    """Test executing an empty command returns validation error."""
+    computer = Computer(label="Test", type="computer", x=1, y=1, z=1, online=True)
+    session.add(computer)
+    session.commit()
+    session.refresh(computer)
+    
+    command_data = {"command": ""}
+    response = client.post(f"/api/v1/computers/{computer.id}/execute", json=command_data)
+    assert response.status_code == 422  # Validation error
+
