@@ -143,7 +143,7 @@ def test_get_block_not_found(client: TestClient):
     """Test getting a non-existent block returns 404."""
     response = client.get("/api/v1/blocks/99999/99999/99999")
     assert response.status_code == 404
-    assert "not found" in response.json()["detail"].lower()
+    assert "not found" in response.json()["error"]["message"].lower()
 
 
 def test_update_block(client: TestClient, session: Session):

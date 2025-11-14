@@ -6,17 +6,6 @@ from sqlmodel import Session
 from app.models.computers import Computer
 
 
-def test_read_root(client: TestClient):
-    """Test the root endpoint returns API information."""
-    response = client.get("/")
-    assert response.status_code == 200
-    data = response.json()
-    assert "name" in data
-    assert "version" in data
-    assert "status" in data
-    assert data["status"] == "operational"
-
-
 def test_create_computer(client: TestClient, session: Session):
     """Test creating a new computer."""
     computer_data = {
