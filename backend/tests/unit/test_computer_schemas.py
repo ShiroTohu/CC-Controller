@@ -193,4 +193,3 @@ def test_computer_create_type_field():
         data = {"x": 0, "y": 0, "z": 0, "type": comp_type}
         computer = ComputerCreate(**data)
         assert computer.type == comp_type
-

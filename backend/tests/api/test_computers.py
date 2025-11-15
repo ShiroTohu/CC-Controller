@@ -230,3 +230,62 @@ def test_execute_command_empty(client: TestClient, session: Session):
     response = client.post(f"/api/v1/computers/{computer.id}/execute", json=command_data)
     assert response.status_code == 422  # Validation error
 
+
+def test_create_computer_duplicate_coordinates(client: TestClient, session: Session):
+    """Test that creating two computers at the same coordinates fails."""
+    # Create first computer
+    computer1 = Computer(label="Computer 1", type="computer", x=100, y=64, z=200)
+    session.add(computer1)
+    session.commit()
+    
+    # Try to create second computer at same coordinates
+    computer_data = {
+        "label": "Computer 2",
+        "type": "turtle",
+        "x": 100,
+        "y": 64,
+        "z": 200,
+        "direction": "north"
+    }
+    response = client.post("/api/v1/computers/", json=computer_data)
+    assert response.status_code == 409  # Conflict
+    assert "already exists" in response.json()["detail"].lower()
+    assert "(100, 64, 200)" in response.json()["detail"]
+
+
+def test_update_computer_to_duplicate_coordinates(client: TestClient, session: Session):
+    """Test that updating a computer to occupied coordinates fails."""
+    # Create two computers at different locations
+    computer1 = Computer(label="Computer 1", type="computer", x=10, y=10, z=10)
+    computer2 = Computer(label="Computer 2", type="computer", x=20, y=20, z=20)
+    session.add(computer1)
+    session.add(computer2)
+    session.commit()
+    session.refresh(computer1)
+    session.refresh(computer2)
+    
+    # Try to move computer2 to computer1's coordinates
+    update_data = {"x": 10, "y": 10, "z": 10}
+    response = client.put(f"/api/v1/computers/{computer2.id}", json=update_data)
+    assert response.status_code == 409  # Conflict
+    assert "already exists" in response.json()["detail"].lower()
+    assert "(10, 10, 10)" in response.json()["detail"]
+
+
+def test_update_computer_same_coordinates_allowed(client: TestClient, session: Session):
+    """Test that updating a computer without changing coordinates is allowed."""
+    # Create a computer
+    computer = Computer(label="Original Label", type="computer", x=5, y=5, z=5)
+    session.add(computer)
+    session.commit()
+    session.refresh(computer)
+    
+    # Update label but keep same coordinates
+    update_data = {"label": "New Label", "x": 5, "y": 5, "z": 5}
+    response = client.put(f"/api/v1/computers/{computer.id}", json=update_data)
+    assert response.status_code == 200
+    assert response.json()["label"] == "New Label"
+    assert response.json()["x"] == 5
+    assert response.json()["y"] == 5
+    assert response.json()["z"] == 5
+

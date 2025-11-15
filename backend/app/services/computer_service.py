@@ -83,8 +83,31 @@ class ComputerService:
             
         Returns:
             Created computer
+            
+        Raises:
+            HTTPException: If a computer already exists at these coordinates
         """
         logger.debug(f"Creating computer with label '{computer_data.label}'")
+        
+        # Check if a computer already exists at these coordinates
+        existing = self.session.exec(
+            select(Computer).where(
+                Computer.x == computer_data.x,
+                Computer.y == computer_data.y,
+                Computer.z == computer_data.z
+            )
+        ).first()
+        
+        if existing:
+            logger.warning(
+                f"Computer already exists at coordinates ({computer_data.x}, "
+                f"{computer_data.y}, {computer_data.z})"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"A computer already exists at coordinates "
+                       f"({computer_data.x}, {computer_data.y}, {computer_data.z})"
+            )
         
         computer = Computer(**computer_data.model_dump())
         self.session.add(computer)
@@ -106,7 +129,7 @@ class ComputerService:
             Updated computer
             
         Raises:
-            HTTPException: If computer not found
+            HTTPException: If computer not found or coordinates already occupied
         """
         logger.debug(f"Updating computer {computer_id}")
         
@@ -120,6 +143,34 @@ class ComputerService:
         
         # Update only provided fields
         update_data = computer_data.model_dump(exclude_unset=True)
+        
+        # Check if coordinates are being updated and if they conflict
+        if any(key in update_data for key in ['x', 'y', 'z']):
+            # Get the new coordinates (use existing values for unset fields)
+            new_x = update_data.get('x', computer.x)
+            new_y = update_data.get('y', computer.y)
+            new_z = update_data.get('z', computer.z)
+            
+            # Check if another computer exists at these coordinates
+            existing = self.session.exec(
+                select(Computer).where(
+                    Computer.x == new_x,
+                    Computer.y == new_y,
+                    Computer.z == new_z,
+                    Computer.id != computer_id  # Exclude the current computer
+                )
+            ).first()
+            
+            if existing:
+                logger.warning(
+                    f"Computer {existing.id} already exists at coordinates "
+                    f"({new_x}, {new_y}, {new_z})"
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"A computer already exists at coordinates ({new_x}, {new_y}, {new_z})"
+                )
+        
         for key, value in update_data.items():
             setattr(computer, key, value)
         
