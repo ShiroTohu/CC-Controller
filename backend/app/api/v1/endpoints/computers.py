@@ -1,6 +1,6 @@
 """Computer API endpoints."""
 from typing import Annotated
-from fastapi import APIRouter, HTTPException, Path, Body, status
+from fastapi import APIRouter, HTTPException, Path, status
 from fastapi.responses import FileResponse
 
 from app.core.database import SessionDep
