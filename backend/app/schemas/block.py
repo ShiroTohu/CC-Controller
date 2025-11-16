@@ -1,5 +1,6 @@
 """Block schemas for API validation."""
 from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 
 class BlockBase(BaseModel):
@@ -19,7 +20,10 @@ class BlockCreate(BlockBase):
     def validate_block_name(cls, block_name: str) -> str:
         """Validate that the block name is not empty after stripping."""
         if not block_name or not block_name.strip():
-            raise ValueError('Block name cannot be empty or whitespace')
+            raise PydanticCustomError(
+                'string_pattern_mismatch',
+                'Block name cannot be empty or whitespace',
+            )
         return block_name.strip()
 
 class BlockUpdate(BaseModel):
@@ -32,7 +36,10 @@ class BlockUpdate(BaseModel):
     def validate_block_name(cls, block_name: str | None) -> str | None:
         """Validate that the block name is not empty after stripping."""
         if block_name is not None and (not block_name or not block_name.strip()):
-            raise ValueError('Block name cannot be empty or whitespace')
+            raise PydanticCustomError(
+                'string_pattern_mismatch',
+                'Block name cannot be empty or whitespace',
+            )
         return block_name.strip() if block_name else None
 
 

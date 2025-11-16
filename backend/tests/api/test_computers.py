@@ -102,7 +102,7 @@ def test_get_computer_not_found(client: TestClient):
     """Test getting a non-existent computer returns 404."""
     response = client.get("/api/v1/computers/99999")
     assert response.status_code == 404
-    assert "not found" in response.json()["detail"].lower()
+    assert "not found" in response.json()["error"]["message"].lower()
 
 
 def test_update_computer(client: TestClient, session: Session):
