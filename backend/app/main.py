@@ -4,11 +4,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from sqlmodel import Session, select
 
 from app.core.config import get_settings
 from app.api.v1.router import api_router
-from app.core.database import create_db_and_tables
-from app.core.logging import setup_logging
+from app.core.database import create_db_and_tables, engine
+from app.core.logging import setup_logging, get_logger
+from app.models.computers import Computer
 from app.websockets import computer, client
 from app.exceptions.handlers import (
     http_exception_handler,
@@ -19,6 +21,7 @@ from app.exceptions.handlers import (
 # Initialize settings and logging
 settings = get_settings()
 setup_logging()
+logger = get_logger(__name__)
 
 
 @asynccontextmanager
@@ -30,6 +33,15 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     create_db_and_tables()
+    
+    # Reconcile computer online status - clear stale state from crashes
+    with Session(engine) as session:
+        computers = session.exec(select(Computer)).all()
+        for computer in computers:
+            computer.online = False
+        session.commit()
+        logger.info(f"Reconciled online status for {len(computers)} computers")
+    
     yield
     # Shutdown (cleanup if needed)
 

@@ -19,18 +19,13 @@ class ComputerService:
     
     def get_all_computers(self) -> list[Computer]:
         """
-        Get all registered computers with updated online status.
+        Get all registered computers.
         
         Returns:
             List of all computers
         """
         logger.debug("Fetching all computers")
         computers = self.session.exec(select(Computer)).all()
-        
-        # Update online status based on WebSocket connections
-        for computer in computers:
-            computer.online = computer_manager.is_connected(computer.id)
-        
         return computers
     
     def get_computer_by_id(self, computer_id: int) -> Computer | None:
@@ -45,11 +40,6 @@ class ComputerService:
         """
         logger.debug(f"Fetching computer {computer_id}")
         computer = self.session.get(Computer, computer_id)
-        
-        if computer:
-            # Update online status
-            computer.online = computer_manager.is_connected(computer_id)
-        
         return computer
     
     def get_active_computers(self) -> list[Computer]:
@@ -60,18 +50,8 @@ class ComputerService:
             List of active computers
         """
         logger.debug("Fetching active computers")
-        active_ids = computer_manager.get_active_ids()
-        
-        if not active_ids:
-            return []
-        
-        statement = select(Computer).where(Computer.id.in_(active_ids))
+        statement = select(Computer).where(Computer.online == True)
         computers = self.session.exec(statement).all()
-        
-        # Mark all as online since we filtered by active IDs
-        for computer in computers:
-            computer.online = True
-        
         return computers
     
     def create_computer(self, computer_data: ComputerCreate) -> Computer:
@@ -282,13 +262,12 @@ class ComputerService:
         Returns:
             Connection statistics
         """
-        active_ids = computer_manager.get_active_ids()
-        total_computers = len(self.session.exec(select(Computer)).all())
+        all_computers = self.session.exec(select(Computer)).all()
+        online_computers = [c for c in all_computers if c.online]
         
         return {
-            "active_computer_ids": active_ids,
-            "active_count": len(active_ids),
-            "total_registered": total_computers,
-            "offline_count": total_computers - len(active_ids)
+            "total": len(all_computers),
+            "online": len(online_computers),
+            "offline": len(all_computers) - len(online_computers)
         }
 

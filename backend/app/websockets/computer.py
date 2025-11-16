@@ -1,9 +1,13 @@
 """WebSocket endpoint for ComputerCraft computer connections."""
+from datetime import datetime
 from fastapi import APIRouter
 from fastapi.websockets import WebSocket, WebSocketDisconnect
+from sqlmodel import Session
 
 from app.websockets.manager import computer_manager
 from app.core.logging import get_logger
+from app.core.database import engine
+from app.models.computers import Computer
 
 logger = get_logger(__name__)
 
@@ -21,6 +25,18 @@ async def computer_websocket_endpoint(websocket: WebSocket, id: int):
     """
     await computer_manager.connect(id, websocket)
     
+    # Update database: mark computer as online
+    with Session(engine) as session:
+        computer = session.get(Computer, id)
+        if computer:
+            computer.online = True
+            computer.last_online = datetime.now()
+            session.add(computer)
+            session.commit()
+            logger.info(f"Computer {id} marked as online in database")
+        else:
+            logger.warning(f"Computer {id} connected but not found in database")
+    
     try:
         while True:
             # Receive data from computer (e.g., status updates, results)
@@ -36,3 +52,14 @@ async def computer_websocket_endpoint(websocket: WebSocket, id: int):
         logger.error(f"Error in computer {id} WebSocket: {e}")
     finally:
         await computer_manager.disconnect(id)
+        
+        # Update database: mark computer as offline
+        with Session(engine) as session:
+            computer = session.get(Computer, id)
+            if computer:
+                computer.online = False
+                session.add(computer)
+                session.commit()
+                logger.info(f"Computer {id} marked as offline in database")
+            else:
+                logger.warning(f"Computer {id} disconnected but not found in database")

@@ -249,8 +249,8 @@ def test_create_computer_duplicate_coordinates(client: TestClient, session: Sess
     }
     response = client.post("/api/v1/computers/", json=computer_data)
     assert response.status_code == 409  # Conflict
-    assert "already exists" in response.json()["detail"].lower()
-    assert "(100, 64, 200)" in response.json()["detail"]
+    assert "already exists" in response.json()["error"]["message"].lower()
+    assert "(100, 64, 200)" in response.json()["error"]["message"]
 
 
 def test_update_computer_to_duplicate_coordinates(client: TestClient, session: Session):
@@ -268,8 +268,8 @@ def test_update_computer_to_duplicate_coordinates(client: TestClient, session: S
     update_data = {"x": 10, "y": 10, "z": 10}
     response = client.put(f"/api/v1/computers/{computer2.id}", json=update_data)
     assert response.status_code == 409  # Conflict
-    assert "already exists" in response.json()["detail"].lower()
-    assert "(10, 10, 10)" in response.json()["detail"]
+    assert "already exists" in response.json()["error"]["message"].lower()
+    assert "(10, 10, 10)" in response.json()["error"]["message"]
 
 
 def test_update_computer_same_coordinates_allowed(client: TestClient, session: Session):
