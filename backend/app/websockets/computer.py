@@ -13,6 +13,26 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
+MESSAGE_HANDLERS = {}
+
+def message_handler(msg_type: str):
+    """Decorator to register a message handler for a specific message type."""
+    def decorator(func):
+        MESSAGE_HANDLERS[msg_type] = func
+        return func
+    return decorator
+
+@message_handler("register")
+def handle_register(computer_id: int, data: dict):
+    pass
+
+@message_handler("block")
+def handle_block(computer_id: int, data: dict):
+    pass
+
+@message_handler("command")
+def handle_command(computer_id: int, data: dict):
+    pass
 
 @router.websocket("/computer/ws")
 async def computer_websocket_endpoint(websocket: WebSocket, id: int):
