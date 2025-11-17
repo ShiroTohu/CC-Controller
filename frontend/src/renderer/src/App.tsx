@@ -1,19 +1,9 @@
-import { Canvas, useFrame } from '@react-three/fiber'
-import { useRef } from 'react'
-import * as THREE from 'three'
+import { Canvas } from '@react-three/fiber'
+import { OrbitControls } from '@react-three/drei'
 
-function RotatingCube() {
-  const meshRef = useRef<THREE.Mesh>(null)
-
-  useFrame((_state, delta) => {
-    if (meshRef.current) {
-      meshRef.current.rotation.x += delta
-      meshRef.current.rotation.y += delta * 0.5
-    }
-  })
-
+function Cube() {
   return (
-    <mesh ref={meshRef}>
+    <mesh>
       <boxGeometry args={[1, 1, 1]} />
       <meshStandardMaterial color="red" />
     </mesh>
@@ -22,11 +12,12 @@ function RotatingCube() {
 
 function App(): React.JSX.Element {
   return (
-    <div style={{ width: '100vw', height: '100vh' }}>
+    <div style={{ width: '100vw', height: '100vh', background: 'black' }}>
       <Canvas>
         <ambientLight intensity={0.5} />
         <directionalLight position={[10, 10, 5]} intensity={1} />
-        <RotatingCube />
+        <Cube />
+        <OrbitControls enablePan={true} enableZoom={true} enableRotate={true} />
       </Canvas>
     </div>
   )
