@@ -14,6 +14,26 @@ engine = create_engine(
     echo=settings.debug
 )
 
+# Engine override for testing
+_engine_override = None
+
+
+def get_engine():
+    """Get database engine, with support for test overrides."""
+    return _engine_override if _engine_override is not None else engine
+
+
+def set_engine_override(test_engine):
+    """Override the engine (for testing purposes)."""
+    global _engine_override
+    _engine_override = test_engine
+
+
+def clear_engine_override():
+    """Clear the engine override."""
+    global _engine_override
+    _engine_override = None
+
 
 def create_db_and_tables():
     """Create database tables."""

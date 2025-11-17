@@ -8,7 +8,7 @@ from sqlmodel import Session, select
 
 from app.core.config import get_settings
 from app.api.v1.router import api_router
-from app.core.database import create_db_and_tables, engine
+from app.core.database import create_db_and_tables, get_engine
 from app.core.logging import setup_logging, get_logger
 from app.models.computers import Computer
 from app.websockets import computer, client
@@ -35,7 +35,7 @@ async def lifespan(app: FastAPI):
     create_db_and_tables()
     
     # Reconcile computer online status - clear stale state from crashes
-    with Session(engine) as session:
+    with Session(get_engine()) as session:
         computers = session.exec(select(Computer)).all()
         for computer in computers:
             computer.online = False

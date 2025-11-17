@@ -7,7 +7,7 @@ from sqlmodel import Session
 
 from app.websockets.manager import computer_manager
 from app.core.logging import get_logger
-from app.core.database import engine
+from app.core.database import get_engine
 from app.models.computers import Computer
 
 logger = get_logger(__name__)
@@ -26,7 +26,7 @@ def message_handler(msg_type: str):
 @message_handler("register")
 def handle_register(computer_id: int, data: dict):
     """Handle computer connection - create or update computer in database."""
-    with Session(engine) as session:
+    with Session(get_engine()) as session:
         # create computer using data
         computer = Computer(
             id=computer_id,
@@ -52,18 +52,25 @@ def handle_command(computer_id: int, data: dict):
     pass
 
 @router.websocket("/computer/ws")
-async def computer_websocket_endpoint(websocket: WebSocket, id: int):
+async def computer_websocket_endpoint(websocket: WebSocket, id: int = None):
     """
     WebSocket endpoint for ComputerCraft computers to connect.
-    
+
     Args:
         websocket: The WebSocket connection
-        id: The computer's unique ID
+        id: The computer's unique ID (required)
     """
+    # id is required
+    if id is None:
+        logger.warning("WebSocket connection attempted without 'id' parameter")
+        await websocket.accept()
+        await websocket.close(code=1008, reason="Missing required 'id' query parameter")
+        return
+
     await computer_manager.connect(id, websocket)
-    
+
     # Update database: mark computer as online
-    with Session(engine) as session:
+    with Session(get_engine()) as session:
         computer = session.get(Computer, id)
         if computer:
             # TODO: the attributes added here are wrong
@@ -74,7 +81,7 @@ async def computer_websocket_endpoint(websocket: WebSocket, id: int):
             logger.info(f"Computer {id} marked as online in database")
         else:
             logger.warning(f"Computer {id} connected but not found in database")
-    
+
     try:
         while True:
             # Receive data from computer (e.g., status updates, results)
@@ -88,16 +95,16 @@ async def computer_websocket_endpoint(websocket: WebSocket, id: int):
                 MESSAGE_HANDLERS[message_type](id, message_data)
             else:
                 logger.warning(f"Computer {id} sent unknown message type: {message_type}")
-            
+
     except WebSocketDisconnect:
         logger.info(f"Computer {id} disconnected")
     except Exception as e:
         logger.error(f"Error in computer {id} WebSocket: {e}")
     finally:
         await computer_manager.disconnect(id)
-        
+
         # Update database: mark computer as offline
-        with Session(engine) as session:
+        with Session(get_engine()) as session:
             computer = session.get(Computer, id)
             if computer:
                 computer.online = False
