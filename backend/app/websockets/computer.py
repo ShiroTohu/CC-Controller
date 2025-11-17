@@ -26,21 +26,25 @@ def message_handler(msg_type: str):
 @message_handler("register")
 def handle_register(computer_id: int, data: dict):
     """Handle computer connection - create or update computer in database."""
+
     with Session(get_engine()) as session:
-        # create computer using data
-        computer = Computer(
-            id=computer_id,
-            label=data.get("label", ""),
-            type=data.get("type", "computer"),
-            x=data.get("x", 0),
-            y=data.get("y", 0),
-            z=data.get("z", 0),
-            direction=data.get("direction"),
-        )
-        session.add(computer)
-        session.commit()
-        logger.info(f"Computer {computer_id} created in database")
-        return computer
+        instance = session.get(Computer, computer_id)
+        if instance is not None:
+            return instance
+        else:
+            computer = Computer(
+                id=computer_id,
+                label=data.get("label", ""),
+                type=data.get("type", "computer"),
+                x=data.get("x", 0),
+                y=data.get("y", 0),
+                z=data.get("z", 0),
+                direction=data.get("direction"),
+            )
+            session.add(computer)
+            session.commit()
+            logger.info(f"Computer {computer_id} created in database")
+            return computer
 
 
 @message_handler("block")
