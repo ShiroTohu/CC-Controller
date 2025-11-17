@@ -41,15 +41,41 @@ turtle.forward = function()
     return result
 end
 
---[[
+turtle.back = function()
+    local result = original_turtle.back()
+    turtle.inspectAll()
+    return result
+end
+
 id = os.getComputerID()
 url = "ws://localhost:8000/computer/ws?id=" .. id
 
 ws = http.websocket(url)
+
+position = {
+    x = 0,
+    y = 0,
+    z = 0,
+    direction = "north",
+}
+
+-- send register json to server
+ws.send(textutils.serializeJSON({
+    message = "register",
+    data = {
+        id = os.getComputerID(),
+        label = os.getComputerLabel() or "Unlabeled",
+        type = "turtle",
+        x = position.x,
+        y = position.y,
+        z = position.z,
+        direction = position.direction,
+    },
+}))
+
 
 while true do
     command = ws.receive()
     f = load(command)
     f()
 end
-]]
