@@ -7,33 +7,6 @@ from fastapi import WebSocket
 from app.websockets.manager import ComputerConnectionManager
 
 
-@pytest.fixture
-def manager():
-    """Create a fresh manager instance for each test."""
-    return ComputerConnectionManager()
-
-
-@pytest.fixture
-def mock_websocket():
-    """Create a mock WebSocket."""
-    ws = Mock(spec=WebSocket)
-    ws.accept = AsyncMock()
-    ws.send_text = AsyncMock()
-    return ws
-
-
-@pytest.fixture
-def multiple_mock_websockets():
-    """Create multiple mock WebSockets."""
-    websockets = []
-    for _ in range(3):
-        ws = Mock(spec=WebSocket)
-        ws.accept = AsyncMock()
-        ws.send_text = AsyncMock()
-        websockets.append(ws)
-    return websockets
-
-
 class TestConnect:
     """Tests for the connect method."""
     
