@@ -4,6 +4,7 @@ from sqlmodel import Session, select
 from fastapi import HTTPException, status
 
 from app.models.computers import Computer
+from app.models.blocks import Block
 from app.schemas.computer import ComputerCreate, ComputerUpdate
 from app.websockets.manager import computer_manager
 from app.core.logging import get_logger
@@ -65,9 +66,29 @@ class ComputerService:
             Created computer
             
         Raises:
-            HTTPException: If a computer already exists at these coordinates
+            HTTPException: If a computer or block already exists at these coordinates
         """
         logger.debug(f"Creating computer with label '{computer_data.label}'")
+        
+        # Check if a block already exists at these coordinates
+        existing_block = self.session.exec(
+            select(Block).where(
+                Block.x == computer_data.x,
+                Block.y == computer_data.y,
+                Block.z == computer_data.z
+            )
+        ).first()
+        
+        if existing_block:
+            logger.warning(
+                f"Block already exists at coordinates ({computer_data.x}, "
+                f"{computer_data.y}, {computer_data.z})"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"A block already exists at coordinates "
+                       f"({computer_data.x}, {computer_data.y}, {computer_data.z})"
+            )
         
         # Check if a computer already exists at these coordinates
         existing = self.session.exec(
@@ -130,6 +151,25 @@ class ComputerService:
             new_x = update_data.get('x', computer.x)
             new_y = update_data.get('y', computer.y)
             new_z = update_data.get('z', computer.z)
+            
+            # Check if a block exists at these coordinates
+            existing_block = self.session.exec(
+                select(Block).where(
+                    Block.x == new_x,
+                    Block.y == new_y,
+                    Block.z == new_z
+                )
+            ).first()
+            
+            if existing_block:
+                logger.warning(
+                    f"Block already exists at coordinates "
+                    f"({new_x}, {new_y}, {new_z})"
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"A block already exists at coordinates ({new_x}, {new_y}, {new_z})"
+                )
             
             # Check if another computer exists at these coordinates
             existing = self.session.exec(

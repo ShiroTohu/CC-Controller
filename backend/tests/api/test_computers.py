@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.models.computers import Computer
+from app.models.blocks import Block
 
 
 def test_create_computer(client: TestClient, session: Session):
@@ -288,4 +289,49 @@ def test_update_computer_same_coordinates_allowed(client: TestClient, session: S
     assert response.json()["x"] == 5
     assert response.json()["y"] == 5
     assert response.json()["z"] == 5
+
+
+def test_create_computer_where_block_exists(client: TestClient, session: Session):
+    """Test that creating a computer where a block exists fails."""
+    # Create a block first
+    block = Block(name="minecraft:stone", x=75, y=64, z=75)
+    session.add(block)
+    session.commit()
+    
+    # Try to create a computer at the same coordinates
+    computer_data = {
+        "label": "Test Computer",
+        "type": "computer",
+        "x": 75,
+        "y": 64,
+        "z": 75,
+        "direction": "north"
+    }
+    response = client.post("/api/v1/computers/", json=computer_data)
+    assert response.status_code == 409  # Conflict
+    assert "already exists" in response.json()["error"]["message"].lower()
+    assert "block" in response.json()["error"]["message"].lower()
+    assert "(75, 64, 75)" in response.json()["error"]["message"]
+
+
+def test_update_computer_to_block_coordinates(client: TestClient, session: Session):
+    """Test that updating a computer to block coordinates fails."""
+    # Create a block
+    block = Block(name="minecraft:stone", x=100, y=64, z=100)
+    session.add(block)
+    session.commit()
+    
+    # Create a computer at a different location
+    computer = Computer(label="Test Computer", type="computer", x=50, y=64, z=50)
+    session.add(computer)
+    session.commit()
+    session.refresh(computer)
+    
+    # Try to move computer to block's coordinates
+    update_data = {"x": 100, "y": 64, "z": 100}
+    response = client.put(f"/api/v1/computers/{computer.id}", json=update_data)
+    assert response.status_code == 409  # Conflict
+    assert "already exists" in response.json()["error"]["message"].lower()
+    assert "block" in response.json()["error"]["message"].lower()
+    assert "(100, 64, 100)" in response.json()["error"]["message"]
 

@@ -3,6 +3,7 @@ from sqlmodel import Session, select
 from fastapi import HTTPException, status
 
 from app.models.blocks import Block
+from app.models.computers import Computer
 from app.schemas.block import BlockCreate, BlockUpdate
 from app.core.logging import get_logger
 
@@ -38,7 +39,12 @@ class BlockService:
             Block if found, None otherwise
         """
         logger.debug(f"Fetching block at ({x}, {y}, {z})")
-        return self.session.get(Block, (x, y, z))
+        statement = select(Block).where(
+            Block.x == x,
+            Block.y == y,
+            Block.z == z
+        )
+        return self.session.exec(statement).first()
     
     def create_block(self, block_data: BlockCreate) -> Block:
         """
@@ -47,6 +53,7 @@ class BlockService:
         Business Rules:
         - Block position must be unique
         - Block name cannot be empty
+        - Cannot place a block where a computer exists
         
         Args:
             block_data: Block creation data
@@ -58,6 +65,26 @@ class BlockService:
             HTTPException: If validation fails or block already exists
         """
         logger.debug(f"Creating block at ({block_data.x}, {block_data.y}, {block_data.z})")
+        
+        # Check if a computer already exists at these coordinates
+        existing_computer = self.session.exec(
+            select(Computer).where(
+                Computer.x == block_data.x,
+                Computer.y == block_data.y,
+                Computer.z == block_data.z
+            )
+        ).first()
+        
+        if existing_computer:
+            logger.warning(
+                f"Computer {existing_computer.id} already exists at coordinates "
+                f"({block_data.x}, {block_data.y}, {block_data.z})"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"A computer already exists at coordinates "
+                       f"({block_data.x}, {block_data.y}, {block_data.z})"
+            )
         
         # Check if block already exists
         existing = self.get_block_by_position(block_data.x, block_data.y, block_data.z)

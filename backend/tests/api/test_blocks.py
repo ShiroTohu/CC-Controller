@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.models.blocks import Block
+from app.models.computers import Computer
 
 
 def test_create_block(client: TestClient):
@@ -277,4 +278,25 @@ def test_block_name_trimming(client: TestClient):
     
     data = response.json()
     assert data["name"] == "minecraft:stone"  # Should be trimmed
+
+
+def test_create_block_where_computer_exists(client: TestClient, session: Session):
+    """Test that creating a block where a computer exists fails."""
+    # Create a computer first
+    computer = Computer(label="Test Computer", type="computer", x=50, y=64, z=50)
+    session.add(computer)
+    session.commit()
+    
+    # Try to create a block at the same coordinates
+    block_data = {
+        "name": "minecraft:stone",
+        "x": 50,
+        "y": 64,
+        "z": 50
+    }
+    response = client.post("/api/v1/blocks/", json=block_data)
+    assert response.status_code == 409  # Conflict
+    assert "already exists" in response.json()["error"]["message"].lower()
+    assert "computer" in response.json()["error"]["message"].lower()
+    assert "(50, 64, 50)" in response.json()["error"]["message"]
 

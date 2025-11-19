@@ -3,12 +3,13 @@ import json
 from datetime import datetime
 from fastapi import APIRouter
 from fastapi.websockets import WebSocket, WebSocketDisconnect
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.websockets.manager import computer_manager
 from app.core.logging import get_logger
 from app.core.database import get_engine
 from app.models.computers import Computer
+from app.models.blocks import Block
 
 logger = get_logger(__name__)
 
@@ -32,13 +33,34 @@ def handle_register(computer_id: int, data: dict):
         if instance is not None:
             return instance
         else:
+            # Get coordinates from data
+            x = data.get("x", 0)
+            y = data.get("y", 0)
+            z = data.get("z", 0)
+            
+            # Check if a block already exists at these coordinates
+            existing_block = session.exec(
+                select(Block).where(
+                    Block.x == x,
+                    Block.y == y,
+                    Block.z == z
+                )
+            ).first()
+            
+            if existing_block:
+                logger.error(
+                    f"Cannot register computer {computer_id}: Block already exists at "
+                    f"coordinates ({x}, {y}, {z})"
+                )
+                return None
+            
             computer = Computer(
                 id=computer_id,
                 label=data.get("label", ""),
                 type=data.get("type", "computer"),
-                x=data.get("x", 0),
-                y=data.get("y", 0),
-                z=data.get("z", 0),
+                x=x,
+                y=y,
+                z=z,
                 direction=data.get("direction"),
             )
             session.add(computer)
