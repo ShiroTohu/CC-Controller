@@ -13,14 +13,43 @@ local original_turtle = {
     inspectDown = turtle.inspectDown,
 }
 
+id = os.getComputerID()
+url = "ws://localhost:8000/computer/ws?id=" .. id
+
+ws = http.websocket(url)
+
+function get_position()
+    if fs.exists("position.json") then
+        local file = fs.open("position.json", "r")
+        local content = file.readAll()
+        file.close()
+        return textutils.unserializeJSON(content)
+    end
+    return nil
+end
+
+-- send register json to server
+ws.send(textutils.serializeJSON({
+    message = "register",
+    data = {
+        id = os.getComputerID(),
+        label = os.getComputerLabel() or "Unlabeled",
+        type = "turtle",
+        x = get_position().x,
+        y = get_position().y,
+        z = get_position().z,
+        direction = get_position().direction,
+    },
+}))
+
 send_block_data = function(has_block, data, coordinate_delta) 
     if has_block then
         ws.send(textutils.serializeJSON({
             message = "block",
             name = data.name,
-            x = position.x + coordinate_delta.x,
-            y = position.y + coordinate_delta.y,
-            z = position.z + coordinate_delta.z,
+            x = get_position().x + coordinate_delta.x,
+            y = get_position().y + coordinate_delta.y,
+            z = get_position().z + coordinate_delta.z,
             direction = (data.state and data.state.facing) or nil
         }))
     end
@@ -85,8 +114,11 @@ position = {
 }
 
 function setup_turtle()
-    if fs.exists("position.lua") then
-        position = textutils.unserialize(fs.read("position.lua"))
+    if fs.exists("position.json") then
+        local file = fs.open("position.json", "r")
+        local content = file.readAll()
+        file.close()
+        position = textutils.unserializeJSON(content)
         return
     end
 
@@ -99,7 +131,7 @@ function setup_turtle()
     print("Enter direction:")
     direction = io.read()
    
-    local file = fs.open("position.lua", "w")    
+    local file = fs.open("position.json", "w")    
 
     file.write(textutils.serializeJSON({
         x = x,
@@ -115,38 +147,23 @@ end
 
 setup_turtle()
 
-id = os.getComputerID()
-url = "ws://localhost:8000/computer/ws?id=" .. id
-
-ws = http.websocket(url)
-
--- send register json to server
-ws.send(textutils.serializeJSON({
-    message = "register",
-    data = {
-        id = os.getComputerID(),
-        label = os.getComputerLabel() or "Unlabeled",
-        type = "turtle",
-        x = position.x,
-        y = position.y,
-        z = position.z,
-        direction = position.direction,
-    },
-}))
-
-
 function scan_terrain()
     local length = 1
 
+    scanned_block = false
     while true do
         for i = 1, length do
-            turtle.forward()
-            
+            scanned_block, _ = turtle.inspectDown()
+            if scanned_block then
+                while not turtle.forward() do
+                    turtle.up()
+                end
+            else
+                turtle.moveDown()
+            end
+        end
+        length = length + 1
     end
 end
 
-while true do
-    command = ws.receive()
-    f = load(command)
-    f()
-end
+scan_terrain()
