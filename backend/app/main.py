@@ -94,8 +94,8 @@ def read_root():
 @app.get("/install.lua", include_in_schema=False)
 def download_installer():
     """Download the computer installer script."""
-    # Resolve the path to install.lua relative to this file
-    install_script_path = Path(__file__).parent / "api" / "v1" / "install.lua"
+    # Resolve the path to install.lua in the computers folder
+    install_script_path = Path(__file__).parent.parent.parent / "computers" / "installer" / "install.lua"
     return FileResponse(
         path=install_script_path,
         filename="install.lua",
@@ -118,8 +118,19 @@ def get_manifest():
     for lua_file in computers_folder.rglob("*.lua"):
         # Get relative path from computers folder
         relative_path = lua_file.relative_to(computers_folder)
+        
+        # Exclude files in the installer folder
+        parts = relative_path.parts
+        if parts and parts[0] == "installer":
+            continue
+        
+        # Strip the top-level directory from the install path
+        # e.g., "main/main.lua" becomes "main.lua"
+        # This keeps the repository organized but installs files at the root
+        install_path = Path(*parts[1:]) if len(parts) > 1 else relative_path
+        
         files.append({
-            "path": str(relative_path),
+            "path": str(install_path),
             "url": f"/computers/{relative_path}"
         })
     

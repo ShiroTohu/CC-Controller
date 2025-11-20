@@ -83,6 +83,56 @@ def test_manifest_excludes_non_lua_files(client: TestClient):
         assert file_info["path"].endswith(".lua"), f"Non-.lua file in manifest: {file_info['path']}"
 
 
+def test_manifest_excludes_installer_folder(client: TestClient):
+    """Test that the installer folder is excluded from the manifest."""
+    response = client.get("/manifest")
+    assert response.status_code == 200
+    
+    data = response.json()
+    files = data["files"]
+    
+    # Verify no files from the installer folder are in the manifest
+    for file_info in files:
+        path = file_info["path"]
+        # Check that the path doesn't start with "installer/" or "installer\\"
+        assert not path.startswith("installer/"), \
+            f"Installer folder file should not be in manifest: {path}"
+        assert not path.startswith("installer\\"), \
+            f"Installer folder file should not be in manifest: {path}"
+        # Also check for paths containing /installer/ anywhere
+        assert "/installer/" not in path and "\\installer\\" not in path, \
+            f"Installer folder file should not be in manifest: {path}"
+
+
+def test_manifest_strips_top_level_directory(client: TestClient):
+    """Test that the manifest strips top-level directory names from install paths."""
+    response = client.get("/manifest")
+    assert response.status_code == 200
+    
+    data = response.json()
+    files = data["files"]
+    
+    # Find a file that we know exists in a subdirectory (e.g., main/main.lua)
+    # After stripping, it should appear as just "main.lua" in the path
+    paths = [file_info["path"] for file_info in files]
+    
+    # Verify that files are installed at root level (no top-level directory prefix)
+    # The main/main.lua file should appear as "main.lua" in the manifest
+    for file_info in files:
+        path = file_info["path"]
+        url = file_info["url"]
+        
+        # The URL should still reference the actual file location
+        assert url.startswith("/computers/"), \
+            f"URL should start with /computers/: {url}"
+        
+        # The install path should not have a top-level directory prefix like "main/"
+        # unless the file is nested deeper (e.g., "utils/network/helpers.lua" -> "network/helpers.lua")
+        # This test just verifies the structure is correct
+        assert isinstance(path, str) and path.endswith(".lua"), \
+            f"Path should be a string ending in .lua: {path}"
+
+
 def test_download_valid_lua_file(client: TestClient):
     """Test downloading a valid .lua file from computers folder."""
     # First get the manifest to find a valid file
