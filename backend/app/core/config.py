@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     
     # File Paths
     computers_folder_path: str = Field(
-        default="",
+        default="computers",
         description="Path to the computers folder containing Lua files. "
                     "Can be absolute or relative to project root. "
                     "Defaults to 'computers' folder in project root."
@@ -42,14 +42,11 @@ class Settings(BaseSettings):
     
     @field_validator("computers_folder_path", mode="before")
     @classmethod
-    def set_default_computers_path(cls, v: str) -> str:
+    def set_default_computers_path(cls, v: str | None) -> str:
         """Set default computers path if not provided."""
         if not v:
             # Default to computers folder relative to project root
-            # Project root is 3 levels up from this config file
-            config_file = Path(__file__)
-            project_root = config_file.parent.parent.parent
-            return str(project_root / "computers")
+            return "computers"
         return v
 
 
@@ -75,8 +72,9 @@ def get_computers_folder() -> Path:
     # Resolve to absolute path
     if not computers_path.is_absolute():
         # If relative, resolve from project root
+        # This file is at backend/app/core/config.py, so go up 4 levels to project root
         config_file = Path(__file__)
-        project_root = config_file.parent.parent.parent
+        project_root = config_file.parent.parent.parent.parent
         computers_path = project_root / computers_path
     
     computers_path = computers_path.resolve()
