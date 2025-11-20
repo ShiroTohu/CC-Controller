@@ -102,3 +102,61 @@ def download_installer():
         media_type="text/plain"
     )
 
+
+@app.get("/manifest", include_in_schema=False)
+def get_manifest():
+    """Get manifest of all .lua files in the computers folder."""
+    # Resolve the computers folder path (../../computers/ relative to this file)
+    computers_folder = Path(__file__).parent.parent.parent / "computers"
+    
+    if not computers_folder.exists():
+        logger.error(f"Computers folder not found at {computers_folder}")
+        return {"files": []}
+    
+    files = []
+    # Recursively find all .lua files
+    for lua_file in computers_folder.rglob("*.lua"):
+        # Get relative path from computers folder
+        relative_path = lua_file.relative_to(computers_folder)
+        files.append({
+            "path": str(relative_path),
+            "url": f"/computers/{relative_path}"
+        })
+    
+    logger.info(f"Manifest requested: {len(files)} files found")
+    return {"files": files}
+
+
+@app.get("/computers/{file_path:path}", include_in_schema=False)
+def download_computer_file(file_path: str):
+    """Download a specific file from the computers folder."""
+    # Resolve the computers folder path
+    computers_folder = Path(__file__).parent.parent.parent / "computers"
+    requested_file = computers_folder / file_path
+    
+    # Security: Ensure the resolved path is still within computers folder
+    try:
+        requested_file = requested_file.resolve()
+        computers_folder = computers_folder.resolve()
+        if not str(requested_file).startswith(str(computers_folder)):
+            logger.warning(f"Path traversal attempt: {file_path}")
+            raise StarletteHTTPException(status_code=403, detail="Access denied")
+    except Exception as e:
+        logger.error(f"Error resolving path {file_path}: {e}")
+        raise StarletteHTTPException(status_code=400, detail="Invalid path")
+    
+    # Check if file exists and is a .lua file
+    if not requested_file.exists() or not requested_file.is_file():
+        logger.warning(f"File not found: {file_path}")
+        raise StarletteHTTPException(status_code=404, detail="File not found")
+    
+    if not str(requested_file).endswith(".lua"):
+        logger.warning(f"Non-.lua file requested: {file_path}")
+        raise StarletteHTTPException(status_code=403, detail="Only .lua files allowed")
+    
+    logger.info(f"Serving file: {file_path}")
+    return FileResponse(
+        path=requested_file,
+        filename=requested_file.name,
+        media_type="text/plain"
+    )
