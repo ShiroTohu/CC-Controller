@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlmodel import Session, select
 
-from app.core.config import get_settings
+from app.core.config import get_settings, get_computers_folder
 from app.api.v1.router import api_router
 from app.core.database import create_db_and_tables, get_engine
 from app.core.logging import setup_logging, get_logger
@@ -94,23 +94,31 @@ def read_root():
 @app.get("/install.lua", include_in_schema=False)
 def download_installer():
     """Download the computer installer script."""
-    # Resolve the path to install.lua in the computers folder
-    install_script_path = Path(__file__).parent.parent.parent / "computers" / "installer" / "install.lua"
-    return FileResponse(
-        path=install_script_path,
-        filename="install.lua",
-        media_type="text/plain"
-    )
+    try:
+        computers_folder = get_computers_folder()
+        install_script_path = computers_folder / "installer" / "install.lua"
+        
+        if not install_script_path.exists() or not install_script_path.is_file():
+            logger.error(f"Installer script not found at {install_script_path}")
+            raise StarletteHTTPException(status_code=404, detail="Installer script not found")
+        
+        return FileResponse(
+            path=install_script_path,
+            filename="install.lua",
+            media_type="text/plain"
+        )
+    except FileNotFoundError as e:
+        logger.error(f"Computers folder error: {e}")
+        raise StarletteHTTPException(status_code=500, detail="Computers folder not configured")
 
 
 @app.get("/manifest", include_in_schema=False)
 def get_manifest():
     """Get manifest of all .lua files in the computers folder."""
-    # Resolve the computers folder path (../../computers/ relative to this file)
-    computers_folder = Path(__file__).parent.parent.parent / "computers"
-    
-    if not computers_folder.exists():
-        logger.error(f"Computers folder not found at {computers_folder}")
+    try:
+        computers_folder = get_computers_folder()
+    except FileNotFoundError as e:
+        logger.error(f"Computers folder error: {e}")
         return {"files": []}
     
     files = []
@@ -141,8 +149,12 @@ def get_manifest():
 @app.get("/computers/{file_path:path}", include_in_schema=False)
 def download_computer_file(file_path: str):
     """Download a specific file from the computers folder."""
-    # Resolve the computers folder path
-    computers_folder = Path(__file__).parent.parent.parent / "computers"
+    try:
+        computers_folder = get_computers_folder()
+    except FileNotFoundError as e:
+        logger.error(f"Computers folder error: {e}")
+        raise StarletteHTTPException(status_code=500, detail="Computers folder not configured")
+    
     requested_file = computers_folder / file_path
     
     # Security: Ensure the resolved path is still within computers folder

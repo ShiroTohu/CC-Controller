@@ -14,12 +14,23 @@ def temp_computers_folder(monkeypatch):
     computers_dir = Path(temp_dir) / "computers"
     computers_dir.mkdir()
     
+    # Create installer folder with install.lua
+    installer_dir = computers_dir / "installer"
+    installer_dir.mkdir()
+    (installer_dir / "install.lua").write_text("-- Installer script\nprint('Installing...')")
+    
     # Create test .lua files with directory structure
-    (computers_dir / "main.lua").write_text("-- Main script\nprint('Hello')")
-    (computers_dir / "lib").mkdir()
-    (computers_dir / "lib" / "helper.lua").write_text("-- Helper library\nreturn {}")
-    (computers_dir / "utils").mkdir()
-    (computers_dir / "utils" / "network.lua").write_text("-- Network utils")
+    main_dir = computers_dir / "main"
+    main_dir.mkdir()
+    (main_dir / "main.lua").write_text("-- Main script\nprint('Hello')")
+    
+    lib_dir = computers_dir / "lib"
+    lib_dir.mkdir()
+    (lib_dir / "helper.lua").write_text("-- Helper library\nreturn {}")
+    
+    utils_dir = computers_dir / "utils"
+    utils_dir.mkdir()
+    (utils_dir / "network.lua").write_text("-- Network utils")
     
     # Create a non-.lua file that should not be accessible
     (computers_dir / "config.txt").write_text("secret config")
@@ -28,17 +39,18 @@ def temp_computers_folder(monkeypatch):
     secret_file = Path(temp_dir) / "secret.lua"
     secret_file.write_text("-- Secret file outside computers folder")
     
-    # Monkeypatch the computers folder path in the app
-    import app.main as main_module
-    original_path = Path(main_module.__file__).parent.parent.parent / "computers"
+    # Monkeypatch the get_computers_folder function and clear LRU cache for get_settings
+    import app.core.config as config_module
     
-    def mock_get_computers_path():
+    # Clear the cache so our monkeypatch takes effect
+    config_module.get_settings.cache_clear()
+    
+    def mock_get_computers_folder():
         return computers_dir
     
-    # Patch the path resolution in the endpoints
-    # We'll use monkeypatch to change how Path resolution works in tests
-    monkeypatch.setattr("pathlib.Path", lambda *args: 
-        computers_dir if str(args[0]).endswith("computers") else Path(*args))
+    # Monkeypatch both in the main app and in the config module
+    monkeypatch.setattr("app.core.config.get_computers_folder", mock_get_computers_folder)
+    monkeypatch.setattr("app.main.get_computers_folder", mock_get_computers_folder)
     
     yield {
         "root": temp_dir,
@@ -46,7 +58,8 @@ def temp_computers_folder(monkeypatch):
         "secret_file": secret_file
     }
     
-    # Cleanup
+    # Cleanup and reset cache
+    config_module.get_settings.cache_clear()
     shutil.rmtree(temp_dir)
 
 
@@ -70,7 +83,7 @@ def test_manifest_returns_lua_files(client: TestClient, temp_computers_folder):
         assert file_info["url"].startswith("/computers/")
 
 
-def test_manifest_excludes_non_lua_files(client: TestClient):
+def test_manifest_excludes_non_lua_files(client: TestClient, temp_computers_folder):
     """Test that manifest only returns .lua files, not .txt or other files."""
     response = client.get("/manifest")
     assert response.status_code == 200
@@ -83,7 +96,7 @@ def test_manifest_excludes_non_lua_files(client: TestClient):
         assert file_info["path"].endswith(".lua"), f"Non-.lua file in manifest: {file_info['path']}"
 
 
-def test_manifest_excludes_installer_folder(client: TestClient):
+def test_manifest_excludes_installer_folder(client: TestClient, temp_computers_folder):
     """Test that the installer folder is excluded from the manifest."""
     response = client.get("/manifest")
     assert response.status_code == 200
@@ -104,7 +117,7 @@ def test_manifest_excludes_installer_folder(client: TestClient):
             f"Installer folder file should not be in manifest: {path}"
 
 
-def test_manifest_strips_top_level_directory(client: TestClient):
+def test_manifest_strips_top_level_directory(client: TestClient, temp_computers_folder):
     """Test that the manifest strips top-level directory names from install paths."""
     response = client.get("/manifest")
     assert response.status_code == 200
@@ -133,7 +146,7 @@ def test_manifest_strips_top_level_directory(client: TestClient):
             f"Path should be a string ending in .lua: {path}"
 
 
-def test_download_valid_lua_file(client: TestClient):
+def test_download_valid_lua_file(client: TestClient, temp_computers_folder):
     """Test downloading a valid .lua file from computers folder."""
     # First get the manifest to find a valid file
     manifest_response = client.get("/manifest")
@@ -148,7 +161,7 @@ def test_download_valid_lua_file(client: TestClient):
         assert response.headers["content-type"] == "text/plain; charset=utf-8"
 
 
-def test_directory_traversal_with_dotdot(client: TestClient):
+def test_directory_traversal_with_dotdot(client: TestClient, temp_computers_folder):
     """Test that directory traversal with ../ is blocked."""
     # Try various directory traversal patterns
     traversal_attempts = [
@@ -166,7 +179,7 @@ def test_directory_traversal_with_dotdot(client: TestClient):
             f"Directory traversal attempt '{attempt}' returned {response.status_code}"
 
 
-def test_directory_traversal_with_absolute_path(client: TestClient):
+def test_directory_traversal_with_absolute_path(client: TestClient, temp_computers_folder):
     """Test that absolute paths are blocked."""
     attempts = [
         "/computers//etc/passwd",
@@ -180,7 +193,7 @@ def test_directory_traversal_with_absolute_path(client: TestClient):
             f"Absolute path attempt '{attempt}' returned {response.status_code}"
 
 
-def test_directory_traversal_with_encoded_chars(client: TestClient):
+def test_directory_traversal_with_encoded_chars(client: TestClient, temp_computers_folder):
     """Test that URL-encoded directory traversal is blocked."""
     # URL encoded ../ is %2e%2e%2f
     attempts = [
@@ -196,7 +209,7 @@ def test_directory_traversal_with_encoded_chars(client: TestClient):
             f"Encoded traversal attempt '{attempt}' returned {response.status_code}"
 
 
-def test_access_non_lua_file_blocked(client: TestClient):
+def test_access_non_lua_file_blocked(client: TestClient, temp_computers_folder):
     """Test that non-.lua files cannot be accessed even if they exist."""
     # Try to access config.txt that exists in computers folder
     response = client.get("/computers/config.txt")
@@ -216,13 +229,13 @@ def test_access_non_lua_file_blocked(client: TestClient):
             f"Non-.lua file '{attempt}' should not be accessible"
 
 
-def test_nonexistent_file_returns_404(client: TestClient):
+def test_nonexistent_file_returns_404(client: TestClient, temp_computers_folder):
     """Test that requesting a non-existent file returns 404."""
     response = client.get("/computers/nonexistent.lua")
     assert response.status_code == 404
 
 
-def test_directory_request_blocked(client: TestClient):
+def test_directory_request_blocked(client: TestClient, temp_computers_folder):
     """Test that requesting a directory (not a file) is blocked."""
     # Try to access lib/ directory
     response = client.get("/computers/lib")
@@ -232,7 +245,7 @@ def test_directory_request_blocked(client: TestClient):
     assert response.status_code in [403, 404]
 
 
-def test_install_lua_endpoint_exists(client: TestClient):
+def test_install_lua_endpoint_exists(client: TestClient, temp_computers_folder):
     """Test that the install.lua endpoint exists and returns content."""
     response = client.get("/install.lua")
     assert response.status_code == 200
@@ -241,10 +254,10 @@ def test_install_lua_endpoint_exists(client: TestClient):
     # Verify it's actually Lua code
     content = response.text
     assert len(content) > 0
-    assert "ComputerCraft" in content or "print" in content or "--" in content
+    assert "Installing" in content or "print" in content or "--" in content
 
 
-def test_null_byte_injection_blocked(client: TestClient):
+def test_null_byte_injection_blocked(client: TestClient, temp_computers_folder):
     """Test that null byte injection attacks are blocked."""
     # Null byte injection attempts
     attempts = [
@@ -258,7 +271,7 @@ def test_null_byte_injection_blocked(client: TestClient):
             f"Null byte injection '{attempt}' should be blocked"
 
 
-def test_backslash_traversal_blocked(client: TestClient):
+def test_backslash_traversal_blocked(client: TestClient, temp_computers_folder):
     """Test that backslash-based traversal (Windows-style) is blocked."""
     attempts = [
         "/computers/..\\secret.lua",
