@@ -1,7 +1,6 @@
 """Computer API endpoints."""
 from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, status
-from fastapi.responses import FileResponse
 
 from app.core.database import SessionDep
 from app.services.computer_service import ComputerService
@@ -84,11 +83,4 @@ async def execute_command(
     service = ComputerService(session)
     result = await service.execute_command(computer_id, request.command)
     return result
-
-
-@router.get("/install.lua", include_in_schema=False)
-def download_installer():
-    """Download the computer installer script."""
-    # TODO: Create proper installer script
-    return FileResponse(path="install.lua", filename="install.lua")
 

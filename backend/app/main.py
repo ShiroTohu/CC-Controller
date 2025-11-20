@@ -1,8 +1,10 @@
 """Main FastAPI application."""
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlmodel import Session, select
 
@@ -87,4 +89,16 @@ def read_root():
         "docs_url": "/docs",
         "api_v1_prefix": settings.api_v1_prefix
     }
+
+
+@app.get("/install.lua", include_in_schema=False)
+def download_installer():
+    """Download the computer installer script."""
+    # Resolve the path to install.lua relative to this file
+    install_script_path = Path(__file__).parent / "api" / "v1" / "install.lua"
+    return FileResponse(
+        path=install_script_path,
+        filename="install.lua",
+        media_type="text/plain"
+    )
 
