@@ -18,6 +18,38 @@ url = "ws://localhost:8000/computer/ws?id=" .. id
 
 ws = http.websocket(url)
 
+function setup_turtle()
+    if fs.exists("position.json") then
+        local file = fs.open("position.json", "r")
+        local content = file.readAll()
+        file.close()
+        position = textutils.unserializeJSON(content)
+        return
+    end
+
+    print("Enter x coordinate:")
+    x = io.read()
+    print("Enter y coordinate:")
+    y = io.read()
+    print("Enter z coordinate:")
+    z = io.read()
+    print("Enter direction:")
+    direction = io.read()
+   
+    local file = fs.open("position.json", "w")    
+
+    file.write(textutils.serializeJSON({
+        x = x,
+        y = y,
+        z = z,
+        direction = direction,
+    }))
+    
+    file.close()
+
+    print("Turtle setup complete")
+end
+
 function get_position()
     if fs.exists("position.json") then
         local file = fs.open("position.json", "r")
@@ -28,29 +60,28 @@ function get_position()
     return nil
 end
 
--- send register json to server
-ws.send(textutils.serializeJSON({
-    message = "register",
-    data = {
-        id = os.getComputerID(),
-        label = os.getComputerLabel() or "Unlabeled",
-        type = "turtle",
-        x = get_position().x,
-        y = get_position().y,
-        z = get_position().z,
-        direction = get_position().direction,
-    },
-}))
+function register_turtle()
+    ws.send(textutils.serializeJSON({
+        message = "register",
+        data = {
+            id = os.getComputerID(),
+            label = os.getComputerLabel() or "Unlabeled",
+            type = "turtle",
+        },
+    }))
+end
 
-send_block_data = function(has_block, data, coordinate_delta) 
+function send_block_data(has_block, data, coordinate_delta) 
     if has_block then
         ws.send(textutils.serializeJSON({
             message = "block",
-            name = data.name,
-            x = get_position().x + coordinate_delta.x,
-            y = get_position().y + coordinate_delta.y,
-            z = get_position().z + coordinate_delta.z,
-            direction = (data.state and data.state.facing) or nil
+            data = {
+                name = data.name,
+                x = get_position().x + coordinate_delta.x,
+                y = get_position().y + coordinate_delta.y,
+                z = get_position().z + coordinate_delta.z,
+                direction = (data.state and data.state.facing) or nil
+            }
         }))
     end
 end
@@ -106,43 +137,20 @@ turtle.back = function()
     return result
 end
 
-position = {
-    x = 0,
-    y = 0,
-    z = 0,
-    direction = "north",
-}
-
-function setup_turtle()
-    if fs.exists("position.json") then
-        local file = fs.open("position.json", "r")
-        local content = file.readAll()
-        file.close()
-        position = textutils.unserializeJSON(content)
-        return
+turtle.down = function()
+    local result = original_turtle.down()
+    if result then
+        turtle.inspectAll()
     end
+    return result
+end
 
-    print("Enter x coordinate:")
-    x = io.read()
-    print("Enter y coordinate:")
-    y = io.read()
-    print("Enter z coordinate:")
-    z = io.read()
-    print("Enter direction:")
-    direction = io.read()
-   
-    local file = fs.open("position.json", "w")    
-
-    file.write(textutils.serializeJSON({
-        x = x,
-        y = y,
-        z = z,
-        direction = direction,
-    }))
-    
-    file.close()
-
-    print("Turtle setup complete")
+turtle.up = function()
+    local result = original_turtle.up()
+    if result then
+        turtle.inspectAll()
+    end
+    return result
 end
 
 setup_turtle()
@@ -152,15 +160,20 @@ function scan_terrain()
 
     scanned_block = false
     while true do
-        for i = 1, length do
-            scanned_block, _ = turtle.inspectDown()
-            if scanned_block then
-                while not turtle.forward() do
-                    turtle.up()
+        for i = 1, 2 do
+            for j = 1, length do
+                scanned_block, _ = turtle.inspectDown()
+                if scanned_block then
+                    while not turtle.forward() do
+                        turtle.up()
+                    end
+                else
+                    while not turtle.down() do
+                        turtle.down()
+                    end
                 end
-            else
-                turtle.moveDown()
             end
+            turtle.turnRight()
         end
         length = length + 1
     end

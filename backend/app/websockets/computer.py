@@ -72,6 +72,72 @@ def handle_register(computer_id: int, data: dict):
 @message_handler("block")
 def handle_block(computer_id: int, data: dict):
     """Handle block data from computer."""
+    with Session(get_engine()) as session:
+        # Extract block data
+        x = data.get("x")
+        y = data.get("y")
+        z = data.get("z")
+        name = data.get("name")
+        direction = data.get("direction")
+        
+        # Validate required fields
+        if x is None or y is None or z is None or name is None:
+            logger.error(
+                f"Computer {computer_id} sent incomplete block data: {data}"
+            )
+            return None
+        
+        # Check if a computer already exists at these coordinates
+        existing_computer = session.exec(
+            select(Computer).where(
+                Computer.x == x,
+                Computer.y == y,
+                Computer.z == z
+            )
+        ).first()
+        
+        if existing_computer:
+            logger.error(
+                f"Computer {computer_id} tried to register block at ({x}, {y}, {z}), "
+                f"but computer {existing_computer.id} already exists there"
+            )
+            return None
+        
+        # Check if a block already exists at these coordinates
+        existing_block = session.exec(
+            select(Block).where(
+                Block.x == x,
+                Block.y == y,
+                Block.z == z
+            )
+        ).first()
+        
+        if existing_block:
+            # Update existing block
+            existing_block.name = name
+            if direction is not None:
+                existing_block.direction = direction
+            session.add(existing_block)
+            session.commit()
+            logger.info(
+                f"Computer {computer_id} updated block at ({x}, {y}, {z}): {name}"
+            )
+            return existing_block
+        else:
+            # Create new block
+            block = Block(
+                x=x,
+                y=y,
+                z=z,
+                name=name,
+                direction=direction
+            )
+            session.add(block)
+            session.commit()
+            logger.info(
+                f"Computer {computer_id} created block at ({x}, {y}, {z}): {name}"
+            )
+            return block
 
 @message_handler("command")
 def handle_command(computer_id: int, data: dict):
