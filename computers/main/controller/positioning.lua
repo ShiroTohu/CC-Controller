@@ -8,6 +8,55 @@ function get_position()
     return nil
 end
 
+function direction_to_index(direction)
+    -- Find the index of the direction in the table (1-based)
+    for i = 1, #directions do
+        if directions[i] == direction then
+            return i
+        end
+    end
+    return 1 -- Default to north if not found
+end
+
+function setup_turtle()
+    if fs.exists("position.json") then
+        local file = fs.open("position.json", "r")
+        local content = file.readAll()
+        file.close()
+        position = textutils.unserializeJSON(content)
+        return
+    end
+
+    print("Enter x coordinate:")
+    x = tonumber(io.read())
+    print("Enter y coordinate:")
+    y = tonumber(io.read())
+    print("Enter z coordinate:")
+    z = tonumber(io.read())
+    print("Enter direction:")
+    direction = io.read()
+   
+    local file = fs.open("position.json", "w")    
+
+    directions = {"north", "east", "south", "west"}
+    direction_index = direction_to_index(direction)
+
+    file.write(textutils.serializeJSON({
+        x = x,
+        y = y,
+        z = z,
+        direction = direction_index,
+    }))
+    
+    file.close()
+
+    print("Turtle setup complete")
+end
+
+if not get_position() then
+    setup_turtle()
+end
+
 directions = {"north", "east", "south", "west"}
 direction_index = get_position().direction
 direction_delta = {
@@ -21,16 +70,6 @@ function index_to_direction(index)
     -- Lua uses 1-based indexing, so we need to adjust the modulo
     index = ((index - 1) % #directions) + 1
     return directions[index]
-end
-
-function direction_to_index(direction)
-    -- Find the index of the direction in the table (1-based)
-    for i = 1, #directions do
-        if directions[i] == direction then
-            return i
-        end
-    end
-    return 1 -- Default to north if not found
 end
 
 function set_position(x, y, z, direction)

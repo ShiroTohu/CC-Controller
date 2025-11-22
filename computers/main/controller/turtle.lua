@@ -85,3 +85,13 @@ turtle.up = function()
     end
     return result
 end
+
+turtle.turnRight = function()
+    original_turtle.turnRight()
+    turnRight()
+end
+
+turtle.turnLeft = function()
+    original_turtle.turnLeft()
+    turnLeft()
+end
