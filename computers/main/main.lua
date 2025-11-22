@@ -1,5 +1,3 @@
-require("controller/turtle")
-
 function scan_terrain()
     local length = 1
 

@@ -86,42 +86,35 @@ end
 
 
 function turnRight()
-    -- Increment and wrap around (1-based indexing)
     direction_index = (direction_index % #directions) + 1
     position = get_position()
-    set_position(position.x, position.y, position.z, directions[direction_index])
+    set_position(position.x, position.y, position.z, direction_index)
 end
 
 function turnLeft()
-    -- Decrement and wrap around (1-based indexing)
-    direction_index = direction_index - 1
-    if direction_index < 1 then
-        direction_index = #directions
-    end
+    direction_index = ((direction_index - 2) % #directions) + 1
     position = get_position()
-    set_position(position.x, position.y, position.z, directions[direction_index])
+    set_position(position.x, position.y, position.z, direction_index)
 end
 
 function forward() 
     position = get_position()
     delta = direction_delta[direction_index]
-    set_position(position.x + delta.x, position.y + delta.y, position.z + delta.z, position.direction)
+    set_position(position.x + delta.x, position.y + delta.y, position.z + delta.z, direction_index)
 end
 
 function back()
     position = get_position()
     delta = direction_delta[direction_index]
-    set_position(position.x - delta.x, position.y - delta.y, position.z - delta.z, position.direction)
+    set_position(position.x - delta.x, position.y - delta.y, position.z - delta.z, direction_index)
 end
 
 function down()
     position = get_position()
-    delta = direction_delta[direction_index]
-    set_position(position.x, position.y - 1, position.z, position.direction)
+    set_position(position.x, position.y - 1, position.z, direction_index)
 end
 
 function up()
     position = get_position()
-    delta = direction_delta[direction_index]
-    set_position(position.x, position.y + 1, position.z, position.direction)
+    set_position(position.x, position.y + 1, position.z, direction_index)
 end
