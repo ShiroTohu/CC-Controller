@@ -3,5 +3,5 @@ export interface BlockData {
     x: number
     y: number
     z: number
-    direction: string
+    direction: string | null
 }
