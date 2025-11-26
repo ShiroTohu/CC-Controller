@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: computercraft_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: computercraft_controller
+      POSTGRES_USER: ccuser
+      POSTGRES_PASSWORD: ccpassword
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ccuser -d computercraft_controller"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - computercraft_network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: computercraft_backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://ccuser:ccpassword@postgres:5432/computercraft_controller
+      DEBUG: "False"
+      API_V1_PREFIX: /api/v1
+      COMPUTERS_FOLDER_PATH: /app/computers
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./computers:/app/computers:ro
+      - ./backend/app:/app/app:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - computercraft_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Optional: pgAdmin for database management
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: computercraft_pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      - postgres
+    networks:
+      - computercraft_network
+    profiles:
+      - admin
+
+volumes:
+  postgres_data:
+    driver: local
+  pgadmin_data:
+    driver: local
+
+networks:
+  computercraft_network:
+    driver: bridge
+

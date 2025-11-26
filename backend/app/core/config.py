@@ -9,8 +9,12 @@ class Settings(BaseSettings):
     """Application settings."""
     
     # Database
-    database_url: str = "sqlite:///database.db"
-    database_connect_args: dict = {"check_same_thread": False}
+    database_url: str = Field(
+        default="postgresql://postgres:postgres@localhost:5432/computercraft_controller",
+        description="Database URL. Supports PostgreSQL. "
+                    "Format: postgresql://user:password@host:port/database"
+    )
+    database_connect_args: dict = Field(default_factory=dict)
     
     # API
     api_v1_prefix: str = "/api/v1"
