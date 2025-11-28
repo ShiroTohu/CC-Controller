@@ -52,14 +52,3 @@ def delete_block(x: int, y: int, z: int, session: SessionDep):
     service.delete_block(x, y, z)
     return None
 
-
-@router.get("/area/", response_model=list[BlockResponse])
-def get_blocks_in_area(
-    x1: int, y1: int, z1: int,
-    x2: int, y2: int, z2: int,
-    session: SessionDep
-):
-    """Get all blocks within a 3D rectangular area."""
-    service = BlockService(session)
-    return service.get_blocks_in_area(x1, y1, z1, x2, y2, z2)
-

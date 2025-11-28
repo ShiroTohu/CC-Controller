@@ -207,64 +207,6 @@ def test_delete_block(client: TestClient, session: Session):
     assert response.status_code == 404
 
 
-def test_get_blocks_in_area(client: TestClient, session: Session):
-    """Test getting all blocks within a 3D rectangular area."""
-    # Create blocks in a specific area
-    blocks = [
-        Block(name="minecraft:stone", x=0, y=0, z=0),
-        Block(name="minecraft:dirt", x=1, y=0, z=0),
-        Block(name="minecraft:grass", x=2, y=0, z=0),
-        Block(name="minecraft:sand", x=0, y=1, z=0),
-        Block(name="minecraft:gravel", x=1, y=1, z=0),
-        # Outside the area
-        Block(name="minecraft:diamond", x=10, y=10, z=10),
-    ]
-    for block in blocks:
-        session.add(block)
-    session.commit()
-    
-    # Query area from (0,0,0) to (2,1,0)
-    response = client.get("/api/v1/blocks/area/?x1=0&y1=0&z1=0&x2=2&y2=1&z2=0")
-    assert response.status_code == 200
-    
-    data = response.json()
-    assert len(data) == 5  # Should get 5 blocks in the area
-    names = [b["name"] for b in data]
-    assert "minecraft:stone" in names
-    assert "minecraft:dirt" in names
-    assert "minecraft:grass" in names
-    assert "minecraft:sand" in names
-    assert "minecraft:gravel" in names
-    assert "minecraft:diamond" not in names  # Outside area
-
-
-def test_get_blocks_in_area_reversed_coordinates(client: TestClient, session: Session):
-    """Test getting blocks when coordinates are in reverse order."""
-    blocks = [
-        Block(name="minecraft:stone", x=0, y=0, z=0),
-        Block(name="minecraft:dirt", x=1, y=1, z=1),
-    ]
-    for block in blocks:
-        session.add(block)
-    session.commit()
-    
-    # Query with reversed coordinates (should still work)
-    response = client.get("/api/v1/blocks/area/?x1=1&y1=1&z1=1&x2=0&y2=0&z2=0")
-    assert response.status_code == 200
-    
-    data = response.json()
-    assert len(data) == 2
-
-
-def test_get_blocks_in_area_empty(client: TestClient, session: Session):
-    """Test getting blocks in an area with no blocks."""
-    response = client.get("/api/v1/blocks/area/?x1=1000&y1=100&z1=1000&x2=2000&y2=200&z2=2000")
-    assert response.status_code == 200
-    
-    data = response.json()
-    assert len(data) == 0
-
-
 def test_block_name_trimming(client: TestClient):
     """Test that block names are trimmed of whitespace."""
     block_data = {

@@ -70,7 +70,7 @@ class ComputerService:
         """
         logger.debug(f"Creating computer with label '{computer_data.label}'")
         
-        # Check if a block already exists at these coordinates
+        # Check if a block already exists at these coordinates and delete it
         existing_block = self.session.exec(
             select(Block).where(
                 Block.x == computer_data.x,
@@ -80,15 +80,11 @@ class ComputerService:
         ).first()
         
         if existing_block:
-            logger.warning(
-                f"Block already exists at coordinates ({computer_data.x}, "
-                f"{computer_data.y}, {computer_data.z})"
+            logger.info(
+                f"Deleting block at ({computer_data.x}, {computer_data.y}, "
+                f"{computer_data.z}) for computer creation"
             )
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"A block already exists at coordinates "
-                       f"({computer_data.x}, {computer_data.y}, {computer_data.z})"
-            )
+            self.session.delete(existing_block)
         
         # Check if a computer already exists at these coordinates
         existing = self.session.exec(
@@ -152,7 +148,7 @@ class ComputerService:
             new_y = update_data.get('y', computer.y)
             new_z = update_data.get('z', computer.z)
             
-            # Check if a block exists at these coordinates
+            # Check if a block exists at these coordinates and delete it
             existing_block = self.session.exec(
                 select(Block).where(
                     Block.x == new_x,
@@ -162,14 +158,11 @@ class ComputerService:
             ).first()
             
             if existing_block:
-                logger.warning(
-                    f"Block already exists at coordinates "
-                    f"({new_x}, {new_y}, {new_z})"
+                logger.info(
+                    f"Deleting block at ({new_x}, {new_y}, {new_z}) "
+                    f"for computer {computer_id} movement"
                 )
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"A block already exists at coordinates ({new_x}, {new_y}, {new_z})"
-                )
+                self.session.delete(existing_block)
             
             # Check if another computer exists at these coordinates
             existing = self.session.exec(

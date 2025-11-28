@@ -38,7 +38,7 @@ def handle_register(computer_id: int, data: dict):
             y = data.get("y", 0)
             z = data.get("z", 0)
             
-            # Check if a block already exists at these coordinates
+            # Check if a block already exists at these coordinates and delete it
             existing_block = session.exec(
                 select(Block).where(
                     Block.x == x,
@@ -48,11 +48,10 @@ def handle_register(computer_id: int, data: dict):
             ).first()
             
             if existing_block:
-                logger.error(
-                    f"Cannot register computer {computer_id}: Block already exists at "
-                    f"coordinates ({x}, {y}, {z})"
+                logger.info(
+                    f"Deleting block at ({x}, {y}, {z}) for computer {computer_id} registration"
                 )
-                return None
+                session.delete(existing_block)
             
             computer = Computer(
                 id=computer_id,

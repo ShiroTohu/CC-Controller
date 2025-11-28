@@ -292,13 +292,13 @@ def test_update_computer_same_coordinates_allowed(client: TestClient, session: S
 
 
 def test_create_computer_where_block_exists(client: TestClient, session: Session):
-    """Test that creating a computer where a block exists fails."""
+    """Test that creating a computer where a block exists deletes the block."""
     # Create a block first
     block = Block(name="minecraft:stone", x=75, y=64, z=75)
     session.add(block)
     session.commit()
     
-    # Try to create a computer at the same coordinates
+    # Create a computer at the same coordinates - should succeed and delete block
     computer_data = {
         "label": "Test Computer",
         "type": "computer",
@@ -308,14 +308,20 @@ def test_create_computer_where_block_exists(client: TestClient, session: Session
         "direction": "north"
     }
     response = client.post("/api/v1/computers/", json=computer_data)
-    assert response.status_code == 409  # Conflict
-    assert "already exists" in response.json()["error"]["message"].lower()
-    assert "block" in response.json()["error"]["message"].lower()
-    assert "(75, 64, 75)" in response.json()["error"]["message"]
+    assert response.status_code == 201  # Created
+    
+    data = response.json()
+    assert data["x"] == 75
+    assert data["y"] == 64
+    assert data["z"] == 75
+    
+    # Verify the block was deleted
+    response = client.get("/api/v1/blocks/75/64/75")
+    assert response.status_code == 404  # Block should be gone
 
 
 def test_update_computer_to_block_coordinates(client: TestClient, session: Session):
-    """Test that updating a computer to block coordinates fails."""
+    """Test that updating a computer to block coordinates deletes the block."""
     # Create a block
     block = Block(name="minecraft:stone", x=100, y=64, z=100)
     session.add(block)
@@ -327,11 +333,17 @@ def test_update_computer_to_block_coordinates(client: TestClient, session: Sessi
     session.commit()
     session.refresh(computer)
     
-    # Try to move computer to block's coordinates
+    # Move computer to block's coordinates - should succeed and delete block
     update_data = {"x": 100, "y": 64, "z": 100}
     response = client.put(f"/api/v1/computers/{computer.id}", json=update_data)
-    assert response.status_code == 409  # Conflict
-    assert "already exists" in response.json()["error"]["message"].lower()
-    assert "block" in response.json()["error"]["message"].lower()
-    assert "(100, 64, 100)" in response.json()["error"]["message"]
+    assert response.status_code == 200  # Success
+    
+    data = response.json()
+    assert data["x"] == 100
+    assert data["y"] == 64
+    assert data["z"] == 100
+    
+    # Verify the block was deleted
+    response = client.get("/api/v1/blocks/100/64/100")
+    assert response.status_code == 404  # Block should be gone
 

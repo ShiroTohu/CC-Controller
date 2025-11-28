@@ -168,29 +168,4 @@ class BlockService:
         self.session.commit()
         
         logger.info(f"Deleted block at ({x}, {y}, {z})")
-    
-    def get_blocks_in_area(
-        self, x1: int, y1: int, z1: int, x2: int, y2: int, z2: int
-    ) -> list[Block]:
-        """
-        Get all blocks within a 3D rectangular area.
-        
-        Args:
-            x1, y1, z1: First corner coordinates
-            x2, y2, z2: Second corner coordinates
-            
-        Returns:
-            List of blocks in the area
-        """
-        logger.debug(f"Fetching blocks in area ({x1},{y1},{z1}) to ({x2},{y2},{z2})")
-        
-        statement = select(Block).where(
-            Block.x >= min(x1, x2),
-            Block.x <= max(x1, x2),
-            Block.y >= min(y1, y2),
-            Block.y <= max(y1, y2),
-            Block.z >= min(z1, z2),
-            Block.z <= max(z1, z2)
-        )
-        return self.session.exec(statement).all()
 
