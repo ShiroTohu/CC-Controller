@@ -1,0 +1,15 @@
+{
+    "Servers": {
+        "1": {
+            "Name": "ComputerCraft Controller",
+            "Group": "Servers",
+            "Host": "postgres",
+            "Port": 5432,
+            "Username": "ccuser",
+            "Password": "ccpassword",
+            "Database": "computercraft_controller",
+            "MaintenanceDB": "postgres",
+            "SSLMode": "prefer"
+        }
+    }
+}
