@@ -16,3 +16,10 @@ The repository is split up into three parts:
 | Frontend  | The frontend client used to display the world and provide functionality to the user |
 | Backend   | The API that allows communication between the turtles and the database.             |
 | Computers | The folder that is uploaded to the turtle                                           |
+
+## Architecture
+<img width="692" height="261" alt="Software Architecture-Overview" src="https://github.com/user-attachments/assets/32666e8b-a2bc-47f7-b612-f0ae356a1d0f" />
+
+This is the architecture diagram that I came up with pre-development. Currently as of typing this the middleware is closely coupled in the codebase and needs some refactoring to be treated as individual microservices.
+
+Both "manager" services are websocket services that allow for real time communication.
