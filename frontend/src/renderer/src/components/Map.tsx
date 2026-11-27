@@ -15,8 +15,9 @@ import { useWorldStream } from '../hooks/useWorldStream'
 import type { ComputerData, WorldState } from '../lib/worldState'
 import { createCompassTransition } from '../lib/compass'
 import type { CompassDirection } from '../lib/compass'
+import { createTurtleFocus, TURTLE_FOCUS_SECONDS } from '../lib/cameraFocus'
 
-function WorldCamera({
+export function WorldCamera({
   world,
   focus,
   view
@@ -26,7 +27,11 @@ function WorldCamera({
   view: { direction: CompassDirection } | null
 }): React.JSX.Element {
   const controls = useRef<OrbitControlsImpl>(null)
-  const transition = useRef<{ advance: (progress: number) => void; elapsed: number } | null>(null)
+  const transition = useRef<{
+    advance: (progress: number) => void
+    elapsed: number
+    duration: number
+  } | null>(null)
   const framed = useRef(false)
   const lastFocus = useRef(focus)
   const camera = useThree((state) => state.camera)
@@ -36,11 +41,18 @@ function WorldCamera({
     const target = focus ||
       world.computers.find((row) => row.type === 'turtle') ||
       world.blocks[0] || { x: 0, y: SEA_LEVEL, z: 0 }
-    const distance = focus ? 8 : 50
-    transition.current = null
-    controls.current.target.set(target.x, target.y, target.z)
-    camera.position.set(target.x + distance, target.y + distance, target.z + distance)
-    controls.current.update()
+    if (focus) {
+      transition.current = {
+        advance: createTurtleFocus(camera, controls.current, focus),
+        elapsed: 0,
+        duration: TURTLE_FOCUS_SECONDS
+      }
+    } else {
+      transition.current = null
+      controls.current.target.set(target.x, target.y, target.z)
+      camera.position.set(target.x + 50, target.y + 50, target.z + 50)
+      controls.current.update()
+    }
     framed.current = true
     lastFocus.current = focus
     // Frame once per initial snapshot or explicit Focus request, never on movement.
@@ -50,7 +62,8 @@ function WorldCamera({
     if (view && controls.current) {
       transition.current = {
         advance: createCompassTransition(camera, controls.current, view.direction),
-        elapsed: 0
+        elapsed: 0,
+        duration: 0.45
       }
     }
   }, [view, camera])
@@ -59,8 +72,8 @@ function WorldCamera({
     const active = transition.current
     if (!active) return
     active.elapsed += delta
-    active.advance(active.elapsed / 0.45)
-    if (active.elapsed >= 0.45) transition.current = null
+    active.advance(active.elapsed / active.duration)
+    if (active.elapsed >= active.duration) transition.current = null
   })
 
   return (

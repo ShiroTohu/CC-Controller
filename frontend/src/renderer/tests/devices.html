@@ -12,6 +12,8 @@
       import { DeviceExplorer } from '../src/components/DeviceExplorer'
       import { TurtleLogPanel } from '../src/components/TurtleLogPanel'
       import { ResizableWorldLayout } from '../src/components/ResizableWorldLayout'
+      import { Canvas, useThree } from '@react-three/fiber'
+      import { WorldCamera } from '../src/components/Map'
       import '../src/assets/app.css'
       const base = {
         x: 1,
@@ -43,10 +45,15 @@
           timestamp: base.last_online
         }
       ]
+      function CameraProbe() {
+        window.deviceCamera = useThree((state) => state.camera)
+        return null
+      }
       function Fixture() {
         const [computers, setComputers] = React.useState(initial)
         const [status, setStatus] = React.useState('live')
         const [selectedId, onSelect] = React.useState(null)
+        const [focus, setFocus] = React.useState(null)
         window.deviceFixture = { setComputers, setStatus, onSelect, initial }
         return React.createElement(
           ResizableWorldLayout,
@@ -55,8 +62,22 @@
             'div',
             { className: 'world-viewport' },
             React.createElement(
+              Canvas,
+              { camera: { position: [50, 113, 50] }, dpr: 1, gl: { antialias: false } },
+              React.createElement(WorldCamera, {
+                world: { computers, blocks: [], logs, ready: true },
+                focus,
+                view: null
+              }),
+              React.createElement(CameraProbe)
+            ),
+            React.createElement(
               'button',
-              { id: 'select-on-map', onClick: () => onSelect(2) },
+              {
+                id: 'select-on-map',
+                style: { position: 'absolute', top: 10, left: 10 },
+                onClick: () => onSelect(2)
+              },
               'Select Scout on map'
             )
           ),
@@ -67,6 +88,8 @@
             onSelect,
             onFocus: (computer) => {
               window.focusedDevice = computer.id
+              window.deviceFocusPoint = { x: computer.x, y: computer.y, z: computer.z }
+              setFocus({ ...window.deviceFocusPoint, request: Date.now() })
             }
           }),
           React.createElement(TurtleLogPanel, { logs, computers, selectedId, onSelect }),

@@ -197,7 +197,7 @@ try {
   assert.equal((await plannerCall({op:'pause',sequence:2})).status,'paused')
   await waitForText('Planner: paused')
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('article')].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
-  await command('Runtime.evaluate', { expression: 'new Promise(resolve => { const start = performance.now(); function frame() { if (performance.now() - start > 500) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
+  await command('Runtime.evaluate', { expression: 'new Promise(resolve => { const start = performance.now(); function frame() { if (performance.now() - start > 1000) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
   const turtleClip = await command('Runtime.evaluate', { expression:`(() => {
     const bounds = document.querySelector('.world-viewport').getBoundingClientRect();
     return { x:bounds.left + bounds.width / 2 - 32, y:bounds.top + bounds.height / 2 - 32, width:64, height:64, scale:1 };
@@ -234,11 +234,11 @@ try {
   const observedCell = { x: position.x + 2, y: position.y, z: position.z }
   send('block', { ...observedCell, name: 'minecraft:stone' })
   await waitForText(`Blocks: ${blockCount.result.value + 1}`)
-  // Focus places the camera at target + [8,8,8]. Project the test cell's +X
-  // offset using that known view, without exposing renderer internals to tests.
+  // Focus preserves the initial diagonal viewing direction with an 8-block radius.
+  // Project the test cell's +X offset without exposing renderer internals to tests.
   const hoverPoint = await command('Runtime.evaluate', { expression: `(() => {
     const bounds = document.querySelector('.world-viewport').getBoundingClientRect();
-    const depth = 22 / Math.sqrt(3), tangent = Math.tan(75 * Math.PI / 360);
+    const depth = 8 - 2 / Math.sqrt(3), tangent = Math.tan(75 * Math.PI / 360);
     return { x: bounds.left + bounds.width / 2 + (2 / Math.sqrt(2)) * bounds.height / (2 * depth * tangent),
       y: bounds.top + bounds.height / 2 + (2 / Math.sqrt(6)) * bounds.height / (2 * depth * tangent) };
   })()`, returnByValue: true })
@@ -301,7 +301,7 @@ try {
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll("article")].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
   await waitForText('Planner: paused')
   // Allow model loading and WebGL rendering to settle before the screenshot.
-  await command('Runtime.evaluate', { expression: 'new Promise(resolve => { let frames = 0; function frame() { if (++frames >= 30) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
+  await command('Runtime.evaluate', { expression: 'new Promise(resolve => { let frames = 0; const start = performance.now(); function frame() { if (++frames >= 30 && performance.now() - start > 1000) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
   const footerStats = await command('Runtime.evaluate', { expression: `(() => {
     const footer = document.querySelector('.world-footer');
     const bounds = footer.getBoundingClientRect();

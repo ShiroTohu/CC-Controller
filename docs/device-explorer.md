@@ -19,6 +19,12 @@ Devices
 - Select an entry to show **its diagnostics beneath the tree**: type, status,
   position, facing, and age of its last report. Turtles also show available planner
   status/reason and a **Focus** button for the map camera.
+  **Double-click a turtle entry** (or press its Focus button) to smoothly pan/zoom
+  toward its last reported position over about **0.8 seconds**, preserving the
+  viewing direction. Single-click only selects; computer entries do not trigger
+  camera focus. Dragging/zooming the map interrupts the animation, and another
+  focus request retargets from the current camera pose. This is a one-time focus,
+  not automatic camera following as new positions arrive.
   A small 3D turtle preview spins beside the information (one revolution in about
   30 seconds). It is decorative, not the turtle's reported heading. Computers do
   not show this preview. It pauses when offscreen or the page is hidden, and stays

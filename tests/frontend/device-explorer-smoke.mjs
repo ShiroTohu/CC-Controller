@@ -40,7 +40,7 @@ const split = () => evaluate(`(() => {const body=document.querySelector('.device
 async function waitFor(condition) {
   await evaluate(`new Promise((resolve,reject) => {
     const deadline=performance.now()+10000;
-    function check() {if(${condition})return resolve(true);if(performance.now()>deadline)return reject(new Error('Preview state did not settle'));requestAnimationFrame(check)}check();
+    function check() {if(${condition})return resolve(true);if(performance.now()>deadline)return reject(new Error('Expected UI state did not settle'));requestAnimationFrame(check)}check();
   })`)
 }
 const pauseForPreview = () => evaluate(`new Promise(resolve => setTimeout(resolve,1100))`)
@@ -88,13 +88,15 @@ try {
   assert.ok(Math.abs((await split()).ratio-.25)<.002)
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-device-id]')].map(el => el.dataset.deviceId)`),['2','7','11'])
   assert.match(await details(),/Select a device/)
-  assert.equal(await evaluate(`document.querySelector('[data-device-id="11"]').title`),'Turtle #11')
+  assert.equal(await evaluate(`document.querySelector('[data-device-id="11"]').title`),'Turtle #11 — Double-click to focus')
   assert.match(await evaluate(`document.querySelector('[data-device-id="11"]').innerText`),/Offline/)
   await act(`document.querySelector('[data-device-id="7"]').click()`)
   assert.match(await details(),/Base terminal/)
   assert.match(await details(),/Computer/)
   assert.equal(await evaluate(`!!document.querySelector('.selected-device-diagnostics button[aria-label^="Focus"]')`),false)
   assert.equal(await evaluate(`!!document.querySelector('.turtle-preview')`),false)
+  await act(`document.querySelector('[data-device-id="7"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`)
+  assert.equal(await evaluate('window.focusedDevice || null'),null)
   assert.match(await evaluate(`document.querySelector('.turtle-log-panel').innerText`),/Computer log/)
   assert.doesNotMatch(await evaluate(`document.querySelector('.turtle-log-panel').innerText`),/Scout log/)
   await act(`[...document.querySelectorAll('.turtle-log-panel button')].find(button => button.textContent==='All devices').click()`)
@@ -127,6 +129,17 @@ try {
   await act(`document.querySelector('.turtle-preview').style.transform=''`)
   await waitFor(`document.querySelector('.turtle-preview')?.dataset.spinning==='true'`)
   assert.match(await details(),/Planner: running/)
+  const beforeFocus=await evaluate('window.deviceCamera.position.toArray()')
+  await act(`document.querySelector('[data-device-id="2"]').click()`)
+  assert.deepEqual(await evaluate('window.deviceCamera.position.toArray()'),beforeFocus,'Single-click must only select')
+  await act(`document.querySelector('[data-device-id="2"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`)
+  const distanceExpression=`Math.hypot(window.deviceCamera.position.x-window.deviceFocusPoint.x,window.deviceCamera.position.y-window.deviceFocusPoint.y,window.deviceCamera.position.z-window.deviceFocusPoint.z)`
+  const earlyDistance=await evaluate(distanceExpression)
+  assert.ok(earlyDistance>30,'Double-click must animate rather than jump instantly')
+  await evaluate('new Promise(resolve => setTimeout(resolve,200))')
+  const midwayDistance=await evaluate(distanceExpression)
+  assert.ok(midwayDistance>8.01 && midwayDistance<earlyDistance,'Camera should visibly move through intermediate zoom distances')
+  await waitFor(`Math.abs(${distanceExpression}-8)<.01`)
   await act(`document.querySelector('.selected-device-diagnostics button[aria-label^="Focus"]').click()`)
   assert.equal(await evaluate('window.focusedDevice'),2)
   await act(`document.querySelector('[data-device-id="2"]').focus()`)
@@ -145,6 +158,15 @@ try {
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial.map(c => c.id===2 ? {...c,x:20,direction:'west'} : c))`)
   assert.match(await details(),/20, 63, 2/)
   assert.match(await details(),/west/)
+  await act(`document.querySelector('[data-device-id="2"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`)
+  await evaluate('new Promise(resolve => setTimeout(resolve,150))')
+  const viewportPoint=await evaluate(`(() => {const r=document.querySelector('.world-viewport').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  await command('Input.dispatchMouseEvent',{type:'mouseWheel',...viewportPoint,deltaY:-100,deltaX:0})
+  await act('true')
+  const interrupted=await evaluate('window.deviceCamera.position.toArray()')
+  await evaluate('new Promise(resolve => setTimeout(resolve,1000))')
+  const stopped=await evaluate('window.deviceCamera.position.toArray()')
+  assert.ok(stopped.every((value,i) => Math.abs(value-interrupted[i])<1e-6),'Manual map zoom must cancel camera focus')
   await act(`window.deviceFixture.setStatus('reconnecting')`)
   assert.ok((await evaluate(`[...document.querySelectorAll('.device-connection')].map(el => el.textContent)`)).every(status => status==='Unknown'))
   assert.match(await details(),/Unknown/)
@@ -179,5 +201,5 @@ try {
   assert.match(await details(),/Computer 99/)
   assert.ok(await evaluate(`(() => {const tree=document.querySelector('.device-tree');return tree.scrollHeight>tree.clientHeight && tree.scrollTop>0})()`))
   assert.deepEqual(errors,[])
-  console.log('Device explorer browser check passed: saved split, device tree, diagnostics, rotating 3D preview, reduced motion/offscreen pause, keyboard, logs and mobile layout')
+  console.log('Device explorer browser check passed: saved split, device tree, smooth double-click focus/interruption, 3D preview, keyboard, logs and mobile layout')
 } finally {socket.close();await fetch(`${debug}/json/close/${tab.id}`)}

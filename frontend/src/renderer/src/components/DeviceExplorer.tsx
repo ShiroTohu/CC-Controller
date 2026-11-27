@@ -232,11 +232,14 @@ export function DeviceExplorer({
                         aria-selected={selectedId === computer.id}
                         aria-label={`${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connection(computer, status)}`}
                         className="device-tree-item"
-                        title={deviceName(computer)}
+                        title={`${deviceName(computer)}${computer.type === 'turtle' ? ' — Double-click to focus' : ''}`}
                         data-device-id={computer.id}
                         tabIndex={activeFocus === computer.id ? 0 : -1}
                         onFocus={() => setFocused(computer.id)}
                         onClick={() => onSelect(computer.id)}
+                        onDoubleClick={() => {
+                          if (computer.type === 'turtle') onFocus(computer)
+                        }}
                       >
                         <DeviceIcon type={computer.type} />
                         <span className="device-tree-name">
