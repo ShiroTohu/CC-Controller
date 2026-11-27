@@ -343,7 +343,10 @@ export function AccessSettings({
     if (user.is_server_admin) {
       const create = gui.addFolder('Create user account').close()
       const userFields = { username: '', password: '', organisation: 0, role: 'member' }
-      guiText(create, userFields, 'username', 'Username', { maxLength: 64 })
+      guiText(create, userFields, 'username', 'Username', {
+        maxLength: 64,
+        ariaLabel: 'New account username'
+      })
       const password = guiText(create, userFields, 'password', 'Initial password', {
         secret: true,
         maxLength: 256

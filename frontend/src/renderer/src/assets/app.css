@@ -25,6 +25,7 @@ body {
   flex-direction: column;
 }
 .authenticated-map {
+  isolation: isolate;
   flex: 1;
   min-height: 0;
 }
@@ -36,29 +37,28 @@ body {
 }
 .login-page {
   display: flex;
-  min-height: 100%;
+  height: 100%;
+  overflow: auto;
   align-items: center;
   justify-content: center;
   flex-direction: column;
   background: #1a1a1a;
 }
-.account-form {
+.sign-in {
+  width: min(360px, 90vw);
+  max-height: 100%;
+}
+.sign-in form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  width: min(360px, 90vw);
-  padding: 20px;
-  background: #252525;
-  border-radius: 6px;
-  box-sizing: border-box;
+  gap: 8px;
 }
-.account-form label {
+.sign-in form label {
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
-.account-form input,
-.account-form select {
+.sign-in form input {
   font: inherit;
   color: inherit;
   background: #171717;
@@ -75,11 +75,12 @@ body {
   max-height: calc(100% - 20px);
   overflow: auto;
 }
-.gui-panel .lil-gui.root,
-.account-tools .lil-gui.root {
+.gui-panel > .lil-gui,
+.account-tools > .lil-gui {
   width: 100%;
 }
-.account-form button,
+.sign-in > button,
+.sign-in form button,
 .turtle-diagnostics button,
 .access-settings-toggle,
 .login-page > button {
@@ -91,7 +92,8 @@ body {
   padding: 4px 7px;
   cursor: pointer;
 }
-.account-form button:hover,
+.sign-in > button:hover,
+.sign-in form button:hover,
 .turtle-diagnostics button:hover,
 .access-settings-toggle:hover,
 .login-page > button:hover {

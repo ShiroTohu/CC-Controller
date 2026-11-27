@@ -84,6 +84,7 @@ export function guiIssuedKey(gui: GUI) {
       keyControl.updateDisplay()
       guiText(folder, state, 'expires', 'Expires', { readOnly: true })
       folder.add({ hide: clear }, 'hide').name('Hide key')
+      folder.domElement.scrollIntoView({ block: 'nearest' })
       timer = setTimeout(clear, Math.max(1, result.expires_at * 1000 - Date.now()))
     }
   }

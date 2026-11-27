@@ -69,6 +69,14 @@
 The account, enrollment, scoped REST/live-stream, quota, OIDC, turtle-client and
 temporary settings paths are implemented on `feat/authentication-and-enrollment`.
 The old unauthenticated data API and computer-ID-only socket are no longer usable.
+Account administration, world selection, logout, key display, signup, and password
+recovery use native lil-gui folders/controllers. Only the minimal sign-in form is
+custom HTML; these controls are scaffolding, not the final UI/UX design.
+There is no separate account toolbar or custom administration form. Use the
+floating **Access settings** button; world/dimension selection and logout are
+inside that GUI. Native password/reset-key fields are masked, and secret fields
+are cleared on submission or when their panel is closed. Generated keys are
+read-only GUI fields that disappear on hide, expiry, or closing settings.
 OIDC is verified with signed tokens and a mocked provider in tests; configuring a
 real provider and checking actual Minecraft enrollment remain deployment checks.
 
@@ -96,7 +104,8 @@ engines do not have an automatic legacy migration in this release.
 
 ### Enroll a turtle
 
-1. Select the correct world and dimension in the website.
+1. Open **Access settings**, select the correct world/dimension in its lil-gui
+   folder, and choose **Apply world / dimension**.
 2. For a **new** turtle, choose **Generate turtle key (30 min)**. For a restored
    legacy turtle, select its existing record under **Turtle credentials** and
    choose **Replacement enrollment key**. This preserves its device ID/history
@@ -131,6 +140,8 @@ IDs can collide across worlds.
   Control sharing is independent, but requires turtle visibility. Owners/admins
   always see organisation data; they do not automatically gain another user's
   control permission. No sharing crosses organisation boundaries.
+  Edit the GUI values, then use **Save sharing settings** or **Save server policy**
+  to apply staged changes; changing a controller alone does not save it.
 - Map observations remain per-user in storage, with world/dimension scope.
   Shared maps resolve duplicate cells by highest observation row ID. Turning
   sharing off does not delete private observations. Active streams are closed
@@ -138,13 +149,14 @@ IDs can collide across worlds.
 - Owners manage administrator roles. The last enabled organisation owner and
   last enabled server administrator cannot be disabled. Disabling an account
   revokes its browser sessions and device credentials; re-enrollment is required
-after re-enabling it.
+  after re-enabling it.
 - Device revocation also cancels pending replacement keys for that device. Use
   **Cancel my unclaimed turtle keys** if an unused enrollment key may have leaked.
   Token redemption rechecks the issuer's current permissions, and password reset
   invalidates that account's pending keys as well as its browser sessions.
 - Use **Issue password-reset key** for manual recovery without email. The user
-  chooses the reset action on the login screen and enters that 30-minute key.
+  opens **Account tools → Reset password** on the login screen and enters that
+  30-minute key in the masked lil-gui field.
   Password reset revokes browser sessions. No existing password is revealed.
 
 Local operator recovery (not an unauthenticated web endpoint):
@@ -237,3 +249,6 @@ The browser smoke test now requires `SMOKE_USERNAME` and `SMOKE_PASSWORD` for a
 disposable account/database. Set the isolated API's `PUBLIC_BASE_URL` to the test
 website origin; it exercises actual form login, lil-gui enrollment, device/live
 updates, reconnect snapshots, and clearing private data on logout.
+It also creates an account through native lil-gui controllers and checks that
+administration/recovery no longer use custom forms, passwords stay masked, and
+closing/reopening account tools discards entered reset keys.

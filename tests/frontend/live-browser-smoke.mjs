@@ -31,6 +31,7 @@ browser.onmessage = ({ data }) => {
     pending.delete(event.id)
     clearTimeout(timer)
     if (event.error) reject(new Error(JSON.stringify(event.error)))
+    else if (event.result?.exceptionDetails) reject(new Error(event.result.exceptionDetails.exception?.description || event.result.exceptionDetails.text))
     else resolve(event.result)
   }
 }
@@ -57,6 +58,21 @@ async function waitForText(text) {
   assert.ok(!result.exceptionDetails, `Browser did not display: ${text}`)
 }
 
+async function waitForValue(selector, value) {
+  const result = await command('Runtime.evaluate', {
+    expression: `new Promise((resolve, reject) => {
+      const deadline = performance.now() + 10000;
+      function check() {
+        if (document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(value)}) return resolve(true);
+        if (performance.now() > deadline) return reject(new Error('Missing input value'));
+        requestAnimationFrame(check);
+      }
+      check();
+    })`, awaitPromise: true, returnByValue: true
+  })
+  assert.ok(!result.exceptionDetails, 'Expected controller value not displayed')
+}
+
 await command('Runtime.enable')
 await command('Page.enable')
 await command('Network.clearBrowserCookies')
@@ -77,6 +93,27 @@ await command('Runtime.evaluate', { expression: 'document.querySelector("form").
 await waitForText('Access settings')
 await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Access settings").click()' })
 await waitForText('Generate turtle key (30 min)')
+// The async policy folder is added only by the active StrictMode effect.
+await waitForText('Server policy')
+const accountUI = await command('Runtime.evaluate', { expression: `({
+  customForms: document.querySelectorAll('form').length,
+  customToolbar: document.querySelectorAll('.account-bar').length,
+  passwordMasked: document.querySelector('input[aria-label="Initial password"]')?.type === 'password'
+})`, returnByValue: true })
+assert.deepEqual(accountUI.result.value, {customForms: 0, customToolbar: 0, passwordMasked: true})
+const createdUsername = `gui-smoke-${Date.now()}`
+await command('Runtime.evaluate', { expression: `(() => {
+  [...document.querySelectorAll('button')].find(button => button.textContent === 'Create user account').click();
+  for (const [label, value] of [['New account username', ${JSON.stringify(createdUsername)}], ['Initial password', 'temporary-smoke-account-password']]) {
+    const input = document.querySelector('input[aria-label="' + label + '"]');
+    input.value = value; input.dispatchEvent(new Event('input', {bubbles:true}));
+  }
+  [...document.querySelectorAll('button')].find(button => button.textContent === 'Create user').click();
+})()` })
+await waitForValue('input[aria-label="Status"]', 'Saved.')
+await waitForValue('input[aria-label="Initial password"]', '')
+const settingsScreenshot = await command('Page.captureScreenshot', { format: 'png' })
+await writeFile('/tmp/opencode/cc-gui-settings.png', Buffer.from(settingsScreenshot.data, 'base64'))
 await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent.includes("Generate turtle key")).click()' })
 await waitForText('Single-use key')
 const issued = await command('Runtime.evaluate', { expression: `document.querySelector('input[aria-label="Generated single-use key"]').value`, returnByValue: true })
@@ -130,12 +167,29 @@ try {
   clearInterval(heartbeat)
   turtle.close()
   await waitForText('Offline')
+  await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Access settings").click()' })
+  await waitForText('Close settings')
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Log out").click()' })
   await waitForText('CC-Controller')
   const cleared = await command('Runtime.evaluate', { expression: `!document.body.innerText.includes(${JSON.stringify(label)})`, returnByValue: true })
   assert.equal(cleared.result.value, true, 'Logout must discard private world data')
+  await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
+  await waitForText('Reset password')
+  const toolsUI = await command('Runtime.evaluate', { expression: `({
+    customForms: document.querySelectorAll('.account-tools form').length,
+    keyMasked: document.querySelector('.account-tools input[aria-label="Password-reset key"]')?.type === 'password',
+    passwordMasked: document.querySelector('.account-tools input[aria-label="New password"]')?.type === 'password'
+  })`, returnByValue: true })
+  assert.deepEqual(toolsUI.result.value, {customForms: 0, keyMasked: true, passwordMasked: true})
+  await command('Runtime.evaluate', { expression: `(() => {
+    const key = document.querySelector('.account-tools input[aria-label="Password-reset key"]');
+    key.value = 'not-submitted'; key.dispatchEvent(new Event('input', {bubbles:true}));
+    [...document.querySelectorAll('button')].find(button => button.textContent === 'Close account tools').click();
+  })()` })
+  await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
+  await waitForValue('.account-tools input[aria-label="Password-reset key"]', '')
   assert.deepEqual(errors, [], 'Browser console errors')
-  console.log('Browser smoke passed: password login, lil-gui enrollment key, authenticated device, live state, reconnect, logout/data clearing')
+  console.log('Browser smoke passed: minimal login, native lil-gui admin/recovery, masked secret cleanup, enrollment, live state and logout/data clearing')
 } finally {
   clearInterval(heartbeat)
   turtle.close()
