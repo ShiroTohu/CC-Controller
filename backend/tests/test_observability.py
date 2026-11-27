@@ -363,9 +363,19 @@ def test_real_otlp_http_exports_traces_and_metrics_on_shutdown(collector_status)
                 if path == "/v1/traces"
                 else ExportMetricsServiceRequest
             )
-            decoded = str(cls.FromString(body))
+            message = cls.FromString(body)
+            decoded = str(message)
             assert "do-not-export" not in decoded and "collector-secret" not in decoded
             assert "cc-controller-backend" in decoded
+            if path == "/v1/metrics":
+                durations = [
+                    metric
+                    for resource in message.resource_metrics
+                    for scope in resource.scope_metrics
+                    for metric in scope.metrics
+                    if metric.name == "http.server.request.duration"
+                ]
+                assert durations[0].histogram.data_points[0].explicit_bounds[0] == 0.001
     finally:
         runtime.shutdown()
         server.shutdown()

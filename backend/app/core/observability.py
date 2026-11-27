@@ -12,6 +12,7 @@ from opentelemetry.trace import SpanKind, StatusCode
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -140,7 +141,35 @@ def create_telemetry(settings):
         export_timeout_millis=timeout * 1000,
     )
     metrics = MeterProvider(
-        resource=resource, metric_readers=[reader], shutdown_on_exit=False
+        resource=resource,
+        metric_readers=[reader],
+        shutdown_on_exit=False,
+        views=[
+            View(
+                instrument_name=name,
+                aggregation=ExplicitBucketHistogramAggregation(
+                    boundaries=(
+                        0.001,
+                        0.005,
+                        0.01,
+                        0.025,
+                        0.05,
+                        0.1,
+                        0.25,
+                        0.5,
+                        1,
+                        2.5,
+                        5,
+                        10,
+                        30,
+                    )
+                ),
+            )
+            for name in (
+                "http.server.request.duration",
+                "controller.operation.duration",
+            )
+        ],
     )
     return Telemetry(traces, metrics)
 

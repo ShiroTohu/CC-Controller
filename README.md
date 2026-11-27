@@ -93,6 +93,12 @@ docker compose down
 If Docker reports permission denied for its socket, run these commands with your
 existing administrator access or ask your administrator to configure Docker access.
 
+## Backend observability
+
+Optional OpenTelemetry traces and metrics can be exported to your existing OTLP/HTTP
+collector. It is disabled by default and avoids recording credentials or turtle
+payloads. See [configuration, privacy boundaries, and metrics](docs/observability.md).
+
 ## Repository Structure
 The repository is split up into three parts:
 | Folder    | Description                                                                         |
