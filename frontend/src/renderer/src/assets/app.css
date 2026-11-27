@@ -149,6 +149,16 @@ button:focus-visible,
 }
 .compass-labels text {
   font: bold 12px monospace;
+  pointer-events: none;
+}
+.compass-labels [role='button'] {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.compass-labels [role='button']:hover circle,
+.compass-labels [role='button']:focus-visible circle {
+  stroke-width: 2;
+  fill: #383838;
 }
 .turtle-diagnostics header {
   display: flex;

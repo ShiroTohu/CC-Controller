@@ -1,12 +1,60 @@
-import { Quaternion, Vector3 } from 'three'
+import { Quaternion, Spherical, Vector3 } from 'three'
+import type { Camera } from 'three'
+import type { OrbitControls } from 'three-stdlib'
 
 export const compassDirections = [
   { label: 'N', axis: '−Z', vector: [0, 0, -1], color: '#ff8585' },
   { label: 'E', axis: '+X', vector: [1, 0, 0], color: '#edc46c' },
   { label: 'S', axis: '+Z', vector: [0, 0, 1], color: '#c6cbd4' },
   { label: 'W', axis: '−X', vector: [-1, 0, 0], color: '#c6cbd4' },
-  { label: 'Up', axis: '+Y', vector: [0, 1, 0], color: '#65e5b2' }
+  { label: 'Up', axis: '+Y', vector: [0, 1, 0], color: '#65e5b2' },
+  { label: 'Down', axis: '−Y', vector: [0, -1, 0], color: '#65e5b2' }
 ] as const
+
+export type CompassDirection = (typeof compassDirections)[number]
+
+/** Build an orbit transition, preserving the target and distance throughout. */
+export function createCompassTransition(
+  camera: Camera,
+  controls: OrbitControls,
+  direction: CompassDirection
+) {
+  const target = controls.target.clone()
+  const initialOffset = camera.position.clone().sub(target)
+  const radius = initialOffset.length()
+  const start = new Spherical().setFromVector3(initialOffset)
+  const damping = controls.enableDamping
+  // Consume any remaining drag inertia before positioning the camera.
+  controls.enableDamping = false
+  controls.update()
+  controls.target.copy(target)
+  const offset = new Vector3(...direction.vector)
+  // The opposite orb is hidden directly behind the current one in an axis view.
+  // Selecting the current side again exposes its opposite instead of doing nothing.
+  const current = initialOffset.normalize()
+  if (current.dot(offset) > 0.999999) offset.negate()
+  // OrbitControls cannot sit exactly on a pole. Keep a tiny, stable Z offset
+  // so top/bottom views remain upright and can be orbited again afterwards.
+  if (Math.abs(offset.y) === 1) offset.z = 1e-6
+  const end = new Spherical().setFromVector3(offset)
+  const turn = Math.atan2(Math.sin(end.theta - start.theta), Math.cos(end.theta - start.theta))
+  controls.enableDamping = damping
+  return (progress: number) => {
+    const t = Math.max(0, Math.min(1, progress))
+    const ease = t * t * (3 - 2 * t)
+    const orbit = new Spherical(
+      radius,
+      start.phi + (end.phi - start.phi) * ease,
+      start.theta + turn * ease
+    )
+    orbit.makeSafe()
+    controls.target.copy(target)
+    camera.position.copy(target).add(new Vector3().setFromSpherical(orbit))
+    camera.up.set(0, 1, 0)
+    camera.lookAt(target)
+    controls.update()
+  }
+}
 
 /** Rotate world-space directions into the camera's local frame, without translation. */
 export function projectCompass(cameraQuaternion: Quaternion) {

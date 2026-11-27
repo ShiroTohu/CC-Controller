@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { compassDirections, projectCompass } from '../../frontend/src/renderer/src/lib/compass.ts'
+import { compassDirections, projectCompass, createCompassTransition } from '../../frontend/src/renderer/src/lib/compass.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const { Euler, Quaternion } = require('three')
+const { Euler, Quaternion, PerspectiveCamera, Vector3 } = require('three')
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} ≠ ${expected}`)
 
 test('cardinal directions follow Minecraft world axes', () => {
@@ -12,6 +12,44 @@ test('cardinal directions follow Minecraft world axes', () => {
     ['N', [0, 0, -1]], ['E', [1, 0, 0]], ['S', [0, 0, 1]], ['W', [-1, 0, 0]]
   ])
 })
+
+test('Down is opposite Up', () => {
+  assert.deepEqual(compassDirections.find(p => p.label === 'Down').vector, [0, -1, 0])
+})
+
+for (const direction of compassDirections) {
+  test(`transition to ${direction.label} preserves target and zoom with a finite orientation`, () => {
+    const camera = new PerspectiveCamera()
+    const target = new Vector3(100, 64, -20)
+    camera.position.copy(target).add(new Vector3(8, 8, 8))
+    const radius = camera.position.distanceTo(target)
+    const controls = {
+      target: target.clone(), enableDamping: true,
+      update() { camera.lookAt(this.target) }
+    }
+    const before = camera.position.clone()
+    const advance = createCompassTransition(camera, controls, direction)
+    advance(0)
+    assert.ok(camera.position.distanceTo(before) < 1e-8, 'must start at the current view')
+    advance(0.5)
+    close(camera.position.distanceTo(target), radius)
+    assert.ok(camera.position.distanceTo(before) > 0.01, 'must animate through an intermediate view')
+    advance(1)
+    assert.ok(controls.target.equals(target))
+    close(camera.position.distanceTo(target), radius)
+    assert.equal(controls.enableDamping, true)
+    const offset = camera.position.clone().sub(target).normalize()
+    assert.ok(offset.distanceTo(new Vector3(...direction.vector)) < 2e-6)
+    assert.ok(camera.quaternion.toArray().every(Number.isFinite))
+    const orb = projectCompass(camera.quaternion).find(p => p.label === direction.label)
+    assert.ok(Math.abs(orb.x) < 0.001 && Math.abs(orb.y) < 0.001 && orb.depth > 0.999)
+    const flip = createCompassTransition(camera, controls, direction)
+    flip(1)
+    const flippedOffset = camera.position.clone().sub(target).normalize()
+    assert.ok(flippedOffset.distanceTo(new Vector3(...direction.vector).negate()) < 2e-6, 'selecting the current side must flip to its opposite')
+    close(camera.position.distanceTo(target), radius)
+  })
+}
 
 test('north-facing camera shows east right, west left, and up above', () => {
   const points = projectCompass(new Quaternion())

@@ -11,6 +11,7 @@ function App(): React.JSX.Element {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [settings, setSettings] = useState(false)
+  const [compassXYZ, setCompassXYZ] = useState(true)
   const [worldId, setWorldId] = useState(0)
   const [dimension, setDimension] = useState('minecraft:overworld')
   const closeSettings = useCallback(() => setSettings(false), [])
@@ -96,7 +97,12 @@ function App(): React.JSX.Element {
         </button>
       )}
       <div className="authenticated-map">
-        <Map key={`${user.id}:${worldId}:${dimension}`} worldId={worldId} dimension={dimension} />
+        <Map
+          key={`${user.id}:${worldId}:${dimension}`}
+          worldId={worldId}
+          dimension={dimension}
+          compassXYZ={compassXYZ}
+        />
       </div>
       {settings && (
         <AccessSettings
@@ -108,6 +114,8 @@ function App(): React.JSX.Element {
           close={closeSettings}
           onLogout={logout}
           onViewChange={changeView}
+          compassXYZ={compassXYZ}
+          onCompassXYZChange={setCompassXYZ}
         />
       )}
     </div>

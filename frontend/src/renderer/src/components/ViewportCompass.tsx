@@ -1,6 +1,7 @@
 import type { RefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { compassDirections, projectCompass } from '../lib/compass'
+import type { CompassDirection } from '../lib/compass'
 
 type CompassRef = RefObject<SVGSVGElement | null>
 
@@ -28,14 +29,18 @@ export function CompassCamera({ compass }: { compass: CompassRef }): null {
   return null
 }
 
-export function ViewportCompass({ compass }: { compass: CompassRef }): React.JSX.Element {
+export function ViewportCompass({
+  compass,
+  onView,
+  xyz
+}: {
+  compass: CompassRef
+  onView: (direction: CompassDirection) => void
+  xyz: boolean
+}): React.JSX.Element {
   return (
-    <div
-      className="viewport-compass"
-      role="img"
-      aria-label="Camera orientation: north −Z, east +X, south +Z, west −X, up +Y"
-    >
-      <svg ref={compass} viewBox="-76 -76 152 152" aria-hidden="true">
+    <div className="viewport-compass" role="group" aria-label="Camera orientation controls">
+      <svg ref={compass} viewBox="-76 -76 152 152">
         <circle r="70" className="compass-background" />
         <ellipse rx="48" ry="48" className="compass-rim" />
         {compassDirections.map((direction) => (
@@ -52,20 +57,39 @@ export function ViewportCompass({ compass }: { compass: CompassRef }): React.JSX
         <circle r="3" fill="#ddd" />
         <g className="compass-labels">
           {compassDirections.map((direction) => (
-            <g key={direction.label} data-direction={direction.label}>
+            <g
+              key={direction.label}
+              data-direction={direction.label}
+              role="button"
+              tabIndex={0}
+              aria-label={`View from ${xyz ? direction.axis : direction.label}`}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation()
+                onView(direction)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onView(direction)
+                }
+              }}
+            >
+              <title>{`View from ${xyz ? direction.axis : direction.label}`}</title>
               <circle
-                r={direction.label === 'Up' ? 13 : 11}
+                r={xyz || direction.label.length > 1 ? 16 : 11}
                 fill="#202020"
                 stroke={direction.color}
               />
               <text fill={direction.color} textAnchor="middle" dominantBaseline="central">
-                {direction.label}
+                {xyz ? direction.axis : direction.label}
               </text>
             </g>
           ))}
         </g>
       </svg>
-      <span>N −Z · E +X</span>
+      <span>{xyz ? 'X / Y / Z' : 'N −Z · E +X'}</span>
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Canvas, useThree } from '@react-three/fiber'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { InstancedBlocks } from './Block'
@@ -9,15 +9,20 @@ import { TurtleDiagnostics } from './TurtleDiagnostics'
 import { CompassCamera, ViewportCompass } from './ViewportCompass'
 import { useWorldStream } from '../hooks/useWorldStream'
 import type { ComputerData, WorldState } from '../lib/worldState'
+import { createCompassTransition } from '../lib/compass'
+import type { CompassDirection } from '../lib/compass'
 
 function WorldCamera({
   world,
-  focus
+  focus,
+  view
 }: {
   world: WorldState
   focus: { x: number; y: number; z: number; request: number } | null
+  view: { direction: CompassDirection } | null
 }): React.JSX.Element {
   const controls = useRef<OrbitControlsImpl>(null)
+  const transition = useRef<{ advance: (progress: number) => void; elapsed: number } | null>(null)
   const framed = useRef(false)
   const lastFocus = useRef(focus)
   const camera = useThree((state) => state.camera)
@@ -28,6 +33,7 @@ function WorldCamera({
       world.computers.find((row) => row.type === 'turtle') ||
       world.blocks[0] || { x: 0, y: SEA_LEVEL, z: 0 }
     const distance = focus ? 8 : 50
+    transition.current = null
     controls.current.target.set(target.x, target.y, target.z)
     camera.position.set(target.x + distance, target.y + distance, target.z + distance)
     controls.current.update()
@@ -36,9 +42,29 @@ function WorldCamera({
     // Frame once per initial snapshot or explicit Focus request, never on movement.
   }, [world.ready, world.computers, world.blocks, focus, camera])
 
+  useEffect(() => {
+    if (view && controls.current) {
+      transition.current = {
+        advance: createCompassTransition(camera, controls.current, view.direction),
+        elapsed: 0
+      }
+    }
+  }, [view, camera])
+
+  useFrame((_, delta) => {
+    const active = transition.current
+    if (!active) return
+    active.elapsed += delta
+    active.advance(active.elapsed / 0.45)
+    if (active.elapsed >= 0.45) transition.current = null
+  })
+
   return (
     <OrbitControls
       ref={controls}
+      onStart={() => {
+        transition.current = null
+      }}
       enablePan
       enableZoom
       enableRotate
@@ -47,8 +73,17 @@ function WorldCamera({
   )
 }
 
-function Map({ worldId, dimension }: { worldId: number; dimension: string }): React.JSX.Element {
+function Map({
+  worldId,
+  dimension,
+  compassXYZ
+}: {
+  worldId: number
+  dimension: string
+  compassXYZ: boolean
+}): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
+  const [view, setView] = useState<{ direction: CompassDirection } | null>(null)
   const world = useWorldStream(worldId, dimension)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [focus, setFocus] = useState<{ x: number; y: number; z: number; request: number } | null>(
@@ -89,10 +124,14 @@ function Map({ worldId, dimension }: { worldId: number; dimension: string }): Re
               onSelect={() => setSelectedId(computer.id)}
             />
           ))}
-          <WorldCamera world={world} focus={focus} />
+          <WorldCamera world={world} focus={focus} view={view} />
           <CompassCamera compass={compass} />
         </Canvas>
-        <ViewportCompass compass={compass} />
+        <ViewportCompass
+          compass={compass}
+          xyz={compassXYZ}
+          onView={(direction) => setView({ direction })}
+        />
       </div>
       <TurtleDiagnostics
         computers={world.computers}

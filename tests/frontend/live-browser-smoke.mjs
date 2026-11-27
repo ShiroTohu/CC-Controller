@@ -112,6 +112,15 @@ await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("
 await waitForText('Generate turtle key (30 min)')
 // The async policy folder is added only by the active StrictMode effect.
 await waitForText('Server policy')
+const xyzLabels = await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('.compass-labels text')].map(el => el.textContent).sort()`, returnByValue: true })
+assert.deepEqual(xyzLabels.result.value, ['+X', '+Y', '+Z', '−X', '−Y', '−Z'])
+await command('Runtime.evaluate', { expression: `(() => {
+  const label = [...document.querySelectorAll('.lil-gui .lil-name')].find(el => el.textContent === 'XYZ gizmo labels');
+  label.parentElement.querySelector('input').click();
+})()` })
+await waitForText('Server policy')
+const cardinalLabels = await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('.compass-labels text')].map(el => el.textContent).sort()`, returnByValue: true })
+assert.deepEqual(cardinalLabels.result.value, ['Down', 'E', 'N', 'S', 'Up', 'W'])
 const accountUI = await command('Runtime.evaluate', { expression: `({
   customForms: document.querySelectorAll('form').length,
   customToolbar: document.querySelectorAll('.account-bar').length,
@@ -191,7 +200,7 @@ try {
       x: viewport.left + viewport.width / 2, y: viewport.top + viewport.height / 2
     };
   })()`, returnByValue: true })
-  assert.deepEqual(compass.result.value.labels, ['E', 'N', 'S', 'Up', 'W'])
+  assert.deepEqual(compass.result.value.labels, ['Down', 'E', 'N', 'S', 'Up', 'W'])
   assert.equal(compass.result.value.topRight, true, 'Compass must stay inside viewport, not over side panel')
   assert.equal(compass.result.value.pointerEvents, 'none', 'Compass must not block map controls')
   const { x, y, north } = compass.result.value
@@ -201,6 +210,51 @@ try {
   await command('Runtime.evaluate', { expression: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))', awaitPromise: true })
   const rotated = await command('Runtime.evaluate', { expression: `document.querySelector('[data-direction="N"]').getAttribute('transform')`, returnByValue: true })
   assert.notEqual(rotated.result.value, north, 'Compass must follow camera orbit')
+  // Let OrbitControls damping from the drag settle before testing hover alone.
+  await command('Runtime.evaluate', { expression: 'new Promise(resolve => { let n = 0; function frame() { if (++n >= 200) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
+  const orbPosition = await command('Runtime.evaluate', { expression: `(() => {
+    const box = document.querySelector('[data-direction="E"]').getBoundingClientRect();
+    return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+  })()`, returnByValue: true })
+  const beforeHover = await command('Runtime.evaluate', { expression: `document.querySelector('[data-direction="E"]').getAttribute('transform')`, returnByValue: true })
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...orbPosition.result.value })
+  const waitFrames = () => command('Runtime.evaluate', { expression: 'new Promise(resolve => { const start = performance.now(); function frame() { if (performance.now() - start >= 600) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
+  await waitFrames()
+  const afterHover = await command('Runtime.evaluate', { expression: `document.querySelector('[data-direction="E"]').getAttribute('transform')`, returnByValue: true })
+  const numbers = value => value.match(/[-+]?\d*\.?\d+(?:e[-+]?\d+)?/g).map(Number)
+  const beforeHoverPoint = numbers(beforeHover.result.value)
+  assert.ok(numbers(afterHover.result.value).every((value, i) => Math.abs(value - beforeHoverPoint[i]) < 0.01), 'Hover must not move the camera')
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...orbPosition.result.value, button: 'left', clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...orbPosition.result.value, button: 'left', clickCount: 1 })
+  await waitFrames()
+  async function assertCenteredOrb(label) {
+    const point = await command('Runtime.evaluate', { expression: `(() => {
+      const orb = document.querySelector('[data-direction="${label}"]');
+      const matrix = orb.transform.baseVal.consolidate().matrix;
+      return {x: matrix.e, y: matrix.f, opacity: orb.getAttribute('opacity')};
+    })()`, returnByValue: true })
+    assert.ok(Math.abs(point.result.value.x) < 0.01 && Math.abs(point.result.value.y) < 0.01, label + ' must animate to the camera-facing axis')
+    assert.equal(point.result.value.opacity, '1')
+  }
+  await assertCenteredOrb('E')
+  // Moving orbs beneath the pointer must not change the selected view.
+  await waitFrames()
+  await assertCenteredOrb('E')
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  for (const label of ['Down', 'Up', 'N', 'S', 'W', 'E']) {
+    await command('Runtime.evaluate', { expression: `(() => {
+      const orb = document.querySelector('[data-direction="${label}"]');
+      orb.focus();
+      orb.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+    })()` })
+    await waitFrames()
+    await assertCenteredOrb(label)
+    if (label === 'Up') {
+      await command('Runtime.evaluate', { expression: `document.querySelector('[data-direction="Up"]').dispatchEvent(new KeyboardEvent('keydown', {key: ' ', bubbles: true}))` })
+      await waitFrames()
+      await assertCenteredOrb('Down')
+    }
+  }
   const screenshot = await command('Page.captureScreenshot', { format: 'png' })
   await writeFile('/tmp/opencode/cc-telemetry-smoke.png', Buffer.from(screenshot.data, 'base64'))
   clearInterval(heartbeat)
@@ -228,7 +282,7 @@ try {
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
   await waitForValue('.account-tools input[aria-label="Password-reset key"]', '')
   assert.deepEqual(errors, [], 'Browser console errors')
-  console.log('Browser smoke passed: native lil-gui sign-in, failed-login cleanup, Enter-to-login, admin/recovery, enrollment and logout/data clearing')
+  console.log('Browser smoke passed: lil-gui auth/admin, enrollment, XYZ/cardinal gizmo, click/keyboard camera transitions, axis inversion and logout/data clearing')
 } finally {
   clearInterval(heartbeat)
   turtle.close()

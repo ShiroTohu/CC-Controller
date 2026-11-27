@@ -29,7 +29,9 @@ export function AccessSettings({
   refresh,
   close,
   onLogout,
-  onViewChange
+  onViewChange,
+  compassXYZ,
+  onCompassXYZChange
 }: {
   user: Account
   options: LoginOptions
@@ -39,6 +41,8 @@ export function AccessSettings({
   close: () => void
   onLogout: () => void
   onViewChange: (worldId: number, dimension: string) => void
+  compassXYZ: boolean
+  onCompassXYZChange: (value: boolean) => void
 }): React.JSX.Element {
   const container = useRef<HTMLElement>(null)
 
@@ -93,6 +97,7 @@ export function AccessSettings({
     }
 
     const view = gui.addFolder('World / dimension')
+    view.add({ xyz: compassXYZ }, 'xyz').name('XYZ gizmo labels').onChange(onCompassXYZChange)
     const selection = { world: worldId, dimension }
     const worlds = Object.fromEntries(
       user.worlds.map((world) => [world.name + ` #${world.id}`, world.id])
@@ -447,7 +452,18 @@ export function AccessSettings({
       cleanupSecrets.forEach((clear) => clear())
       gui.destroy()
     }
-  }, [user, options, worldId, dimension, refresh, close, onLogout, onViewChange])
+  }, [
+    user,
+    options,
+    worldId,
+    dimension,
+    refresh,
+    close,
+    onLogout,
+    onViewChange,
+    compassXYZ,
+    onCompassXYZChange
+  ])
 
   return <section ref={container} className="gui-panel" aria-label="Access settings" />
 }
