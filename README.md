@@ -22,6 +22,7 @@ Turtles boot into an idle status/log dashboard and report position, direction,
 heartbeats, block observations, and colored diagnostic logs. The browser renders
 the turtle model and updates the right-side status panel and bottom log panel live. See
 [setup, controls, and limitations](docs/turtle-telemetry.md).
+The bottom footer shows block, turtle, and vertex counts for the current camera view.
 
 ## Autonomous exploration
 

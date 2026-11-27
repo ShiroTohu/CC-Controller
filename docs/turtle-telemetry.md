@@ -91,14 +91,26 @@ The server can return retained history with
 panel filters its recent received entries; it does not page through full history.
 
 The right-hand panel shows turtle status, coordinates, heading, and **Focus**.
-It keeps the full app height on desktop; logs occupy a separate bottom panel
-under the 3D viewport, not under the right panel. Selecting a turtle in the list
+It extends beside the logs on desktop, stopping only at the shared statistics
+footer; logs occupy a separate bottom panel under the 3D viewport, not under the
+right panel. Selecting a turtle in the list
 or viewport filters those logs; **All turtles** restores the combined view.
 Scrolling up pauses automatic following; **Latest ↓** returns to the newest
 entry. The log viewer uses Radix Scroll Area and retains severity colors and
 timestamps. On narrow screens, the viewport, turtle list, and logs stack vertically.
 This is a layout change only: stream permissions, server retention, and the
 200-entry browser history cap are unchanged.
+
+At the very bottom, a narrow full-width footer shows only **Blocks**, **Turtles**,
+and **Vertices** for geometry intersecting the camera frustum. The former floating
+top-left counts are removed. These are view-volume counts, not totals loaded from
+the server or pixel-perfect occlusion results: objects behind other objects (or
+hidden by fog) may still count. Vertex counts use geometry position-attribute
+entries per in-view instance/mesh, including turtle bodies; they are not unique
+world-space corners, triangle counts, or GPU draw-call metrics. Grid and GUI
+helpers are excluded. Counts are sampled at most four times per second and update
+without resetting the camera. `yarn test:viewport` verifies instance/model counts,
+camera changes, hidden geometry, and empty scenes.
 
 ## Wire protocol and integration points
 

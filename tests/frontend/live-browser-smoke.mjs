@@ -180,30 +180,48 @@ try {
   await waitForText(`${position.x}, 64, 16`)
   await waitForText('west')
   await waitForText('Smoke-test diagnostic')
-  const blockCount = await command('Runtime.evaluate', { expression: `Number(document.querySelector('.world-summary').textContent.match(/Blocks: (\\d+)/)[1])`, returnByValue: true })
+  await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('article')].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
+  await command('Runtime.evaluate', { expression: 'new Promise(resolve => { const start = performance.now(); function frame() { if (performance.now() - start > 500) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
+  const blockCount = await command('Runtime.evaluate', { expression: `Number(document.querySelector('.world-footer').textContent.match(/Blocks: (\\d+)/)[1])`, returnByValue: true })
   const observedCell = { x: position.x + 2, y: position.y, z: position.z }
   send('block', { ...observedCell, name: 'minecraft:stone' })
-  await waitForText(`Blocks: ${blockCount.result.value + 1} ·`)
+  await waitForText(`Blocks: ${blockCount.result.value + 1}`)
   send('block', { ...observedCell, name: 'minecraft:air' })
-  await waitForText(`Blocks: ${blockCount.result.value} ·`)
+  await waitForText(`Blocks: ${blockCount.result.value}`)
   const reloaded = new Promise((resolve) => { onLoad = resolve })
   await command('Page.reload')
   await reloaded
   await waitForText(`${position.x}, 64, 16`)
   await waitForText('Smoke-test diagnostic')
-  await waitForText(`Blocks: ${blockCount.result.value} ·`)
+  await waitForText(`Blocks: ${blockCount.result.value}`)
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll("article")].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
   // Allow model loading and WebGL rendering to settle before the screenshot.
   await command('Runtime.evaluate', { expression: 'new Promise(resolve => { let frames = 0; function frame() { if (++frames >= 30) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
+  const footerStats = await command('Runtime.evaluate', { expression: `(() => {
+    const footer = document.querySelector('.world-footer');
+    const bounds = footer.getBoundingClientRect();
+    return { atBottom: Math.abs(bounds.bottom - innerHeight) < 1,
+      fullWidth: Math.abs(bounds.width - innerWidth) < 1,
+      onlyThreeStats: footer.children.length === 3,
+      noFloatingSummary: !document.querySelector('.world-summary'),
+      turtles: Number(footer.textContent.match(/Turtles: ([\\d,]+)/)[1].replaceAll(',', '')),
+      vertices: Number(footer.textContent.match(/Vertices: ([\\d,]+)/)[1].replaceAll(',', '')) };
+  })()`, returnByValue: true })
+  assert.equal(footerStats.result.value.atBottom, true)
+  assert.equal(footerStats.result.value.fullWidth, true)
+  assert.equal(footerStats.result.value.onlyThreeStats, true)
+  assert.equal(footerStats.result.value.noFloatingSummary, true)
+  assert.ok(footerStats.result.value.turtles >= 1 && footerStats.result.value.vertices >= 24)
   const panelLayout = await command('Runtime.evaluate', { expression: `(() => {
     const panel = document.querySelector('.turtle-log-panel');
     const bounds = panel.getBoundingClientRect();
     const map = document.querySelector('.world-viewport').getBoundingClientRect();
     const side = document.querySelector('.turtle-diagnostics');
+    const footer = document.querySelector('.world-footer').getBoundingClientRect();
     return {
-      bottom: Math.abs(bounds.bottom - innerHeight) < 1,
+      bottom: Math.abs(bounds.bottom - footer.top) < 1,
       viewportWidth: Math.abs(bounds.width - map.width) < 1,
-      fullHeightSide: Math.abs(side.getBoundingClientRect().height - innerHeight) < 1,
+      fullHeightSide: Math.abs(side.getBoundingClientRect().bottom - footer.top) < 1,
       belowMap: bounds.top >= map.bottom - 1,
       noSideLogs: !side.querySelector('[role="log"]'),
       selected: panel.querySelector('header').textContent.includes('Logs · #${device.device_id}'),
@@ -243,8 +261,9 @@ try {
     const panel = document.querySelector('.turtle-log-panel').getBoundingClientRect();
     const map = document.querySelector('.world-viewport').getBoundingClientRect();
     const side = document.querySelector('.turtle-diagnostics').getBoundingClientRect();
+    const footer = document.querySelector('.world-footer').getBoundingClientRect();
     return { noOverflow: document.documentElement.scrollWidth <= innerWidth,
-      bottom: Math.abs(panel.bottom - innerHeight) < 1,
+      bottom: Math.abs(panel.bottom - footer.top) < 1 && Math.abs(footer.bottom - innerHeight) < 1,
       stacked: panel.top >= side.bottom - 1 && side.top >= map.bottom - 1,
       following: document.querySelector('.turtle-log-panel').textContent.includes('Following'),
       usable: map.height > 150 && document.querySelector('.turtle-log-viewport').clientHeight > 50 };
@@ -348,7 +367,7 @@ try {
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
   await waitForValue('.account-tools input[aria-label="Password-reset key"]', '')
   assert.deepEqual(errors, [], 'Browser console errors')
-  console.log('Browser smoke passed: auth/admin, enrollment, bottom logs with selection/following, full-height sidebar, mobile layout, camera gizmo and logout/data clearing')
+  console.log('Browser smoke passed: auth/admin, enrollment, bottom logs, statistics footer, responsive layout, camera gizmo and logout/data clearing')
 } finally {
   clearInterval(heartbeat)
   turtle.close()
