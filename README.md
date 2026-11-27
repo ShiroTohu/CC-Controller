@@ -23,6 +23,13 @@ heartbeats, block observations, and colored diagnostic logs. The browser renders
 the turtle model and updates the world/status/log panel live. See
 [setup, controls, and limitations](docs/turtle-telemetry.md).
 
+## Autonomous exploration
+
+Press **R** on the turtle to start/resume bounded, non-destructive 3D exploration.
+It surveys reachable air around trees and into connected caves using frontier
+selection and A* routes, with fuel-aware return and saved progress. **X** pauses.
+See [exploration setup, limits, and first in-game checks](docs/exploration.md).
+
 ## Accounts and turtle enrollment
 
 See [authentication setup and security boundaries](docs/authentication.md).
@@ -60,7 +67,7 @@ SQLite data persists in the `backend-data` Docker volume across container restar
 The services are bound to localhost for local development only. For Minecraft on
 another computer, deliberately configure network access and update the hardcoded
 addresses in `computers/installer/install.lua` and
-`computers/main/controller/websocket.lua`. CC:Tweaked must allow HTTP and WebSocket
+`computers/main/controller/config.lua`. CC:Tweaked must allow HTTP and WebSocket
 requests to the server address.
 
 ```sh

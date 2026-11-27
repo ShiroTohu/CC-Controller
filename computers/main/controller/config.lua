@@ -7,4 +7,9 @@ return {
     log_limit = 120,
     log_message_limit = 256,
     block_queue_limit = 128,
+    -- Bounded, non-destructive expeditions around the first R/start position.
+    exploration = {
+        radius = 32, depth = 384, height = 16,
+        max_cells = 4096, max_steps = 10000, fuel_reserve = 20,
+    },
 }

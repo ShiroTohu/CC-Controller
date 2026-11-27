@@ -63,6 +63,13 @@ for _, action in ipairs({ "inspect", "inspectUp", "inspectDown" }) do
 end
 
 local controller = require("controller/turtle")
+local original_block = controller.network.block
+local observation
+controller.network.block = function(name, x, y, z) observation = { name, x, y, z } end
+turtle.inspect()
+equal(observation[1], "minecraft:air")
+equal(observation[4], -1)
+controller.network.block = original_block
 equal(writes, 0) -- Valid existing position does not prompt or rewrite on boot.
 equal(controller.position.get().direction, "north")
 turtle.forward()
@@ -253,9 +260,12 @@ equal(offsets[3], 0)
 equal(offsets[4], 3)
 equal(offsets[5], 0)
 local stop_checks = 0
+package.loaded["controller/exploration"] = { run = function(stop)
+    while not stop() do end
+end }
 assert(loadfile("computers/main/main.lua"))(function()
     stop_checks = stop_checks + 1
     return stop_checks >= 4
 end)
-equal(writes, boot_writes + 1) -- Stops after one completed descent, not mid-action.
+equal(writes, boot_writes) -- Cancellation is passed through without issuing movement.
 print("Lua controller tests passed: movement/failures, bounded/color/scroll logs, telemetry/reconnect, idle boot")

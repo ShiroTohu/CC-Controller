@@ -141,6 +141,15 @@ general remote command execution remains separate.
 Mocked Lua, backend integration, frontend state, and browser smoke checks cover
 the new paths; real in-game verification is still required.
 
+### Autonomous exploration
+
+The former climb-over-obstacles spiral is replaced by bounded, non-destructive
+3D frontier surveying with known-air A* routes, all-six-neighbor inspection,
+fuel-aware return, and pause/resume checkpoints. Air observations clear stale
+rendered blocks. See [exploration controls, bounds, and verification](exploration.md).
+Simulated trees/caves and the browser air-update path are tested; an actual
+Minecraft expedition and review of its resulting map are the next acceptance step.
+
 Restore useful turtle data and diagnostics as part of the initial rebuild, not as
 a later enhancement. The exact telemetry schema and storage design still need
 agreement.

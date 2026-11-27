@@ -42,8 +42,8 @@ coordinates/facing, and current-program header. It connects automatically and
 | W / S | Move forward / backward |
 | A / D | Turn left / right |
 | Space / Left Shift | Move up / down |
-| R | Start terrain scanning |
-| X | Request scanner stop between actions |
+| R | Start/resume non-destructive world exploration |
+| X | Pause exploration between actions |
 | Q | Stop the controller and return to the shell; waits for an active scanner to stop |
 | E | Enter a new single-use enrollment key while idle |
 | Page Up / Page Down | Scroll older / newer log rows |
@@ -64,9 +64,11 @@ terminal multiplexer for arbitrary shell programs.
 
 ## Storage and reconnect behavior
 
-- The turtle has seven installed Lua program/config files. Logging creates no
+- Installed Lua files are listed dynamically in `/manifest`. Logging creates no
   files. `position.json` is written during movement/turns; `credentials.json` is
   written only on enrollment. Do not share that credential file.
+- The [world explorer](exploration.md) additionally saves bounded planning progress
+  in `exploration.json` with a recovery copy. Startup remains idle.
 - Local history and unsent-log queues are each capped at **120 entries** with
   **256 characters per message**. Entries share references while in both queues;
   message text is bounded to roughly 60 KiB at worst, plus Lua table/UI overhead.
@@ -99,7 +101,7 @@ header. Minecraft IDs are metadata, not authentication or global identity:
 | `register` | `label`, `type: "turtle"`, integer `x/y/z`, cardinal `direction`; receives `registered` |
 | `position` | Integer `x/y/z`, cardinal `direction`; sent after successful movement/turns |
 | `heartbeat` | Current pose; receives `heartbeat` with server time |
-| `block` | `name`, `x/y/z`, optional `direction`; updates the world |
+| `block` | `name`, `x/y/z`, optional `direction`; updates the world, including air observations |
 | `log` | `level: debug/info/warning/error`, `message`; stored and streamed |
 
 Invalid packets receive an `error` response without crashing a healthy socket.
@@ -113,7 +115,7 @@ events. Reconnecting clients receive a fresh snapshot. Slow clients are
 disconnected to resynchronize rather than allowing unbounded queues.
 
 The browser normalizes the GLB model to fit a block and rotates it by the reported
-cardinal direction. A forward marker makes the facing explicit. Focus moves the
+cardinal direction. The model's front shows its facing, without an extra arrow. Focus moves the
 camera to a selected turtle; routine telemetry does not reset the user's camera.
 
 ### Deliberate boundaries

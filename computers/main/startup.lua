@@ -35,16 +35,16 @@ end
 local function worker()
     while true do
         local _, action = os.pullEvent("controller_action")
-        program = action == "scan" and "Terrain scanner" or action
+        program = action == "scan" and "World explorer" or action
         local ok, failure = pcall(function()
             if action == "scan" then
-                logger.info("Starting terrain scanner (X stops safely)")
+                logger.info("Starting world explorer (X pauses safely)")
                 local scanner, reason = loadfile("main.lua")
                 if not scanner then error(reason, 0) end
                 -- Pass cancellation explicitly; CC program environments need
                 -- not share globals. Never cancel an in-flight turtle action.
                 scanner(function() return stopping end)
-                logger.info("Terrain scanner stopped")
+                logger.info("World explorer paused/finished (R resumes)")
             else
                 turtle[action]()
             end

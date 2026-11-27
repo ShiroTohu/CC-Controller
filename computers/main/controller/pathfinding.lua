@@ -3,7 +3,7 @@ local planner = {}
 planner.deltas = { { 1, 0, 0 }, { -1, 0, 0 }, { 0, 0, 1 },
     { 0, 0, -1 }, { 0, 1, 0 }, { 0, -1, 0 } }
 
-function planner.key(p) return p.x .. "," .. p.y .. "," .. p.z end
+function planner.key(p) return string.format("%d,%d,%d", p.x, p.y, p.z) end
 function planner.point(key)
     local x, y, z = key:match("^(%-?%d+),(%-?%d+),(%-?%d+)$")
     if x then return { x = tonumber(x), y = tonumber(y), z = tonumber(z) } end
@@ -15,7 +15,8 @@ function planner.distance(a, b)
     return math.abs(a.x - b.x) + math.abs(a.y - b.y) + math.abs(a.z - b.z)
 end
 function planner.inside(p, home, limits)
-    return math.abs(p.x - home.x) <= limits.radius and math.abs(p.z - home.z) <= limits.radius
+    return math.abs(p.x) <= 30000000 and math.abs(p.z) <= 30000000
+        and math.abs(p.x - home.x) <= limits.radius and math.abs(p.z - home.z) <= limits.radius
         and p.y >= math.max(-64, home.y - limits.depth)
         and p.y <= math.min(319, home.y + limits.height)
 end
