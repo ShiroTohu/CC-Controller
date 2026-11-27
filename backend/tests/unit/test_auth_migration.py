@@ -17,10 +17,24 @@ def test_legacy_migration_backup_and_adoption(tmp_path):
     database = tmp_path / "legacy.db"
     engine = create_engine(f"sqlite:///{database}")
     with engine.begin() as connection:
-        connection.execute(text("CREATE TABLE computer (id INTEGER PRIMARY KEY, label VARCHAR NOT NULL, type VARCHAR NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, direction VARCHAR, online BOOLEAN NOT NULL, last_online DATETIME NOT NULL, UNIQUE(x,y,z))"))
-        connection.execute(text("CREATE TABLE block (id INTEGER PRIMARY KEY, x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, name VARCHAR NOT NULL, direction VARCHAR, UNIQUE(x,y,z))"))
-        connection.execute(text("INSERT INTO computer VALUES (7,'Legacy','turtle',0,63,0,'north',0,'2025-01-01 00:00:00')"))
-        connection.execute(text("INSERT INTO block VALUES (8,0,62,0,'minecraft:stone',NULL)"))
+        connection.execute(
+            text(
+                "CREATE TABLE computer (id INTEGER PRIMARY KEY, label VARCHAR NOT NULL, type VARCHAR NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, direction VARCHAR, online BOOLEAN NOT NULL, last_online DATETIME NOT NULL, UNIQUE(x,y,z))"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE TABLE block (id INTEGER PRIMARY KEY, x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL, name VARCHAR NOT NULL, direction VARCHAR, UNIQUE(x,y,z))"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO computer VALUES (7,'Legacy','turtle',0,63,0,'north',0,'2025-01-01 00:00:00')"
+            )
+        )
+        connection.execute(
+            text("INSERT INTO block VALUES (8,0,62,0,'minecraft:stone',NULL)")
+        )
     migrate_ownership(engine)
     SQLModel.metadata.create_all(engine)
     migrate_ownership(engine)  # Idempotent: no additional backup/rebuild.
@@ -36,7 +50,9 @@ def test_legacy_migration_backup_and_adoption(tmp_path):
 
 
 def test_enrollment_claim_is_atomic(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'race.db'}", connect_args={"check_same_thread": False})
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'race.db'}", connect_args={"check_same_thread": False}
+    )
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
         user = bootstrap(session, "owner", "a-long-safe-password", "Race")
@@ -46,7 +62,9 @@ def test_enrollment_claim_is_atomic(tmp_path):
     def attempt(_):
         with Session(engine) as session:
             try:
-                enroll(session, secret, 10, {"x": 0, "y": 63, "z": 0, "direction": "north"})
+                enroll(
+                    session, secret, 10, {"x": 0, "y": 63, "z": 0, "direction": "north"}
+                )
                 return True
             except HTTPException:
                 session.rollback()

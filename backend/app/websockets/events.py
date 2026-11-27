@@ -1,10 +1,11 @@
 """Bounded fan-out with fresh, per-recipient authorization on every event."""
+
 import asyncio
 import json
 from contextlib import suppress
 from dataclasses import dataclass
 from time import time
-from fastapi import WebSocket
+from fastapi import HTTPException, WebSocket
 from sqlmodel import Session
 
 from app.core.database import get_engine
@@ -24,9 +25,19 @@ class StreamContext:
         with Session(get_engine()) as session:
             record = session.get(BrowserSession, self.session_hash)
             user = session.get(User, self.user_id)
-            if not record or record.user_id != self.user_id or record.expires_at <= time() or not user or not user.enabled:
+            if (
+                not record
+                or record.user_id != self.user_id
+                or record.expires_at <= time()
+                or not user
+                or not user.enabled
+                or user.org_id != self.org_id
+            ):
                 return None
-            return get_scope(session, user, self.world_id, self.dimension)
+            try:
+                return get_scope(session, user, self.world_id, self.dimension)
+            except HTTPException:
+                return None
 
 
 @dataclass
@@ -39,7 +50,9 @@ class ClientEvents:
     def __init__(self):
         self.clients: dict[WebSocket, Subscription] = {}
 
-    def subscribe(self, websocket: WebSocket, snapshot: dict, context: StreamContext) -> asyncio.Queue:
+    def subscribe(
+        self, websocket: WebSocket, snapshot: dict, context: StreamContext
+    ) -> asyncio.Queue:
         queue = asyncio.Queue(maxsize=256)
         queue.put_nowait({"message": "snapshot", "data": snapshot})
         self.clients[websocket] = Subscription(queue, context)
@@ -55,7 +68,9 @@ class ClientEvents:
     async def invalidate(self, *, org_id=None, user_id=None):
         for websocket, subscription in list(self.clients.items()):
             context = subscription.context
-            if (org_id is None or context.org_id == org_id) and (user_id is None or context.user_id == user_id):
+            if (org_id is None or context.org_id == org_id) and (
+                user_id is None or context.user_id == user_id
+            ):
                 self.stop(websocket)
 
     async def publish(self, message: str, data: dict):
@@ -74,7 +89,12 @@ class ClientEvents:
             event = await queue.get()
             if event is None:
                 with suppress(Exception):
-                    await asyncio.wait_for(websocket.close(code=4003, reason="Resynchronize authorization"), timeout=5)
+                    await asyncio.wait_for(
+                        websocket.close(
+                            code=4003, reason="Resynchronize authorization"
+                        ),
+                        timeout=5,
+                    )
                 return
             subscription = self.clients.get(websocket)
             if subscription is None or subscription.context.scope() is None:

@@ -38,6 +38,8 @@ async def lifespan(app: FastAPI):
     # Startup
     public = urlsplit(settings.public_base_url)
     local = public.hostname in ("localhost", "127.0.0.1", "::1")
+    if public.path not in ("", "/") or public.query or public.fragment:
+        raise RuntimeError("PUBLIC_BASE_URL must be a website origin without a path/query/fragment")
     if (public.scheme != "https" and not (public.scheme == "http" and local)) or public.username or public.password:
         raise RuntimeError("PUBLIC_BASE_URL must use HTTPS outside loopback development")
     if public.scheme == "https" and not settings.secure_cookies:

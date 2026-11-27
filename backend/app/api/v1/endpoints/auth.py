@@ -1,4 +1,5 @@
 """Browser account flows and administrator-managed policy."""
+
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
@@ -9,10 +10,37 @@ from sqlmodel import select
 from app.core.config import get_settings
 from app.core.database import SessionDep
 from app.core.rate_limits import rate_limits
-from app.core.security import (CSRF_COOKIE, SESSION_COOKIE, CurrentUser, audit, check_origin,
-                               digest, issue_session, passwords, policy, require_admin, verify_password)
-from app.models.auth import AuditEvent, BrowserSession, OIDCIdentity, Organisation, User, World
-from app.services.auth_service import consume_token, new_token, provision_user, user_info
+from app.core.security import (
+    CSRF_COOKIE,
+    SESSION_COOKIE,
+    CurrentUser,
+    audit,
+    check_origin,
+    cookie_name,
+    digest,
+    issue_session,
+    passwords,
+    policy,
+    require_admin,
+    verify_password,
+)
+from app.models.auth import (
+    AuditEvent,
+    BrowserSession,
+    OIDCIdentity,
+    Organisation,
+    User,
+    World,
+)
+from app.models.auth import DeviceCredential
+from app.models.auth import OneTimeToken
+from app.models.computers import Computer
+from app.services.auth_service import (
+    consume_token,
+    new_token,
+    provision_user,
+    user_info,
+)
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -74,24 +102,34 @@ class WorldCreate(BaseModel):
 def limit(request: Request, kind: str, maximum: int = 10, period=60):
     # Do not trust X-Forwarded-For from arbitrary clients; configure the ASGI
     # server's trusted proxy list when deploying behind a reverse proxy.
-    rate_limits.consume((kind, request.client.host if request.client else "unknown"), maximum, period)
+    rate_limits.consume(
+        (kind, request.client.host if request.client else "unknown"), maximum, period
+    )
 
 
 async def invalidate(org_id=None, user_id=None):
     from app.websockets.events import client_events
+
     await client_events.invalidate(org_id=org_id, user_id=user_id)
 
 
 @router.get("/options")
 def options(session: SessionDep):
     row = policy(session)
-    return {"registration_mode": row.registration_mode, "login_mode": row.login_mode,
-            "oidc_available": bool(get_settings().oidc_issuer and get_settings().oidc_client_id),
-            "setup_required": session.exec(select(User.id)).first() is None}
+    return {
+        "registration_mode": row.registration_mode,
+        "login_mode": row.login_mode,
+        "oidc_available": bool(
+            get_settings().oidc_issuer and get_settings().oidc_client_id
+        ),
+        "setup_required": session.exec(select(User.id)).first() is None,
+    }
 
 
 @router.post("/login")
-async def login(data: Credentials, request: Request, response: Response, session: SessionDep):
+async def login(
+    data: Credentials, request: Request, response: Response, session: SessionDep
+):
     check_origin(request.headers.get("origin"))
     limit(request, "login", 20)
     rate_limits.consume(("login-name", data.username), 10)
@@ -114,13 +152,21 @@ def me(user: CurrentUser, response: Response, session: SessionDep):
 
 
 @router.post("/logout")
-async def logout(user: CurrentUser, request: Request, response: Response, session: SessionDep):
-    record = session.get(BrowserSession, digest(request.cookies.get(SESSION_COOKIE, "")))
+async def logout(
+    user: CurrentUser, request: Request, response: Response, session: SessionDep
+):
+    record = session.get(
+        BrowserSession, digest(request.cookies.get(cookie_name(SESSION_COOKIE), ""))
+    )
     if record:
         session.delete(record)
         session.commit()
-    response.delete_cookie(SESSION_COOKIE, path="/")
-    response.delete_cookie(CSRF_COOKIE, path="/")
+    response.delete_cookie(
+        cookie_name(SESSION_COOKIE), path="/", secure=get_settings().secure_cookies
+    )
+    response.delete_cookie(
+        cookie_name(CSRF_COOKIE), path="/", secure=get_settings().secure_cookies
+    )
     audit(session, "logout", user)
     await invalidate(user_id=user.id)
     return {"ok": True}
@@ -133,7 +179,9 @@ async def register(data: Registration, request: Request, session: SessionDep):
     if policy(session).login_mode == "oidc":
         raise HTTPException(403, "Use OpenID Connect registration")
     try:
-        user = provision_user(session, data.username, data.password, invitation=data.invitation)
+        user = provision_user(
+            session, data.username, data.password, invitation=data.invitation
+        )
         session.commit()
     except IntegrityError:
         session.rollback()
@@ -159,7 +207,11 @@ async def issue_reset(user_id: int, user: CurrentUser, session: SessionDep):
     target = session.get(User, user_id)
     if target is None or target.org_id != user.org_id:
         raise HTTPException(404, "User not found")
-    if target.role in ("owner", "admin") and user.role != "owner" and target.id != user.id:
+    if (
+        target.role in ("owner", "admin")
+        and user.role != "owner"
+        and target.id != user.id
+    ):
         raise HTTPException(403, "Owner permission required")
     if target.is_server_admin and not user.is_server_admin:
         raise HTTPException(403, "Server administrator permission required")
@@ -177,6 +229,12 @@ async def reset_password(data: ResetPassword, request: Request, session: Session
     user.password_hash = passwords.hash(data.password)
     session.add(user)
     session.exec(delete(BrowserSession).where(BrowserSession.user_id == user.id))
+    session.exec(
+        delete(OneTimeToken).where(
+            (OneTimeToken.issuer_id == user.id)
+            | ((OneTimeToken.kind == "reset") & (OneTimeToken.user_id == user.id))
+        )
+    )
     session.commit()
     audit(session, "password_reset", user)
     await invalidate(user_id=user.id)
@@ -189,7 +247,9 @@ def organisation(user: CurrentUser, session: SessionDep):
 
 
 @router.put("/organisation")
-async def update_organisation(data: OrgSettings, user: CurrentUser, session: SessionDep):
+async def update_organisation(
+    data: OrgSettings, user: CurrentUser, session: SessionDep
+):
     require_admin(user)
     if data.share_control and not data.share_turtles:
         raise HTTPException(400, "Enable turtle visibility before sharing control")
@@ -200,18 +260,28 @@ async def update_organisation(data: OrgSettings, user: CurrentUser, session: Ses
     session.commit()
     audit(session, "organisation_policy_updated", user)
     await invalidate(org_id=user.org_id)
+    session.refresh(org)
     return org
 
 
 @router.get("/members")
 def members(user: CurrentUser, session: SessionDep):
     require_admin(user)
-    return [{"id": row.id, "username": row.username, "role": row.role, "enabled": row.enabled}
-            for row in session.exec(select(User).where(User.org_id == user.org_id)).all()]
+    return [
+        {
+            "id": row.id,
+            "username": row.username,
+            "role": row.role,
+            "enabled": row.enabled,
+        }
+        for row in session.exec(select(User).where(User.org_id == user.org_id)).all()
+    ]
 
 
 @router.put("/members/{user_id}")
-async def update_member(user_id: int, data: MemberUpdate, user: CurrentUser, session: SessionDep):
+async def update_member(
+    user_id: int, data: MemberUpdate, user: CurrentUser, session: SessionDep
+):
     require_admin(user)
     target = session.get(User, user_id)
     if target is None or target.org_id != user.org_id:
@@ -221,21 +291,37 @@ async def update_member(user_id: int, data: MemberUpdate, user: CurrentUser, ses
     if target.is_server_admin and not user.is_server_admin:
         raise HTTPException(403, "Server administrator permission required")
     if target.role == "owner" and (data.role != "owner" or not data.enabled):
-        owners = session.exec(select(User).where(User.org_id == user.org_id, User.role == "owner", User.enabled == True)).all()  # noqa: E712
+        owners = session.exec(
+            select(User).where(
+                User.org_id == user.org_id, User.role == "owner", User.enabled.is_(True)
+            )
+        ).all()  # noqa: E712
         if len(owners) <= 1:
             raise HTTPException(409, "Cannot remove the last organisation owner")
     if target.is_server_admin and not data.enabled:
-        administrators = session.exec(select(User).where(User.is_server_admin == True, User.enabled == True)).all()  # noqa: E712
+        administrators = session.exec(
+            select(User).where(User.is_server_admin.is_(True), User.enabled.is_(True))
+        ).all()  # noqa: E712
         if len(administrators) <= 1:
             raise HTTPException(409, "Cannot disable the last server administrator")
     target.role, target.enabled = data.role, data.enabled
     session.add(target)
     if not target.enabled:
         session.exec(delete(BrowserSession).where(BrowserSession.user_id == target.id))
+        for credential in session.exec(
+            select(DeviceCredential).where(
+                DeviceCredential.computer_id.in_(
+                    select(Computer.id).where(Computer.owner_id == target.id)
+                )
+            )
+        ).all():
+            credential.revoked = True
+            session.add(credential)
     session.commit()
     audit(session, "membership_updated", user, user_id)
     await invalidate(org_id=user.org_id)
     from app.services.device_service import disconnect_user
+
     if not target.enabled:
         await disconnect_user(target.id)
     return {"ok": True}
@@ -251,6 +337,7 @@ async def create_world(data: WorldCreate, user: CurrentUser, session: SessionDep
     session.commit()
     session.refresh(world)
     audit(session, "world_created", user, world.id)
+    session.refresh(world)
     return world
 
 
@@ -263,10 +350,22 @@ def server_settings(user: CurrentUser, session: SessionDep):
 @router.put("/server")
 async def update_server(data: PolicySettings, user: CurrentUser, session: SessionDep):
     require_admin(user, server=True)
-    if data.login_mode != "password" and not (get_settings().oidc_issuer and get_settings().oidc_client_id):
+    if data.login_mode != "password" and not (
+        get_settings().oidc_issuer and get_settings().oidc_client_id
+    ):
         raise HTTPException(400, "Configure OIDC on the server first")
-    if data.login_mode == "oidc" and not session.exec(select(OIDCIdentity).where(OIDCIdentity.user_id == user.id)).first():
-        raise HTTPException(409, "Link your OIDC identity before disabling password login")
+    if (
+        data.login_mode == "oidc"
+        and not session.exec(
+            select(OIDCIdentity).where(
+                OIDCIdentity.user_id == user.id,
+                OIDCIdentity.issuer == get_settings().oidc_issuer,
+            )
+        ).first()
+    ):
+        raise HTTPException(
+            409, "Link your OIDC identity before disabling password login"
+        )
     row = policy(session)
     for key, value in data.model_dump().items():
         setattr(row, key, value)
@@ -274,6 +373,7 @@ async def update_server(data: PolicySettings, user: CurrentUser, session: Sessio
     session.commit()
     audit(session, "server_policy_updated", user)
     await invalidate()
+    session.refresh(row)
     return row
 
 
@@ -281,18 +381,41 @@ async def update_server(data: PolicySettings, user: CurrentUser, session: Sessio
 async def create_user(data: AdminUser, user: CurrentUser, session: SessionDep):
     require_admin(user, server=True)
     try:
-        target = provision_user(session, data.username, data.password, administrative=True,
-                                admin_org=data.org_id, role=data.role)
+        target = provision_user(
+            session,
+            data.username,
+            data.password,
+            administrative=True,
+            admin_org=data.org_id,
+            role=data.role,
+        )
         session.commit()
     except IntegrityError:
         session.rollback()
         raise HTTPException(409, "Username unavailable")
     audit(session, "account_created", user, target.id)
-    return {"id": target.id, "username": target.username, "org_id": target.org_id, "role": target.role}
+    return {
+        "id": target.id,
+        "username": target.username,
+        "org_id": target.org_id,
+        "role": target.role,
+    }
 
 
 @router.get("/audit")
 def audit_events(user: CurrentUser, session: SessionDep):
     require_admin(user)
-    return session.exec(select(AuditEvent).where(AuditEvent.org_id == user.org_id)
-                         .order_by(AuditEvent.id.desc()).limit(200)).all()
+    return session.exec(
+        select(AuditEvent)
+        .where(AuditEvent.org_id == user.org_id)
+        .order_by(AuditEvent.id.desc())
+        .limit(200)
+    ).all()
+
+
+@router.get("/server/audit")
+def server_audit_events(user: CurrentUser, session: SessionDep):
+    require_admin(user, server=True)
+    return session.exec(
+        select(AuditEvent).order_by(AuditEvent.id.desc()).limit(200)
+    ).all()

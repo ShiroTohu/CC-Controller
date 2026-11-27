@@ -1,4 +1,5 @@
 """Bound incoming JSON bodies before parsing and keep sensitive responses private."""
+
 import asyncio
 from starlette.responses import JSONResponse
 
@@ -19,11 +20,15 @@ class RequestBodyLimit:
                         return
                     body.extend(event.get("body", b""))
                     if len(body) > 16384:
-                        return await JSONResponse({"detail": "Request exceeds 16 KiB"}, status_code=413)(scope, receive, send)
+                        return await JSONResponse(
+                            {"detail": "Request exceeds 16 KiB"}, status_code=413
+                        )(scope, receive, send)
                     if not event.get("more_body", False):
                         break
         except TimeoutError:
-            return await JSONResponse({"detail": "Request body timed out"}, status_code=408)(scope, receive, send)
+            return await JSONResponse(
+                {"detail": "Request body timed out"}, status_code=408
+            )(scope, receive, send)
         delivered = False
 
         async def bounded_receive():

@@ -1,4 +1,5 @@
 """Device credentials are capabilities for one server-assigned computer only."""
+
 import secrets
 from contextlib import suppress
 from fastapi import HTTPException
@@ -16,12 +17,25 @@ from app.websockets.manager import computer_manager
 
 
 def authenticate_device(session: Session, authorization: str | None):
-    if not authorization or not authorization.startswith("Bearer ") or len(authorization) > 256:
+    if (
+        not authorization
+        or not authorization.startswith("Bearer ")
+        or len(authorization) > 256
+    ):
         raise HTTPException(401, "Enrollment required")
-    credential = session.exec(select(DeviceCredential).where(
-        DeviceCredential.token_hash == digest(authorization[7:]))).first()
-    computer = session.get(Computer, credential.computer_id) if credential and not credential.revoked else None
-    user = session.get(User, computer.owner_id) if computer and computer.owner_id else None
+    credential = session.exec(
+        select(DeviceCredential).where(
+            DeviceCredential.token_hash == digest(authorization[7:])
+        )
+    ).first()
+    computer = (
+        session.get(Computer, credential.computer_id)
+        if credential and not credential.revoked
+        else None
+    )
+    user = (
+        session.get(User, computer.owner_id) if computer and computer.owner_id else None
+    )
     if user is None or not user.enabled or user.org_id != computer.org_id:
         raise HTTPException(401, "Enrollment required")
     return computer, user
@@ -34,15 +48,41 @@ def enroll(session: Session, key: str, minecraft_id: int, pose: dict):
     if owner is None or not owner.enabled or owner.org_id != token.org_id:
         raise HTTPException(400, "Invalid or expired key")
     computer = session.get(Computer, token.computer_id) if token.computer_id else None
-    if token.computer_id and (computer is None or computer.owner_id != owner.id or computer.org_id != token.org_id):
+    if token.computer_id and (
+        computer is None
+        or computer.owner_id != owner.id
+        or computer.org_id != token.org_id
+    ):
         raise HTTPException(400, "Invalid or expired key")
+    issuer = session.get(User, token.issuer_id)
+    if (
+        computer is not None
+        and issuer.id != computer.owner_id
+        and issuer.role not in ("owner", "admin")
+    ):
+        raise HTTPException(403, "The key issuer can no longer manage this turtle")
     if computer is None:
-        owned = session.exec(select(func.count()).select_from(Computer).where(Computer.owner_id == owner.id)).one()
-        total = session.exec(select(func.count()).select_from(Computer).where(Computer.org_id == owner.org_id)).one()
+        owned = session.exec(
+            select(func.count())
+            .select_from(Computer)
+            .where(Computer.owner_id == owner.id)
+        ).one()
+        total = session.exec(
+            select(func.count())
+            .select_from(Computer)
+            .where(Computer.org_id == owner.org_id)
+        ).one()
         if owned >= config.devices_per_user or total >= config.devices_per_org:
             raise HTTPException(409, "Device quota reached")
-        computer = Computer(org_id=token.org_id, owner_id=owner.id, world_id=token.world_id,
-                            dimension=token.dimension, minecraft_id=minecraft_id, type="turtle", **pose)
+        computer = Computer(
+            org_id=token.org_id,
+            owner_id=owner.id,
+            world_id=token.world_id,
+            dimension=token.dimension,
+            minecraft_id=minecraft_id,
+            type="turtle",
+            **pose,
+        )
         session.add(computer)
         session.flush()
     else:
@@ -53,22 +93,38 @@ def enroll(session: Session, key: str, minecraft_id: int, pose: dict):
     if credential:
         credential.token_hash, credential.revoked = digest(secret), False
     else:
-        credential = DeviceCredential(computer_id=computer.id, token_hash=digest(secret))
+        credential = DeviceCredential(
+            computer_id=computer.id, token_hash=digest(secret)
+        )
     session.add(credential)
     session.commit()
-    audit(session, "device_enrolled", owner, computer.id)
-    return {"device_id": computer.id, "credential": secret, "world_id": computer.world_id,
-            "dimension": computer.dimension}
+    audit(session, "device_enrolled", issuer, computer.id)
+    return {
+        "device_id": computer.id,
+        "credential": secret,
+        "world_id": computer.world_id,
+        "dimension": computer.dimension,
+    }
 
 
 def ingestion_limit(session: Session, computer: Computer, kind: str):
     config = policy(session)
     if kind == "block":
-        rate_limits.consume(("blocks-device", computer.id), config.blocks_per_minute, burst=10)
-        rate_limits.consume(("blocks-user", computer.owner_id), config.blocks_per_minute * 5, burst=30)
-        rate_limits.consume(("blocks-org", computer.org_id), config.blocks_per_minute * 20, burst=60)
+        rate_limits.consume(
+            ("blocks-device", computer.id), config.blocks_per_minute, burst=10
+        )
+        rate_limits.consume(
+            ("blocks-user", computer.owner_id), config.blocks_per_minute * 5, burst=30
+        )
+        rate_limits.consume(
+            ("blocks-org", computer.org_id), config.blocks_per_minute * 20, burst=60
+        )
     elif kind == "log":
-        for name, value, limit in [("device", computer.id, 120), ("user", computer.owner_id, 600), ("org", computer.org_id, 2400)]:
+        for name, value, limit in [
+            ("device", computer.id, 120),
+            ("user", computer.owner_id, 600),
+            ("org", computer.org_id, 2400),
+        ]:
             rate_limits.consume(("logs-" + name, value), limit, burst=min(limit, 30))
     else:
         rate_limits.consume(("telemetry", computer.id), 600, burst=60)
@@ -78,8 +134,12 @@ def ingestion_limit(session: Session, computer: Computer, kind: str):
 
 def check_block_quota(session: Session, owner_id: int, org_id: int):
     config = policy(session)
-    owned = session.exec(select(func.count()).select_from(Block).where(Block.owner_id == owner_id)).one()
-    total = session.exec(select(func.count()).select_from(Block).where(Block.org_id == org_id)).one()
+    owned = session.exec(
+        select(func.count()).select_from(Block).where(Block.owner_id == owner_id)
+    ).one()
+    total = session.exec(
+        select(func.count()).select_from(Block).where(Block.org_id == org_id)
+    ).one()
     if owned >= config.blocks_per_user or total >= config.blocks_per_org:
         raise HTTPException(409, "Terrain storage quota reached")
 
@@ -94,6 +154,8 @@ async def disconnect_device(computer_id: int):
 
 async def disconnect_user(user_id: int):
     with Session(get_engine()) as session:
-        ids = session.exec(select(Computer.id).where(Computer.owner_id == user_id)).all()
+        ids = session.exec(
+            select(Computer.id).where(Computer.owner_id == user_id)
+        ).all()
     for computer_id in ids:
         await disconnect_device(computer_id)

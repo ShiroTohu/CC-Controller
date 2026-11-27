@@ -28,6 +28,8 @@ def setup_logging():
         ]
     )
     logging.getLogger("uvicorn.access").addFilter(HideAuthQueries())
+    logging.getLogger("authlib").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     
     # Set specific loggers
     logging.getLogger("sqlalchemy.engine").setLevel(

@@ -1,4 +1,5 @@
 """Per-user observations with independently configurable organisation visibility."""
+
 from fastapi import HTTPException
 from sqlmodel import Session
 from app.core.rate_limits import rate_limits
@@ -15,22 +16,38 @@ class BlockService:
         self.session, self.scope = session, scope
 
     def get_all_blocks(self):
-        rows = self.session.exec(self.scope.query(Block, kind="map").order_by(Block.id)).all()
+        rows = self.session.exec(
+            self.scope.query(Block, kind="map").order_by(Block.id)
+        ).all()
         # Latest-created observation wins duplicate shared coordinates. Private
         # observations remain separate in storage when sharing is switched off.
         return list({(row.x, row.y, row.z): row for row in rows}.values())
 
     def get_block_by_position(self, x, y, z, *, owned=False):
-        return self.session.exec(self.scope.query(Block, kind="map", owned=owned).where(
-            Block.x == x, Block.y == y, Block.z == z).order_by(Block.id.desc())).first()
+        return self.session.exec(
+            self.scope.query(Block, kind="map", owned=owned)
+            .where(Block.x == x, Block.y == y, Block.z == z)
+            .order_by(Block.id.desc())
+        ).first()
 
     def create_block(self, data: BlockCreate):
         config = policy(self.session)
-        rate_limits.consume(("blocks-user", self.scope.user.id), config.blocks_per_minute * 5, burst=30)
-        rate_limits.consume(("blocks-org", self.scope.user.org_id), config.blocks_per_minute * 20, burst=60)
+        rate_limits.consume(
+            ("blocks-user", self.scope.user.id), config.blocks_per_minute * 5, burst=30
+        )
+        rate_limits.consume(
+            ("blocks-org", self.scope.user.org_id),
+            config.blocks_per_minute * 20,
+            burst=60,
+        )
         coordinates = {key: getattr(data, key) for key in ("x", "y", "z")}
-        if self.session.exec(self.scope.query(Computer, owned=True).filter_by(**coordinates)).first():
-            raise HTTPException(409, f"A computer already exists at coordinates ({data.x}, {data.y}, {data.z})")
+        if self.session.exec(
+            self.scope.query(Computer, owned=True).filter_by(**coordinates)
+        ).first():
+            raise HTTPException(
+                409,
+                f"A computer already exists at coordinates ({data.x}, {data.y}, {data.z})",
+            )
         if self.get_block_by_position(**coordinates, owned=True):
             raise HTTPException(409, "Block already exists at these coordinates")
         check_block_quota(self.session, self.scope.user.id, self.scope.user.org_id)
@@ -61,7 +78,10 @@ class BlockService:
         self.session.commit()
 
     def get_blocks_in_area(self, x1, y1, z1, x2, y2, z2):
-        return [row for row in self.get_all_blocks()
-                if min(x1, x2) <= row.x <= max(x1, x2)
-                and min(y1, y2) <= row.y <= max(y1, y2)
-                and min(z1, z2) <= row.z <= max(z1, z2)]
+        return [
+            row
+            for row in self.get_all_blocks()
+            if min(x1, x2) <= row.x <= max(x1, x2)
+            and min(y1, y2) <= row.y <= max(y1, y2)
+            and min(z1, z2) <= row.z <= max(z1, z2)
+        ]

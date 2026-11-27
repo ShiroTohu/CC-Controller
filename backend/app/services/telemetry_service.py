@@ -1,4 +1,5 @@
 """Database operations shared by the read-only stream and turtle socket."""
+
 from datetime import datetime, timezone
 from sqlalchemy import delete
 from sqlmodel import Session, select
@@ -19,7 +20,13 @@ def serialize(row) -> dict:
     return data
 
 
-def recent_logs(session: Session, computer_id: int | None = None, limit: int = 200, *, scope: Scope | None = None):
+def recent_logs(
+    session: Session,
+    computer_id: int | None = None,
+    limit: int = 200,
+    *,
+    scope: Scope | None = None,
+):
     query = select(TurtleLog)
     if scope is not None:
         visible = scope.query(Computer).with_only_columns(Computer.id)
@@ -32,15 +39,26 @@ def recent_logs(session: Session, computer_id: int | None = None, limit: int = 2
 
 def serialize_log(session, entry):
     computer = session.get(Computer, entry.computer_id)
-    return {**serialize(entry), **{key: getattr(computer, key) for key in ("org_id", "owner_id", "world_id", "dimension")}}
+    return {
+        **serialize(entry),
+        **{
+            key: getattr(computer, key)
+            for key in ("org_id", "owner_id", "world_id", "dimension")
+        },
+    }
 
 
 def snapshot(scope: Scope) -> dict:
     with Session(get_engine()) as session:
         from app.services.block_service import BlockService
+
         return {
-            "computers": [serialize(row) for row in session.exec(scope.query(Computer)).all()],
-            "blocks": [serialize(row) for row in BlockService(session, scope).get_all_blocks()],
+            "computers": [
+                serialize(row) for row in session.exec(scope.query(Computer)).all()
+            ],
+            "blocks": [
+                serialize(row) for row in BlockService(session, scope).get_all_blocks()
+            ],
             "logs": recent_logs(session, scope=scope),
         }
 
@@ -51,9 +69,12 @@ def append_log(computer_id: int, level: str, message: str) -> dict:
         session.add(entry)
         session.flush()
         # Keep the newest N entries even if this turtle reconnects repeatedly.
-        stale_ids = select(TurtleLog.id).where(
-            TurtleLog.computer_id == computer_id
-        ).order_by(TurtleLog.id.desc()).offset(LOG_RETENTION)
+        stale_ids = (
+            select(TurtleLog.id)
+            .where(TurtleLog.computer_id == computer_id)
+            .order_by(TurtleLog.id.desc())
+            .offset(LOG_RETENTION)
+        )
         session.exec(delete(TurtleLog).where(TurtleLog.id.in_(stale_ids)))
         session.commit()
         session.refresh(entry)

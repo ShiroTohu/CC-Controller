@@ -1,4 +1,5 @@
 """Browser sessions, CSRF, origin checks and password hashing."""
+
 import hashlib
 import secrets
 from time import time
@@ -18,6 +19,10 @@ passwords = PasswordHash.recommended()
 _dummy_password = passwords.hash(secrets.token_urlsafe(32))
 SESSION_COOKIE = "cc_session"
 CSRF_COOKIE = "cc_csrf"
+
+
+def cookie_name(name: str) -> str:
+    return ("__Host-" if get_settings().secure_cookies else "") + name
 
 
 def digest(secret: str) -> str:
@@ -46,16 +51,26 @@ def policy(session: Session) -> ServerPolicy:
 
 
 def audit(session: Session, action: str, actor: User | None = None, target=""):
-    session.add(AuditEvent(action=action, actor_id=actor.id if actor else None,
-                           org_id=actor.org_id if actor else None, target=str(target)[:200]))
+    session.add(
+        AuditEvent(
+            action=action,
+            actor_id=actor.id if actor else None,
+            org_id=actor.org_id if actor else None,
+            target=str(target)[:200],
+        )
+    )
     session.flush()
-    old = select(AuditEvent.id).order_by(AuditEvent.id.desc()).offset(get_settings().audit_retention)
+    old = (
+        select(AuditEvent.id)
+        .order_by(AuditEvent.id.desc())
+        .offset(get_settings().audit_retention)
+    )
     session.exec(delete(AuditEvent).where(AuditEvent.id.in_(old)))
     session.commit()
 
 
 def find_session(connection, session: Session):
-    token = connection.cookies.get(SESSION_COOKIE, "")
+    token = connection.cookies.get(cookie_name(SESSION_COOKIE), "")
     record = session.get(BrowserSession, digest(token)) if token else None
     if record is None or record.expires_at <= time():
         raise HTTPException(401, "Login required")
@@ -82,20 +97,45 @@ def issue_session(response: Response, session: Session, user: User):
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     settings = get_settings()
     # Expired credentials are never accepted, but also prune their storage.
-    for old in session.exec(select(BrowserSession).where(BrowserSession.expires_at <= time())).all():
+    for old in session.exec(
+        select(BrowserSession).where(BrowserSession.expires_at <= time())
+    ).all():
         session.delete(old)
     # Bound concurrent sessions per user, oldest first.
-    existing = session.exec(select(BrowserSession).where(BrowserSession.user_id == user.id)
-                            .order_by(BrowserSession.expires_at.desc())).all()
+    existing = session.exec(
+        select(BrowserSession)
+        .where(BrowserSession.user_id == user.id)
+        .order_by(BrowserSession.expires_at.desc())
+    ).all()
     for old in existing[9:]:
         session.delete(old)
-    session.add(BrowserSession(token_hash=digest(token), user_id=user.id,
-                              csrf_hash=digest(csrf), expires_at=time() + settings.session_ttl_seconds))
+    session.add(
+        BrowserSession(
+            token_hash=digest(token),
+            user_id=user.id,
+            csrf_hash=digest(csrf),
+            expires_at=time() + settings.session_ttl_seconds,
+        )
+    )
     session.commit()
-    response.set_cookie(SESSION_COOKIE, token, httponly=True, secure=settings.secure_cookies,
-                        samesite="lax", max_age=settings.session_ttl_seconds, path="/")
-    response.set_cookie(CSRF_COOKIE, csrf, httponly=False, secure=settings.secure_cookies,
-                        samesite="lax", max_age=settings.session_ttl_seconds, path="/")
+    response.set_cookie(
+        cookie_name(SESSION_COOKIE),
+        token,
+        httponly=True,
+        secure=settings.secure_cookies,
+        samesite="lax",
+        max_age=settings.session_ttl_seconds,
+        path="/",
+    )
+    response.set_cookie(
+        cookie_name(CSRF_COOKIE),
+        csrf,
+        httponly=False,
+        secure=settings.secure_cookies,
+        samesite="lax",
+        max_age=settings.session_ttl_seconds,
+        path="/",
+    )
     response.headers["Cache-Control"] = "no-store"
 
 
@@ -109,5 +149,7 @@ def verify_password(password: str, stored: str | None) -> bool:
 
 
 def require_admin(user: User, *, server=False):
-    if (server and not user.is_server_admin) or (not server and user.role not in ("owner", "admin")):
+    if (server and not user.is_server_admin) or (
+        not server and user.role not in ("owner", "admin")
+    ):
         raise HTTPException(403, "Administrator permission required")

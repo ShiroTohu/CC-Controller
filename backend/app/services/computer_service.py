@@ -1,4 +1,5 @@
 """Scoped computer queries. No service method implicitly bypasses ownership."""
+
 from fastapi import HTTPException
 from sqlalchemy import delete, func
 from sqlalchemy.exc import IntegrityError
@@ -20,26 +21,44 @@ class ComputerService:
         return self.session.exec(self.scope.query(Computer).order_by(Computer.id)).all()
 
     def get_computer_by_id(self, computer_id: int):
-        return self.session.exec(self.scope.query(Computer).where(Computer.id == computer_id)).first()
+        return self.session.exec(
+            self.scope.query(Computer).where(Computer.id == computer_id)
+        ).first()
 
     def get_active_computers(self):
-        return self.session.exec(self.scope.query(Computer).where(Computer.online == True)).all()  # noqa: E712
+        return self.session.exec(
+            self.scope.query(Computer).where(Computer.online.is_(True))
+        ).all()  # noqa: E712
 
     def validate_position(self, values, exclude_id=None):
         coordinates = {key: values[key] for key in ("x", "y", "z")}
         location = f"({coordinates['x']}, {coordinates['y']}, {coordinates['z']})"
-        if self.session.exec(self.scope.query(Block, owned=True).filter_by(**coordinates)).first():
-            raise HTTPException(409, "A block already exists at coordinates " + location)
+        if self.session.exec(
+            self.scope.query(Block, owned=True).filter_by(**coordinates)
+        ).first():
+            raise HTTPException(
+                409, "A block already exists at coordinates " + location
+            )
         query = self.scope.query(Computer, owned=True).filter_by(**coordinates)
         if exclude_id is not None:
             query = query.where(Computer.id != exclude_id)
         if self.session.exec(query).first():
-            raise HTTPException(409, "A computer already exists at coordinates " + location)
+            raise HTTPException(
+                409, "A computer already exists at coordinates " + location
+            )
 
     def create_computer(self, data: ComputerCreate):
         config = policy(self.session)
-        owned = self.session.exec(select(func.count()).select_from(Computer).where(Computer.owner_id == self.scope.user.id)).one()
-        total = self.session.exec(select(func.count()).select_from(Computer).where(Computer.org_id == self.scope.user.org_id)).one()
+        owned = self.session.exec(
+            select(func.count())
+            .select_from(Computer)
+            .where(Computer.owner_id == self.scope.user.id)
+        ).one()
+        total = self.session.exec(
+            select(func.count())
+            .select_from(Computer)
+            .where(Computer.org_id == self.scope.user.org_id)
+        ).one()
         if owned >= config.devices_per_user or total >= config.devices_per_org:
             raise HTTPException(409, "Device quota reached")
         self.validate_position(data.model_dump())
@@ -57,6 +76,7 @@ class ComputerService:
             # Administrator edits must validate against the actual owner's scope.
             from app.services.access import get_scope
             from app.models.auth import User
+
             owner = self.session.get(User, row.owner_id)
             original = self.scope
             self.scope = get_scope(self.session, owner, row.world_id, row.dimension)
@@ -80,7 +100,9 @@ class ComputerService:
     def delete_computer(self, computer_id: int):
         row = self.get_computer_by_id(computer_id)
         can_manage_device(self.scope.user, row)
-        self.session.exec(delete(DeviceCredential).where(DeviceCredential.computer_id == computer_id))
+        self.session.exec(
+            delete(DeviceCredential).where(DeviceCredential.computer_id == computer_id)
+        )
         self.session.exec(delete(TurtleLog).where(TurtleLog.computer_id == computer_id))
         self.session.delete(row)
         self.session.commit()
@@ -100,4 +122,8 @@ class ComputerService:
     def get_connection_stats(self):
         computers = self.get_all_computers()
         online = sum(bool(row.online) for row in computers)
-        return {"total": len(computers), "online": online, "offline": len(computers) - online}
+        return {
+            "total": len(computers),
+            "online": online,
+            "offline": len(computers) - online,
+        }

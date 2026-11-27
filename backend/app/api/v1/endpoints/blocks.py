@@ -13,8 +13,16 @@ def get_blocks(session: SessionDep, scope: RequestScope):
 
 
 @router.get("/area/", response_model=list[BlockResponse])
-def get_blocks_in_area(x1: int, y1: int, z1: int, x2: int, y2: int, z2: int,
-                       session: SessionDep, scope: RequestScope):
+def get_blocks_in_area(
+    x1: int,
+    y1: int,
+    z1: int,
+    x2: int,
+    y2: int,
+    z2: int,
+    session: SessionDep,
+    scope: RequestScope,
+):
     return BlockService(session, scope).get_blocks_in_area(x1, y1, z1, x2, y2, z2)
 
 
@@ -32,7 +40,9 @@ def create_block(data: BlockCreate, session: SessionDep, scope: RequestScope):
 
 
 @router.put("/{x}/{y}/{z}", response_model=BlockResponse)
-def update_block(x: int, y: int, z: int, data: BlockUpdate, session: SessionDep, scope: RequestScope):
+def update_block(
+    x: int, y: int, z: int, data: BlockUpdate, session: SessionDep, scope: RequestScope
+):
     return BlockService(session, scope).update_block(x, y, z, data)
 
 

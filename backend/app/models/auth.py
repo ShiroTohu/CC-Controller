@@ -1,4 +1,5 @@
 """Identity, tenancy and revocable credentials. Secrets are never serialized."""
+
 from time import time
 from sqlalchemy import UniqueConstraint
 from sqlmodel import Field, SQLModel

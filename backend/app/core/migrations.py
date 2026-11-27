@@ -1,4 +1,5 @@
 """Non-destructive SQLite v1 -> ownership schema migration with a backup."""
+
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,8 +9,12 @@ from sqlalchemy.schema import CreateTable
 
 def migrate_ownership(engine):
     inspector = inspect(engine)
-    legacy = [name for name in ("computer", "block") if inspector.has_table(name)
-              and "org_id" not in {column["name"] for column in inspector.get_columns(name)}]
+    legacy = [
+        name
+        for name in ("computer", "block")
+        if inspector.has_table(name)
+        and "org_id" not in {column["name"] for column in inspector.get_columns(name)}
+    ]
     if not legacy:
         return
     if engine.dialect.name != "sqlite":
@@ -19,11 +24,15 @@ def migrate_ownership(engine):
         path = Path(database)
         suffix = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         backup_path = Path(str(path) + f".pre-auth-{suffix}.bak")
-        with sqlite3.connect(str(path)) as source, sqlite3.connect(str(backup_path)) as backup:
+        with (
+            sqlite3.connect(str(path)) as source,
+            sqlite3.connect(str(backup_path)) as backup,
+        ):
             source.backup(backup)
         backup_path.chmod(0o600)
     from app.models.blocks import Block
     from app.models.computers import Computer
+
     with engine.begin() as connection:
         connection.exec_driver_sql("BEGIN IMMEDIATE")
         for model in (Computer, Block):
@@ -32,13 +41,22 @@ def migrate_ownership(engine):
                 continue
             name, temporary = table.name, table.name + "_auth_new"
             ddl = str(CreateTable(table).compile(engine)).replace(
-                f"CREATE TABLE {name}", f"CREATE TABLE {temporary}", 1)
+                f"CREATE TABLE {name}", f"CREATE TABLE {temporary}", 1
+            )
             connection.execute(text(ddl))
             columns = [column["name"] for column in inspector.get_columns(name)]
             target = ", ".join(f'"{column}"' for column in columns)
-            extra_target = ', "dimension"' + (', "minecraft_id"' if name == "computer" else "")
-            extra_source = ", 'minecraft:overworld'" + (', "id"' if name == "computer" else "")
-            connection.execute(text(f'INSERT INTO "{temporary}" ({target}{extra_target}) SELECT {target}{extra_source} FROM "{name}"'))
+            extra_target = ', "dimension"' + (
+                ', "minecraft_id"' if name == "computer" else ""
+            )
+            extra_source = ", 'minecraft:overworld'" + (
+                ', "id"' if name == "computer" else ""
+            )
+            connection.execute(
+                text(
+                    f'INSERT INTO "{temporary}" ({target}{extra_target}) SELECT {target}{extra_source} FROM "{name}"'
+                )
+            )
             connection.execute(text(f'DROP TABLE "{name}"'))
             connection.execute(text(f'ALTER TABLE "{temporary}" RENAME TO "{name}"'))
         for model in (Computer, Block):

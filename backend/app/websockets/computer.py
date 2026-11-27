@@ -1,4 +1,5 @@
 """Turtle registration, position, heartbeat, blocks and diagnostic ingestion."""
+
 import asyncio
 import json
 from contextlib import suppress
@@ -23,7 +24,11 @@ from app.websockets.events import client_events
 from app.websockets.manager import computer_manager
 from app.core.rate_limits import rate_limits
 from app.core.security import audit, policy
-from app.services.device_service import authenticate_device, check_block_quota, ingestion_limit
+from app.services.device_service import (
+    authenticate_device,
+    check_block_quota,
+    ingestion_limit,
+)
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -39,9 +44,22 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 setattr(computer, key, value)
         if data:
             # Movement into a previously observed block means it is now empty.
-            block = session.exec(select(Block).filter_by(**{
-                key: getattr(computer, key) for key in ("org_id", "owner_id", "world_id", "dimension", "x", "y", "z")
-            })).first()
+            block = session.exec(
+                select(Block).filter_by(
+                    **{
+                        key: getattr(computer, key)
+                        for key in (
+                            "org_id",
+                            "owner_id",
+                            "world_id",
+                            "dimension",
+                            "x",
+                            "y",
+                            "z",
+                        )
+                    }
+                )
+            ).first()
             if block:
                 session.delete(block)
         computer.online = online
@@ -56,7 +74,10 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
 def save_block(data: dict, computer: Computer):
     block_data = BlockCreate.model_validate(data).model_dump()
     with Session(get_engine()) as session:
-        owned = {key: getattr(computer, key) for key in ("org_id", "owner_id", "world_id", "dimension")}
+        owned = {
+            key: getattr(computer, key)
+            for key in ("org_id", "owner_id", "world_id", "dimension")
+        }
         coordinates = {**owned, **{key: block_data[key] for key in ("x", "y", "z")}}
         if session.exec(select(Computer).filter_by(**coordinates)).first():
             raise ValueError("A computer occupies these block coordinates")
@@ -76,14 +97,27 @@ def save_block(data: dict, computer: Computer):
 @router.websocket("/computer/ws")
 async def computer_websocket_endpoint(websocket: WebSocket):
     try:
-        rate_limits.consume(("device-connect-ip", websocket.client.host if websocket.client else "unknown"), 60)
+        rate_limits.consume(
+            (
+                "device-connect-ip",
+                websocket.client.host if websocket.client else "unknown",
+            ),
+            60,
+        )
         with Session(get_engine()) as session:
-            computer, owner = authenticate_device(session, websocket.headers.get("authorization"))
+            computer, owner = authenticate_device(
+                session, websocket.headers.get("authorization")
+            )
             id = computer.id
     except HTTPException as error:
         await websocket.accept()
         if error.status_code == 429:
-            await websocket.send_json({"message": "throttled", "data": {"kind": "connection", "retry_after": 60}})
+            await websocket.send_json(
+                {
+                    "message": "throttled",
+                    "data": {"kind": "connection", "retry_after": 60},
+                }
+            )
             await websocket.close(code=1013)
             return
         await websocket.send_json({"message": "enrollment_required", "data": {}})
@@ -95,12 +129,16 @@ async def computer_websocket_endpoint(websocket: WebSocket):
     deadline = monotonic() + get_settings().heartbeat_timeout
     try:
         if previous is not None:
+            with Session(get_engine()) as session:
+                audit(session, "device_connection_replaced", owner, id)
             with suppress(WebSocketDisconnect, RuntimeError):
                 await previous.close(code=1000, reason="Replaced by a new connection")
         computer = update_computer(id)
         failures = 0
         while computer_manager.get_connection(id) is websocket:
-            raw = await asyncio.wait_for(websocket.receive_text(), timeout=max(0.01, deadline - monotonic()))
+            raw = await asyncio.wait_for(
+                websocket.receive_text(), timeout=max(0.01, deadline - monotonic())
+            )
             if computer_manager.get_connection(id) is not websocket:
                 break
             try:
@@ -109,9 +147,13 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     raise ValueError("Message exceeds 16 KiB")
                 rate_limits.consume(("device-frames", id), 1000, burst=100)
                 with Session(get_engine()) as session:
-                    device, owner = authenticate_device(session, websocket.headers.get("authorization"))
+                    device, owner = authenticate_device(
+                        session, websocket.headers.get("authorization")
+                    )
                 message = json.loads(raw)
-                if not isinstance(message, dict) or not isinstance(message.get("data"), dict):
+                if not isinstance(message, dict) or not isinstance(
+                    message.get("data"), dict
+                ):
                     raise ValueError("Expected an object with message and data fields")
                 kind, data = message.get("message"), message["data"]
                 with Session(get_engine()) as session:
@@ -119,12 +161,22 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                 if kind == "register":
                     # 'name' was used by the old Lua client; tolerate it on upgrade.
                     data = {**data, "label": data.get("label", data.get("name", ""))}
-                    computer = update_computer(id, RegisterMessage.model_validate(data).model_dump())
+                    computer = update_computer(
+                        id, RegisterMessage.model_validate(data).model_dump()
+                    )
                     deadline = monotonic() + get_settings().heartbeat_timeout
                     with Session(get_engine()) as session:
                         block_limit = policy(session).blocks_per_minute
-                    await websocket.send_json({"message": "registered", "data": computer,
-                                               "limits": {"blocks_per_minute": block_limit, "logs_per_minute": 120}})
+                    await websocket.send_json(
+                        {
+                            "message": "registered",
+                            "data": computer,
+                            "limits": {
+                                "blocks_per_minute": block_limit,
+                                "logs_per_minute": 120,
+                            },
+                        }
+                    )
                     await client_events.publish("computer", computer)
                 elif kind in ("position", "heartbeat"):
                     position = PositionMessage.model_validate(data).model_dump()
@@ -134,7 +186,12 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     computer = update_computer(id, position)
                     if kind == "heartbeat":
                         deadline = monotonic() + get_settings().heartbeat_timeout
-                        await websocket.send_json({"message": "heartbeat", "data": {"time": computer["last_online"]}})
+                        await websocket.send_json(
+                            {
+                                "message": "heartbeat",
+                                "data": {"time": computer["last_online"]},
+                            }
+                        )
                     await client_events.publish("computer", computer)
                 elif kind == "block":
                     await client_events.publish("block", save_block(data, device))
@@ -143,34 +200,65 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         if session.get(Computer, id) is None:
                             raise ValueError("Register before sending logs")
                     entry = LogMessage.model_validate(data)
-                    await client_events.publish("log", append_log(id, entry.level, entry.message))
+                    await client_events.publish(
+                        "log", append_log(id, entry.level, entry.message)
+                    )
                 elif kind == "command":
                     logger.debug("Ignoring legacy command result from computer %s", id)
                 else:
                     raise ValueError("Unknown message type")
             except HTTPException as error:
                 if error.status_code == 401:
-                    await websocket.send_json({"message": "enrollment_required", "data": {}})
+                    await websocket.send_json(
+                        {"message": "enrollment_required", "data": {}}
+                    )
                     await websocket.close(code=4401)
                     break
-                if error.status_code == 409 and "storage quota" in str(error.detail).lower():
-                    await websocket.send_json({"message": "throttled", "data": {"kind": "block", "retry_after": 3600}})
+                if (
+                    error.status_code == 409
+                    and "storage quota" in str(error.detail).lower()
+                ):
+                    await websocket.send_json(
+                        {
+                            "message": "throttled",
+                            "data": {"kind": "block", "retry_after": 3600},
+                        }
+                    )
                 elif error.status_code == 429:
                     failures += 1
-                    await websocket.send_json({"message": "throttled", "data": {
-                        "kind": kind,
-                        "retry_after": int((error.headers or {}).get("Retry-After", "60"))}})
+                    await websocket.send_json(
+                        {
+                            "message": "throttled",
+                            "data": {
+                                "kind": kind,
+                                "retry_after": int(
+                                    (error.headers or {}).get("Retry-After", "60")
+                                ),
+                            },
+                        }
+                    )
                 else:
                     failures += 1
-                    await websocket.send_json({"message": "error", "data": {"message": str(error.detail)}})
+                    await websocket.send_json(
+                        {"message": "error", "data": {"message": str(error.detail)}}
+                    )
             except (ValueError, ValidationError, IntegrityError):
                 # Invalid packets do not kill a good connection or leak DB details.
-                await websocket.send_json({"message": "error", "data": {"message": "Invalid message or conflicting coordinates"}})
+                await websocket.send_json(
+                    {
+                        "message": "error",
+                        "data": {
+                            "message": "Invalid message or conflicting coordinates"
+                        },
+                    }
+                )
                 failures += 1
             if failures >= 10:
                 with Session(get_engine()) as session:
                     audit(session, "device_abuse_disconnect", owner, id)
-                await websocket.close(code=1008, reason="Repeated invalid or excessive uploads")
+                await websocket.close(
+                    code=1008, reason="Repeated invalid or excessive uploads"
+                )
                 break
     except TimeoutError:
         await websocket.close(code=1001, reason="Heartbeat timeout")
