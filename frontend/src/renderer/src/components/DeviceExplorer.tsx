@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
+import { DevicePanelSplit } from './DevicePanelSplit'
 
 const deviceName = (computer: ComputerData) =>
   computer.label || `${computer.type === 'turtle' ? 'Turtle' : 'Computer'} #${computer.id}`
@@ -163,107 +164,113 @@ export function DeviceExplorer({
 
   return (
     <aside className="turtle-diagnostics device-explorer" aria-label="Device explorer">
-      <header>
-        <strong>Explorer</strong>
-        <span className={`stream-status ${status}`}>{status}</span>
-      </header>
-      {status !== 'live' && (
-        <p role="status">Live connection unavailable. Positions below are last known.</p>
-      )}
-      <div className="device-panel-body">
-        <div
-          className="device-tree"
-          role="tree"
-          aria-label="Enrolled devices"
-          ref={tree}
-          onKeyDown={navigate}
-        >
-          <div
-            role="treeitem"
-            aria-label="Devices"
-            aria-expanded={expanded}
-            aria-level={1}
-            tabIndex={activeFocus === 'root' ? 0 : -1}
-            ref={root}
-            data-device-root
-            className="device-tree-root"
-            onFocus={(event) => {
-              if (event.target === event.currentTarget) setFocused('root')
-            }}
-          >
-            <div
-              className="device-tree-root-row"
-              onClick={() => {
-                setExpanded((value) => !value)
-                focusItem('root')
-              }}
-            >
-              <span aria-hidden="true" className="device-tree-chevron">
-                {expanded ? '▾' : '▸'}
-              </span>
-              <svg
-                className="device-icon"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-              >
-                <path d="M3 6h7l2 2h9v12H3zM3 6V4h7l2 2" />
-              </svg>
-              <span id={heading}>Devices</span>
-              <span className="device-count">{devices.length}</span>
-            </div>
-            {expanded && (
-              <div role="group" aria-labelledby={heading} className="device-tree-children">
-                {!devices.length && <p>No devices registered in this view.</p>}
-                {devices.map((computer) => (
-                  <button
-                    key={computer.id}
-                    role="treeitem"
-                    aria-level={2}
-                    aria-selected={selectedId === computer.id}
-                    aria-label={`${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connection(computer, status)}`}
-                    className="device-tree-item"
-                    title={deviceName(computer)}
-                    data-device-id={computer.id}
-                    tabIndex={activeFocus === computer.id ? 0 : -1}
-                    onFocus={() => setFocused(computer.id)}
-                    onClick={() => onSelect(computer.id)}
-                  >
-                    <DeviceIcon type={computer.type} />
-                    <span className="device-tree-name">
-                      {deviceName(computer)}
-                      <small>
-                        #{computer.id} · {deviceType(computer)}
-                      </small>
-                    </span>
-                    <span
-                      className={`device-connection ${status === 'live' && computer.online ? 'online' : ''}`}
-                    >
-                      {connection(computer, status)}
-                    </span>
-                  </button>
-                ))}
-              </div>
+      <DevicePanelSplit
+        explorer={
+          <>
+            <header>
+              <strong>Explorer</strong>
+              <span className={`stream-status ${status}`}>{status}</span>
+            </header>
+            {status !== 'live' && (
+              <p role="status">Live connection unavailable. Positions below are last known.</p>
             )}
-          </div>
-        </div>
-        <article className="selected-device-diagnostics" aria-label="Selected device diagnostics">
-          {selected ? (
-            <SelectedDeviceDiagnostics computer={selected} status={status} onFocus={onFocus} />
-          ) : (
-            <>
-              <strong>Diagnostics</strong>
-              <p>
-                {selectedId === null
-                  ? 'Select a device to view diagnostics.'
-                  : 'Selected device is no longer available in this view.'}
-              </p>
-            </>
-          )}
-        </article>
-      </div>
+            <div
+              className="device-tree"
+              role="tree"
+              aria-label="Enrolled devices"
+              ref={tree}
+              onKeyDown={navigate}
+            >
+              <div
+                role="treeitem"
+                aria-label="Devices"
+                aria-expanded={expanded}
+                aria-level={1}
+                tabIndex={activeFocus === 'root' ? 0 : -1}
+                ref={root}
+                data-device-root
+                className="device-tree-root"
+                onFocus={(event) => {
+                  if (event.target === event.currentTarget) setFocused('root')
+                }}
+              >
+                <div
+                  className="device-tree-root-row"
+                  onClick={() => {
+                    setExpanded((value) => !value)
+                    focusItem('root')
+                  }}
+                >
+                  <span aria-hidden="true" className="device-tree-chevron">
+                    {expanded ? '▾' : '▸'}
+                  </span>
+                  <svg
+                    className="device-icon"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                  >
+                    <path d="M3 6h7l2 2h9v12H3zM3 6V4h7l2 2" />
+                  </svg>
+                  <span id={heading}>Devices</span>
+                  <span className="device-count">{devices.length}</span>
+                </div>
+                {expanded && (
+                  <div role="group" aria-labelledby={heading} className="device-tree-children">
+                    {!devices.length && <p>No devices registered in this view.</p>}
+                    {devices.map((computer) => (
+                      <button
+                        key={computer.id}
+                        role="treeitem"
+                        aria-level={2}
+                        aria-selected={selectedId === computer.id}
+                        aria-label={`${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connection(computer, status)}`}
+                        className="device-tree-item"
+                        title={deviceName(computer)}
+                        data-device-id={computer.id}
+                        tabIndex={activeFocus === computer.id ? 0 : -1}
+                        onFocus={() => setFocused(computer.id)}
+                        onClick={() => onSelect(computer.id)}
+                      >
+                        <DeviceIcon type={computer.type} />
+                        <span className="device-tree-name">
+                          {deviceName(computer)}
+                          <small>
+                            #{computer.id} · {deviceType(computer)}
+                          </small>
+                        </span>
+                        <span
+                          className={`device-connection ${status === 'live' && computer.online ? 'online' : ''}`}
+                        >
+                          {connection(computer, status)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        }
+        diagnostics={
+          <>
+            {selected ? (
+              <SelectedDeviceDiagnostics computer={selected} status={status} onFocus={onFocus} />
+            ) : (
+              <>
+                <strong>Diagnostics</strong>
+                <p>
+                  {selectedId === null
+                    ? 'Select a device to view diagnostics.'
+                    : 'Selected device is no longer available in this view.'}
+                </p>
+              </>
+            )}
+          </>
+        }
+      />
     </aside>
   )
 }

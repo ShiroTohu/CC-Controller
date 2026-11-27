@@ -28,9 +28,18 @@ Devices
 - During a live-stream outage, entries show **Unknown**, not an inferred current
   Online/Offline state; displayed positions remain last known.
 
-The existing sidebar resize handle remains available. Tree and diagnostics have
-independent scrolling so long device lists or diagnostic messages do not push
-other panels out of view. The existing stacked layout is retained on narrow screens.
+The explorer (header and tree) defaults to **one quarter of the sidebar's usable
+height**, with diagnostics using the remaining three quarters, excluding the divider.
+Drag the horizontal divider between them to change that split. The focused divider
+also supports **Up/Down** (10 px, or 50 px with Shift). **Double-click** it or press
+**Home** to restore 25%. The preferred percentage is remembered in browser storage
+and scales with sidebar/window resizing; minimum panel sizes prevent either section
+from disappearing.
+
+The existing sidebar width/overall layout resize handles remain available. Explorer
+and diagnostics have independent scrolling so long device lists or diagnostic
+messages do not push other panels out of view. The stacked layout is retained on
+narrow screens; very short explorer panes can scroll their header/tree together.
 
 ## Keyboard controls
 

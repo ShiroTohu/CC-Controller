@@ -243,13 +243,29 @@ button:focus-visible,
 }
 .device-panel-body {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
+  grid-template-rows: minmax(0, 1fr) 6px minmax(0, 3fr);
   min-height: 0;
   flex: 1;
 }
-.device-tree {
+.device-explorer-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-height: 0;
+  overflow: auto;
+}
+.device-explorer-pane > header {
+  flex-shrink: 0;
+}
+.device-explorer-pane > p {
+  margin: 0;
+}
+.device-details-resizer {
+  cursor: row-resize;
+}
+.device-tree {
+  flex: 1;
+  min-height: 28px;
   overflow: auto;
 }
 .device-tree-root-row {
@@ -325,7 +341,6 @@ button:focus-visible,
 .selected-device-diagnostics {
   min-height: 0;
   overflow: auto;
-  border-top: 1px solid #444;
   padding-top: 10px;
 }
 .selected-device-diagnostics header strong {

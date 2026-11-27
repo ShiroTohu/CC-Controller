@@ -34,6 +34,7 @@ async function act(expression) {
 }
 const details = () => evaluate(`document.querySelector('.selected-device-diagnostics').innerText`)
 const selected = () => evaluate(`document.querySelector('[data-device-id][aria-selected="true"]')?.dataset.deviceId || null`)
+const split = () => evaluate(`(() => {const body=document.querySelector('.device-panel-body').getBoundingClientRect(),pane=document.querySelector('.device-explorer-pane').getBoundingClientRect();return {height:pane.height,available:body.height-6,ratio:pane.height/(body.height-6)}})()`)
 async function key(key) {
   const native = key==='Enter' ? {windowsVirtualKeyCode:13,code:'Enter'} : key===' ' ? {windowsVirtualKeyCode:32,code:'Space'} : {}
   await command('Input.dispatchKeyEvent',{type:'keyDown',key,...native})
@@ -49,6 +50,29 @@ try {
     function check() {if(document.querySelectorAll('[data-device-id]').length===3) return resolve(true);
       if(performance.now()>deadline)return reject(new Error('Device tree did not mount'));requestAnimationFrame(check)}check();
   })`)
+  await act(`document.querySelector('.device-details-resizer').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))`)
+  const initialSplit=await split()
+  assert.ok(Math.abs(initialSplit.ratio-.25)<.002)
+  const handle=await evaluate(`(() => {const r=document.querySelector('.device-details-resizer').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  await command('Input.dispatchMouseEvent',{type:'mouseMoved',...handle})
+  await command('Input.dispatchMouseEvent',{type:'mousePressed',...handle,button:'left',clickCount:1})
+  await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:handle.x,y:handle.y+80,button:'left',buttons:1})
+  await command('Input.dispatchMouseEvent',{type:'mouseReleased',x:handle.x,y:handle.y+80,button:'left',clickCount:1})
+  await act('true')
+  assert.ok(Math.abs((await split()).height-initialSplit.height-80)<1)
+  await key('ArrowUp')
+  assert.ok(Math.abs((await split()).height-initialSplit.height-70)<1)
+  const preferred=await evaluate(`JSON.parse(localStorage.getItem('cc-device-explorer-split-v1'))`)
+  await command('Page.reload')
+  await evaluate(`new Promise((resolve,reject) => {
+    const deadline=performance.now()+10000;
+    function check() {if(document.querySelectorAll('[data-device-id]').length===3) return resolve(true);
+      if(performance.now()>deadline)return reject(new Error('Device tree did not reload'));requestAnimationFrame(check)}check();
+  })`)
+  await act('true')
+  assert.ok(Math.abs((await split()).ratio-preferred)<.002)
+  await act(`document.querySelector('.device-details-resizer').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`)
+  assert.ok(Math.abs((await split()).ratio-.25)<.002)
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-device-id]')].map(el => el.dataset.deviceId)`),['2','7','11'])
   assert.match(await details(),/Select a device/)
   assert.equal(await evaluate(`document.querySelector('[data-device-id="11"]').title`),'Turtle #11')
@@ -93,7 +117,14 @@ try {
   const layout=await evaluate(`(() => {const tree=document.querySelector('.device-tree').getBoundingClientRect(), details=document.querySelector('.selected-device-diagnostics').getBoundingClientRect();return {below:details.top>=tree.bottom,overflow:getComputedStyle(document.querySelector('.device-tree')).overflowY}})()`)
   assert.equal(layout.below,true);assert.equal(layout.overflow,'auto')
   await command('Emulation.setDeviceMetricsOverride',{width:390,height:700,deviceScaleFactor:1,mobile:false})
-  await act('true')
+  await evaluate(`new Promise((resolve,reject) => {
+    const deadline=performance.now()+3000;
+    function check() {const body=document.querySelector('.device-panel-body').getBoundingClientRect(),pane=document.querySelector('.device-explorer-pane').getBoundingClientRect();
+      if(Math.abs(pane.height/(body.height-6)-.25)<.002)return resolve(true);
+      if(performance.now()>deadline)return reject(new Error('Sidebar split did not settle after mobile resize'));requestAnimationFrame(check)}check();
+  })`)
+  const mobileSplit = await split()
+  assert.ok(Math.abs(mobileSplit.ratio-.25)<.002, JSON.stringify(mobileSplit))
   assert.ok(await evaluate(`document.documentElement.scrollWidth<=390`))
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial.filter(c => c.id!==2))`)
   assert.match(await details(),/no longer available/)
@@ -111,5 +142,5 @@ try {
   assert.match(await details(),/Computer 99/)
   assert.ok(await evaluate(`(() => {const tree=document.querySelector('.device-tree');return tree.scrollHeight>tree.clientHeight && tree.scrollTop>0})()`))
   assert.deepEqual(errors,[])
-  console.log('Device explorer browser check passed: turtles/computers, selection, diagnostics, focus, logs, keyboard tree, live updates, offline/empty states and mobile layout')
+  console.log('Device explorer browser check passed: 25% default, draggable/persistent split, device tree, diagnostics, keyboard, logs, offline/empty states and mobile layout')
 } finally {socket.close();await fetch(`${debug}/json/close/${tab.id}`)}
