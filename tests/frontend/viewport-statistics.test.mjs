@@ -53,3 +53,11 @@ test('respects hidden objects, camera layers, materials and parent transforms', 
 test('empty world has zero counts', () => {
   assert.deepEqual(countViewportGeometry(new Scene(), new PerspectiveCamera()), { blocks:0, turtles:0, vertices:0 })
 })
+
+test('offscreen terrain chunks skip per-instance statistics work', () => {
+  const { scene, camera, blocks } = fixture()
+  blocks.computeBoundingBox()
+  scene.position.x = 1000
+  blocks.getMatrixAt = () => { throw new Error('Should cull the whole chunk before visiting instances') }
+  assert.deepEqual(countViewportGeometry(scene, camera), { blocks:0, turtles:0, vertices:0 })
+})

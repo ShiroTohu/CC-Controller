@@ -35,6 +35,12 @@ export function countViewportGeometry(scene: Object3D, camera: Camera): Viewport
     if (object.userData.viewportKind === 'blocks' && (object as InstancedMesh).isInstancedMesh) {
       const mesh = object as InstancedMesh
       if (!meshVisible(mesh)) return
+      // Spatial terrain groups outside the view need no per-instance work.
+      if (
+        mesh.boundingBox &&
+        !frustum.intersectsBox(bounds.copy(mesh.boundingBox).applyMatrix4(mesh.matrixWorld))
+      )
+        return
       const vertices = mesh.geometry.getAttribute('position')?.count || 0
       for (let index = 0; index < mesh.count; index++) {
         mesh.getMatrixAt(index, instance)

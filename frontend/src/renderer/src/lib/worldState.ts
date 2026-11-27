@@ -42,54 +42,84 @@ export const LOG_LIMIT = 200
 const isAir = (block: BlockData) =>
   ['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'].includes(block.name)
 
-export function worldReducer(state: WorldState, event: WorldEvent): WorldState {
-  switch (event.message) {
-    case 'reset':
-      return initialWorld
-    case 'snapshot':
-      return {
-        ...event.data,
-        blocks: event.data.blocks.filter((block) => !isAir(block)),
-        logs: event.data.logs.slice(-LOG_LIMIT),
-        ready: true
-      }
-    case 'computer': {
-      const computer = event.data
-      return {
-        ...state,
-        computers: [...state.computers.filter((row) => row.id !== computer.id), computer].sort(
-          (a, b) => a.id - b.id
-        ),
-        // The turtle now occupies this cell; a previous observation is stale.
-        blocks: state.blocks.some(
-          (block) => block.x === computer.x && block.y === computer.y && block.z === computer.z
-        )
-          ? state.blocks.filter(
-              (block) => block.x !== computer.x || block.y !== computer.y || block.z !== computer.z
-            )
-          : state.blocks
-      }
-    }
-    case 'block': {
-      const block = event.data
-      return {
-        ...state,
-        blocks: [
-          ...state.blocks.filter(
-            (row) => row.x !== block.x || row.y !== block.y || row.z !== block.z
-          ),
-          ...(!isAir(block) ? [block] : [])
-        ]
-      }
-    }
-    case 'log':
-      return {
-        ...state,
-        logs: [...state.logs.filter((row) => row.id !== event.data.id), event.data].slice(
-          -LOG_LIMIT
-        )
-      }
-    default:
-      return state
+const blockKey = (block: { x: number; y: number; z: number }) => `${block.x},${block.y},${block.z}`
+// Indexes disappear with their immutable block arrays; no second growing world store.
+const blockIndexes = new WeakMap<BlockData[], Map<string, BlockData>>()
+function indexBlocks(blocks: BlockData[]) {
+  let index = blockIndexes.get(blocks)
+  if (!index) {
+    index = new Map(blocks.map((block) => [blockKey(block), block]))
+    blockIndexes.set(blocks, index)
   }
+  return index
+}
+
+/** Apply a network burst with at most one terrain copy, not one per observation. */
+export function worldBatchReducer(state: WorldState, events: WorldEvent[]): WorldState {
+  let next = state
+  let blocks: Map<string, BlockData> | undefined
+  let computers: Map<number, ComputerData> | undefined
+  let logs: Map<number, TurtleLog> | undefined
+  const editBlocks = () => (blocks ||= new Map(indexBlocks(next.blocks)))
+  const findBlock = (key: string) => (blocks || indexBlocks(next.blocks)).get(key)
+
+  for (const event of events) {
+    switch (event.message) {
+      case 'reset':
+        next = initialWorld
+        blocks = computers = logs = undefined
+        break
+      case 'snapshot':
+        next = {
+          ...event.data,
+          blocks: event.data.blocks.filter((block) => !isAir(block)),
+          logs: event.data.logs.slice(-LOG_LIMIT),
+          ready: true
+        }
+        blocks = computers = logs = undefined
+        break
+      case 'computer': {
+        const computer = event.data
+        computers ||= new Map(next.computers.map((row) => [row.id, row]))
+        computers.set(computer.id, computer)
+        const key = blockKey(computer)
+        if (findBlock(key)) editBlocks().delete(key)
+        break
+      }
+      case 'block': {
+        const block = event.data
+        const key = blockKey(block)
+        const previous = findBlock(key)
+        if (isAir(block)) {
+          if (previous) editBlocks().delete(key)
+        } else if (
+          !previous ||
+          previous.name !== block.name ||
+          previous.direction !== block.direction
+        ) {
+          editBlocks().set(key, block)
+        }
+        break
+      }
+      case 'log':
+        logs ||= new Map(next.logs.map((row) => [row.id, row]))
+        logs.delete(event.data.id)
+        logs.set(event.data.id, event.data)
+        if (logs.size > LOG_LIMIT) logs.delete(logs.keys().next().value!)
+        break
+    }
+  }
+  if (!blocks && !computers && !logs) return next
+  const blockArray = blocks ? [...blocks.values()] : next.blocks
+  if (blocks) blockIndexes.set(blockArray, blocks)
+  return {
+    ...next,
+    blocks: blockArray,
+    computers: computers ? [...computers.values()].sort((a, b) => a.id - b.id) : next.computers,
+    logs: logs ? [...logs.values()] : next.logs
+  }
+}
+
+export function worldReducer(state: WorldState, event: WorldEvent): WorldState {
+  return worldBatchReducer(state, [event])
 }
