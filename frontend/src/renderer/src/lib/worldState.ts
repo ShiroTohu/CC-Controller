@@ -1,4 +1,11 @@
 import type { BlockData } from '../components/BlockData'
+import {
+  BlockEdits,
+  blockIndex,
+  indexedBlock,
+  isAirBlock,
+  materializeBlocks
+} from './blockStore.ts'
 
 export interface ComputerData {
   id: number
@@ -39,29 +46,16 @@ export type WorldEvent =
 
 export const initialWorld: WorldState = { computers: [], blocks: [], logs: [], ready: false }
 export const LOG_LIMIT = 200
-const isAir = (block: BlockData) =>
-  ['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'].includes(block.name)
 
-const blockKey = (block: { x: number; y: number; z: number }) => `${block.x},${block.y},${block.z}`
-// Indexes disappear with their immutable block arrays; no second growing world store.
-const blockIndexes = new WeakMap<BlockData[], Map<string, BlockData>>()
-function indexBlocks(blocks: BlockData[]) {
-  let index = blockIndexes.get(blocks)
-  if (!index) {
-    index = new Map(blocks.map((block) => [blockKey(block), block]))
-    blockIndexes.set(blocks, index)
-  }
-  return index
-}
-
-/** Apply a network burst with at most one terrain copy, not one per observation. */
+/** Copy touched chunk indexes once per batch, preserving immutable React snapshots. */
 export function worldBatchReducer(state: WorldState, events: WorldEvent[]): WorldState {
   let next = state
-  let blocks: Map<string, BlockData> | undefined
+  let blocks: BlockEdits | undefined
   let computers: Map<number, ComputerData> | undefined
   let logs: Map<number, TurtleLog> | undefined
-  const editBlocks = () => (blocks ||= new Map(indexBlocks(next.blocks)))
-  const findBlock = (key: string) => (blocks || indexBlocks(next.blocks)).get(key)
+  const editBlocks = () => (blocks ||= new BlockEdits(blockIndex(next.blocks)))
+  const findBlock = (point: { x: number; y: number; z: number }) =>
+    blocks ? blocks.get(point) : indexedBlock(blockIndex(next.blocks), point)
 
   for (const event of events) {
     switch (event.message) {
@@ -72,7 +66,7 @@ export function worldBatchReducer(state: WorldState, events: WorldEvent[]): Worl
       case 'snapshot':
         next = {
           ...event.data,
-          blocks: event.data.blocks.filter((block) => !isAir(block)),
+          blocks: event.data.blocks.filter((block) => !isAirBlock(block)),
           logs: event.data.logs.slice(-LOG_LIMIT),
           ready: true
         }
@@ -82,22 +76,20 @@ export function worldBatchReducer(state: WorldState, events: WorldEvent[]): Worl
         const computer = event.data
         computers ||= new Map(next.computers.map((row) => [row.id, row]))
         computers.set(computer.id, computer)
-        const key = blockKey(computer)
-        if (findBlock(key)) editBlocks().delete(key)
+        if (findBlock(computer)) editBlocks().delete(computer)
         break
       }
       case 'block': {
         const block = event.data
-        const key = blockKey(block)
-        const previous = findBlock(key)
-        if (isAir(block)) {
-          if (previous) editBlocks().delete(key)
+        const previous = findBlock(block)
+        if (isAirBlock(block)) {
+          if (previous) editBlocks().delete(block)
         } else if (
           !previous ||
           previous.name !== block.name ||
           previous.direction !== block.direction
         ) {
-          editBlocks().set(key, block)
+          editBlocks().set(block)
         }
         break
       }
@@ -110,8 +102,7 @@ export function worldBatchReducer(state: WorldState, events: WorldEvent[]): Worl
     }
   }
   if (!blocks && !computers && !logs) return next
-  const blockArray = blocks ? [...blocks.values()] : next.blocks
-  if (blocks) blockIndexes.set(blockArray, blocks)
+  const blockArray = blocks ? materializeBlocks(blocks.commit()) : next.blocks
   return {
     ...next,
     blocks: blockArray,

@@ -1,0 +1,75 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { BlockEdits, blockIndex, chunkBlocks, indexedBlock, materializeBlocks } from '../../frontend/src/renderer/src/lib/blockStore.ts'
+import { worldBatchReducer, worldReducer, initialWorld } from '../../frontend/src/renderer/src/lib/worldState.ts'
+import { terrainChunks } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
+const cell = (x,y=63,z=0,name='stone') => ({x,y,z,name,direction:null})
+
+test('one changed cell copies only its chunk, leaving prior snapshots immutable', () => {
+  const blocks=[cell(0),cell(1),cell(16),cell(1000)]
+  const before=blockIndex(blocks), edit=new BlockEdits(before)
+  edit.set(cell(1,63,0,'dirt'));edit.set(cell(0,63,0,'dirt'))
+  const after=edit.commit()
+  assert.notEqual(after.chunks,before.chunks)
+  assert.notEqual(after.chunks.get('0,3,0'),before.chunks.get('0,3,0'))
+  assert.equal(after.chunks.get('1,3,0'),before.chunks.get('1,3,0'))
+  assert.equal(after.chunks.get('62,3,0'),before.chunks.get('62,3,0'))
+  assert.equal(indexedBlock(before,blocks[1]).name,'stone')
+  assert.equal(indexedBlock(after,blocks[1]).name,'dirt')
+  assert.equal(after.parentVersion,before.version)
+  assert.deepEqual(Object.keys(after.parentVersion),[], 'Version marker must not retain the prior index')
+  assert.deepEqual([...after.changed],['0,3,0'])
+  assert.throws(() => edit.set(cell(2)),/committed/)
+})
+
+test('negative and world-border coordinates have distinct chunk-local addresses', () => {
+  const blocks=[cell(-1,-64,-1),cell(-17,-64,-1),cell(30000000,319,-30000000),cell(0,0,0)]
+  const index=blockIndex(blocks)
+  for(const block of blocks) assert.equal(indexedBlock(index,block),block)
+  assert.equal(index.size,4)
+  assert.equal(materializeBlocks(index).length,4)
+})
+
+test('empty chunk removal/reinsertion matches individual reducer events', () => {
+  const events=[
+    {message:'block',data:cell(-1)}, {message:'block',data:cell(16)},
+    {message:'block',data:cell(-1,63,0,'minecraft:air')},
+    {message:'block',data:cell(-2)}
+  ]
+  const combined=worldBatchReducer(initialWorld,events)
+  assert.deepEqual(combined,events.reduce(worldReducer,initialWorld))
+  assert.equal(blockIndex(combined.blocks).size,2)
+})
+
+test('chunk arrays are reused, and skipped renderer revisions recover safely', () => {
+  const blocks=[cell(0),cell(16),cell(1000)]
+  const index=blockIndex(blocks), cells=index.chunks.get('62,3,0')
+  assert.equal(chunkBlocks(cells),chunkBlocks(cells))
+  const previous=terrainChunks(blocks)
+  const first=worldReducer({...initialWorld,blocks},{message:'block',data:cell(0,63,0,'dirt')})
+  const second=worldReducer(first,{message:'block',data:cell(16,63,0,'dirt')})
+  const next=terrainChunks(second.blocks,previous)
+  assert.equal(next.get('62,3,0'),previous.get('62,3,0'))
+  assert.equal(next.get('0,3,0').blocks[0].name,'dirt')
+  assert.equal(next.get('1,3,0').blocks[0].name,'dirt')
+})
+
+test('warm single-cell updates never reread unrelated world coordinates or regroup the flat array', () => {
+  const blocks=[cell(0),cell(16),cell(1000)]
+  const previous=terrainChunks(blocks)
+  Object.defineProperty(blocks[2],'x',{get(){throw new Error('Unrelated cell was revisited')}})
+  const next=worldReducer({...initialWorld,blocks},{message:'block',data:cell(0,63,0,'dirt')})
+  Object.defineProperty(next.blocks,Symbol.iterator,{value(){throw new Error('Whole map was regrouped')}})
+  const chunks=terrainChunks(next.blocks,previous)
+  assert.equal(chunks.get('62,3,0'),previous.get('62,3,0'))
+  assert.equal(chunks.get('0,3,0').blocks[0].name,'dirt')
+})
+
+test('reset and snapshot discard index state from the previous authorized view', () => {
+  const old=worldReducer(initialWorld,{message:'block',data:cell(1000)})
+  const reset=worldReducer(old,{message:'reset',data:{}})
+  assert.equal(blockIndex(reset.blocks).size,0)
+  const next=worldBatchReducer(old,[{message:'snapshot',data:{computers:[],blocks:[cell(0)],logs:[]}}, {message:'block',data:cell(1)}])
+  assert.equal(indexedBlock(blockIndex(next.blocks),cell(1000)),undefined)
+  assert.equal(blockIndex(next.blocks).size,2)
+})

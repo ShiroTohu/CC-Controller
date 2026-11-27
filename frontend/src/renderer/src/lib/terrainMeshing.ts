@@ -1,4 +1,6 @@
 import type { BlockData } from '../components/BlockData'
+import { blockIndex, chunkBlocks } from './blockStore.ts'
+import type { BlockIndex } from './blockStore.ts'
 
 export const TERRAIN_CHUNK_SIZE = 16
 const size = TERRAIN_CHUNK_SIZE
@@ -10,49 +12,72 @@ export interface TerrainChunk {
   neighbors: BlockData[][]
 }
 
-/** Reuse chunks until their cells or an immediate neighbor chunk changes. */
+const renderIndexes = new WeakMap<Map<string, TerrainChunk>, BlockIndex>()
+function neighborKeys(id: string) {
+  const [x, y, z] = id.split(',').map(Number)
+  return [
+    key(x - 1, y, z),
+    key(x + 1, y, z),
+    key(x, y - 1, z),
+    key(x, y + 1, z),
+    key(x, y, z - 1),
+    key(x, y, z + 1)
+  ]
+}
+function describeChunk(
+  id: string,
+  blocks: BlockData[],
+  lookup: (id: string) => BlockData[] | undefined,
+  old?: TerrainChunk
+): TerrainChunk {
+  const neighbors: BlockData[][] = []
+  for (const other of neighborKeys(id)) {
+    const cells = lookup(other)
+    if (cells) neighbors.push(cells)
+  }
+  return old &&
+    old.blocks === blocks &&
+    old.neighbors.length === neighbors.length &&
+    neighbors.every((cells, i) => cells === old.neighbors[i])
+    ? old
+    : { key: id, blocks, neighbors }
+}
+
+/** Live updates visit touched chunks and their neighbors, never regroup every world cell. */
 export function terrainChunks(blocks: BlockData[], previous = new Map<string, TerrainChunk>()) {
-  const groups = new Map<string, BlockData[]>()
-  for (const block of blocks) {
-    const id = key(
-      Math.floor(block.x / size),
-      Math.floor(block.y / size),
-      Math.floor(block.z / size)
-    )
-    let group = groups.get(id)
-    if (!group) {
-      group = []
-      groups.set(id, group)
+  const index = blockIndex(blocks),
+    oldIndex = renderIndexes.get(previous)
+  if (index === oldIndex) return previous
+  let result: Map<string, TerrainChunk>
+  if (oldIndex && index.parentVersion === oldIndex.version) {
+    result = new Map(previous)
+    const affected = new Set<string>()
+    for (const id of index.changed) {
+      affected.add(id)
+      for (const neighbor of neighborKeys(id)) affected.add(neighbor)
     }
-    group.push(block)
+    const lookup = (id: string) => {
+      const cells = index.chunks.get(id)
+      return cells ? chunkBlocks(cells) : undefined
+    }
+    for (const id of affected) {
+      const cells = lookup(id)
+      if (cells) result.set(id, describeChunk(id, cells, lookup, previous.get(id)))
+      else result.delete(id)
+    }
+  } else {
+    // Authoritative snapshots/standalone callers need one full index build.
+    const groups = new Map<string, BlockData[]>()
+    for (const [id, cells] of index.chunks)
+      groups.set(id, chunkBlocks(cells, previous.get(id)?.blocks))
+    result = new Map()
+    for (const [id, cells] of groups)
+      result.set(
+        id,
+        describeChunk(id, cells, (other) => groups.get(other), previous.get(id))
+      )
   }
-  for (const [id, group] of groups) {
-    const old = previous.get(id)?.blocks
-    if (old?.length === group.length && group.every((block, i) => block === old[i]))
-      groups.set(id, old)
-  }
-  const result = new Map<string, TerrainChunk>()
-  for (const [id, group] of groups) {
-    const xyz = id.split(',').map(Number)
-    const neighbors: BlockData[][] = []
-    for (let axis = 0; axis < 3; axis++)
-      for (const sign of [-1, 1]) {
-        const other = [...xyz]
-        other[axis] += sign
-        const neighbor = groups.get(key(other[0], other[1], other[2]))
-        if (neighbor) neighbors.push(neighbor)
-      }
-    const old = previous.get(id)
-    result.set(
-      id,
-      old &&
-        old.blocks === group &&
-        old.neighbors.length === neighbors.length &&
-        neighbors.every((value, i) => value === old.neighbors[i])
-        ? old
-        : { key: id, blocks: group, neighbors }
-    )
-  }
+  renderIndexes.set(result, index)
   return result
 }
 
