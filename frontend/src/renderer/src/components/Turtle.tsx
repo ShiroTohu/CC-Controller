@@ -1,9 +1,17 @@
-import { Component, Suspense, useMemo } from 'react'
+import { Component, Suspense, useLayoutEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { Html, useGLTF } from '@react-three/drei'
+import { useFrame } from '@react-three/fiber'
 import { Box3, Vector3 } from 'three'
+import type { Group } from 'three'
 import type { ComputerData } from '../lib/worldState'
-import { TURTLE_MODEL_YAW, turtleHeadingYaw } from '../lib/turtleOrientation'
+import {
+  createTurtleTurn,
+  sampleTurtleTurn,
+  TURTLE_MODEL_YAW,
+  turtleHeadingYaw
+} from '../lib/turtleOrientation'
+import type { TurtleTurn } from '../lib/turtleOrientation'
 import modelUrl from '../assets/models/turtle.glb?url'
 
 function FallbackBody(): React.JSX.Element {
@@ -56,6 +64,34 @@ export function Turtle({
   onSelect: () => void
 }): React.JSX.Element {
   const online = live && computer.online
+  const heading = useRef<Group>(null)
+  const initialYaw = useRef(turtleHeadingYaw[computer.direction || 'north'] || 0)
+  const lastDirection = useRef(computer.direction)
+  const animation = useRef<{ turn: TurtleTurn; elapsed: number } | null>(null)
+  useLayoutEffect(() => {
+    if (!heading.current || lastDirection.current === computer.direction) return
+    lastDirection.current = computer.direction
+    if (!online) {
+      animation.current = null
+      heading.current.rotation.y = turtleHeadingYaw[computer.direction || 'north'] || 0
+      return
+    }
+    animation.current = {
+      turn: createTurtleTurn(
+        heading.current.rotation.y,
+        computer.direction,
+        computer.turn_duration_ms
+      ),
+      elapsed: 0
+    }
+  }, [computer.direction, computer.turn_duration_ms, online])
+  useFrame((_, delta) => {
+    const active = animation.current
+    if (!active || !heading.current) return
+    active.elapsed += delta
+    heading.current.rotation.y = sampleTurtleTurn(active.turn, active.elapsed)
+    if (active.elapsed >= active.turn.duration) animation.current = null
+  })
   return (
     <group
       userData={{ viewportKind: 'turtle' }}
@@ -65,7 +101,7 @@ export function Turtle({
         onSelect()
       }}
     >
-      <group rotation={[0, turtleHeadingYaw[computer.direction || 'north'] || 0, 0]}>
+      <group ref={heading} rotation={[0, initialYaw.current, 0]}>
         <ModelBoundary>
           <Suspense fallback={<FallbackBody />}>
             <TurtleBody />

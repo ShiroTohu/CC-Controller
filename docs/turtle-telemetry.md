@@ -132,7 +132,7 @@ header. Minecraft IDs are metadata, not authentication or global identity:
 | Message | Data / behavior |
 | --- | --- |
 | `register` | `label`, `type: "turtle"`, integer `x/y/z`, cardinal `direction`; receives `registered` |
-| `position` | Integer `x/y/z`, cardinal `direction`; sent after successful movement/turns |
+| `position` | Integer `x/y/z`, cardinal `direction`, optional `turn_duration_ms`; sent after successful movement/turns |
 | `heartbeat` | Current pose; receives `heartbeat` with server time |
 | `block` | `name`, `x/y/z`, optional `direction`; updates the world, including air observations |
 | `log` | `level: debug/info/warning/error`, `message`; stored and streamed |
@@ -150,6 +150,31 @@ disconnected to resynchronize rather than allowing unbounded queues.
 The browser normalizes the GLB model to fit a block and rotates it by the reported
 cardinal direction. The model's front shows its facing, without an extra arrow. Focus moves the
 camera to a selected turtle; routine telemetry does not reset the user's camera.
+
+### Tick-paced turning
+
+The model eases through live heading changes instead of snapping between cardinal
+angles. The turtle measures each successful native turn's elapsed wall-clock time
+with `os.epoch("utc")` and includes the latest `turn_duration_ms` in its telemetry.
+This tracks slower/faster Minecraft execution **on every turn**, rather than
+sampling browser packet spacing or waiting for a one-minute TPS poll. It is an
+observed action-duration estimate, not a direct server TPS measurement.
+
+The browser uses that duration per quarter turn, takes the shortest angular path,
+and smoothly retargets from the current rendered angle if another turn arrives.
+Heartbeats or duplicate headings do not restart the animation. New models start
+at their reported heading. Old Lua clients without timing use a 400 ms fallback.
+The validated hint is bounded to 1–60,000 ms and forwarded only in live events;
+it does not add a database column or alter authoritative coordinates/pathfinding.
+Network transit still adds delay: the browser receives a completed action, not a
+tick-synchronized pre-announcement of an in-progress Minecraft animation.
+
+Update the turtle Lua files and reboot to enable measured timing (preserve custom
+configuration when reinstalling). X pauses exploration safely before the update;
+R resumes its checkpoint afterwards. Browser-only updates animate turns but cannot
+infer actual server pace from an old turtle client. `yarn test:orientation` checks
+duration scaling, angle wrapping, retargeting, and fallback behavior; the browser
+smoke test captures intermediate/final model frames and checks heartbeat stability.
 
 ### Deliberate boundaries
 

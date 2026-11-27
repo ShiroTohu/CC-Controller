@@ -182,6 +182,38 @@ try {
   await waitForText('Smoke-test diagnostic')
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('article')].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
   await command('Runtime.evaluate', { expression: 'new Promise(resolve => { const start = performance.now(); function frame() { if (performance.now() - start > 500) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
+  const turtleClip = await command('Runtime.evaluate', { expression:`(() => {
+    const bounds = document.querySelector('.world-viewport').getBoundingClientRect();
+    return { x:bounds.left + bounds.width / 2 - 32, y:bounds.top + bounds.height / 2 - 32, width:64, height:64, scale:1 };
+  })()`, returnByValue:true })
+  const captureTurtle = () => command('Page.captureScreenshot', { format:'png', clip:turtleClip.result.value })
+  const waitTurn = milliseconds => command('Runtime.evaluate', { expression:`new Promise(resolve => {
+    const start = performance.now(); function frame() {
+      if (performance.now() - start >= ${milliseconds}) resolve(); else requestAnimationFrame(frame);
+    } requestAnimationFrame(frame);
+  })`, awaitPromise:true })
+  const beforeTurn = await captureTurtle()
+  position = { ...position, direction:'north', turn_duration_ms:1600 }
+  send('position', position)
+  await command('Runtime.evaluate', { expression:`new Promise((resolve, reject) => {
+    const deadline = performance.now() + 5000;
+    function check() {
+      const article = [...document.querySelectorAll('article')].find(row => row.textContent.includes(${JSON.stringify(label)}));
+      if (article?.textContent.includes('north')) return resolve();
+      if (performance.now() > deadline) return reject(new Error('Turn telemetry not received'));
+      requestAnimationFrame(check);
+    } check();
+  })`, awaitPromise:true })
+  await waitTurn(600)
+  const duringTurn = await captureTurtle()
+  await waitTurn(1200)
+  const afterTurn = await captureTurtle()
+  assert.notEqual(duringTurn.data, beforeTurn.data, 'Model must rotate through an intermediate view')
+  assert.notEqual(duringTurn.data, afterTurn.data, 'A slow-server turn must not finish instantly')
+  send('heartbeat', position)
+  await waitTurn(400)
+  const afterHeartbeat = await captureTurtle()
+  assert.equal(afterHeartbeat.data, afterTurn.data, 'Heartbeat must not restart or reset the completed rotation')
   const blockCount = await command('Runtime.evaluate', { expression: `Number(document.querySelector('.world-footer').textContent.match(/Blocks: (\\d+)/)[1])`, returnByValue: true })
   const observedCell = { x: position.x + 2, y: position.y, z: position.z }
   send('block', { ...observedCell, name: 'minecraft:stone' })
@@ -422,7 +454,7 @@ try {
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
   await waitForValue('.account-tools input[aria-label="Password-reset key"]', '')
   assert.deepEqual(errors, [], 'Browser console errors')
-  console.log('Browser smoke passed: auth/admin, block hover/name/live removal, logs without banner, statistics footer, responsive layout, camera gizmo and logout/data clearing')
+  console.log('Browser smoke passed: auth/admin, paced turtle turn frames/heartbeat stability, block hover, logs, footer, responsive layout, camera gizmo and logout/data clearing')
 } finally {
   clearInterval(heartbeat)
   turtle.close()

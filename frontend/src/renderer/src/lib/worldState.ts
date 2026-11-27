@@ -8,6 +8,7 @@ export interface ComputerData {
   y: number
   z: number
   direction: string | null
+  turn_duration_ms?: number | null
   online: boolean
   last_online: string
 }
