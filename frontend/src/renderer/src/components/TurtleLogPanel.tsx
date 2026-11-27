@@ -88,7 +88,6 @@ export function TurtleLogPanel({
           <ScrollArea.Thumb className="log-scroll-thumb" />
         </ScrollArea.Scrollbar>
       </ScrollArea.Root>
-      <small>Latest 200 received entries · history retained on server</small>
     </section>
   )
 }
