@@ -41,8 +41,6 @@ export function ViewportCompass({
   return (
     <div className="viewport-compass" role="group" aria-label="Camera orientation controls">
       <svg ref={compass} viewBox="-76 -76 152 152">
-        <circle r="70" className="compass-background" />
-        <ellipse rx="48" ry="48" className="compass-rim" />
         {compassDirections.map((direction) => (
           <line
             key={direction.label}
@@ -54,7 +52,6 @@ export function ViewportCompass({
             stroke={direction.color}
           />
         ))}
-        <circle r="3" fill="#ddd" />
         <g className="compass-labels">
           {compassDirections.map((direction) => (
             <g
@@ -79,17 +76,20 @@ export function ViewportCompass({
               <title>{`View from ${xyz ? direction.axis : direction.label}`}</title>
               <circle
                 r={xyz || direction.label.length > 1 ? 16 : 11}
-                fill="#202020"
+                fill={direction.color}
                 stroke={direction.color}
               />
-              <text fill={direction.color} textAnchor="middle" dominantBaseline="central">
+              <text
+                fill={direction.axis.endsWith('Y') ? '#fff' : '#111'}
+                textAnchor="middle"
+                dominantBaseline="central"
+              >
                 {xyz ? direction.axis : direction.label}
               </text>
             </g>
           ))}
         </g>
       </svg>
-      <span>{xyz ? 'X / Y / Z' : 'N −Z · E +X'}</span>
     </div>
   )
 }

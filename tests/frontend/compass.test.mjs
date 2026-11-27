@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { compassDirections, projectCompass, createCompassTransition } from '../../frontend/src/renderer/src/lib/compass.ts'
+import { AXIS_COLORS, compassDirections, projectCompass, createCompassTransition } from '../../frontend/src/renderer/src/lib/compass.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { Euler, Quaternion, PerspectiveCamera, Vector3 } = require('three')
@@ -15,6 +15,13 @@ test('cardinal directions follow Minecraft world axes', () => {
 
 test('Down is opposite Up', () => {
   assert.deepEqual(compassDirections.find(p => p.label === 'Down').vector, [0, -1, 0])
+})
+
+test('both ends of each axis use the grid-aligned red X, green Z, blue Y palette', () => {
+  assert.deepEqual(AXIS_COLORS, {x:'#ff0000',y:'#0000ff',z:'#00ff00'})
+  for (const direction of compassDirections) {
+    assert.equal(direction.color, AXIS_COLORS[direction.axis.slice(-1).toLowerCase()])
+  }
 })
 
 for (const direction of compassDirections) {

@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { Color, DoubleSide } from 'three'
+import { AXIS_COLORS } from '../lib/compass'
 
 export const SEA_LEVEL = 63
 export const CHUNK_SIZE = 16
@@ -73,8 +74,8 @@ export function WorldGrid(): React.JSX.Element {
       axisWidth: { value: 1 },
       cellColor: { value: new Color('#666666') },
       sectionColor: { value: new Color('#999999') },
-      xAxisColor: { value: new Color('#ff0000') },
-      zAxisColor: { value: new Color('#00ff00') }
+      xAxisColor: { value: new Color(AXIS_COLORS.x) },
+      zAxisColor: { value: new Color(AXIS_COLORS.z) }
     }),
     []
   )

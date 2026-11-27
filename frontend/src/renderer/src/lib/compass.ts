@@ -2,13 +2,16 @@ import { Quaternion, Spherical, Vector3 } from 'three'
 import type { Camera } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 
+// Shared by the gizmo and the grid's origin axes.
+export const AXIS_COLORS = { x: '#ff0000', y: '#0000ff', z: '#00ff00' } as const
+
 export const compassDirections = [
-  { label: 'N', axis: '−Z', vector: [0, 0, -1], color: '#ff8585' },
-  { label: 'E', axis: '+X', vector: [1, 0, 0], color: '#edc46c' },
-  { label: 'S', axis: '+Z', vector: [0, 0, 1], color: '#c6cbd4' },
-  { label: 'W', axis: '−X', vector: [-1, 0, 0], color: '#c6cbd4' },
-  { label: 'Up', axis: '+Y', vector: [0, 1, 0], color: '#65e5b2' },
-  { label: 'Down', axis: '−Y', vector: [0, -1, 0], color: '#65e5b2' }
+  { label: 'N', axis: '−Z', vector: [0, 0, -1], color: AXIS_COLORS.z },
+  { label: 'E', axis: '+X', vector: [1, 0, 0], color: AXIS_COLORS.x },
+  { label: 'S', axis: '+Z', vector: [0, 0, 1], color: AXIS_COLORS.z },
+  { label: 'W', axis: '−X', vector: [-1, 0, 0], color: AXIS_COLORS.x },
+  { label: 'Up', axis: '+Y', vector: [0, 1, 0], color: AXIS_COLORS.y },
+  { label: 'Down', axis: '−Y', vector: [0, -1, 0], color: AXIS_COLORS.y }
 ] as const
 
 export type CompassDirection = (typeof compassDirections)[number]

@@ -1,0 +1,58 @@
+// Frontend-only check: Vite on 15173, Chromium remote debugging on 19222.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
+const { WebSocket } = require('ws')
+const web = process.env.SMOKE_WEB || 'http://127.0.0.1:15173'
+const debug = process.env.SMOKE_DEBUGGER || 'http://127.0.0.1:19222'
+const tab = await (await fetch(`${debug}/json/new?about:blank`, {method:'PUT'})).json()
+const socket = new WebSocket(tab.webSocketDebuggerUrl)
+await new Promise(resolve => socket.on('open',resolve))
+let id=0
+const pending = new Map()
+socket.on('message',raw => {
+  const message=JSON.parse(raw), entry=pending.get(message.id)
+  if(!entry)return
+  pending.delete(message.id);clearTimeout(entry.timer)
+  message.error ? entry.reject(new Error(JSON.stringify(message.error))) : entry.resolve(message.result)
+})
+function command(method,params={}) {
+  return new Promise((resolve,reject) => {
+    const current=++id, timer=setTimeout(() => reject(new Error(`Timeout: ${method}`)),15000)
+    pending.set(current,{resolve,reject,timer});socket.send(JSON.stringify({id:current,method,params}))
+  })
+}
+async function evaluate(expression) {
+  const result=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true})
+  assert.ok(!result.exceptionDetails,JSON.stringify(result.exceptionDetails))
+  return result.result.value
+}
+try {
+  await command('Page.navigate',{url:`${web}/tests/compass.html`})
+  await evaluate(`new Promise((resolve,reject) => {
+    const deadline=performance.now()+10000;
+    function check() { if(document.querySelector('[data-direction="E"]')?.hasAttribute('transform')) return resolve(true);
+      if(performance.now()>deadline) return reject(new Error('Gizmo not mounted'));requestAnimationFrame(check); } check();
+  })`)
+  const style=await evaluate(`(() => {
+    const gizmo=document.querySelector('.viewport-compass'), svg=gizmo.querySelector('svg');
+    return {width:gizmo.getBoundingClientRect().width,height:svg.getBoundingClientRect().height,
+      circles:svg.querySelectorAll('circle').length,rootCircles:svg.querySelectorAll(':scope > circle').length,
+      ellipses:svg.querySelectorAll('ellipse').length,legend:gizmo.querySelector('span')?.textContent || null,
+      colors:Object.fromEntries([...svg.querySelectorAll('[data-direction]')].map(el => [el.dataset.direction,el.querySelector('circle').getAttribute('fill')]))};
+  })()`)
+  assert.equal(style.width,76);assert.equal(style.height,76)
+  assert.equal(style.circles,6);assert.equal(style.rootCircles,0);assert.equal(style.ellipses,0);assert.equal(style.legend,null)
+  assert.deepEqual(style.colors,{N:'#00ff00',E:'#ff0000',S:'#00ff00',W:'#ff0000',Up:'#0000ff',Down:'#0000ff'})
+  const orb=await evaluate(`(() => {const r=document.querySelector('[data-direction="E"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  await command('Input.dispatchMouseEvent',{type:'mouseMoved',...orb})
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-direction="E"] circle')).fill`),'rgb(255, 0, 0)')
+  await evaluate(`document.querySelector('[data-direction="E"]').dispatchEvent(new MouseEvent('click',{bubbles:true})); true`)
+  assert.equal(await evaluate('window.gizmoSelection'),'E')
+  await evaluate(`document.querySelector('[data-direction="Up"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));true`)
+  assert.equal(await evaluate('window.gizmoSelection'),'Up')
+  await evaluate(`document.querySelector('#switch-labels').click(); new Promise(resolve => requestAnimationFrame(resolve))`)
+  assert.equal(await evaluate(`document.querySelector('[data-direction="E"] text').textContent`),'E')
+  assert.equal(await evaluate(`document.querySelector('[data-direction="E"] circle').getAttribute('fill')`),'#ff0000')
+  console.log('Compact gizmo browser check passed: size, no rings/hub/legend, filled axis colors, hover, click, keyboard and labels')
+} finally {socket.close();await fetch(`${debug}/json/close/${tab.id}`)}

@@ -171,7 +171,7 @@ button:focus-visible,
   top: 10px;
   right: 10px;
   z-index: 2;
-  width: 152px;
+  width: 76px;
   pointer-events: none;
   user-select: none;
   text-align: center;
@@ -182,15 +182,6 @@ button:focus-visible,
   display: block;
   width: 100%;
   overflow: visible;
-}
-.compass-background {
-  fill: #111c;
-  stroke: #444;
-}
-.compass-rim {
-  fill: none;
-  stroke: #555;
-  stroke-dasharray: 2 5;
 }
 .compass-labels text {
   font: bold 12px monospace;
@@ -203,7 +194,7 @@ button:focus-visible,
 .compass-labels [role='button']:hover circle,
 .compass-labels [role='button']:focus-visible circle {
   stroke-width: 2;
-  fill: #383838;
+  stroke: #fff;
 }
 .turtle-diagnostics header {
   display: flex;
@@ -336,10 +327,9 @@ button:focus-visible,
   .world-layout {
     grid-template-areas: 'viewport' 'diagnostics-resizer' 'diagnostics' 'logs-resizer' 'logs' 'footer';
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 6px var(--diagnostics-size, 160px) 6px var(
-        --logs-size,
-        200px
-      ) auto;
+    grid-template-rows:
+      minmax(0, 1fr) 6px var(--diagnostics-size, 160px) 6px var(--logs-size, 200px)
+      auto;
   }
   .diagnostics-resizer {
     cursor: row-resize;
