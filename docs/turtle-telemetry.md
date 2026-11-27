@@ -11,11 +11,11 @@ Rebuild the frontend image for the new Radix dependency. Open
 updates over `/client/ws`; it no longer needs a page reload for turtle movement
 or block observations.
 
-On the turtle, exit any existing controller, run the installer again to fetch
-the updated Lua files, and reboot:
+On the turtle, exit any existing controller, run the installer once to fetch
+the Lua files (including `update.lua`), and reboot:
 
 ```text
-wget run http://localhost:8000/install.lua
+wget run http://localhost:8000/install.lua http://localhost:8000
 reboot
 ```
 
@@ -27,9 +27,41 @@ missing. See [authentication setup](authentication.md), including replacement
 keys for restored turtles. Press E while idle to re-enroll after revocation.
 
 Configure the server address and timing in `controller/config.lua`. For a server
-elsewhere, also change the installer's `BASE_URL` before using it. HTTP(S) URLs
+elsewhere, replace **both** URLs in the install command with your actual server
+address. The optional installer argument sets the download server and the initial
+configuration; existing configuration is always preserved. HTTP(S) URLs
 are converted to WS(S) for the turtle connection. CC:Tweaked must allow requests
 to the server; the Compose ports intentionally remain localhost-only.
+
+## Updates
+
+The turtle checks the server's controller version at dashboard startup and every
+five minutes. If it differs from the installed version, a yellow banner says
+**Update available! Q, then run update.lua**. This is informational: it does not
+interrupt movement/exploration, install code automatically, or reboot the turtle.
+A failed/offline check leaves a previously discovered update visible.
+
+Press **Q** and wait for the controller to return to its shell, then type:
+
+```text
+update.lua
+reboot
+```
+
+The command uses `controller/config.lua`'s server address and downloads the latest
+installer, so there is no need to retype the URL. It fetches and syntax-checks all
+program downloads before replacing files. It preserves existing
+`controller/config.lua`, `credentials.json`, `position.json`, and exploration
+checkpoints; no re-enrollment or map reset is needed. No saved-state files are
+included in the manifest. The installed-version marker is written only after all
+program files succeed. A download/syntax failure changes no program files; if a
+disk write fails partway through, fix the storage problem and rerun `update.lua`
+before rebooting. Reboot only after a successful installation.
+
+Turtles installed before this feature need the full install command above once
+to gain the banner and `update.lua`. You can run `update.lua` at any time, even
+without a banner. Custom configuration is retained rather than replaced by new
+defaults; merge any desired new settings manually.
 
 ## In-game screen and controls
 
