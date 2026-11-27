@@ -121,6 +121,35 @@ button:focus-visible,
   box-sizing: border-box;
   font-size: 12px;
 }
+.viewport-compass {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  width: 152px;
+  pointer-events: none;
+  user-select: none;
+  text-align: center;
+  font: 11px monospace;
+  color: #aaa;
+}
+.viewport-compass svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.compass-background {
+  fill: #111c;
+  stroke: #444;
+}
+.compass-rim {
+  fill: none;
+  stroke: #555;
+  stroke-dasharray: 2 5;
+}
+.compass-labels text {
+  font: bold 12px monospace;
+}
 .turtle-diagnostics header {
   display: flex;
   gap: 8px;

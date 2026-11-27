@@ -179,6 +179,28 @@ try {
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll("article")].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
   // Allow model loading and WebGL rendering to settle before the screenshot.
   await command('Runtime.evaluate', { expression: 'new Promise(resolve => { let frames = 0; function frame() { if (++frames >= 30) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
+  const compass = await command('Runtime.evaluate', { expression: `(() => {
+    const viewport = document.querySelector('.world-viewport').getBoundingClientRect();
+    const compass = document.querySelector('.viewport-compass');
+    const bounds = compass.getBoundingClientRect();
+    return {
+      labels: [...compass.querySelectorAll('[data-direction]')].map(el => el.dataset.direction).sort(),
+      topRight: Math.abs(viewport.right - bounds.right - 10) < 1 && Math.abs(bounds.top - viewport.top - 10) < 1,
+      pointerEvents: getComputedStyle(compass).pointerEvents,
+      north: compass.querySelector('[data-direction="N"]').getAttribute('transform'),
+      x: viewport.left + viewport.width / 2, y: viewport.top + viewport.height / 2
+    };
+  })()`, returnByValue: true })
+  assert.deepEqual(compass.result.value.labels, ['E', 'N', 'S', 'Up', 'W'])
+  assert.equal(compass.result.value.topRight, true, 'Compass must stay inside viewport, not over side panel')
+  assert.equal(compass.result.value.pointerEvents, 'none', 'Compass must not block map controls')
+  const { x, y, north } = compass.result.value
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 160, y: y + 60, button: 'left', buttons: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 160, y: y + 60, button: 'left', clickCount: 1 })
+  await command('Runtime.evaluate', { expression: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))', awaitPromise: true })
+  const rotated = await command('Runtime.evaluate', { expression: `document.querySelector('[data-direction="N"]').getAttribute('transform')`, returnByValue: true })
+  assert.notEqual(rotated.result.value, north, 'Compass must follow camera orbit')
   const screenshot = await command('Page.captureScreenshot', { format: 'png' })
   await writeFile('/tmp/opencode/cc-telemetry-smoke.png', Buffer.from(screenshot.data, 'base64'))
   clearInterval(heartbeat)

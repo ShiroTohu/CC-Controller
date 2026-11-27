@@ -6,6 +6,7 @@ import { InstancedBlocks } from './Block'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from './WorldGrid'
 import { Turtle } from './Turtle'
 import { TurtleDiagnostics } from './TurtleDiagnostics'
+import { CompassCamera, ViewportCompass } from './ViewportCompass'
 import { useWorldStream } from '../hooks/useWorldStream'
 import type { ComputerData, WorldState } from '../lib/worldState'
 
@@ -47,6 +48,7 @@ function WorldCamera({
 }
 
 function Map({ worldId, dimension }: { worldId: number; dimension: string }): React.JSX.Element {
+  const compass = useRef<SVGSVGElement>(null)
   const world = useWorldStream(worldId, dimension)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [focus, setFocus] = useState<{ x: number; y: number; z: number; request: number } | null>(
@@ -88,7 +90,9 @@ function Map({ worldId, dimension }: { worldId: number; dimension: string }): Re
             />
           ))}
           <WorldCamera world={world} focus={focus} />
+          <CompassCamera compass={compass} />
         </Canvas>
+        <ViewportCompass compass={compass} />
       </div>
       <TurtleDiagnostics
         computers={world.computers}
