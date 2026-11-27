@@ -90,14 +90,16 @@ The server can return retained history with
 `GET /api/v1/computers/{id}/logs?limit=200` (maximum 500 per request). The current
 panel filters its recent received entries; it does not page through full history.
 
-The right-hand panel shows turtle status, coordinates, heading, and **Focus**.
+The right-hand [device explorer](device-explorer.md) lists turtles and computers
+in a collapsible tree, with the selected device's status, coordinates, heading,
+and (for turtles) **Focus** beneath it.
 It extends beside the logs on desktop, stopping only at the shared statistics
 footer; logs occupy a separate bottom panel under the 3D viewport, not under the
-right panel. Selecting a turtle in the list
-or viewport filters those logs; **All turtles** restores the combined view.
+right panel. Selecting a device in the tree
+or a turtle in the viewport filters those logs; **All devices** restores the combined view.
 Scrolling up pauses automatic following; **Latest ↓** returns to the newest
 entry. The log viewer uses Radix Scroll Area and retains severity colors and
-timestamps. On narrow screens, the viewport, turtle list, and logs stack vertically.
+timestamps. On narrow screens, the viewport, device explorer, and logs stack vertically.
 This is a layout change only: stream permissions, server retention, and the
 200-entry browser history cap are unchanged.
 The visible history-retention banner has been removed from the log panel.

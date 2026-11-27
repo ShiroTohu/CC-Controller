@@ -16,12 +16,15 @@ See [the recovery plan](docs/recovery-plan.md) for remembered features, current
 priorities, and decisions still to be made. Planned features are not necessarily
 available in this backup.
 
-## Live turtle tracking and logs
+## Live device explorer and logs
 
 Turtles boot into an idle status/log dashboard and report position, direction,
 heartbeats, block observations, and colored diagnostic logs. The browser renders
-the turtle model and updates the right-side status panel and bottom log panel live. See
+the turtle model and updates the right-side device tree and bottom log panel live. See
 [setup, controls, and limitations](docs/turtle-telemetry.md).
+The [device explorer](docs/device-explorer.md) lists enrolled turtles and computers,
+with diagnostics for the selected device beneath the tree. Peripherals and files
+are not browsable yet.
 The bottom footer shows block, turtle, and vertex counts for the current camera view.
 
 Planned: **Logs / Terminal** tabs with a fully interactive ComputerCraft shell on
