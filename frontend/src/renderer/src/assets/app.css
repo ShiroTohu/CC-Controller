@@ -104,9 +104,11 @@ button:focus-visible,
   user-select: none;
   z-index: 4;
 }
-.panel-resizer:hover,
-.panel-resizer:focus-visible {
+.panel-resizer:hover {
   background: #65e5b2;
+}
+.panel-resizer:focus-visible {
+  outline: 2px solid #aaa;
   outline-offset: -2px;
 }
 .diagnostics-resizer {
