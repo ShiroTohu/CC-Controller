@@ -64,7 +64,7 @@ function logger.draw(position, program)
         row(6 + index, entry and entry.text or "", entry and level_colors[entry.level])
     end
     row(height - 1, "W/S move A/D turn Space/Shift up/down", colors.gray)
-    row(height, "R scan X stop Q quit PgUp/Dn logs End live", colors.gray)
+    row(height, "R scan X stop Q quit E enroll PgUp/Dn logs", colors.gray)
     screen.setCursorBlink(false)
 end
 

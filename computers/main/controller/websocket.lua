@@ -1,16 +1,82 @@
 local config = require("controller/config")
 local logger = require("controller/logger")
 local positioning = require("controller/positioning")
-local network = {}
-local socket
-local dirty = true
+local network = { enrollment_required = false }
+local socket, credentials
+local loaded = false
+local dirty, registered = true, false
 local blocks = {}
-local registered = false
+
+function network.has_credentials()
+    if not loaded then
+        loaded = true
+        if fs.exists("credentials.json") then
+            local file = fs.open("credentials.json", "r")
+            if file then
+                local ok, value = pcall(textutils.unserializeJSON, file.readAll())
+                file.close()
+                if ok and type(value) == "table" and type(value.credential) == "string"
+                    and type(value.device_id) == "number" and value.server_url == config.server_url then
+                    credentials = value
+                end
+            end
+        end
+    end
+    return credentials ~= nil and not network.enrollment_required
+end
+
+function network.close()
+    if socket then pcall(socket.close) end
+    socket, registered = nil, false
+    logger.status = network.enrollment_required and "Enrollment required (E)" or "Offline"
+end
+
+function network.enroll()
+    network.enrollment_required = true
+    credentials, loaded = nil, true
+    network.close()
+    logger.draw(positioning.get(), "Enrollment required")
+    local _, height = term.getSize()
+    term.setCursorPos(1, height - 1)
+    term.clearLine()
+    term.setTextColor(colors.white)
+    term.write("Paste website enrollment key, then Enter:")
+    term.setCursorPos(1, height)
+    term.clearLine()
+    local key = read("*")
+    local data = positioning.get()
+    data.facing = nil
+    data.key, data.minecraft_id = key, os.getComputerID()
+    local ok, response = pcall(http.post, config.server_url:gsub("/$", "") .. "/api/v1/auth/device/enroll",
+        textutils.serializeJSON(data), { ["Content-Type"] = "application/json" })
+    key, data.key = nil, nil
+    if not ok or not response then
+        logger.log("error", "Enrollment failed; key may be expired, used, or rate-limited. Press E to retry.", true)
+        return false
+    end
+    local decoded, value = pcall(textutils.unserializeJSON, response.readAll())
+    response.close()
+    if not decoded or type(value) ~= "table" or type(value.credential) ~= "string"
+        or type(value.device_id) ~= "number" then
+        logger.log("error", "Invalid enrollment response. Press E to retry.", true)
+        return false
+    end
+    value.server_url = config.server_url
+    local file = fs.open("credentials.json", "w")
+    if not file then
+        logger.log("error", "Cannot save credentials.json; fix storage before re-enrolling.", true)
+        return false
+    end
+    file.write(textutils.serializeJSON(value))
+    file.close()
+    credentials, network.enrollment_required, dirty = value, false, true
+    logger.info("Turtle linked successfully")
+    return true
+end
 
 function network.position_changed() dirty = true end
 
 function network.block(name, x, y, z, direction)
-    -- Deduplicate queued observations and cap memory while offline.
     for _, block in ipairs(blocks) do
         if block.x == x and block.y == y and block.z == z then
             block.name, block.direction = name, direction
@@ -25,95 +91,107 @@ local function send(kind, data)
     socket.send(textutils.serializeJSON({ message = kind, data = data }))
 end
 
-function network.close()
-    if socket then pcall(socket.close) end
-    socket = nil
-    registered = false
-    logger.status = "Offline"
-end
-
 function network.run()
     local delay = config.reconnect_delay
     while true do
-        logger.status = "Connecting"
-        local url = config.server_url:gsub("^http", "ws"):gsub("/$", "")
-            .. "/computer/ws?id=" .. os.getComputerID()
-        local ok, connection, reason = pcall(http.websocket, url)
-        if ok and connection then
-            socket = connection
-            local last_ack = os.epoch("utc")
-            local last_heartbeat = 0
-            local success, failure = pcall(function()
-                local data = positioning.get()
-                data.facing = nil
-                data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
-                data.type = "turtle"
-                send("register", data)
-                parallel.waitForAny(function()
-                    while true do
-                        local raw = socket.receive()
-                        if not raw then error("Connection closed", 0) end
-                        local decoded, message = pcall(textutils.unserializeJSON, raw)
-                        if decoded and type(message) == "table" then
-                            if message.message == "registered" then
-                                registered = true
-                                dirty = true
-                                delay = config.reconnect_delay
-                                logger.status = "Connected"
-                                logger.info("Connected; idle until you choose an action")
-                                last_ack = os.epoch("utc")
-                                logger.last_ack = last_ack
-                            elseif message.message == "heartbeat" then
-                                last_ack = os.epoch("utc")
-                                logger.last_ack = last_ack
-                            elseif message.message == "error" then
-                                -- Do not forward a rejection as another rejected log packet.
-                                logger.log("warning", "Server rejected a packet; check coordinates/data", true)
-                            end
-                        end
-                    end
-                end, function()
-                    while true do
-                        sleep(0.25)
-                        local now = os.epoch("utc")
-                        if now - last_ack > config.heartbeat_timeout * 1000 then
-                            error("Heartbeat acknowledgement timed out", 0)
-                        end
-                        if registered then
-                            local position = positioning.get()
-                            position.facing = nil
-                            if now - last_heartbeat >= config.heartbeat_interval * 1000 then
-                                send("heartbeat", position)
-                                last_heartbeat = now
-                            end
-                            if dirty then
-                                send("position", position)
-                                dirty = false
-                            end
-                            -- Small batches yield regularly so the UI remains responsive.
-                            for _ = 1, 8 do
-                                local entry = logger.pending[1]
-                                if not entry then break end
-                                send("log", { level = entry.level, message = entry.message })
-                                table.remove(logger.pending, 1)
-                            end
-                            for _ = 1, 8 do
-                                if not blocks[1] then break end
-                                send("block", blocks[1])
-                                table.remove(blocks, 1)
-                            end
-                        end
-                    end
-                end)
-            end)
-            network.close()
-            if not success then logger.warning("Disconnected: " .. tostring(failure)) end
+        if not network.has_credentials() then
+            network.enrollment_required = true
+            logger.status = "Enrollment required (E)"
+            sleep(0.5)
         else
-            logger.status = "Offline"
-            logger.warning("Connection failed: " .. tostring(ok and reason or connection))
+            logger.status = "Connecting"
+            local url = config.server_url:gsub("^http", "ws"):gsub("/$", "") .. "/computer/ws"
+            local ok, connection = pcall(http.websocket, url, { Authorization = "Bearer " .. credentials.credential })
+            if ok and connection then
+                socket = connection
+                local last_ack, last_heartbeat = os.epoch("utc"), 0
+                local block_rate, log_rate = 300, 120
+                local block_tokens, log_tokens = 0, 0
+                local last_refill = os.epoch("utc")
+                local blocked = {}
+                local success = pcall(function()
+                    local data = positioning.get()
+                    data.facing = nil
+                    data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
+                    data.type = "turtle"
+                    send("register", data)
+                    parallel.waitForAny(function()
+                        while true do
+                            local raw = socket.receive()
+                            if not raw then error("Connection closed", 0) end
+                            local decoded, message = pcall(textutils.unserializeJSON, raw)
+                            if decoded and type(message) == "table" then
+                                if message.message == "registered" then
+                                    registered, dirty, delay = true, true, config.reconnect_delay
+                                    logger.status = "Connected"
+                                    logger.info("Connected; idle until you choose an action")
+                                    last_ack = os.epoch("utc")
+                                    logger.last_ack = last_ack
+                                    if type(message.limits) == "table" then
+                                        block_rate = tonumber(message.limits.blocks_per_minute) or 300
+                                        log_rate = tonumber(message.limits.logs_per_minute) or 120
+                                    end
+                                elseif message.message == "heartbeat" then
+                                    last_ack = os.epoch("utc")
+                                    logger.last_ack = last_ack
+                                elseif message.message == "enrollment_required" then
+                                    network.enrollment_required, credentials = true, nil
+                                    logger.log("warning", "Device access revoked or invalid. Press E for a new enrollment key.", true)
+                                    return
+                                elseif message.message == "throttled" then
+                                    local info = message.data or {}
+                                    local wait = math.max(1, math.min(3600, tonumber(info.retry_after) or 60))
+                                    blocked[info.kind or "frame"] = os.epoch("utc") + wait * 1000
+                                    logger.log("warning", "Upload limited; backing off " .. wait .. "s", true)
+                                    if info.kind == "connection" then delay = wait; return end
+                                elseif message.message == "error" then
+                                    logger.log("warning", "Server rejected a packet; check data/quota in website", true)
+                                end
+                            end
+                        end
+                    end, function()
+                        while true do
+                            sleep(0.25)
+                            local now = os.epoch("utc")
+                            local elapsed = math.max(0, now - last_refill) / 60000
+                            last_refill = now
+                            block_tokens = math.min(5, block_tokens + elapsed * block_rate)
+                            log_tokens = math.min(5, log_tokens + elapsed * log_rate)
+                            if now - last_ack > config.heartbeat_timeout * 1000 then error("Heartbeat timed out", 0) end
+                            if registered then
+                                local position = positioning.get()
+                                position.facing = nil
+                                -- Heartbeats are independent of upload backoff.
+                                if now - last_heartbeat >= config.heartbeat_interval * 1000 then
+                                    send("heartbeat", position)
+                                    last_heartbeat = now
+                                end
+                                if dirty and now >= (blocked.position or 0) then send("position", position); dirty = false end
+                                for _ = 1, 5 do
+                                    if log_tokens < 1 or not logger.pending[1] or now < (blocked.log or 0) then break end
+                                    local entry = logger.pending[1]
+                                    send("log", { level = entry.level, message = entry.message })
+                                    table.remove(logger.pending, 1)
+                                    log_tokens = log_tokens - 1
+                                end
+                                for _ = 1, 5 do
+                                    if block_tokens < 1 or not blocks[1] or now < (blocked.block or 0) then break end
+                                    send("block", blocks[1]); table.remove(blocks, 1)
+                                    block_tokens = block_tokens - 1
+                                end
+                            end
+                        end
+                    end)
+                end)
+                network.close()
+                if not success then logger.warning("Disconnected; retrying automatically") end
+            else
+                logger.status = "Offline"
+                logger.warning("Connection failed; check server address and network permissions")
+            end
+            sleep(delay)
+            delay = math.min(delay * 2, 60)
         end
-        sleep(delay)
-        delay = math.min(delay * 2, 30)
     end
 end
 

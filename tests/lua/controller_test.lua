@@ -14,13 +14,18 @@ end
 
 local saved = { x = -1, y = 63, z = 0, direction = 1 }
 local writes = 0
+local credential_writes = 0
+local credential_file = { device_id = 7, credential = "test-device-secret", server_url = "http://localhost:8000" }
 fs = {
-    exists = function(path) equal(path, "position.json"); return true end,
+    exists = function(path) assert(path == "position.json" or path == "credentials.json"); return true end,
     open = function(path, mode)
-        equal(path, "position.json")
+        assert(path == "position.json" or path == "credentials.json")
         return {
-            readAll = function() return copy(saved) end,
-            write = function(value) saved = copy(value); writes = writes + 1 end,
+            readAll = function() return copy(path == "position.json" and saved or credential_file) end,
+            write = function(value)
+                if path == "position.json" then saved = copy(value); writes = writes + 1
+                else credential_file = copy(value); credential_writes = credential_writes + 1 end
+            end,
             close = function() end,
         }
     end,
@@ -40,6 +45,7 @@ local screen = {
     setCursorBlink = function() end,
 }
 term = { current = function() return screen end }
+setmetatable(term, { __index = screen })
 local now = 0
 os.epoch = function() return now end
 os.getComputerID = function() return 7 end
@@ -114,23 +120,30 @@ parallel = {
         end
     end,
 }
-local connections, sent, drop = 0, {}, false
+local connections, sent, drop, revoke = 0, {}, false, false
+local throttled_at
 http = {
-    websocket = function(url)
-        assert(url:find("/computer/ws?id=7", 1, true))
+    websocket = function(url, headers)
+        assert(url:match("/computer/ws$"))
+        equal(headers.Authorization, "Bearer " .. credential_file.credential)
         connections = connections + 1
         local incoming = {}
         return {
             send = function(packet)
                 sent[#sent + 1] = copy(packet)
+                sent[#sent]._at = now
                 if packet.message == "register" then
                     incoming[#incoming + 1] = { message = "registered" }
                 elseif packet.message == "heartbeat" then
                     incoming[#incoming + 1] = { message = "heartbeat" }
+                elseif packet.message == "block" and not throttled_at then
+                    throttled_at = now
+                    incoming[#incoming + 1] = { message = "throttled", data = { kind = "block", retry_after = 6 } }
                 end
             end,
             receive = function()
                 while #incoming == 0 do
+                    if revoke then revoke = false; return { message = "enrollment_required" } end
                     if drop then drop = false; return nil end
                     coroutine.yield()
                 end
@@ -142,7 +155,7 @@ http = {
 }
 for index = 1, 500 do controller.network.block("minecraft:stone", index, 62, 0) end
 local task = coroutine.create(controller.network.run)
-for _ = 1, 100 do
+for _ = 1, 200 do
     local ok, failure = coroutine.resume(task)
     assert(ok, failure)
 end
@@ -155,11 +168,20 @@ for _, packet in ipairs(sent) do
 end
 equal(block_count, config.block_queue_limit)
 assert(heartbeat_count > 0)
+local next_block, heartbeat_during_backoff
+for _, packet in ipairs(sent) do
+    if packet.message == "block" and packet._at > throttled_at and not next_block then next_block = packet._at end
+    if packet.message == "heartbeat" and packet._at > throttled_at and packet._at < throttled_at + 6000 then
+        heartbeat_during_backoff = true
+    end
+end
+assert(next_block >= throttled_at + 6000)
+assert(heartbeat_during_backoff)
 equal(sent[1].data.label, "Scout")
 equal(sent[1].data.type, "turtle")
 drop = true
 turtle.up()
-for _ = 1, 100 do
+for _ = 1, 200 do
     local ok, failure = coroutine.resume(task)
     assert(ok, failure)
 end
@@ -170,6 +192,25 @@ for _, packet in ipairs(sent) do
 end
 equal(latest.y, 64)
 equal(logger.status, "Connected")
+equal(credential_writes, 0)
+revoke = true
+for _ = 1, 20 do assert(coroutine.resume(task)) end
+equal(connections, 2)
+assert(controller.network.enrollment_required)
+read = function(mask) equal(mask, "*"); return "single-use-enrollment-key" end
+http.post = function(url, data, headers)
+    assert(url:match("/auth/device/enroll$"))
+    equal(data.key, "single-use-enrollment-key")
+    equal(headers["Content-Type"], "application/json")
+    return { readAll = function() return { device_id = 7, credential = "replacement-device-secret" } end,
+        close = function() end }
+end
+assert(controller.network.enroll())
+equal(credential_writes, 1)
+for _, entry in ipairs(logger.entries) do
+    assert(not entry.message:find("single-use-enrollment-key", 1, true))
+    assert(not entry.message:find("replacement-device-secret", 1, true))
+end
 controller.network.close()
 equal(logger.status, "Offline")
 

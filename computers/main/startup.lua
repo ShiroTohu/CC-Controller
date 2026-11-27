@@ -23,6 +23,7 @@ local function dashboard()
             elseif value == keys["end"] then logger.offset = 0
             elseif value == keys.x then stopping = true
             elseif value == keys.q then stopping, quitting = true, true
+            elseif value == keys.e and not busy and not held then network.enroll()
             elseif not busy and not held and (movements[value] or value == keys.r) then
                 busy, stopping = true, false
                 os.queueEvent("controller_action", movements[value] or "scan")
@@ -54,6 +55,7 @@ local function worker()
 end
 
 logger.info("Controller ready; waiting for connection")
+if not network.has_credentials() then network.enroll() end
 local ok, failure = pcall(function() parallel.waitForAny(network.run, dashboard, worker) end)
 network.close()
 if not ok then logger.error(failure) end
