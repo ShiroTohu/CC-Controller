@@ -24,6 +24,10 @@ the turtle model and updates the right-side status panel and bottom log panel li
 [setup, controls, and limitations](docs/turtle-telemetry.md).
 The bottom footer shows block, turtle, and vertex counts for the current camera view.
 
+Planned: **Logs / Terminal** tabs with a fully interactive ComputerCraft shell on
+the selected turtle. See the [interactive terminal TODO](docs/TODO.md#interactive-turtle-terminal)
+for agreed requirements and outstanding decisions; it is not implemented yet.
+
 ## Autonomous exploration
 
 Press **R** on the turtle to start/resume server-led, non-destructive 3D exploration.
