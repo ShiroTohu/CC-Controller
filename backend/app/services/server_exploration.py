@@ -1,0 +1,374 @@
+"""Durable, idempotent one-step planning for authenticated turtles.
+
+The deployment already requires one API worker for live streams. Per-device
+locks serialize control requests in that worker; CPU/SQL work runs off its loop.
+"""
+
+import json
+import threading
+import weakref
+from time import time
+
+from fastapi import HTTPException
+from sqlmodel import Session
+from app.core.config import get_settings
+from app.core.database import get_engine
+from app.core.rate_limits import block_upload_burst, rate_limits
+from app.core.security import policy
+from app.models.exploration import ExplorationJob, ExplorationVisit
+from app.schemas.exploration import ExplorationRequest
+from app.services.access import get_scope
+from app.services.device_service import authenticate_device
+from app.services.exploration_planner import (
+    WorldMap,
+    PlanningLimit,
+    coordinates,
+    distance,
+    edge_key,
+    point,
+    search,
+)
+from app.services.observations import store_observation
+from app.services.telemetry_service import serialize
+
+_locks = weakref.WeakValueDictionary()
+_registry_lock = threading.Lock()
+_planning_slots = threading.BoundedSemaphore(get_settings().exploration_parallel_plans)
+
+
+def device_lock(computer_id):
+    with _registry_lock:
+        lock = _locks.get(computer_id)
+        if lock is None:
+            lock = threading.RLock()
+            _locks[computer_id] = lock
+        return lock
+
+
+def pose_data(request):
+    return request.pose.model_dump(exclude={"turn_duration_ms"})
+
+
+def record_visit(session, job, cell, scanned=False, *, preserve=False):
+    visit = session.get(ExplorationVisit, (job.computer_id, *cell))
+    if visit is None:
+        if job.visits >= get_settings().exploration_visits_per_device:
+            raise HTTPException(
+                409,
+                "Server exploration visit quota reached; increase EXPLORATION_VISITS_PER_DEVICE and press R to resume",
+            )
+        visit = ExplorationVisit(
+            computer_id=job.computer_id,
+            **coordinates(cell),
+            **{
+                key: getattr(job, key)
+                for key in ("org_id", "owner_id", "world_id", "dimension")
+            },
+        )
+        job.visits += 1
+    visit.scanned = visit.scanned or scanned if preserve else scanned
+    session.add(visit)
+    session.flush()
+
+
+def acknowledge(session, job, computer, request):
+    result = request.result
+    command = json.loads(job.response_json).get("command")
+    if result is None or command is None or result.command_id != command["id"]:
+        raise HTTPException(
+            409, "Command acknowledgement mismatch; press R to resynchronize"
+        )
+    current, origin = point(pose_data(request)), point(command["expected"])
+    target = point(command["target"]) if command["kind"] == "move" else origin
+    if current not in (origin, target) or (result.success and current != target):
+        raise HTTPException(
+            409, "Unexpected turtle pose; no further instruction issued"
+        )
+    observed = {point(row.model_dump()) for row in result.observations}
+    if len(observed) != len(result.observations) or any(
+        distance(current, cell) != 1 for cell in observed
+    ):
+        raise HTTPException(
+            422, "Observations must be unique immediate neighbors of the reported pose"
+        )
+    count = len(result.observations)
+    if count:
+        config = policy(session)
+        requests = [
+            (
+                ("blocks-" + name, identifier),
+                limit,
+                block_upload_burst(limit, burst),
+                count,
+            )
+            for name, identifier, limit, burst in (
+                ("device", computer.id, config.blocks_per_minute, 10),
+                ("user", computer.owner_id, config.blocks_per_minute * 5, 30),
+                ("org", computer.org_id, config.blocks_per_minute * 20, 60),
+            )
+        ]
+        rate_limits.consume_many(requests)
+    observations = []
+    for row in result.observations:
+        try:
+            observations.append(
+                serialize(store_observation(session, computer, row.model_dump()))
+            )
+        except HTTPException as error:
+            if error.detail != "A computer occupies these block coordinates":
+                raise
+    required = {
+        (current[0] + dx, current[1] + dy, current[2] + dz)
+        for dx, dy, dz in (
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 1, 0),
+            (0, -1, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+        )
+        if abs(current[0] + dx) <= 30000000
+        and abs(current[2] + dz) <= 30000000
+        and -64 <= current[1] + dy <= 320
+    }
+    record_visit(session, job, current, observed == required)
+    if current != origin:
+        job.steps += 1
+    elif command["kind"] == "move" and not result.success:
+        avoided = {
+            key: until
+            for key, until in json.loads(job.avoided_json).items()
+            if until > time()
+        }
+        avoided[edge_key(origin, target)] = time() + 60
+        job.avoided_json = json.dumps(dict(list(avoided.items())[-128:]))
+    return observations
+
+
+def plan(session, job, computer, owner, request):
+    if not job.legacy_imported:
+        job.status, job.reason = (
+            "importing",
+            "Importing legacy trail; old checkpoint remains untouched",
+        )
+        return None
+    if request.op in ("start", "import"):
+        job.status, job.reason = "running", "Exploring"
+        return {"kind": "survey"}
+    current = point(pose_data(request))
+    home = (job.home_x, job.home_y, job.home_z)
+    world = WorldMap(
+        session,
+        get_scope(session, owner, computer.world_id, computer.dimension),
+        computer.id,
+        current,
+        get_settings(),
+    )
+    avoided = {
+        key: until
+        for key, until in json.loads(job.avoided_json).items()
+        if until > time()
+    }
+    if not world.scanned(current):
+        job.status, job.reason = "running", "Exploring"
+        return {"kind": "survey"}
+    route_home = search(world, current, home, avoided=avoided)
+    if route_home is None:
+        job.status, job.reason = (
+            "paused",
+            "No known safe route home; clear obstruction/correct pose and press R to retry",
+        )
+        return None
+    if (
+        isinstance(request.fuel, int)
+        and request.fuel
+        <= len(route_home) + get_settings().exploration_fuel_reserve + 2
+    ):
+        job.return_mode = True
+    if job.return_mode:
+        if not route_home:
+            job.status, job.reason = "completed", "Home; refuel and press R to continue"
+            return None
+        if isinstance(request.fuel, int) and request.fuel < len(route_home):
+            job.status, job.reason = (
+                "paused",
+                "Insufficient fuel for the known return path; refuel and press R",
+            )
+            return None
+        route = route_home
+        job.status, job.reason = (
+            "returning",
+            "Returning home before fuel reserve is exhausted",
+        )
+    else:
+        route = search(world, current, home=home, avoided=avoided)
+        if route is None:
+            if current == home:
+                job.status, job.reason = (
+                    "completed",
+                    "No reachable unexplored frontiers; press R to resurvey",
+                )
+                return None
+            job.return_mode = True
+            route = route_home
+            job.status, job.reason = (
+                "returning",
+                "No reachable frontiers; returning home",
+            )
+        else:
+            job.status, job.reason = "running", "Exploring"
+    if not route:
+        return {"kind": "survey"}
+    return {"kind": "move", "target": coordinates(route[0])}
+
+
+def reply(session, job, request, command=None):
+    if command:
+        command = {**command, "id": request.sequence, "expected": pose_data(request)}
+    response = {
+        "computer_id": job.computer_id,
+        "run": job.run,
+        "sequence": request.sequence,
+        "status": job.status,
+        "reason": job.reason,
+        "needs_import": not job.legacy_imported,
+        "command": command,
+        "steps": job.steps,
+        "visits": job.visits,
+    }
+    job.sequence = request.sequence
+    job.pose_json = json.dumps(pose_data(request))
+    job.response_json = json.dumps(response)
+    session.add(job)
+    session.commit()
+    return response
+
+
+def control(authorization: str | None, request: ExplorationRequest):
+    with Session(get_engine()) as session:
+        computer, _ = authenticate_device(session, authorization)
+        computer_id = computer.id
+    with device_lock(computer_id), Session(get_engine()) as session:
+        computer, owner = authenticate_device(session, authorization)
+        if computer.type != "turtle":
+            raise HTTPException(
+                409, "Only a turtle can execute exploration instructions"
+            )
+        if not -64 <= request.pose.y <= 319:
+            raise HTTPException(
+                422, "Exploration pose is outside supported world height"
+            )
+        # One step report carries up to six observations. Keep control capacity
+        # above the configured upload throughput, including retries/imports.
+        control_limit = max(600, (policy(session).blocks_per_minute + 5) // 6 * 2)
+        rate_limits.consume(
+            ("exploration-control", computer_id),
+            control_limit,
+            burst=block_upload_burst(control_limit, 60),
+        )
+        job = session.get(ExplorationJob, computer_id)
+        if job and any(
+            getattr(job, key) != getattr(computer, key)
+            for key in ("owner_id", "org_id", "world_id", "dimension")
+        ):
+            raise HTTPException(
+                409,
+                "Exploration ownership/world changed; administrator intervention required",
+            )
+        if (
+            job
+            and job.run == request.run
+            and request.op != "pause"
+            and request.sequence == job.sequence
+        ):
+            return json.loads(job.response_json), None, [], None
+        previous = (job.status, job.reason) if job else None
+        if request.op == "start":
+            if request.sequence != 0:
+                raise HTTPException(409, "Start requests must use sequence zero")
+            if job and job.run == request.run:
+                raise HTTPException(
+                    409, "Start was already processed; use a new run to resume"
+                )
+            if job is None:
+                home = request.home.model_dump() if request.home else pose_data(request)
+                job = ExplorationJob(
+                    computer_id=computer_id,
+                    home_x=home["x"],
+                    home_y=home["y"],
+                    home_z=home["z"],
+                    **{
+                        key: getattr(computer, key)
+                        for key in ("owner_id", "org_id", "world_id", "dimension")
+                    },
+                )
+            if point(pose_data(request)) == (job.home_x, job.home_y, job.home_z):
+                job.return_mode = False
+            job.run, job.sequence, job.avoided_json = request.run, -1, "{}"
+        elif job is None or job.run != request.run:
+            raise HTTPException(
+                409, "Exploration run was superseded; press R to resynchronize"
+            )
+        elif request.op != "pause" and request.sequence != job.sequence + 1:
+            raise HTTPException(
+                409, "Unexpected request sequence; no instruction issued"
+            )
+        session.add(job)
+        observations = []
+        try:
+            if request.op == "import":
+                if job.legacy_imported:
+                    raise HTTPException(409, "Legacy import already completed")
+                if request.home and job.steps == 0:
+                    job.home_x, job.home_y, job.home_z = point(
+                        request.home.model_dump()
+                    )
+                for visit in request.visits:
+                    record_visit(
+                        session,
+                        job,
+                        point(visit.model_dump()),
+                        visit.scanned,
+                        preserve=True,
+                    )
+                job.legacy_imported = request.final
+            elif request.op in ("step", "pause") and request.result:
+                pending = json.loads(job.response_json).get("command")
+                if request.op == "step" or (
+                    pending and request.result.command_id == pending["id"]
+                ):
+                    observations = acknowledge(session, job, computer, request)
+            elif request.op == "step":
+                raise HTTPException(409, "A command result is required")
+            if request.op == "pause":
+                job.status, job.reason = "paused", "Paused locally; press R to resume"
+                command = None
+            else:
+                record_visit(
+                    session, job, point(pose_data(request)), False, preserve=True
+                )
+                if not _planning_slots.acquire(
+                    timeout=get_settings().exploration_search_seconds
+                ):
+                    raise PlanningLimit(
+                        "Server planner busy; press R to retry or increase EXPLORATION_PARALLEL_PLANS"
+                    )
+                try:
+                    command = plan(session, job, computer, owner, request)
+                finally:
+                    _planning_slots.release()
+        except PlanningLimit as error:
+            job.status, job.reason, command = "paused", str(error), None
+        except HTTPException as error:
+            if error.status_code != 409 or "quota" not in str(error.detail).lower():
+                raise
+            session.rollback()
+            job = session.get(ExplorationJob, computer_id) or job
+            job.run = request.run
+            job.status, job.reason, command = "paused", str(error.detail), None
+            observations = []
+        response = reply(session, job, request, command)
+        change = (
+            (job.status, job.reason) if previous != (job.status, job.reason) else None
+        )
+        return response, request.pose.model_dump(), observations, change

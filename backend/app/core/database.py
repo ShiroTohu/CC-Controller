@@ -1,4 +1,5 @@
 """Database configuration and session management."""
+
 from typing import Annotated
 from sqlmodel import SQLModel, create_engine, Session
 from fastapi import Depends
@@ -11,7 +12,7 @@ settings = get_settings()
 engine = create_engine(
     settings.database_url,
     connect_args=settings.database_connect_args,
-    echo=settings.debug
+    echo=settings.debug,
 )
 
 # Engine override for testing
@@ -38,7 +39,9 @@ def clear_engine_override():
 def create_db_and_tables():
     """Create database tables."""
     from app.models import auth  # noqa: F401 - register identity tables
+    from app.models import exploration  # noqa: F401 - register planning tables
     from app.core.migrations import migrate_ownership
+
     migrate_ownership(get_engine())
     SQLModel.metadata.create_all(get_engine())
 

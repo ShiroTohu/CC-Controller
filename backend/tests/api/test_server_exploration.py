@@ -1,0 +1,397 @@
+from app.core.config import get_settings
+from app.core.security import digest
+from app.models.auth import DeviceCredential
+from app.models.computers import Computer
+from app.models.exploration import ExplorationJob, ExplorationVisit
+
+
+POSE = {"x": 0, "y": 63, "z": 0, "direction": "north"}
+
+
+def device(session, identifier=81):
+    session.add(
+        Computer(id=identifier, org_id=1, owner_id=1, world_id=1, type="turtle", **POSE)
+    )
+    secret = "exploration-test-secret-" + str(identifier)
+    session.add(DeviceCredential(computer_id=identifier, token_hash=digest(secret)))
+    session.commit()
+    return {"Authorization": "Bearer " + secret}
+
+
+def payload(op="start", sequence=0, run="run-1", **extra):
+    return {
+        "op": op,
+        "run": run,
+        "sequence": sequence,
+        "pose": POSE,
+        "fuel": 1000,
+        **extra,
+    }
+
+
+def observations(pose):
+    return [
+        {
+            "x": pose["x"] + x,
+            "y": pose["y"] + y,
+            "z": pose["z"] + z,
+            "name": "minecraft:stone" if y == -1 else "minecraft:air",
+        }
+        for x, y, z in (
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 1, 0),
+            (0, -1, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+        )
+    ]
+
+
+def call(client, headers, data):
+    response = client.post("/api/v1/device/exploration", headers=headers, json=data)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def ready(client, headers):
+    start = call(client, headers, payload())
+    assert start["needs_import"] and start["command"] is None
+    imported = call(client, headers, payload("import", 1, final=True))
+    assert imported["command"]["kind"] == "survey"
+    return imported
+
+
+def test_authenticated_idempotent_steps_and_pause_resume(client, session, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("app.core.rate_limits.monotonic", lambda: clock[0])
+    headers = device(session)
+    ready(client, headers)
+    report = payload(
+        "step",
+        2,
+        result={"command_id": 1, "success": True, "observations": observations(POSE)},
+    )
+    command = call(client, headers, report)
+    assert command["command"]["kind"] == "move"
+    assert (
+        sum(
+            abs(command["command"]["target"][axis] - POSE[axis])
+            for axis in ("x", "y", "z")
+        )
+        == 1
+    )
+    assert call(client, headers, report) == command, (
+        "retry must not issue a second instruction"
+    )
+    target = {**command["command"]["target"], "direction": "east"}
+    clock[0] += 2  # Native movement/survey time replenishes observation tokens.
+    advanced = call(
+        client,
+        headers,
+        payload(
+            "step",
+            3,
+            pose=target,
+            result={
+                "command_id": 2,
+                "success": True,
+                "observations": observations(target),
+            },
+        ),
+    )
+    assert advanced["steps"] == 1
+    stopped = call(
+        client,
+        headers,
+        payload(
+            "pause",
+            4,
+            pose=target,
+            result={
+                "command_id": 2,
+                "success": True,
+                "observations": observations(target),
+            },
+        ),
+    )
+    assert stopped["status"] == "paused" and stopped["command"] is None
+    assert stopped["steps"] == 1, (
+        "lost-response cancellation must not acknowledge an old step twice"
+    )
+    resumed = call(client, headers, payload(run="run-2", pose=target))
+    assert resumed["command"]["kind"] == "survey" and resumed["steps"] == 1
+    assert (
+        client.post(
+            "/api/v1/device/exploration", headers=headers, json=payload("step", 5)
+        ).status_code
+        == 409
+    )
+    job = session.get(ExplorationJob, 81)
+    session.refresh(job)
+    assert job.run == "run-2" and job.steps == 1
+    assert client.get("/api/v1/exploration/81").json()["home"] == {
+        "x": 0,
+        "y": 63,
+        "z": 0,
+    }
+
+
+def test_device_bearer_required_and_revocation_enforced(client, session):
+    assert client.post("/api/v1/device/exploration", json=payload()).status_code == 401
+    headers = device(session)
+    ready(client, headers)
+    credential = session.get(DeviceCredential, 81)
+    credential.revoked = True
+    session.add(credential)
+    session.commit()
+    assert (
+        client.post(
+            "/api/v1/device/exploration", headers=headers, json=payload("pause", 2)
+        ).status_code
+        == 401
+    )
+
+
+def test_invalid_ack_pose_and_arbitrary_code_are_rejected(client, session):
+    headers = device(session)
+    ready(client, headers)
+    bad = payload("step", 2, result={"command_id": 999, "success": True})
+    assert (
+        client.post("/api/v1/device/exploration", headers=headers, json=bad).status_code
+        == 409
+    )
+    bad["result"]["command_id"] = 1
+    bad["pose"] = {**POSE, "x": 100}
+    assert (
+        client.post("/api/v1/device/exploration", headers=headers, json=bad).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            "/api/v1/device/exploration",
+            headers=headers,
+            json=payload(code="turtle.dig()"),
+        ).status_code
+        == 422
+    )
+
+
+def test_visit_quota_is_explicit_and_recoverable(client, session, monkeypatch):
+    headers = device(session)
+    monkeypatch.setattr(get_settings(), "exploration_visits_per_device", 1)
+    call(client, headers, payload())
+    paused = call(
+        client,
+        headers,
+        payload("import", 1, visits=[{"x": 1, "y": 63, "z": 0}], final=True),
+    )
+    assert paused["status"] == "paused" and "quota" in paused["reason"]
+    assert paused["command"] is None
+    monkeypatch.setattr(get_settings(), "exploration_visits_per_device", 10000)
+    resumed = call(client, headers, payload(run="run-2"))
+    assert resumed["needs_import"]
+    result = call(client, headers, payload("import", 1, run="run-2", final=True))
+    assert result["command"]["kind"] == "survey"
+
+
+def test_progress_beyond_former_turtle_cell_limit_is_persistent(client, session):
+    headers = device(session)
+    ready(client, headers)
+    job = session.get(ExplorationJob, 81)
+    job.visits = 4097
+    session.add(job)
+    session.add_all(
+        [
+            ExplorationVisit(
+                computer_id=81,
+                org_id=1,
+                owner_id=1,
+                world_id=1,
+                dimension="minecraft:overworld",
+                x=x,
+                y=63,
+                z=0,
+                scanned=True,
+            )
+            for x in range(1, 4097)
+        ]
+    )
+    session.commit()
+    resumed = call(client, headers, payload(run="after-cap"))
+    assert resumed["visits"] == 4097 and resumed["status"] == "running"
+    assert resumed["command"]["kind"] == "survey"
+
+
+def test_planning_budget_pauses_without_losing_acknowledged_observations(
+    client, session, monkeypatch
+):
+    headers = device(session)
+    ready(client, headers)
+    monkeypatch.setattr(get_settings(), "exploration_search_seconds", 1e-12)
+    response = call(
+        client,
+        headers,
+        payload(
+            "step",
+            2,
+            result={
+                "command_id": 1,
+                "success": True,
+                "observations": observations(POSE),
+            },
+        ),
+    )
+    assert response["status"] == "paused" and "planning" in response["reason"].lower()
+    assert session.get(ExplorationVisit, (81, 0, 63, 0)).scanned
+
+
+def test_server_routes_home_before_fuel_reserve(client, session):
+    headers = device(session)
+    ready(client, headers)
+    for x in (1, 2):
+        session.add(
+            ExplorationVisit(
+                computer_id=81,
+                org_id=1,
+                owner_id=1,
+                world_id=1,
+                dimension="minecraft:overworld",
+                x=x,
+                y=63,
+                z=0,
+                scanned=True,
+            )
+        )
+    session.commit()
+    current = {**POSE, "x": 2}
+    started = call(client, headers, payload(run="fuel-run", pose=current, fuel=22))
+    assert started["command"]["kind"] == "survey"
+    response = call(
+        client,
+        headers,
+        payload(
+            "step",
+            1,
+            run="fuel-run",
+            pose=current,
+            fuel=22,
+            result={
+                "command_id": 0,
+                "success": True,
+                "observations": observations(current),
+            },
+        ),
+    )
+    assert response["status"] == "returning"
+    assert response["command"]["target"] == {"x": 1, "y": 63, "z": 0}
+
+
+def test_terrain_quota_pauses_explicitly_and_resumes_after_policy_change(
+    client, session, monkeypatch
+):
+    from app.core.security import policy
+
+    clock = [0.0]
+    monkeypatch.setattr("app.core.rate_limits.monotonic", lambda: clock[0])
+    headers = device(session)
+    ready(client, headers)
+    config = policy(session)
+    config.blocks_per_user = 1
+    session.add(config)
+    session.commit()
+    result = {"command_id": 1, "success": True, "observations": observations(POSE)}
+    response = call(client, headers, payload("step", 2, result=result))
+    assert (
+        response["status"] == "paused" and "Terrain storage quota" in response["reason"]
+    )
+    assert response["command"] is None
+    config.blocks_per_user = 1000
+    session.add(config)
+    session.commit()
+    clock[0] += 2
+    resumed = call(client, headers, payload(run="quota-resume"))
+    assert not resumed["needs_import"] and resumed["command"]["kind"] == "survey"
+    result["command_id"] = 0
+    next_step = call(
+        client, headers, payload("step", 1, run="quota-resume", result=result)
+    )
+    assert next_step["status"] == "running" and next_step["command"]["kind"] == "move"
+
+
+def test_server_explores_tree_and_cave_then_returns_home(client, session, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("app.core.rate_limits.monotonic", lambda: clock[0])
+    headers = device(session)
+    response = ready(client, headers)
+    current, fuel = dict(POSE), 1000
+
+    def block(x, y, z):
+        if abs(x) > 3 or abs(z) > 3 or y < 60 or y > 65:
+            return "minecraft:stone"
+        if y <= 62:
+            if x == 2 and z == 0:
+                return None
+            if y < 62 and x in (1, 2) and z in (0, 1):
+                return None
+            return "minecraft:stone"
+        if x == 1 and z == 1 and y < 65:
+            return "minecraft:oak_log"
+        if y == 65 and x in (0, 1, 2) and z in (0, 1, 2):
+            return "minecraft:oak_leaves"
+        return None
+
+    for _ in range(600):
+        command = response["command"]
+        if command is None:
+            break
+        assert command["expected"] == current
+        if command["kind"] == "move":
+            target = command["target"]
+            assert block(**target) is None, "planner must not move into trees/solids"
+            direction = current["direction"]
+            if target["x"] != current["x"]:
+                direction = "east" if target["x"] > current["x"] else "west"
+            elif target["z"] != current["z"]:
+                direction = "south" if target["z"] > current["z"] else "north"
+            current = {**target, "direction": direction}
+            fuel -= 1
+        rows = []
+        for dx, dy, dz in (
+            (1, 0, 0),
+            (-1, 0, 0),
+            (0, 1, 0),
+            (0, -1, 0),
+            (0, 0, 1),
+            (0, 0, -1),
+        ):
+            cell = {
+                "x": current["x"] + dx,
+                "y": current["y"] + dy,
+                "z": current["z"] + dz,
+            }
+            rows.append({**cell, "name": block(**cell) or "minecraft:air"})
+        clock[0] += 3
+        response = call(
+            client,
+            headers,
+            payload(
+                "step",
+                response["sequence"] + 1,
+                pose=current,
+                fuel=fuel,
+                result={
+                    "command_id": command["id"],
+                    "success": True,
+                    "observations": rows,
+                },
+            ),
+        )
+    assert response["status"] == "completed", response
+    assert {axis: current[axis] for axis in ("x", "y", "z")} == {
+        "x": 0,
+        "y": 63,
+        "z": 0,
+    }
+    assert session.get(ExplorationVisit, (81, 1, 63, 0)).scanned
+    assert session.get(ExplorationVisit, (81, 1, 60, 1)).scanned

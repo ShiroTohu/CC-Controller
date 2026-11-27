@@ -6,6 +6,7 @@ from sqlmodel import Session, select
 
 from app.core.database import get_engine
 from app.models.computers import Computer
+from app.models.exploration import ExplorationJob
 from app.models.turtle_logs import TurtleLog
 from app.services.access import Scope
 
@@ -18,6 +19,15 @@ def serialize(row) -> dict:
         if isinstance(value, datetime):
             data[key] = value.replace(tzinfo=timezone.utc).isoformat()
     return data
+
+
+def serialize_computer(session, computer):
+    result = serialize(computer)
+    job = session.get(ExplorationJob, computer.id)
+    if job:
+        result["exploration_status"] = job.status
+        result["exploration_reason"] = job.reason
+    return result
 
 
 def recent_logs(
@@ -54,7 +64,8 @@ def snapshot(scope: Scope) -> dict:
 
         return {
             "computers": [
-                serialize(row) for row in session.exec(scope.query(Computer)).all()
+                serialize_computer(session, row)
+                for row in session.exec(scope.query(Computer)).all()
             ],
             "blocks": [
                 serialize(row) for row in BlockService(session, scope).get_all_blocks()

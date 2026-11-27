@@ -83,7 +83,7 @@ class OrgSettings(BaseModel):
 class PolicySettings(BaseModel):
     registration_mode: Literal["admin", "invite", "public"]
     login_mode: Literal["password", "both", "oidc"]
-    blocks_per_minute: int = Field(ge=1, le=6000)
+    blocks_per_minute: int = Field(ge=1, le=600000)
     devices_per_user: int = Field(ge=1, le=256)
     devices_per_org: int = Field(ge=1, le=4096)
     blocks_per_user: int = Field(ge=100, le=10000000)

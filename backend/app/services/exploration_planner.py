@@ -1,0 +1,164 @@
+"""Disk-backed, scoped voxel lookup with a bounded per-request chunk cache."""
+
+import heapq
+import itertools
+from collections import OrderedDict
+from time import monotonic
+
+from sqlmodel import Session
+from app.models.blocks import Block
+from app.models.computers import Computer
+from app.models.exploration import ExplorationVisit
+from app.services.access import Scope
+
+AIR = {"minecraft:air", "minecraft:cave_air", "minecraft:void_air"}
+DELTAS = ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0))
+
+
+def point(value):
+    return tuple(value[key] for key in ("x", "y", "z"))
+
+
+def coordinates(value):
+    return dict(zip(("x", "y", "z"), value))
+
+
+def adjacent(value):
+    for delta in DELTAS:
+        other = tuple(a + b for a, b in zip(value, delta))
+        if (
+            abs(other[0]) <= 30000000
+            and abs(other[2]) <= 30000000
+            and -64 <= other[1] <= 319
+        ):
+            yield other
+
+
+def distance(a, b):
+    return sum(abs(x - y) for x, y in zip(a, b))
+
+
+def edge_key(a, b):
+    return ",".join(map(str, a)) + ">" + ",".join(map(str, b))
+
+
+class PlanningLimit(Exception):
+    pass
+
+
+class WorldMap:
+    def __init__(self, session: Session, scope: Scope, computer_id, current, settings):
+        self.session, self.scope, self.current = session, scope, current
+        self.settings = settings
+        self.deadline = monotonic() + settings.exploration_search_seconds
+        self.chunks = OrderedDict()
+        self.occupied = {
+            (row.x, row.y, row.z)
+            for row in session.exec(
+                scope.query(Computer).where(Computer.id != computer_id)
+            )
+        }
+
+    def budget(self):
+        if monotonic() > self.deadline:
+            raise PlanningLimit(
+                "Server planning time budget reached; increase EXPLORATION_SEARCH_SECONDS and press R to retry"
+            )
+
+    def chunk(self, value):
+        self.budget()
+        key = tuple(axis // 16 for axis in value)
+        if key in self.chunks:
+            self.chunks.move_to_end(key)
+            return self.chunks[key]
+        cells, scanned = {}, set()
+        for model in (ExplorationVisit, Block):
+            query = self.scope.query(model, kind="map")
+            for axis, lower in zip((model.x, model.y, model.z), key):
+                query = query.where(axis >= lower * 16, axis < lower * 16 + 16)
+            if model is Block:
+                query = query.order_by(Block.id)
+            for index, row in enumerate(
+                self.session.exec(query.execution_options(yield_per=256))
+            ):
+                if index % 256 == 0:
+                    self.budget()
+                cell = (row.x, row.y, row.z)
+                if model is ExplorationVisit:
+                    cells[cell] = "air"
+                    if row.scanned:
+                        scanned.add(cell)
+                else:
+                    cells[cell] = "air" if row.name in AIR else row.name
+        self.chunks[key] = (cells, scanned)
+        if len(self.chunks) > self.settings.exploration_cache_chunks:
+            self.chunks.popitem(last=False)
+        return cells, scanned
+
+    def get(self, value):
+        if value == self.current:
+            return "air"
+        if value in self.occupied:
+            return "computer"
+        return self.chunk(value)[0].get(value)
+
+    def scanned(self, value):
+        return value in self.chunk(value)[1]
+
+
+def search(world: WorldMap, start, goal=None, *, home=None, avoided=None):
+    """A* to a fixed goal; best-first frontier selection otherwise. Never enter unknown space."""
+    if goal is not None and world.get(goal) != "air":
+        return None
+    counter = itertools.count()
+    heap = [(distance(start, goal) if goal else 0, 0, next(counter), 0, start)]
+    costs, parents, closed = {start: 0}, {}, set()
+    best, best_score = None, float("inf")
+    while heap:
+        priority, _, _, cost, cell = heapq.heappop(heap)
+        if cell in closed:
+            continue
+        if goal is None and priority >= best_score:
+            break
+        closed.add(cell)
+        if len(closed) > world.settings.exploration_search_nodes:
+            raise PlanningLimit(
+                "Server planning node budget reached; increase EXPLORATION_SEARCH_NODES and press R to retry"
+            )
+        if len(closed) % 64 == 0:
+            world.budget()
+        if goal is not None and cell == goal:
+            best = cell
+            break
+        if goal is None and (
+            not world.scanned(cell)
+            or any(world.get(other) is None for other in adjacent(cell))
+        ):
+            surface = any(
+                world.get(other) not in (None, "air") for other in adjacent(cell)
+            )
+            score = cost + max(0, cell[1] - home[1]) * 8 + (0 if surface else 8)
+            if score < best_score:
+                best, best_score = cell, score
+        for other in adjacent(cell):
+            if (
+                other in closed
+                or world.get(other) != "air"
+                or edge_key(cell, other) in (avoided or {})
+            ):
+                continue
+            new_cost = cost + 1
+            if new_cost < costs.get(other, float("inf")):
+                costs[other], parents[other] = new_cost, cell
+                heuristic = distance(other, goal) if goal is not None else 0
+                heapq.heappush(
+                    heap,
+                    (new_cost + heuristic, -new_cost, next(counter), new_cost, other),
+                )
+    if best is None:
+        return None
+    route = []
+    while best != start:
+        route.append(best)
+        best = parents[best]
+    return list(reversed(route))

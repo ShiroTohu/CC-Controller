@@ -2,7 +2,7 @@
 
 from fastapi import HTTPException
 from sqlmodel import Session
-from app.core.rate_limits import rate_limits
+from app.core.rate_limits import block_upload_burst, rate_limits
 from app.core.security import policy
 from app.models.blocks import Block
 from app.models.computers import Computer
@@ -33,12 +33,14 @@ class BlockService:
     def create_block(self, data: BlockCreate):
         config = policy(self.session)
         rate_limits.consume(
-            ("blocks-user", self.scope.user.id), config.blocks_per_minute * 5, burst=30
+            ("blocks-user", self.scope.user.id),
+            config.blocks_per_minute * 5,
+            burst=block_upload_burst(config.blocks_per_minute * 5, 30),
         )
         rate_limits.consume(
             ("blocks-org", self.scope.user.org_id),
             config.blocks_per_minute * 20,
-            burst=60,
+            burst=block_upload_burst(config.blocks_per_minute * 20, 60),
         )
         coordinates = {key: getattr(data, key) for key in ("x", "y", "z")}
         if self.session.exec(

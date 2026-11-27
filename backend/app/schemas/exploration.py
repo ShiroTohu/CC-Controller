@@ -1,0 +1,41 @@
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.schemas.block import BlockCreate
+from app.schemas.telemetry import PositionMessage
+
+
+class WorldPoint(BaseModel):
+    x: int = Field(strict=True, ge=-30000000, le=30000000)
+    y: int = Field(strict=True, ge=-64, le=319)
+    z: int = Field(strict=True, ge=-30000000, le=30000000)
+
+
+class ImportedVisit(WorldPoint):
+    scanned: bool = False
+
+
+class ExplorationResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command_id: int = Field(strict=True, ge=0)
+    success: bool = Field(strict=True)
+    observations: list[BlockCreate] = Field(default_factory=list, max_length=6)
+
+
+class ExplorationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    op: Literal["start", "step", "import", "pause"]
+    run: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9:._-]+$")
+    sequence: int = Field(strict=True, ge=0, le=2147483647)
+    pose: PositionMessage
+    fuel: int | Literal["unlimited"]
+    home: WorldPoint | None = None
+    result: ExplorationResult | None = None
+    visits: list[ImportedVisit] = Field(default_factory=list, max_length=128)
+    final: bool = False
+
+    @field_validator("fuel", mode="before")
+    @classmethod
+    def valid_fuel(cls, value):
+        if value == "unlimited" or (type(value) is int and 0 <= value <= 1000000000):
+            return value
+        raise ValueError("Expected a nonnegative integer fuel level or unlimited")

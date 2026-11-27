@@ -17,16 +17,15 @@ from app.core.database import get_engine
 from app.core.logging import get_logger
 from app.models.blocks import Block
 from app.models.computers import Computer
-from app.schemas.block import BlockCreate
+from app.services.observations import store_observation
 from app.schemas.telemetry import LogMessage, PositionMessage, RegisterMessage
-from app.services.telemetry_service import append_log, serialize
+from app.services.telemetry_service import append_log, serialize, serialize_computer
 from app.websockets.events import client_events
 from app.websockets.manager import computer_manager
 from app.core.rate_limits import rate_limits
 from app.core.security import audit, policy
 from app.services.device_service import (
     authenticate_device,
-    check_block_quota,
     ingestion_limit,
 )
 
@@ -76,30 +75,15 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
         session.add(computer)
         session.commit()
         session.refresh(computer)
-        result = serialize(computer)
+        result = serialize_computer(session, computer)
         if turn_duration_ms is not None:
             result["turn_duration_ms"] = turn_duration_ms
         return result
 
 
 def save_block(data: dict, computer: Computer):
-    block_data = BlockCreate.model_validate(data).model_dump()
     with Session(get_engine()) as session:
-        owned = {
-            key: getattr(computer, key)
-            for key in ("org_id", "owner_id", "world_id", "dimension")
-        }
-        coordinates = {**owned, **{key: block_data[key] for key in ("x", "y", "z")}}
-        if session.exec(select(Computer).filter_by(**coordinates)).first():
-            raise ValueError("A computer occupies these block coordinates")
-        block = session.exec(select(Block).filter_by(**coordinates)).first()
-        if block:
-            for key, value in block_data.items():
-                setattr(block, key, value)
-        else:
-            check_block_quota(session, computer.owner_id, computer.org_id)
-            block = Block(**block_data, **owned)
-        session.add(block)
+        block = store_observation(session, computer, data)
         session.commit()
         session.refresh(block)
         return serialize(block)

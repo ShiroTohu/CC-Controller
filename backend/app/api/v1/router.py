@@ -1,7 +1,8 @@
 """API v1 router configuration."""
+
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import auth, blocks, computers, devices, oidc
+from app.api.v1.endpoints import auth, blocks, computers, devices, exploration, oidc
 
 api_router = APIRouter()
 
@@ -11,3 +12,4 @@ api_router.include_router(computers.router)
 api_router.include_router(auth.router)
 api_router.include_router(devices.router)
 api_router.include_router(oidc.router)
+api_router.include_router(exploration.router)

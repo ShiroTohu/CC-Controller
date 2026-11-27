@@ -7,7 +7,7 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.database import get_engine
-from app.core.rate_limits import rate_limits
+from app.core.rate_limits import block_upload_burst, rate_limits
 from app.core.security import audit, digest, policy
 from app.models.auth import DeviceCredential, User
 from app.models.blocks import Block
@@ -111,13 +111,19 @@ def ingestion_limit(session: Session, computer: Computer, kind: str):
     config = policy(session)
     if kind == "block":
         rate_limits.consume(
-            ("blocks-device", computer.id), config.blocks_per_minute, burst=10
+            ("blocks-device", computer.id),
+            config.blocks_per_minute,
+            burst=block_upload_burst(config.blocks_per_minute, 10),
         )
         rate_limits.consume(
-            ("blocks-user", computer.owner_id), config.blocks_per_minute * 5, burst=30
+            ("blocks-user", computer.owner_id),
+            config.blocks_per_minute * 5,
+            burst=block_upload_burst(config.blocks_per_minute * 5, 30),
         )
         rate_limits.consume(
-            ("blocks-org", computer.org_id), config.blocks_per_minute * 20, burst=60
+            ("blocks-org", computer.org_id),
+            config.blocks_per_minute * 20,
+            burst=block_upload_burst(config.blocks_per_minute * 20, 60),
         )
     elif kind == "log":
         for name, value, limit in [
