@@ -37,7 +37,7 @@ def clear_engine_override():
 
 def create_db_and_tables():
     """Create database tables."""
-    SQLModel.metadata.create_all(engine)
+    SQLModel.metadata.create_all(get_engine())
 
 
 def get_session():
@@ -48,4 +48,3 @@ def get_session():
 
 # Type alias for dependency injection
 SessionDep = Annotated[Session, Depends(get_session)]
-

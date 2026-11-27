@@ -27,7 +27,7 @@ class ComputerConnectionManager:
             self._active_connections[computer_id] = websocket
         logger.info(f"Computer {computer_id} connected. Total active: {len(self._active_connections)}")
     
-    async def disconnect(self, computer_id: int):
+    async def disconnect(self, computer_id: int, websocket: WebSocket | None = None):
         """
         Remove a computer connection.
         
@@ -35,9 +35,13 @@ class ComputerConnectionManager:
             computer_id: The computer's ID
         """
         async with self._lock:
+            if websocket is not None and self._active_connections.get(computer_id) is not websocket:
+                return False
             if computer_id in self._active_connections:
                 del self._active_connections[computer_id]
                 logger.info(f"Computer {computer_id} disconnected. Total active: {len(self._active_connections)}")
+                return True
+        return False
     
     def get_connection(self, computer_id: int) -> WebSocket | None:
         """
@@ -103,7 +107,7 @@ class ComputerConnectionManager:
         except Exception as e:
             logger.error(f"Failed to send message to computer {computer_id}: {e}")
             # Remove the connection if it's dead
-            await self.disconnect(computer_id)
+            await self.disconnect(computer_id, websocket)
             raise
     
     async def broadcast(self, message: str, exclude: list[int] | None = None):
@@ -134,4 +138,3 @@ class ComputerConnectionManager:
 
 # Global singleton instance
 computer_manager = ComputerConnectionManager()
-

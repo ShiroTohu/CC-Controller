@@ -1,39 +1,38 @@
-"""WebSocket endpoint for frontend client connections."""
+"""Read-only snapshot and live events for browser/Electron clients."""
+import asyncio
+from contextlib import suppress
 from fastapi import APIRouter
 from fastapi.websockets import WebSocket, WebSocketDisconnect
 
-from app.core.logging import get_logger
-
-logger = get_logger(__name__)
+from app.services.telemetry_service import snapshot
+from app.websockets.events import client_events
 
 router = APIRouter()
 
 
 @router.websocket("/client/ws")
 async def client_websocket_endpoint(websocket: WebSocket):
-    """
-    WebSocket endpoint for frontend clients to connect.
-    
-    This can be used for real-time updates, notifications, etc.
-    
-    Args:
-        websocket: The WebSocket connection
-    """
     await websocket.accept()
-    logger.info("Client connected to WebSocket")
-    
-    try:
+    # No await between snapshot capture and subscription: incremental events
+    # cannot overtake the initial state on this single-worker development server.
+    queue = client_events.subscribe(websocket, snapshot())
+    writer = asyncio.create_task(client_events.write(websocket, queue))
+
+    async def receive():
         while True:
-            data = await websocket.receive_text()
-            logger.debug(f"Client sent: {data}")
-            
-            # Echo back for now
-            await websocket.send_text(f"Message received: {data}")
-            
-            # TODO: Process client messages here
-            # Could be commands to computers, requests for status, etc.
-            
-    except WebSocketDisconnect:
-        logger.info("Client disconnected from WebSocket")
-    except Exception as e:
-        logger.error(f"Error in client WebSocket: {e}")
+            # This stream deliberately does not execute commands from clients.
+            await websocket.receive_text()
+
+    reader = asyncio.create_task(receive())
+    try:
+        done, _ = await asyncio.wait([writer, reader], return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    except (WebSocketDisconnect, TimeoutError, RuntimeError):
+        pass
+    finally:
+        client_events.clients.pop(websocket, None)
+        for task in (reader, writer):
+            task.cancel()
+            with suppress(asyncio.CancelledError, WebSocketDisconnect, RuntimeError, TimeoutError):
+                await task

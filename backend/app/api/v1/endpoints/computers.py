@@ -1,9 +1,10 @@
 """Computer API endpoints."""
 from typing import Annotated
-from fastapi import APIRouter, HTTPException, Path, status
+from fastapi import APIRouter, HTTPException, Path, Query, status
 
 from app.core.database import SessionDep
 from app.services.computer_service import ComputerService
+from app.services.telemetry_service import recent_logs
 from app.schemas.computer import (
     ComputerCreate,
     ComputerUpdate,
@@ -51,6 +52,14 @@ def get_computer(computer_id: int, session: SessionDep):
     return computer
 
 
+@router.get("/{computer_id}/logs")
+def get_computer_logs(computer_id: int, session: SessionDep, limit: int = Query(default=200, ge=1, le=500)):
+    """Recent server-timestamped diagnostics, oldest first."""
+    if not ComputerService(session).get_computer_by_id(computer_id):
+        raise HTTPException(status_code=404, detail="Computer not found")
+    return recent_logs(session, computer_id, limit)
+
+
 @router.post("/", response_model=ComputerResponse, status_code=status.HTTP_201_CREATED)
 def create_computer(computer_data: ComputerCreate, session: SessionDep):
     """Register a new computer."""
@@ -83,4 +92,3 @@ async def execute_command(
     service = ComputerService(session)
     result = await service.execute_command(computer_id, request.command)
     return result
-

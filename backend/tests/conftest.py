@@ -35,7 +35,9 @@ def client_fixture(session: Session):
         return session
 
     app.dependency_overrides[get_session] = get_session_override
-    client = TestClient(app)
-    yield client
-    app.dependency_overrides.clear()
-
+    try:
+        # Share a single ASGI event loop across concurrent browser/turtle sockets.
+        with TestClient(app) as client:
+            yield client
+    finally:
+        app.dependency_overrides.clear()

@@ -1,207 +1,141 @@
-"""WebSocket endpoint for ComputerCraft computer connections."""
+"""Turtle registration, position, heartbeat, blocks and diagnostic ingestion."""
+import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timezone
+from time import monotonic
+
 from fastapi import APIRouter
 from fastapi.websockets import WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
-from app.websockets.manager import computer_manager
-from app.core.logging import get_logger
+from app.core.config import get_settings
 from app.core.database import get_engine
-from app.models.computers import Computer
+from app.core.logging import get_logger
 from app.models.blocks import Block
-
-logger = get_logger(__name__)
+from app.models.computers import Computer
+from app.schemas.block import BlockCreate
+from app.schemas.telemetry import LogMessage, PositionMessage, RegisterMessage
+from app.services.telemetry_service import append_log, serialize
+from app.websockets.events import client_events
+from app.websockets.manager import computer_manager
 
 router = APIRouter()
+logger = get_logger(__name__)
 
-MESSAGE_HANDLERS = {}
 
-def message_handler(msg_type: str):
-    """Decorator to register a message handler for a specific message type."""
-    def decorator(func):
-        MESSAGE_HANDLERS[msg_type] = func
-        return func
-    return decorator
-
-@message_handler("register")
-def handle_register(computer_id: int, data: dict):
-    """Handle computer connection - create or update computer in database."""
-
+def update_computer(computer_id: int, data: dict | None = None, *, online=True):
     with Session(get_engine()) as session:
-        instance = session.get(Computer, computer_id)
-        if instance is not None:
-            return instance
-        else:
-            # Get coordinates from data
-            x = data.get("x", 0)
-            y = data.get("y", 0)
-            z = data.get("z", 0)
-            
-            # Check if a block already exists at these coordinates
-            existing_block = session.exec(
-                select(Block).where(
-                    Block.x == x,
-                    Block.y == y,
-                    Block.z == z
-                )
-            ).first()
-            
-            if existing_block:
-                logger.error(
-                    f"Cannot register computer {computer_id}: Block already exists at "
-                    f"coordinates ({x}, {y}, {z})"
-                )
+        computer = session.get(Computer, computer_id)
+        if computer is None:
+            if data is None:
                 return None
-            
-            computer = Computer(
-                id=computer_id,
-                label=data.get("label", ""),
-                type=data.get("type", "computer"),
-                x=x,
-                y=y,
-                z=z,
-                direction=data.get("direction"),
-            )
-            session.add(computer)
-            session.commit()
-            logger.info(f"Computer {computer_id} created in database")
-            return computer
+            computer = Computer(id=computer_id, **data)
+        elif data:
+            for key, value in data.items():
+                setattr(computer, key, value)
+        if data:
+            # Movement into a previously observed block means it is now empty.
+            block = session.exec(select(Block).where(
+                Block.x == computer.x, Block.y == computer.y, Block.z == computer.z
+            )).first()
+            if block:
+                session.delete(block)
+        computer.online = online
+        if online:
+            computer.last_online = datetime.now(timezone.utc)
+        session.add(computer)
+        session.commit()
+        session.refresh(computer)
+        return serialize(computer)
 
 
-@message_handler("block")
-def handle_block(computer_id: int, data: dict):
-    """Handle block data from computer."""
+def save_block(data: dict):
+    block_data = BlockCreate.model_validate(data).model_dump()
     with Session(get_engine()) as session:
-        # Extract block data
-        x = data.get("x")
-        y = data.get("y")
-        z = data.get("z")
-        name = data.get("name")
-        direction = data.get("direction")
-        
-        # Validate required fields
-        if x is None or y is None or z is None or name is None:
-            logger.error(
-                f"Computer {computer_id} sent incomplete block data: {data}"
-            )
-            return None
-        
-        # Check if a computer already exists at these coordinates
-        existing_computer = session.exec(
-            select(Computer).where(
-                Computer.x == x,
-                Computer.y == y,
-                Computer.z == z
-            )
-        ).first()
-        
-        if existing_computer:
-            logger.error(
-                f"Computer {computer_id} tried to register block at ({x}, {y}, {z}), "
-                f"but computer {existing_computer.id} already exists there"
-            )
-            return None
-        
-        # Check if a block already exists at these coordinates
-        existing_block = session.exec(
-            select(Block).where(
-                Block.x == x,
-                Block.y == y,
-                Block.z == z
-            )
-        ).first()
-        
-        if existing_block:
-            # Update existing block
-            existing_block.name = name
-            if direction is not None:
-                existing_block.direction = direction
-            session.add(existing_block)
-            session.commit()
-            logger.info(
-                f"Computer {computer_id} updated block at ({x}, {y}, {z}): {name}"
-            )
-            return existing_block
+        coordinates = {key: block_data[key] for key in ("x", "y", "z")}
+        if session.exec(select(Computer).filter_by(**coordinates)).first():
+            raise ValueError("A computer occupies these block coordinates")
+        block = session.exec(select(Block).filter_by(**coordinates)).first()
+        if block:
+            for key, value in block_data.items():
+                setattr(block, key, value)
         else:
-            # Create new block
-            block = Block(
-                x=x,
-                y=y,
-                z=z,
-                name=name,
-                direction=direction
-            )
-            session.add(block)
-            session.commit()
-            logger.info(
-                f"Computer {computer_id} created block at ({x}, {y}, {z}): {name}"
-            )
-            return block
+            block = Block(**block_data)
+        session.add(block)
+        session.commit()
+        session.refresh(block)
+        return serialize(block)
 
-@message_handler("command")
-def handle_command(computer_id: int, data: dict):
-    pass
 
 @router.websocket("/computer/ws")
-async def computer_websocket_endpoint(websocket: WebSocket, id: int = None):
-    """
-    WebSocket endpoint for ComputerCraft computers to connect.
-
-    Args:
-        websocket: The WebSocket connection
-        id: The computer's unique ID (required)
-    """
-    # id is required
-    if id is None:
-        logger.warning("WebSocket connection attempted without 'id' parameter")
+async def computer_websocket_endpoint(websocket: WebSocket, id: int | None = None):
+    if id is None or id < 0:
         await websocket.accept()
-        await websocket.close(code=1008, reason="Missing required 'id' query parameter")
+        await websocket.close(code=1008, reason="Missing or invalid 'id' query parameter")
         return
 
+    previous = computer_manager.get_connection(id)
     await computer_manager.connect(id, websocket)
-
-    # Update database: mark computer as online
-    with Session(get_engine()) as session:
-        computer = session.get(Computer, id)
-        if computer:
-            # TODO: the attributes added here are wrong
-            computer.online = True
-            computer.last_online = datetime.now()
-            session.add(computer)
-            session.commit()
-            logger.info(f"Computer {id} marked as online in database")
-        else:
-            logger.warning(f"Computer {id} connected but not found in database")
-
+    if previous is not None:
+        await previous.close(code=1000, reason="Replaced by a new connection")
+    computer = update_computer(id)
+    if computer:
+        await client_events.publish("computer", computer)
+    deadline = monotonic() + get_settings().heartbeat_timeout
     try:
-        while True:
-            # Receive data from computer (e.g., status updates, results)
-            data = await websocket.receive_text()
-            logger.info(f"Computer {id} sent: {data}")
-
-            message = json.loads(data)
-            message_type = message.get("message")
-            message_data = message.get("data")
-            if message_type in MESSAGE_HANDLERS:
-                MESSAGE_HANDLERS[message_type](id, message_data)
-            else:
-                logger.warning(f"Computer {id} sent unknown message type: {message_type}")
-
+        while computer_manager.get_connection(id) is websocket:
+            raw = await asyncio.wait_for(websocket.receive_text(), timeout=max(0.01, deadline - monotonic()))
+            try:
+                if len(raw) > 16384:
+                    raise ValueError("Message exceeds 16 KiB")
+                message = json.loads(raw)
+                if not isinstance(message, dict) or not isinstance(message.get("data"), dict):
+                    raise ValueError("Expected an object with message and data fields")
+                kind, data = message.get("message"), message["data"]
+                if kind == "register":
+                    # 'name' was used by the old Lua client; tolerate it on upgrade.
+                    data = {**data, "label": data.get("label", data.get("name", ""))}
+                    computer = update_computer(id, RegisterMessage.model_validate(data).model_dump())
+                    deadline = monotonic() + get_settings().heartbeat_timeout
+                    await websocket.send_json({"message": "registered", "data": computer})
+                    await client_events.publish("computer", computer)
+                elif kind in ("position", "heartbeat"):
+                    position = PositionMessage.model_validate(data).model_dump()
+                    with Session(get_engine()) as session:
+                        if session.get(Computer, id) is None:
+                            raise ValueError("Register before sending telemetry")
+                    computer = update_computer(id, position)
+                    if kind == "heartbeat":
+                        deadline = monotonic() + get_settings().heartbeat_timeout
+                        await websocket.send_json({"message": "heartbeat", "data": {"time": computer["last_online"]}})
+                    await client_events.publish("computer", computer)
+                elif kind == "block":
+                    await client_events.publish("block", save_block(data))
+                elif kind == "log":
+                    with Session(get_engine()) as session:
+                        if session.get(Computer, id) is None:
+                            raise ValueError("Register before sending logs")
+                    entry = LogMessage.model_validate(data)
+                    await client_events.publish("log", append_log(id, entry.level, entry.message))
+                elif kind == "command":
+                    logger.debug("Ignoring legacy command result from computer %s", id)
+                else:
+                    raise ValueError("Unknown message type")
+            except (ValueError, ValidationError, IntegrityError):
+                # Invalid packets do not kill a good connection or leak DB details.
+                await websocket.send_json({"message": "error", "data": {"message": "Invalid message or conflicting coordinates"}})
+    except TimeoutError:
+        await websocket.close(code=1001, reason="Heartbeat timeout")
     except WebSocketDisconnect:
-        logger.info(f"Computer {id} disconnected")
-    except Exception as e:
-        logger.error(f"Error in computer {id} WebSocket: {e}")
+        pass
+    except Exception:
+        logger.exception("Computer %s socket failed", id)
     finally:
-        await computer_manager.disconnect(id)
-
-        # Update database: mark computer as offline
-        with Session(get_engine()) as session:
-            computer = session.get(Computer, id)
+        # An old socket must never mark its newer replacement offline.
+        removed = await computer_manager.disconnect(id, websocket)
+        if removed:
+            computer = update_computer(id, online=False)
             if computer:
-                computer.online = False
-                session.add(computer)
-                session.commit()
-                logger.info(f"Computer {id} marked as offline in database")
-            else:
-                logger.warning(f"Computer {id} disconnected but not found in database")
+                await client_events.publish("computer", computer)

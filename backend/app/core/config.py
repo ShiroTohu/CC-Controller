@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     # API
     api_v1_prefix: str = "/api/v1"
     debug: bool = False
+    heartbeat_timeout: float = Field(default=20, gt=0)
     
     # CORS
     cors_origins: list[str] = [
@@ -91,4 +92,3 @@ def get_computers_folder() -> Path:
         )
     
     return computers_path
-
