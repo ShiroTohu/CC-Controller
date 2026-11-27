@@ -426,6 +426,10 @@ button:focus-visible,
 }
 .turtle-label {
   display: block;
+  pointer-events: auto;
+  cursor: pointer;
+  color: inherit;
+  font-family: inherit;
   white-space: nowrap;
   background: #181818df;
   border: 1px solid #666;
@@ -436,6 +440,11 @@ button:focus-visible,
 }
 .turtle-label.selected {
   border-color: #65e5b2;
+}
+.turtle-label:hover,
+.turtle-label:focus-visible {
+  border-color: #65e5b2;
+  outline: 1px solid #65e5b2;
 }
 @media (max-width: 640px) {
   .world-layout {

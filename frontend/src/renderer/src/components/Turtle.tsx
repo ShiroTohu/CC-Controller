@@ -67,12 +67,14 @@ export function Turtle({
   computer,
   live,
   selected,
-  onSelect
+  onSelect,
+  onFocus
 }: {
   computer: ComputerData
   live: boolean
   selected: boolean
   onSelect: () => void
+  onFocus: () => void
 }): React.JSX.Element {
   const online = live && computer.online
   const heading = useRef<Group>(null)
@@ -116,10 +118,24 @@ export function Turtle({
         <TurtleModel />
       </group>
       <Html position={[0, 0.8, 0]} center style={{ pointerEvents: 'none' }}>
-        <span className={`turtle-label ${selected ? 'selected' : ''}`}>
+        <button
+          type="button"
+          className={`turtle-label ${selected ? 'selected' : ''}`}
+          aria-pressed={selected}
+          title="Click to select — Double-click to focus"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation()
+            onSelect()
+          }}
+          onDoubleClick={(event) => {
+            event.stopPropagation()
+            onFocus()
+          }}
+        >
           {computer.label || `Turtle ${computer.id}`}
           {online ? '' : ' (offline)'}
-        </span>
+        </button>
       </Html>
     </group>
   )

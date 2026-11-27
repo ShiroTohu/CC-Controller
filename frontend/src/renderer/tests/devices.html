@@ -14,6 +14,7 @@
       import { ResizableWorldLayout } from '../src/components/ResizableWorldLayout'
       import { Canvas, useThree } from '@react-three/fiber'
       import { WorldCamera } from '../src/components/Map'
+      import { Turtle } from '../src/components/Turtle'
       import '../src/assets/app.css'
       const base = {
         x: 1,
@@ -25,7 +26,7 @@
       }
       const initial = [
         { ...base, id: 7, type: 'computer', label: 'Base terminal' },
-        { ...base, id: 11, type: 'turtle', label: '', online: false },
+        { ...base, id: 11, type: 'turtle', label: '', online: false, x: -12 },
         {
           ...base,
           id: 2,
@@ -54,6 +55,11 @@
         const [status, setStatus] = React.useState('live')
         const [selectedId, onSelect] = React.useState(null)
         const [focus, setFocus] = React.useState(null)
+        const focusTurtle = (computer) => {
+          window.focusedDevice = computer.id
+          window.deviceFocusPoint = { x: computer.x, y: computer.y, z: computer.z }
+          setFocus({ ...window.deviceFocusPoint, request: Date.now() })
+        }
         window.deviceFixture = { setComputers, setStatus, onSelect, initial }
         return React.createElement(
           ResizableWorldLayout,
@@ -64,6 +70,19 @@
             React.createElement(
               Canvas,
               { camera: { position: [50, 113, 50] }, dpr: 1, gl: { antialias: false } },
+              React.createElement('ambientLight', { intensity: 1 }),
+              ...computers
+                .filter((c) => c.type === 'turtle')
+                .map((computer) =>
+                  React.createElement(Turtle, {
+                    key: computer.id,
+                    computer,
+                    live: status === 'live',
+                    selected: selectedId === computer.id,
+                    onSelect: () => onSelect(computer.id),
+                    onFocus: () => focusTurtle(computer)
+                  })
+                ),
               React.createElement(WorldCamera, {
                 world: { computers, blocks: [], logs, ready: true },
                 focus,
@@ -86,11 +105,7 @@
             status,
             selectedId,
             onSelect,
-            onFocus: (computer) => {
-              window.focusedDevice = computer.id
-              window.deviceFocusPoint = { x: computer.x, y: computer.y, z: computer.z }
-              setFocus({ ...window.deviceFocusPoint, request: Date.now() })
-            }
+            onFocus: focusTurtle
           }),
           React.createElement(TurtleLogPanel, { logs, computers, selectedId, onSelect }),
           React.createElement('footer', { className: 'world-footer' }, 'Statistics')

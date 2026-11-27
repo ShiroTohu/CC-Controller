@@ -139,6 +139,7 @@ function Map({
               live={world.status === 'live'}
               selected={selectedId === computer.id}
               onSelect={() => setSelectedId(computer.id)}
+              onFocus={() => focusTurtle(computer)}
             />
           ))}
           <WorldCamera world={world} focus={focus} view={view} />

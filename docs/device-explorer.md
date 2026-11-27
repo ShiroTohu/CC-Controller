@@ -37,6 +37,10 @@ Devices
 - Device selection filters the bottom log panel. **All devices** restores combined
   logs and clears the selected-device diagnostics. Selecting a turtle in the 3D
   viewport uses the same selection as the tree and log panel.
+  The name tag above each turtle is also interactive: **click** to select it,
+  or **double-click** to smoothly focus/zoom the map on it, just like the tree.
+  Tags are keyboard-focusable buttons, with a visible focus outline; Enter/Space
+  selects without moving the camera. Clicking a tag does not start a map drag.
 - No device is implicitly chosen when the panel opens. If a selected device
   disappears from the current view, the panel says it is no longer available rather
   than displaying stale diagnostics or silently selecting another device.
