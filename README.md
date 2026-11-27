@@ -36,6 +36,9 @@ for agreed requirements and outstanding decisions; it is not implemented yet.
 Press **R** on the turtle to start/resume server-led, non-destructive 3D exploration.
 The server stores progress and plans A* routes using permitted shared world data;
 the turtle executes one checked step at a time, with fuel-aware return. **X** pauses.
+You can also select an updated turtle in the sidebar, choose **World explorer**
+under **Run program**, and click **Run** or **Pause** remotely. Owner/shared-control
+permission is required; offline commands are not queued.
 The old local 4,096-cell cap is removed from the default controller; legacy progress
 can be imported without deleting its checkpoint. See [upgrade and recovery](docs/exploration.md).
 

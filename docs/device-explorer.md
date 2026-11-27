@@ -3,7 +3,7 @@
 The right-side panel contains a **React Arborist** file-explorer-style **Devices**
 tree instead of the former turtle cards. It lists **enrolled turtles and other
 ComputerCraft computers already supplied by the scoped live stream**. It does not
-add peripheral discovery, filesystem access, new device firmware, or command controls.
+add peripheral discovery, filesystem access, or arbitrary shell execution.
 
 ```text
 Devices
@@ -79,6 +79,50 @@ and diagnostics have independent scrolling so long device lists or diagnostic
 messages do not push other panels out of view. The stacked layout is retained on
 narrow screens; very short explorer panes can scroll their header/tree together.
 
+## Remote explorer controls
+
+Select a turtle, choose **World explorer** under **Run program**, and click **Run**
+to start/resume the existing server-led explorer. **Pause** requests safe cancellation
+between actions; it is not an immediate interrupt of an in-flight native movement
+or HTTP request. Local **R/X/Q** still work. Boot remains idle and reconnecting does
+not automatically start exploration. No maps or exploration checkpoints are reset.
+
+The dropdown is an allowlist, currently containing only World explorer. It is not
+a filesystem browser or a way to run arbitrary Lua/shell commands. The turtle's
+existing worker handles both local and remote starts, preventing concurrent movement;
+starting again while already exploring does not restart the job. Busy/manual movement
+and an explorer that is still stopping cannot be replaced by another start.
+
+Update the turtle with **Q → `update.lua` → `reboot`** first. The dashboard advertises
+protocol support and current `idle`/`exploring`/`pausing`/`busy` state in live telemetry.
+Older installations remain visible but their program controls are disabled with an
+update hint. Non-turtle computers do not show these controls. Capability/state is
+connection-local, not a new database column; after a server restart or replacement
+connection the turtle must register again before remote control is enabled.
+
+Only the owner or a user with organisation **shared control** may issue commands,
+and the turtle must be visible in the current organisation/world/dimension. Visibility
+alone does not grant control. The server checks the session, CSRF token, scope,
+permission, device type, and live capability; UI button disabling is not the security
+boundary. Requests are rate-limited and audited.
+
+The server sends a bounded, expiring request to the current socket and waits for a
+matching turtle acknowledgement. The UI distinguishes **start accepted** from an
+already-running job, busy/unsupported devices, and unconfirmed delivery. Offline
+commands are never queued or replayed after reconnect. Only one request can await
+acknowledgement per turtle. IDs are connection-fenced and duplicate IDs are handled
+without launching a second worker. A remotely launched worker also stops if its
+connection changes; an accepted start that has not reached the worker is cancelled
+rather than waiting for a replacement connection. Requests expire after five seconds; keep the
+backend and Minecraft host UTC clocks synchronized. If acknowledgement times out,
+the outcome is **unknown**, not proof that nothing started: check the turtle/live
+status before retrying. There are no automatic frontend retries.
+
+The typed API is `POST /api/v1/computers/{id}/program?world_id=…&dimension=…`, with
+`{"program":"explorer","action":"start"}` or `"pause"`. Additional fields/programs
+are rejected. The older arbitrary `/execute` endpoint still returns HTTP 501.
+Like live event fan-out, command delivery currently requires a single API worker.
+
 ## Turtle fuel
 
 Turtle diagnostics include **Fuel** (last reported level, **Unlimited**, or
@@ -133,7 +177,8 @@ The frontend build/typecheck and existing state tests remain applicable. The
 frontend-only browser fixture checks mixed device types, selection, diagnostics,
 log filtering, turtle focus, keyboard navigation, live updates, unavailable/empty
 states, alternating row colors, selection contrast, long-label truncation,
-virtualized list navigation, and mobile layout. It also compares rendered preview images to check real
+virtualized list navigation, run/pause acknowledgement feedback and failure states,
+and mobile layout. It also compares rendered preview images to check real
 rotation and reduced-motion stillness, and checks that offscreen previews pause:
 
 ```sh

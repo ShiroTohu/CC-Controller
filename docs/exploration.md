@@ -31,6 +31,12 @@ Do not delete progress to work around a capacity message.
 
 ## Controls and behavior
 
+The website can also start/resume or pause a selected turtle: choose **World
+explorer** in its **Run program** dropdown and click **Run** or **Pause**.
+This requires an updated turtle controller and owner/shared-control permission;
+it uses the same worker and persisted job as the local keys. See
+[remote controls and acknowledgement behavior](device-explorer.md#remote-explorer-controls).
+
 - **R:** start/resume the persisted server job. A new run invalidates its previous
   instruction sequence and starts with a fresh local survey.
 - **X:** pause locally between completed native actions. It never starts another

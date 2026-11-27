@@ -219,8 +219,10 @@ smoke test captures intermediate/final model frames and checks heartbeat stabili
   require shared pub/sub and connection ownership/heartbeat coordination.
 - Position is dead-reckoned from successful turtle API calls, not GPS. Teleports,
   external relocation, and interrupted writes require manual position correction.
-- Fuel/inventory telemetry and remote command execution are not part of this
-  increment. Log retention is a row cap, not a time-based audit policy.
+- Fuel telemetry and allowlisted remote explorer start/pause are available in the
+  [device sidebar](device-explorer.md). Inventory telemetry and arbitrary remote
+  shell execution remain outside this feature. Log retention is a row cap, not a
+  time-based audit policy.
 
 ## Verification
 

@@ -19,9 +19,17 @@
       window.programRequests = []
       const originalFetch = window.fetch
       window.fetch = (url, options) => {
-        if(!String(url).includes('/program?'))return originalFetch(url,options)
-        window.programRequests.push({url,body:JSON.parse(options.body)})
-        return new Promise(resolve => {window.programReply=(body,status=200)=>resolve(new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}}))})
+        if (!String(url).includes('/program?')) return originalFetch(url, options)
+        window.programRequests.push({ url, body: JSON.parse(options.body) })
+        return new Promise((resolve) => {
+          window.programReply = (body, status = 200) =>
+            resolve(
+              new Response(JSON.stringify(body), {
+                status,
+                headers: { 'Content-Type': 'application/json' }
+              })
+            )
+        })
       }
       const base = {
         x: 1,
