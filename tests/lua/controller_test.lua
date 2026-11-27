@@ -172,4 +172,49 @@ equal(latest.y, 64)
 equal(logger.status, "Connected")
 controller.network.close()
 equal(logger.status, "Offline")
-print("Lua controller tests passed: movement, failures, bounded/color/scroll logs, telemetry and reconnect")
+
+-- Boot dashboard stays idle; scrolling does not invoke movement or the scanner.
+keys = { w = 1, s = 2, a = 3, d = 4, space = 5, leftShift = 6, pageUp = 7,
+    pageDown = 8, ["end"] = 9, x = 10, q = 11, r = 12 }
+os.startTimer = function() return 1 end
+os.pullEvent = function(filter)
+    while true do
+        local event = { coroutine.yield() }
+        if not filter or event[1] == filter then return table.unpack(event) end
+    end
+end
+controller.network.run = function() while true do coroutine.yield() end end
+local boot_writes = writes
+local draw = logger.draw
+local offsets = {}
+logger.draw = function(...)
+    draw(...)
+    offsets[#offsets + 1] = logger.offset
+end
+parallel.waitForAny = function(...)
+    local tasks = {}
+    for _, fn in ipairs({ ... }) do tasks[#tasks + 1] = coroutine.create(fn) end
+    local events = { {}, { "key", keys.pageUp }, { "key", keys.pageDown },
+        { "mouse_scroll", -1 }, { "key", keys["end"] }, { "key", keys.q } }
+    for _, event in ipairs(events) do
+        for _, child in ipairs(tasks) do
+            local ok, failure = coroutine.resume(child, table.unpack(event))
+            assert(ok, failure)
+            if coroutine.status(child) == "dead" then return end
+        end
+    end
+    error("Dashboard did not quit")
+end
+dofile("computers/main/startup.lua")
+equal(writes, boot_writes)
+equal(offsets[2], 8)
+equal(offsets[3], 0)
+equal(offsets[4], 3)
+equal(offsets[5], 0)
+local stop_checks = 0
+assert(loadfile("computers/main/main.lua"))(function()
+    stop_checks = stop_checks + 1
+    return stop_checks >= 4
+end)
+equal(writes, boot_writes + 1) -- Stops after one completed descent, not mid-action.
+print("Lua controller tests passed: movement/failures, bounded/color/scroll logs, telemetry/reconnect, idle boot")

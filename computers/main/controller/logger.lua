@@ -8,12 +8,12 @@ local function bounded_push(list, entry)
     if #list > config.log_limit then table.remove(list, 1) end
 end
 
-function logger.log(level, message)
+function logger.log(level, message, local_only)
     level = level_colors[level] and level or "info"
     message = tostring(message):gsub("[%c]", " "):sub(1, config.log_message_limit)
     local entry = { level = level, message = message, time = os.date("%H:%M:%S") }
     bounded_push(logger.entries, entry)
-    bounded_push(logger.pending, entry)
+    if not local_only then bounded_push(logger.pending, entry) end
     if logger.offset > 0 then
         local width = screen.getSize()
         logger.offset = logger.offset + math.ceil((#message + 19) / width)

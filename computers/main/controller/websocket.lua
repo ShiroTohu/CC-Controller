@@ -68,7 +68,7 @@ function network.run()
                                 logger.last_ack = last_ack
                             elseif message.message == "error" then
                                 -- Do not forward a rejection as another rejected log packet.
-                                logger.warning("Server rejected a packet; check coordinates/data")
+                                logger.log("warning", "Server rejected a packet; check coordinates/data", true)
                             end
                         end
                     end

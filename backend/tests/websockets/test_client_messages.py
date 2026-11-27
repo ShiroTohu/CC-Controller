@@ -4,6 +4,7 @@ from app.models.blocks import Block
 from app.models.turtle_logs import TurtleLog
 from app.services import telemetry_service
 from app.websockets.events import ClientEvents
+from sqlmodel import select
 
 
 def register(socket, **overrides):
@@ -77,14 +78,14 @@ def test_live_blocks_and_movement_clear_old_block(client, session):
             assert browser.receive_json()["message"] == "block"
             turtle.send_json({"message": "position", "data": {"x": 1, "y": 63, "z": 0, "direction": "east"}})
             assert browser.receive_json()["data"]["x"] == 1
-            assert session.query(Block).count() == 0
+            assert session.exec(select(Block)).all() == []
 
 
 def test_log_retention_is_bounded_and_survives_connections(client, session, monkeypatch):
     monkeypatch.setattr(telemetry_service, "LOG_RETENTION", 3)
     for number in range(5):
         telemetry_service.append_log(94, "info", str(number))
-    assert [row.message for row in session.query(TurtleLog).order_by(TurtleLog.id)] == ["2", "3", "4"]
+    assert [row.message for row in session.exec(select(TurtleLog).order_by(TurtleLog.id))] == ["2", "3", "4"]
 
 
 def test_slow_client_queue_is_bounded():

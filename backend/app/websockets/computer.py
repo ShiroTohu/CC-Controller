@@ -1,6 +1,7 @@
 """Turtle registration, position, heartbeat, blocks and diagnostic ingestion."""
 import asyncio
 import json
+from contextlib import suppress
 from datetime import datetime, timezone
 from time import monotonic
 
@@ -78,15 +79,18 @@ async def computer_websocket_endpoint(websocket: WebSocket, id: int | None = Non
 
     previous = computer_manager.get_connection(id)
     await computer_manager.connect(id, websocket)
-    if previous is not None:
-        await previous.close(code=1000, reason="Replaced by a new connection")
-    computer = update_computer(id)
-    if computer:
-        await client_events.publish("computer", computer)
     deadline = monotonic() + get_settings().heartbeat_timeout
     try:
+        if previous is not None:
+            with suppress(WebSocketDisconnect, RuntimeError):
+                await previous.close(code=1000, reason="Replaced by a new connection")
+        computer = update_computer(id)
+        if computer:
+            await client_events.publish("computer", computer)
         while computer_manager.get_connection(id) is websocket:
             raw = await asyncio.wait_for(websocket.receive_text(), timeout=max(0.01, deadline - monotonic()))
+            if computer_manager.get_connection(id) is not websocket:
+                break
             try:
                 if len(raw) > 16384:
                     raise ValueError("Message exceeds 16 KiB")

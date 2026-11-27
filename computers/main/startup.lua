@@ -4,10 +4,6 @@ local logger, network = controller.logger, controller.network
 local busy, stopping, quitting = false, false, false
 local program = "Idle"
 
--- The scanner checks this between turtle actions, avoiding cancellation of an
--- in-flight movement before its successful result can be recorded.
-controller_should_stop = function() return stopping end
-
 local movements = {
     [keys.w] = "forward", [keys.s] = "back", [keys.a] = "turnLeft",
     [keys.d] = "turnRight", [keys.space] = "up", [keys.leftShift] = "down",
@@ -42,7 +38,11 @@ local function worker()
         local ok, failure = pcall(function()
             if action == "scan" then
                 logger.info("Starting terrain scanner (X stops safely)")
-                dofile("main.lua")
+                local scanner, reason = loadfile("main.lua")
+                if not scanner then error(reason, 0) end
+                -- Pass cancellation explicitly; CC program environments need
+                -- not share globals. Never cancel an in-flight turtle action.
+                scanner(function() return stopping end)
                 logger.info("Terrain scanner stopped")
             else
                 turtle[action]()
