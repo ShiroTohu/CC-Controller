@@ -16,6 +16,14 @@ See [the recovery plan](docs/recovery-plan.md) for remembered features, current
 priorities, and decisions still to be made. Planned features are not necessarily
 available in this backup.
 
+## Live turtle tracking and logs
+
+Turtles boot into an idle status/log dashboard and report position, direction,
+heartbeats, block observations, and colored diagnostic logs. The browser renders
+the turtle model and updates the world/status/log panel live. See
+[setup, controls, and limitations](docs/turtle-telemetry.md). Authentication is
+still pending; keep this development setup local.
+
 ## Local development with Docker
 
 Requires Docker Engine and Docker Compose, with permission to access the Docker daemon.

@@ -1,0 +1,145 @@
+# Turtle dashboard and live telemetry
+
+## Start locally
+
+```sh
+docker compose up --build -d
+```
+
+Rebuild the frontend image for the new Radix dependency. Open
+<http://localhost:5173>. The app now gets its initial world snapshot and subsequent
+updates over `/client/ws`; it no longer needs a page reload for turtle movement
+or block observations.
+
+On the turtle, exit any existing controller, run the installer again to fetch
+the updated Lua files, and reboot:
+
+```text
+wget run http://localhost:8000/install.lua
+reboot
+```
+
+First boot asks for the turtle's **current** integer coordinates and cardinal
+direction. A valid existing `position.json` is reused. Label the turtle with
+`label set Scout` from its shell if desired, then reboot to refresh registration.
+
+Configure the server address and timing in `controller/config.lua`. For a server
+elsewhere, also change the installer's `BASE_URL` before using it. HTTP(S) URLs
+are converted to WS(S) for the turtle connection. CC:Tweaked must allow requests
+to the server; the Compose ports intentionally remain localhost-only.
+
+## In-game screen and controls
+
+Boot shows a fixed name, connection state, heartbeat acknowledgement age,
+coordinates/facing, and current-program header. It connects automatically and
+**remains idle**. No scanning begins until explicitly requested.
+
+| Control | Action |
+| --- | --- |
+| W / S | Move forward / backward |
+| A / D | Turn left / right |
+| Space / Left Shift | Move up / down |
+| R | Start terrain scanning |
+| X | Request scanner stop between actions |
+| Q | Stop the controller and return to the shell; waits for an active scanner to stop |
+| Page Up / Page Down | Scroll older / newer log rows |
+| Mouse wheel | Scroll logs on supported terminals |
+| End | Follow the newest logs again |
+
+Movement keys are disabled while a program/action is running. The scanner stops
+cooperatively rather than cancelling a successful movement before its position
+can be recorded. Ctrl+T is still an emergency termination, not a safe movement
+checkpoint. Failed movements/turns are logged and never advance the tracked pose.
+
+Log levels use gray, light gray, yellow, and red on color terminals. Standard
+monochrome turtles still display textual severity labels. Long messages wrap;
+the header stays fixed while scrolling.
+
+This is a controller dashboard with its built-in scanner, **not** a general
+terminal multiplexer for arbitrary shell programs.
+
+## Storage and reconnect behavior
+
+- The turtle has seven installed Lua program/config files. Logging creates no
+  files. Only the existing `position.json` is written during movement/turns.
+- Local history and unsent-log queues are each capped at **120 entries** with
+  **256 characters per message**. Entries share references while in both queues;
+  message text is bounded to roughly 60 KiB at worst, plus Lua table/UI overhead.
+- Offline block observations are deduplicated and capped at **128 cells**.
+  Position telemetry is coalesced to the latest pose, not an unbounded event queue.
+- Heartbeats run every **5 seconds**. The default acknowledgement/server timeout
+  is **20 seconds**. Turtle reconnect delay grows from 2 seconds up to 30 seconds;
+  successful registration resets it. Each reconnect re-registers the latest pose.
+- The server retains the newest **1,000 diagnostic entries per turtle** in SQLite,
+  across reconnects/restarts. Timestamps are server receipt times in UTC.
+- Forwarding is best-effort: oldest queued entries can be dropped while offline,
+  and a connection failure after send can lose an unacknowledged log. This is not
+  a durable audit log. Local memory history disappears on reboot.
+- The browser keeps **200 recent received logs** and shows last-known positions
+  as unknown/offline when its live connection is unavailable. Scrolling up pauses
+  automatic log following; use Latest to resume.
+
+The server can return retained history with
+`GET /api/v1/computers/{id}/logs?limit=200` (maximum 500 per request). The current
+panel filters its recent received entries; it does not page through full history.
+
+## Wire protocol and integration points
+
+All turtle packets use `{"message": "...", "data": {...}}` on
+`/computer/ws?id=<computer-id>`:
+
+| Message | Data / behavior |
+| --- | --- |
+| `register` | `label`, `type: "turtle"`, integer `x/y/z`, cardinal `direction`; receives `registered` |
+| `position` | Integer `x/y/z`, cardinal `direction`; sent after successful movement/turns |
+| `heartbeat` | Current pose; receives `heartbeat` with server time |
+| `block` | `name`, `x/y/z`, optional `direction`; updates the world |
+| `log` | `level: debug/info/warning/error`, `message`; stored and streamed |
+
+Invalid packets receive an `error` response without crashing a healthy socket.
+New registration is marked online immediately. Heartbeat expiry or disconnect
+marks the turtle offline; an old socket cannot mark a replacement socket offline.
+Successful movement clears stale block observations in the occupied cell.
+
+`/client/ws` is a read-only event stream. It starts with `snapshot` containing
+`computers`, `blocks`, and recent `logs`, then emits `computer`, `block`, and `log`
+events. Reconnecting clients receive a fresh snapshot. Slow clients are
+disconnected to resynchronize rather than allowing unbounded queues.
+
+The browser normalizes the GLB model to fit a block and rotates it by the reported
+cardinal direction. A forward marker makes the facing explicit. Focus moves the
+camera to a selected turtle; routine telemetry does not reset the user's camera.
+
+### Deliberate boundaries
+
+- **Authentication is not implemented here.** IDs are not credentials. Socket
+  authentication, origin validation, ownership, log access, and command permissions
+  must be integrated with the separately planned authentication flow before
+  exposing the service beyond the local development environment.
+- Event fan-out is in-process: run **one API worker**. Multiple workers/instances
+  require shared pub/sub and connection ownership/heartbeat coordination.
+- Position is dead-reckoned from successful turtle API calls, not GPS. Teleports,
+  external relocation, and interrupted writes require manual position correction.
+- Fuel/inventory telemetry and remote command execution are not part of this
+  increment. Log retention is a row cap, not a time-based audit policy.
+
+## Verification
+
+```sh
+docker compose exec backend python -m pytest
+docker compose exec frontend yarn typecheck
+docker compose exec frontend yarn test:state
+lua tests/lua/controller_test.lua
+```
+
+The Lua tests mock CC:Tweaked APIs: movement/failure handling, file-write bounds,
+log caps/colors/scrolling, heartbeats/reconnect, and idle boot. Actual Minecraft
+terminal/network behavior still needs an in-game check.
+
+`tests/frontend/live-browser-smoke.mjs` optionally tests an isolated API on
+`127.0.0.1:18000`, Vite on `127.0.0.1:15173` (set
+`API_PROXY_TARGET=http://127.0.0.1:18000`), and headless Chromium with remote
+debugging on port 19222. It simulates turtle #7001, so use a disposable database.
+Run it with Node 22+; `SMOKE_API`, `SMOKE_WEB`, and `SMOKE_DEBUGGER` override the
+addresses. It verifies snapshot, live pose/logs, reconnect snapshot, focus, and
+offline status, and captures `/tmp/opencode/cc-telemetry-smoke.png`.

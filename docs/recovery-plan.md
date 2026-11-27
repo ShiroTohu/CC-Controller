@@ -102,12 +102,15 @@ is unknown; replan it rather than attempting to reproduce an assumed implementat
 
 ## 3. Turtle representation and live updates
 
+Implemented on `feat/turtle-live-telemetry`: live pose/heartbeat events, GLB model
+rendering with a cardinal facing marker, explicit camera focus, and reconnect
+snapshots. See [the telemetry guide](turtle-telemetry.md) for verification and limits.
+
 - Restore rendering of each turtle's position and orientation in the 3D viewport.
 - Reflect movement and direction changes from live backend updates without a
   page reload; reconcile state after reconnecting.
 - Turtle model is stored at
-  `frontend/src/renderer/src/assets/models/turtle.glb`; it is not yet wired into
-  the renderer.
+  `frontend/src/renderer/src/assets/models/turtle.glb` and is wired into the renderer.
 
 ## 4. UI foundation
 
@@ -117,6 +120,14 @@ is unknown; replan it rather than attempting to reproduce an assumed implementat
 - Their contents were mostly boilerplate and remain intentionally unspecified.
 
 ## 5. Turtle telemetry and logging — priority
+
+Initial implementation is available on `feat/turtle-live-telemetry`: idle boot
+dashboard with name/connection/heartbeat/pose, colored keyboard/mouse-scroll logs,
+local movement and explicit scanning controls, bounded memory queues, automatic
+reconnect, SQLite log retention, and a live browser diagnostics panel using Radix
+Scroll Area. Authentication and general remote command execution remain separate.
+Mocked Lua, backend integration, frontend state, and browser smoke checks cover
+the new paths; real in-game verification is still required.
 
 Restore useful turtle data and diagnostics as part of the initial rebuild, not as
 a later enhancement. The exact telemetry schema and storage design still need
@@ -128,8 +139,9 @@ agreement.
   Confirm whether fuel, inventory, and running-program status are also needed.
 - Make current status and incoming diagnostic updates available to the frontend;
   mark stale or disconnected turtles explicitly rather than showing old data as live.
-- Aggregate diagnostic logs centrally. Database versus another log store, retention,
-  transport, and UI presentation remain undecided.
+- Aggregate diagnostic logs centrally. The initial implementation uses SQLite
+  with a 1,000-entry per-turtle cap and a WebSocket stream; longer-term retention
+  and audit requirements remain open.
 - Distinguish operational logs from user-command/audit events; avoid recording
   secrets and define behavior while a turtle is disconnected.
 - Verify heartbeat timeout, disconnect/reconnect, telemetry updates, and error
