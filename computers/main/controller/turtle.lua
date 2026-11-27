@@ -1,97 +1,56 @@
-require("controller/positioning")
-require("controller/websocket")
+local positioning = require("controller/positioning")
+local logger = require("controller/logger")
+local network = require("controller/websocket")
 
--- Store original turtle functions that are to be overridden
-local original_turtle = {
-    forward = turtle.forward,
-    back = turtle.back,
-    turnLeft = turtle.turnLeft,
-    turnRight = turtle.turnRight,
-    up = turtle.up,
-    down = turtle.down,
-    dig = turtle.dig,
-    place = turtle.place,
-    inspect = turtle.inspect,
-    inspectUp = turtle.inspectUp,
-    inspectDown = turtle.inspectDown,
+positioning.setup()
+
+local original = {}
+for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight",
+    "inspect", "inspectUp", "inspectDown" }) do
+    original[name] = turtle[name]
+end
+
+local deltas = {
+    north = { 0, 0, -1 }, east = { 1, 0, 0 }, south = { 0, 0, 1 }, west = { -1, 0, 0 },
 }
 
-turtle.inspect = function()
-    local has_block, data = original_turtle.inspect()
-    if has_block then
-        local position = get_position()
-        delta = direction_delta[direction_index]
-        send_block_data(data.name, position.x + delta.x, position.y + delta.y, position.z + delta.z, data.state.direction)
+for _, name in ipairs({ "inspect", "inspectUp", "inspectDown" }) do
+    turtle[name] = function()
+        local found, data = original[name]()
+        if found then
+            local position = positioning.get()
+            local delta = deltas[position.direction]
+            if name == "inspectUp" then delta = { 0, 1, 0 }
+            elseif name == "inspectDown" then delta = { 0, -1, 0 } end
+            network.block(data.name, position.x + delta[1], position.y + delta[2],
+                position.z + delta[3], data.state and data.state.facing)
+        end
+        return found, data
     end
-    return has_block, data
 end
 
-turtle.inspectUp = function()
-    local has_block, data = original_turtle.inspectUp()
-    if has_block then
-        local position = get_position()
-        send_block_data(data.name, position.x, position.y + 1, position.z, data.state.direction)
-    end
-    return has_block, data
-end
-
-turtle.inspectDown = function()
-    local has_block, data = original_turtle.inspectDown()
-    if has_block then
-        local position = get_position()
-        send_block_data(data.name, position.x, position.y - 1, position.z, data.state.direction)
-    end
-    return has_block, data
-end
-
-turtle.inspectAll = function()
+function turtle.inspectAll()
     turtle.inspect()
     turtle.inspectUp()
     turtle.inspectDown()
 end
 
-turtle.forward = function()
-    local result = original_turtle.forward()
-    if result then
-        forward()
-        turtle.inspectAll()
+for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight" }) do
+    turtle[name] = function(...)
+        local success, reason = original[name](...)
+        if success then
+            -- Never update coordinates for an unsuccessful Minecraft action.
+            positioning.move(name)
+            network.position_changed()
+            local position = positioning.get()
+            logger.debug(string.format("%s -> %d %d %d %s", name,
+                position.x, position.y, position.z, position.direction))
+            turtle.inspectAll()
+        else
+            logger.warning(name .. " failed: " .. tostring(reason))
+        end
+        return success, reason
     end
-    return result
 end
 
-turtle.back = function()
-    local result = original_turtle.back()
-    if result then
-        back()
-        turtle.inspectAll()
-    end
-    return result
-end
-
-turtle.down = function()
-    local result = original_turtle.down()
-    if result then
-        down()
-        turtle.inspectAll()
-    end
-    return result
-end
-
-turtle.up = function()
-    local result = original_turtle.up()
-    if result then
-        up()
-        turtle.inspectAll()
-    end
-    return result
-end
-
-turtle.turnRight = function()
-    original_turtle.turnRight()
-    turnRight()
-end
-
-turtle.turnLeft = function()
-    original_turtle.turnLeft()
-    turnLeft()
-end
+return { position = positioning, logger = logger, network = network }

@@ -1,120 +1,71 @@
-function get_position()
-    if fs.exists("position.json") then
-        local file = fs.open("position.json", "r")
-        local content = file.readAll()
-        file.close()
-        return textutils.unserializeJSON(content)
-    end
-    return nil
+-- Only position.json is written at runtime, preserving the old file format.
+local positioning = {}
+local directions = { "north", "east", "south", "west" }
+local deltas = { { 0, -1 }, { 1, 0 }, { 0, 1 }, { -1, 0 } }
+local position
+
+local function integer(value)
+    return type(value) == "number" and value == math.floor(value)
 end
 
-function direction_to_index(direction)
-    -- Find the index of the direction in the table (1-based)
-    for i = 1, #directions do
-        if directions[i] == direction then
-            return i
+local function valid(value)
+    return type(value) == "table" and integer(value.x) and integer(value.y)
+        and integer(value.z) and integer(value.direction) and directions[value.direction] ~= nil
+end
+
+local function save()
+    local file, reason = fs.open("position.json", "w")
+    if not file then error("Cannot save position: " .. tostring(reason), 0) end
+    file.write(textutils.serializeJSON(position))
+    file.close()
+end
+
+function positioning.setup()
+    if fs.exists("position.json") then
+        local file = fs.open("position.json", "r")
+        if file then
+            local ok, value = pcall(textutils.unserializeJSON, file.readAll())
+            file.close()
+            if ok and valid(value) then position = value end
         end
     end
-    return 1 -- Default to north if not found
-end
-
-function setup_turtle()
-    if fs.exists("position.json") then
-        local file = fs.open("position.json", "r")
-        local content = file.readAll()
-        file.close()
-        position = textutils.unserializeJSON(content)
-        return
+    if position then return end
+    print("Set the turtle's current Minecraft coordinates.")
+    local value = {}
+    for _, axis in ipairs({ "x", "y", "z" }) do
+        repeat
+            write(axis:upper() .. ": ")
+            value[axis] = tonumber(read())
+        until integer(value[axis])
     end
-
-    print("Enter x coordinate:")
-    x = tonumber(io.read())
-    print("Enter y coordinate:")
-    y = tonumber(io.read())
-    print("Enter z coordinate:")
-    z = tonumber(io.read())
-    print("Enter direction:")
-    direction = io.read()
-   
-    local file = fs.open("position.json", "w")    
-
-    directions = {"north", "east", "south", "west"}
-    direction_index = direction_to_index(direction)
-
-    file.write(textutils.serializeJSON({
-        x = x,
-        y = y,
-        z = z,
-        direction = direction_index,
-    }))
-    
-    file.close()
-
-    print("Turtle setup complete")
+    repeat
+        write("Facing (north/east/south/west): ")
+        local answer = read():lower()
+        for index, direction in ipairs(directions) do
+            if answer == direction then value.direction = index end
+        end
+    until value.direction
+    position = value
+    save()
 end
 
-if not get_position() then
-    setup_turtle()
+function positioning.get()
+    return { x = position.x, y = position.y, z = position.z,
+        direction = directions[position.direction], facing = directions[position.direction] }
 end
 
-directions = {"north", "east", "south", "west"}
-direction_index = get_position().direction
-direction_delta = {
-    {x = 0, y = 0, z = -1},
-    {x = 1, y = 0, z = 0},
-    {x = 0, y = 0, z = 1},
-    {x = -1, y = 0, z = 0},
-}
-
-function index_to_direction(index)
-    -- Lua uses 1-based indexing, so we need to adjust the modulo
-    index = ((index - 1) % #directions) + 1
-    return directions[index]
+function positioning.move(action)
+    local delta = deltas[position.direction]
+    if action == "forward" or action == "back" then
+        local sign = action == "forward" and 1 or -1
+        position.x = position.x + delta[1] * sign
+        position.z = position.z + delta[2] * sign
+    elseif action == "up" then position.y = position.y + 1
+    elseif action == "down" then position.y = position.y - 1
+    elseif action == "turnRight" then position.direction = position.direction % 4 + 1
+    elseif action == "turnLeft" then position.direction = (position.direction + 2) % 4 + 1
+    end
+    save()
 end
 
-function set_position(x, y, z, direction)
-    local file = fs.open("position.json", "w") 
-
-    file.write(textutils.serializeJSON({
-        x = x,
-        y = y,
-        z = z,
-        direction = direction,
-    }))
-    file.close()
-end
-
-
-function turnRight()
-    direction_index = (direction_index % #directions) + 1
-    position = get_position()
-    set_position(position.x, position.y, position.z, direction_index)
-end
-
-function turnLeft()
-    direction_index = ((direction_index - 2) % #directions) + 1
-    position = get_position()
-    set_position(position.x, position.y, position.z, direction_index)
-end
-
-function forward() 
-    position = get_position()
-    delta = direction_delta[direction_index]
-    set_position(position.x + delta.x, position.y + delta.y, position.z + delta.z, direction_index)
-end
-
-function back()
-    position = get_position()
-    delta = direction_delta[direction_index]
-    set_position(position.x - delta.x, position.y - delta.y, position.z - delta.z, direction_index)
-end
-
-function down()
-    position = get_position()
-    set_position(position.x, position.y - 1, position.z, direction_index)
-end
-
-function up()
-    position = get_position()
-    set_position(position.x, position.y + 1, position.z, direction_index)
-end
+return positioning

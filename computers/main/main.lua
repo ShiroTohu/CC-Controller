@@ -1,22 +1,29 @@
-function scan_terrain()
-    local length = 1
-
-    while true do
-        for i = 1, 2 do
-            for j = 1, length do
-                local scanned_block, _ = turtle.inspectDown()
-                while not scanned_block do
-                    turtle.down()
-                    scanned_block, _ = turtle.inspectDown()
-                end
-                while not turtle.forward() do
-                    turtle.up()
-                end
-            end
-            turtle.turnRight()
-        end
-        length = length + 1
-    end
+-- Explicitly started with R on the dashboard. Never starts during boot.
+local function stopping()
+    return controller_should_stop and controller_should_stop()
 end
 
-scan_terrain()
+local length = 1
+while not stopping() do
+    for _ = 1, 2 do
+        for _ = 1, length do
+            if stopping() then return end
+            local scanned = turtle.inspectDown()
+            while not scanned do
+                if stopping() then return end
+                local success, reason = turtle.down()
+                if not success then error("Cannot descend: " .. tostring(reason), 0) end
+                scanned = turtle.inspectDown()
+            end
+            while not turtle.forward() do
+                if stopping() then return end
+                local success, reason = turtle.up()
+                if not success then error("Cannot move: " .. tostring(reason), 0) end
+            end
+        end
+        if stopping() then return end
+        local success, reason = turtle.turnRight()
+        if not success then error("Cannot turn: " .. tostring(reason), 0) end
+    end
+    length = length + 1
+end
