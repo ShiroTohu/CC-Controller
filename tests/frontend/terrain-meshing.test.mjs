@@ -1,0 +1,105 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { terrainChunks, meshTerrain } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
+import { createBlockPicker, terrainHitCell } from '../../frontend/src/renderer/src/lib/blockPicking.ts'
+import { countViewportGeometry } from '../../frontend/src/renderer/src/lib/viewportStatistics.ts'
+const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
+const { BufferGeometry, BufferAttribute, Mesh, MeshBasicMaterial, Scene, PerspectiveCamera, Vector2, Box3, Vector3 } = require('three')
+const block = (x,y,z,name='stone') => ({x,y,z,name,direction:null})
+const box = (sx,sy,sz) => Array.from({length:sx*sy*sz}, (_,i) => block(i%sx, Math.floor(i/sx)%sy, Math.floor(i/(sx*sy))))
+const meshAll = blocks => [...terrainChunks(blocks).values()].map(meshTerrain)
+
+test('greedy merging reduces an opaque 16-cubed chunk to six quads / 24 vertices', () => {
+  const data = meshAll(box(16,16,16))[0]
+  assert.equal(data.materials.length, 6)
+  assert.equal(data.positions.length / 3, 24)
+  assert.equal(data.indices.length, 36)
+})
+
+test('adjacent blocks hide shared faces but different materials do not merge', () => {
+  assert.equal(meshAll([block(0,0,0),block(1,0,0)])[0].materials.length, 6)
+  const mixed = meshAll([block(0,0,0),block(1,0,0,'dirt')])[0]
+  assert.equal(mixed.materials.length, 10)
+  assert.equal(mixed.materials.filter(name => name === 'dirt').length, 5)
+})
+
+test('faces across chunk boundaries are removed, including negative coordinates', () => {
+  const parts = meshAll([block(-1,0,0),block(0,0,0)])
+  assert.equal(parts.length, 2)
+  assert.deepEqual(parts.map(data => data.materials.length), [5,5])
+  assert.equal(meshAll(box(32,16,16)).reduce((sum,data) => sum+data.materials.length,0), 10)
+})
+
+test('cavities and unknown neighbors remain exposed', () => {
+  const cells = box(3,3,3).filter(b => !(b.x===1 && b.y===1 && b.z===1))
+  assert.equal(meshAll(cells)[0].materials.length, 12)
+  assert.equal(meshAll([block(0,0,0)])[0].materials.length, 6)
+})
+
+test('live boundary additions/removals invalidate both sides, not unrelated chunks', () => {
+  const cells = [block(15,0,0),block(16,0,0),block(1000,0,0)]
+  const first = terrainChunks(cells)
+  const second = terrainChunks([cells[0],cells[2]],first)
+  assert.notEqual(second.get('0,0,0'),first.get('0,0,0'))
+  assert.equal(second.get('62,0,0'),first.get('62,0,0'))
+  assert.equal(meshTerrain(second.get('0,0,0')).materials.length,6)
+  const third = terrainChunks(cells,second)
+  assert.notEqual(third.get('0,0,0'),second.get('0,0,0'))
+  assert.equal(meshTerrain(third.get('0,0,0')).materials.length,5)
+})
+
+test('merged surfaces match a naive exposed-face reference, with outward winding', () => {
+  const cells = box(9,7,5).filter(b => (b.x*13+b.y*7+b.z*3)%5 !== 0)
+  const occupied = new Set(cells.map(b => `${b.x},${b.y},${b.z}`))
+  let expected = 0
+  for (const b of cells) for (const [dx,dy,dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
+    if(!occupied.has(`${b.x+dx},${b.y+dy},${b.z+dz}`)) expected++
+  }
+  const data = meshAll(cells)[0]
+  let area = 0
+  for(let i=0;i<data.positions.length;i+=12) {
+    const a = new Vector3().fromArray(data.positions,i), b = new Vector3().fromArray(data.positions,i+3), c = new Vector3().fromArray(data.positions,i+6)
+    const cross = b.sub(a).cross(c.sub(a))
+    area += cross.length()
+    assert.ok(cross.dot(new Vector3().fromArray(data.normals,i)) > 0)
+  }
+  assert.equal(area,expected)
+})
+
+function terrainMesh(cells) {
+  const data = meshAll(cells)[0]
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(data.positions,3))
+  geometry.setAttribute('normal', new BufferAttribute(data.normals,3))
+  geometry.setIndex(new BufferAttribute(data.indices,1))
+  const mesh = new Mesh(geometry,new MeshBasicMaterial())
+  mesh.userData = {viewportKind:'blocks',terrainChunk:true,blocks:cells,
+    blockLookup:new Map(cells.map(b => [`${b.x},${b.y},${b.z}`,b])),cellBounds:new Box3()}
+  for(const b of cells) {
+    mesh.userData.cellBounds.expandByPoint(new Vector3(b.x-.5,b.y-.5,b.z-.5))
+    mesh.userData.cellBounds.expandByPoint(new Vector3(b.x+.5,b.y+.5,b.z+.5))
+  }
+  return mesh
+}
+
+test('merged-face picking identifies the exact voxel, including parent transforms', () => {
+  const cells = box(4,1,1)
+  const scene = new Scene(), mesh = terrainMesh(cells)
+  scene.add(mesh)
+  const camera = new PerspectiveCamera(75,1,.1,100)
+  camera.position.set(2,0,10); camera.lookAt(2,0,0)
+  assert.equal(createBlockPicker()(scene,camera,new Vector2()),cells[2])
+  mesh.position.x = 10
+  camera.position.x = 12; camera.lookAt(12,0,0)
+  assert.equal(createBlockPicker()(scene,camera,new Vector2()),cells[2])
+  assert.equal(terrainHitCell({x:-.5,y:0,z:0},{x:-1,y:0,z:0}),'0,0,0')
+})
+
+test('footer counts actual merged geometry, not the old full-cube vertex estimate', () => {
+  const scene = new Scene(), cells = box(2,2,2)
+  scene.add(terrainMesh(cells))
+  const camera = new PerspectiveCamera(75,1,.1,100)
+  camera.position.set(0,0,10); camera.lookAt(0,0,0)
+  assert.deepEqual(countViewportGeometry(scene,camera),{blocks:8,turtles:0,vertices:24})
+})

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { worldBatchReducer, worldReducer, initialWorld } from '../../frontend/src/renderer/src/lib/worldState.ts'
-import { groupBlockChunks, instanceCapacity } from '../../frontend/src/renderer/src/lib/blockChunks.ts'
+import { terrainChunks } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
 
 const block = (x, name = 'stone') => ({ x, y: 63, z: 0, name, direction: null })
 const computer = (x) => ({ id:1, x, y:63, z:0, label:'Scout', type:'turtle', direction:'north', online:true, last_online:'2026-11-27' })
@@ -42,29 +42,27 @@ test('snapshot and auth reset discard older queued updates without leaking data'
 
 test('localized edits retain all unaffected chunk arrays and remove empty chunks', () => {
   const blocks = [block(-1), block(0), block(1), block(16), block(1000)]
-  const first = groupBlockChunks(blocks)
+  const first = terrainChunks(blocks)
   const edited = [blocks[0], blocks[1], block(1, 'dirt'), blocks[3], blocks[4]]
-  const second = groupBlockChunks(edited, first)
-  assert.equal(second.get('-1,3,0:stone'), first.get('-1,3,0:stone'))
-  assert.equal(second.get('62,3,0:stone'), first.get('62,3,0:stone'))
-  assert.notEqual(second.get('0,3,0:stone'), first.get('0,3,0:stone'))
-  const third = groupBlockChunks([blocks[0]], second)
+  const second = terrainChunks(edited, first)
+  assert.equal(second.get('-1,3,0').blocks, first.get('-1,3,0').blocks)
+  assert.equal(second.get('62,3,0'), first.get('62,3,0'))
+  assert.notEqual(second.get('0,3,0'), first.get('0,3,0'))
+  const third = terrainChunks([blocks[0]], second)
   assert.equal(third.size, 1)
-  assert.equal(instanceCapacity(17), instanceCapacity(25))
-  assert.ok(instanceCapacity(4096) >= 4096)
 })
 
 test('a 6000-observation burst over 50000 blocks is applied in one terrain commit', () => {
   const blocks = Array.from({length:50000}, (_,x) => block(x))
   const state = { ...initialWorld, blocks, ready:true }
-  const groups = groupBlockChunks(blocks)
+  const groups = terrainChunks(blocks)
   const events = Array.from({length:6000}, (_,i) => ({message:'block', data:block(32 + i % 16, i % 2 ? 'dirt' : 'stone')}))
   const start = performance.now()
   const next = worldBatchReducer(state, events)
-  const nextGroups = groupBlockChunks(next.blocks, groups)
+  const nextGroups = terrainChunks(next.blocks, groups)
   const changed = [...nextGroups].filter(([key, value]) => groups.get(key) !== value)
   assert.equal(next.blocks.length, 50000)
-  assert.ok(changed.length <= 2, `Only the edited chunk's two materials should change, got ${changed.length}`)
+  assert.ok(changed.length <= 3, `Only the edited chunk and its occupied neighbors should change, got ${changed.length}`)
   assert.equal(state.blocks[33].name, 'stone', 'previous React state remains immutable')
   console.log(`6000 observations / 50000 blocks: ${(performance.now() - start).toFixed(1)}ms, ${changed.length} changed terrain groups`)
 })

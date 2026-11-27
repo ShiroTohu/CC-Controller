@@ -39,7 +39,7 @@ export function ViewportStatisticsFooter({
     <footer
       className="world-footer"
       aria-label="Viewport statistics"
-      title="Geometry intersecting the camera view, including occluded objects. Vertices count geometry position entries per visible instance; grid and GUI helpers are excluded."
+      title="Blocks count mapped solid cells intersecting the camera view, including occluded cells. Vertices count geometry position entries in visible terrain chunks and turtle meshes, not unmerged cubes. Grid and GUI helpers are excluded."
     >
       <span>Blocks: {statistics.blocks.toLocaleString()}</span>
       <span>Turtles: {statistics.turtles.toLocaleString()}</span>

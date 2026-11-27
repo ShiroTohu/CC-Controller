@@ -43,7 +43,8 @@ try {
       if(performance.now()>deadline) return reject(new Error('Fixture not ready')); requestAnimationFrame(check); } check();
   })`)
   const result = await evaluate(`new Promise(resolve => {
-    const meshes = new Map(); window.testScene.traverse(o => {if(o.isInstancedMesh) meshes.set(o.uuid, o)});
+    const meshes = new Map(); window.testScene.traverse(o => {if(o.userData.terrainChunk) meshes.set(o.uuid, o.geometry)});
+    const vertices=[...meshes.values()].reduce((sum,g) => sum+g.getAttribute('position').count,0);
     let batches=0, frames=0, maxFrameGap=0, previous=performance.now();
     let active=true;
     function frame(now) {if(!active)return;frames++;maxFrameGap=Math.max(maxFrameGap, now-previous);previous=now;requestAnimationFrame(frame)}
@@ -53,16 +54,17 @@ try {
       for(let i=0;i<250;i++) window.testSocket.sendEvent({message:'block',data:{x:i%16,y:62,z:0,name:batches%2?'dirt':'stone',direction:null}});
     },100);
     setTimeout(() => { clearInterval(timer); active=false;
-      let retained=0; window.testScene.traverse(o => {if(meshes.get(o.uuid)===o) retained++});
-      resolve({batches,frames,maxFrameGap,retained,initialMeshes:meshes.size,blocks:document.querySelector('#test-status').dataset.blocks});
+      let retained=0; window.testScene.traverse(o => {if(o.userData.terrainChunk && meshes.get(o.uuid)===o.geometry) retained++});
+      resolve({batches,frames,maxFrameGap,retained,vertices,initialMeshes:meshes.size,blocks:document.querySelector('#test-status').dataset.blocks});
     },4000);
   })`)
   // Headless software WebGL is slow; assert progress, not a hardware-specific FPS.
   assert.ok(result.batches >= 5, JSON.stringify(result))
   assert.ok(result.frames >= 10, JSON.stringify(result))
   assert.ok(result.maxFrameGap < 2000, JSON.stringify(result))
-  assert.ok(result.retained >= result.initialMeshes - 2, JSON.stringify(result))
+  assert.ok(result.retained >= result.initialMeshes - 7, JSON.stringify(result))
   assert.equal(result.blocks, '50000')
+  assert.ok(result.vertices < 50000 * 24 / 10, JSON.stringify(result))
   // Overflow must reconnect for a snapshot rather than accumulating a stale queue.
   await evaluate(`window.testOverloadedSocket=window.testSocket; for(let i=0;i<5000;i++) window.testSocket.sendEvent({message:'block',data:{x:0,y:62,z:0,name:'stone'}}); true`)
   assert.ok((await evaluate('window.testCloses')).includes(4000))

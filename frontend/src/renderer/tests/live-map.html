@@ -10,7 +10,7 @@
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { Canvas, useThree } from '@react-three/fiber'
-      import { InstancedBlocks } from '../src/components/Block'
+      import { TerrainBlocks } from '../src/components/Block'
       import { BlockHover } from '../src/components/BlockHover'
       import { ViewportStatisticsSampler } from '../src/components/ViewportStatistics'
       import { useWorldStream } from '../src/hooks/useWorldStream'
@@ -59,9 +59,9 @@
             { style: { height: '90%' } },
             h(
               Canvas,
-              { camera: { position: [40, 100, 40] }, dpr: 0.5, gl: {antialias:false} },
+              { camera: { position: [40, 100, 40] }, dpr: 0.5, gl: { antialias: false } },
               h('ambientLight', { intensity: 1 }),
-              h(InstancedBlocks, { blocks: world.blocks }),
+              h(TerrainBlocks, { blocks: world.blocks }),
               h(BlockHover, { blocks: world.blocks, computers: world.computers, tooltip }),
               h(ViewportStatisticsSampler, { onChange: setStats }),
               h(Probe)

@@ -1,5 +1,6 @@
 import { Box3, Frustum, Matrix4 } from 'three'
 import type { Camera, InstancedMesh, Mesh, Object3D } from 'three'
+import type { BlockData } from '../components/BlockData'
 
 export interface ViewportStatistics {
   blocks: number
@@ -32,7 +33,22 @@ export function countViewportGeometry(scene: Object3D, camera: Camera): Viewport
   }
 
   scene.traverseVisible((object) => {
-    if (object.userData.viewportKind === 'blocks' && (object as InstancedMesh).isInstancedMesh) {
+    if (object.userData.terrainChunk && (object as Mesh).isMesh) {
+      const mesh = object as Mesh
+      if (!meshVisible(mesh)) return
+      const cells = mesh.userData.cellBounds as Box3
+      if (!frustum.intersectsBox(bounds.copy(cells).applyMatrix4(mesh.matrixWorld))) return
+      for (const block of mesh.userData.blocks as BlockData[]) {
+        bounds.min.set(block.x - 0.5, block.y - 0.5, block.z - 0.5)
+        bounds.max.set(block.x + 0.5, block.y + 0.5, block.z + 0.5)
+        if (frustum.intersectsBox(bounds.applyMatrix4(mesh.matrixWorld))) result.blocks++
+      }
+      if (intersects(mesh, mesh.matrixWorld))
+        result.vertices += mesh.geometry.getAttribute('position')?.count || 0
+    } else if (
+      object.userData.viewportKind === 'blocks' &&
+      (object as InstancedMesh).isInstancedMesh
+    ) {
       const mesh = object as InstancedMesh
       if (!meshVisible(mesh)) return
       // Spatial terrain groups outside the view need no per-instance work.

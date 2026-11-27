@@ -1,8 +1,8 @@
-import { memo, useMemo, useRef, useLayoutEffect } from 'react'
-import { InstancedMesh, Object3D } from 'three'
+import { memo, useMemo, useRef, useEffect } from 'react'
+import { Box3, BufferAttribute, BufferGeometry, Color, MeshStandardMaterial } from 'three'
 import { BlockData } from './BlockData'
-import { groupBlockChunks, instanceCapacity } from '../lib/blockChunks'
-import type { BlockChunks } from '../lib/blockChunks'
+import { meshTerrain, terrainChunks } from '../lib/terrainMeshing'
+import type { TerrainChunk } from '../lib/terrainMeshing'
 
 // Generate a consistent color based on a string (name)
 // Cache colors to avoid recalculating for same block names
@@ -40,12 +40,12 @@ const Block = memo(function Block({ name, x, y, z }: BlockData): React.JSX.Eleme
   )
 })
 
-// Instanced blocks component for better performance with many blocks
-export const InstancedBlocks = memo(function InstancedBlocks({ blocks }: { blocks: BlockData[] }) {
-  const previous = useRef<BlockChunks>(new Map())
-  // Spatial groups bound raycast/bounds work and isolate updates to changed chunks.
+export const TerrainBlocks = memo(function TerrainBlocks({ blocks }: { blocks: BlockData[] }) {
+  const previous = useRef(new Map<string, TerrainChunk>())
+  const material = useMemo(() => new MeshStandardMaterial({ vertexColors: true }), [])
+  useEffect(() => () => material.dispose(), [material])
   const blockGroups = useMemo(() => {
-    const groups = groupBlockChunks(blocks, previous.current)
+    const groups = terrainChunks(blocks, previous.current)
     previous.current = groups
     return groups
   }, [blocks])
@@ -53,53 +53,57 @@ export const InstancedBlocks = memo(function InstancedBlocks({ blocks }: { block
   // Create a component for each group of blocks
   return (
     <>
-      {Array.from(blockGroups.entries()).map(([key, groupBlocks]) => (
-        <InstancedBlockGroup key={key} name={groupBlocks[0].name} blocks={groupBlocks} />
+      {Array.from(blockGroups.entries()).map(([key, chunk]) => (
+        <TerrainChunkMesh key={key} chunk={chunk} material={material} />
       ))}
     </>
   )
 })
 
-// Component for a single group of blocks with the same name
-const InstancedBlockGroup = memo(function InstancedBlockGroup({
-  name,
-  blocks
+const TerrainChunkMesh = memo(function TerrainChunkMesh({
+  chunk,
+  material
 }: {
-  name: string
-  blocks: BlockData[]
+  chunk: TerrainChunk
+  material: MeshStandardMaterial
 }) {
-  const meshRef = useRef<InstancedMesh>(null)
-  const color = stringToColor(name)
-
-  useLayoutEffect(() => {
-    const mesh = meshRef.current
-    if (!mesh) return
-
-    const tempObject = new Object3D()
-
-    blocks.forEach((block, i) => {
-      tempObject.position.set(block.x, block.y, block.z)
-      tempObject.updateMatrix()
-      mesh.setMatrixAt(i, tempObject.matrix)
+  const geometry = useMemo(() => {
+    const data = meshTerrain(chunk)
+    const result = new BufferGeometry()
+    result.setAttribute('position', new BufferAttribute(data.positions, 3))
+    result.setAttribute('normal', new BufferAttribute(data.normals, 3))
+    result.setIndex(new BufferAttribute(data.indices, 1))
+    const colors = new Float32Array(data.positions.length)
+    const color = new Color()
+    data.materials.forEach((name, quad) => {
+      color.set(stringToColor(name))
+      for (let vertex = 0; vertex < 4; vertex++) color.toArray(colors, (quad * 4 + vertex) * 3)
     })
-
-    mesh.instanceMatrix.needsUpdate = true
-    // Live updates can move instances outside the previous cached bounds.
-    mesh.computeBoundingSphere()
-    mesh.computeBoundingBox()
-  }, [blocks])
-
-  return (
-    <instancedMesh
-      ref={meshRef}
-      args={[undefined, undefined, instanceCapacity(blocks.length)]}
-      count={blocks.length}
-      userData={{ viewportKind: 'blocks', blocks }}
-    >
-      <boxGeometry args={[1, 1, 1]} />
-      <meshStandardMaterial color={color} />
-    </instancedMesh>
-  )
+    result.setAttribute('color', new BufferAttribute(colors, 3))
+    result.computeBoundingBox()
+    result.computeBoundingSphere()
+    return result
+  }, [chunk])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  const userData = useMemo(() => {
+    const cellBounds = new Box3()
+    for (const block of chunk.blocks) {
+      cellBounds.min.x = Math.min(cellBounds.min.x, block.x - 0.5)
+      cellBounds.min.y = Math.min(cellBounds.min.y, block.y - 0.5)
+      cellBounds.min.z = Math.min(cellBounds.min.z, block.z - 0.5)
+      cellBounds.max.x = Math.max(cellBounds.max.x, block.x + 0.5)
+      cellBounds.max.y = Math.max(cellBounds.max.y, block.y + 0.5)
+      cellBounds.max.z = Math.max(cellBounds.max.z, block.z + 0.5)
+    }
+    return {
+      viewportKind: 'blocks',
+      terrainChunk: true,
+      blocks: chunk.blocks,
+      cellBounds,
+      blockLookup: new Map(chunk.blocks.map((block) => [`${block.x},${block.y},${block.z}`, block]))
+    }
+  }, [chunk])
+  return <mesh geometry={geometry} material={material} userData={userData} dispose={null} />
 })
 
 export default Block

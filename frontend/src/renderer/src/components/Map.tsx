@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
-import { InstancedBlocks } from './Block'
+import { TerrainBlocks } from './Block'
 import { BlockHover } from './BlockHover'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from './WorldGrid'
 import { Turtle } from './Turtle'
@@ -117,7 +117,7 @@ function Map({
           <ambientLight intensity={0.7} />
           <directionalLight position={[10, 100, 5]} intensity={1} />
           <WorldGrid />
-          <InstancedBlocks blocks={world.blocks} />
+          <TerrainBlocks blocks={world.blocks} />
           <BlockHover blocks={world.blocks} computers={world.computers} tooltip={blockTooltip} />
           {turtles.map((computer) => (
             <Turtle
