@@ -3,7 +3,11 @@ import type { ReactNode } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { Group } from 'three'
 import { TurtleModel } from './Turtle'
-import { advanceTurtlePreview, TURTLE_PREVIEW_FPS } from '../lib/turtlePreview'
+import {
+  advanceTurtlePreview,
+  TURTLE_PREVIEW_CAMERA,
+  TURTLE_PREVIEW_FPS
+} from '../lib/turtlePreview'
 
 class PreviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -77,7 +81,7 @@ export const TurtlePreview = memo(function TurtlePreview(): React.JSX.Element {
         <Canvas
           frameloop="demand"
           dpr={1}
-          camera={{ position: [1.8, 1.4, 1.8], fov: 35, near: 0.1, far: 10 }}
+          camera={TURTLE_PREVIEW_CAMERA}
           gl={{ antialias: false, alpha: true, powerPreference: 'low-power' }}
           fallback={<span>Preview unavailable</span>}
           onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
