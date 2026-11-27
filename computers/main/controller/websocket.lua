@@ -9,6 +9,12 @@ local turn_duration_ms
 local blocks = {}
 local observations, observation_count = {}, 0
 local server_exploration = false
+local program_handler, program_status
+local program_results, program_order = {}, {}
+
+function network.set_program_handler(handler, status)
+    program_handler, program_status = handler, status
+end
 
 function network.connected() return registered and not network.enrollment_required end
 function network.set_server_exploration(active)
@@ -131,6 +137,7 @@ local function telemetry_position()
     position.facing = nil
     position.turn_duration_ms = turn_duration_ms
     if turtle and turtle.getFuelLevel then position.fuel = turtle.getFuelLevel() end
+    if program_status then position.program_status = program_status() end
     return position
 end
 
@@ -181,6 +188,7 @@ function network.run()
                     local data = telemetry_position()
                     data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
                     data.type = "turtle"
+                    data.program_control = program_handler and 1 or nil
                     send("register", data)
                     parallel.waitForAny(function()
                         while true do
@@ -197,6 +205,29 @@ function network.run()
                                     if type(message.limits) == "table" then
                                         block_rate = tonumber(message.limits.blocks_per_minute) or 300
                                         log_rate = tonumber(message.limits.logs_per_minute) or 120
+                                    end
+                                elseif message.message == "program_control" then
+                                    local command = message.data
+                                    if type(command) == "table" and type(command.request_id) == "string"
+                                        and #command.request_id == 32 and command.request_id:match("^[a-f0-9]+$") then
+                                        local id, status = command.request_id, program_results[command.request_id]
+                                        if not status then
+                                            status = "unsupported"
+                                            if type(command.expires_at_ms) ~= "number" or command.expires_at_ms <= os.epoch("utc")
+                                                or command.expires_at_ms > os.epoch("utc") + 30000 then
+                                                status = "expired"
+                                            elseif registered and program_handler and command.program == "explorer"
+                                                and (command.action == "start" or command.action == "pause") then
+                                                local handled, result = pcall(program_handler, command.action)
+                                                local allowed = { accepted=true, already_running=true, pausing=true, idle=true, busy=true }
+                                                status = handled and allowed[result] and result or "error"
+                                            end
+                                            program_results[id] = status
+                                            program_order[#program_order + 1] = id
+                                            if #program_order > 32 then program_results[table.remove(program_order, 1)] = nil end
+                                        end
+                                        send("program_result", { request_id = id, status = status })
+                                        dirty = true
                                     end
                                 elseif message.message == "heartbeat" then
                                     last_ack = os.epoch("utc")

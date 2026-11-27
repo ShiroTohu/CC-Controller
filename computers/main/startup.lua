@@ -4,6 +4,29 @@ local logger, network = controller.logger, controller.network
 local updater = require("controller/update")
 local busy, stopping, quitting = false, false, false
 local program = "Idle"
+local active_action
+
+local function launch(action)
+    if busy or quitting then return false end
+    busy, stopping, active_action = true, false, action
+    os.queueEvent("controller_action", action)
+    return true
+end
+
+network.set_program_handler(function(action)
+    if quitting then return "busy" end
+    if action == "pause" then
+        if busy and active_action == "scan" then stopping = true; return "pausing" end
+        return busy and "busy" or "idle"
+    end
+    if busy then return active_action == "scan" and not stopping and "already_running" or "busy" end
+    if not network.connected() then return "busy" end
+    return launch("scan") and "accepted" or "busy"
+end, function()
+    if not busy then return "idle" end
+    if active_action == "scan" then return stopping and "pausing" or "exploring" end
+    return "busy"
+end)
 
 local movements = {
     [keys.w] = "forward", [keys.s] = "back", [keys.a] = "turnLeft",
@@ -26,8 +49,7 @@ local function dashboard()
             elseif value == keys.q then stopping, quitting = true, true
             elseif value == keys.e and not busy and not held then network.enroll()
             elseif not busy and not held and (movements[value] or value == keys.r) then
-                busy, stopping = true, false
-                os.queueEvent("controller_action", movements[value] or "scan")
+                launch(movements[value] or "scan")
             end
         end
     end
@@ -50,7 +72,7 @@ local function worker()
             end
         end)
         if not ok then logger.error(failure) end
-        busy, program = false, "Idle"
+        busy, program, active_action = false, "Idle", nil
     end
 end
 

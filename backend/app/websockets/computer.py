@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.core.database import get_engine
 from app.core.logging import get_logger
 from app.core.observability import observed
+from app.schemas.program import ProgramResultMessage
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.services.observations import store_observation
@@ -40,7 +41,11 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
     # and reconnect snapshots remain compatible without an animation hint.
     turn_duration_ms = data.get("turn_duration_ms") if data else None
     data = (
-        {key: value for key, value in data.items() if key != "turn_duration_ms"}
+        {
+            key: value
+            for key, value in data.items()
+            if key not in {"turn_duration_ms", "program_status", "program_control"}
+        }
         if data
         else data
     )
@@ -159,9 +164,14 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                 if kind == "register":
                     # 'name' was used by the old Lua client; tolerate it on upgrade.
                     data = {**data, "label": data.get("label", data.get("name", ""))}
-                    computer = update_computer(
-                        id, RegisterMessage.model_validate(data).model_dump()
+                    registration = RegisterMessage.model_validate(data)
+                    computer_manager.set_program_info(
+                        id,
+                        websocket,
+                        supported=registration.program_control == 1,
+                        status=registration.program_status,
                     )
+                    computer = update_computer(id, registration.model_dump())
                     deadline = monotonic() + get_settings().heartbeat_timeout
                     with Session(get_engine()) as session:
                         block_limit = policy(session).blocks_per_minute
@@ -178,6 +188,9 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     await client_events.publish("computer", computer)
                 elif kind in ("position", "heartbeat"):
                     position = PositionMessage.model_validate(data).model_dump()
+                    computer_manager.set_program_info(
+                        id, websocket, status=position.get("program_status")
+                    )
                     with Session(get_engine()) as session:
                         if session.get(Computer, id) is None:
                             raise ValueError("Register before sending telemetry")
@@ -191,6 +204,11 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                             }
                         )
                     await client_events.publish("computer", computer)
+                elif kind == "program_result":
+                    result = ProgramResultMessage.model_validate(data)
+                    computer_manager.acknowledge_program(
+                        id, websocket, result.request_id, result.status
+                    )
                 elif kind == "block":
                     await client_events.publish("block", save_block(data, device))
                 elif kind == "log":

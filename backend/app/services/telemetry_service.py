@@ -10,6 +10,7 @@ from app.models.computers import Computer
 from app.models.exploration import ExplorationJob
 from app.models.turtle_logs import TurtleLog
 from app.services.access import Scope
+from app.websockets.manager import computer_manager
 
 LOG_RETENTION = 1000  # Per computer, not per connection.
 
@@ -24,6 +25,7 @@ def serialize(row) -> dict:
 
 def serialize_computer(session, computer):
     result = serialize(computer)
+    result.update(computer_manager.program_info(computer.id))
     job = session.get(ExplorationJob, computer.id)
     if job:
         result["exploration_status"] = job.status

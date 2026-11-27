@@ -136,6 +136,11 @@ parallel = {
     end,
 }
 local connections, sent, drop, revoke = 0, {}, false, false
+local inbound, program_calls = nil, 0
+controller.network.set_program_handler(function(action)
+    program_calls = program_calls + 1
+    return action == "start" and "accepted" or "pausing"
+end, function() return "idle" end)
 local throttled_at
 http = {
     websocket = function(url, headers)
@@ -143,6 +148,7 @@ http = {
         equal(headers.Authorization, "Bearer " .. credential_file.credential)
         connections = connections + 1
         local incoming = {}
+        inbound = incoming
         return {
             send = function(packet)
                 sent[#sent + 1] = copy(packet)
@@ -198,6 +204,23 @@ assert(heartbeat_during_backoff)
 equal(sent[1].data.label, "Scout")
 equal(sent[1].data.type, "turtle")
 equal(sent[1].data.fuel, 1234)
+equal(sent[1].data.program_control, 1)
+equal(sent[1].data.program_status, "idle")
+local function command(id, action, expires, program)
+    inbound[#inbound + 1] = {message="program_control",data={request_id=id,program=program or "explorer",action=action,expires_at_ms=expires}}
+    for _ = 1, 10 do assert(coroutine.resume(task)) end
+    for index = #sent, 1, -1 do
+        if sent[index].message == "program_result" and sent[index].data.request_id == id then return sent[index].data.status end
+    end
+    error("Missing program acknowledgement")
+end
+equal(command(string.rep("a",32), "start", now+5000), "accepted")
+equal(command(string.rep("a",32), "start", now+5000), "accepted")
+equal(program_calls, 1) -- Duplicate IDs never launch again.
+equal(command(string.rep("b",32), "pause", now+5000), "pausing")
+equal(command(string.rep("c",32), "start", now-1), "expired")
+equal(command(string.rep("d",32), "start", now+5000, "shell"), "unsupported")
+equal(program_calls, 2)
 equal(sent[1].data.turn_duration_ms, 400)
 drop = true
 turtle.getFuelLevel = function() return "unlimited" end

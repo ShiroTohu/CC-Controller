@@ -13,8 +13,38 @@ from app.services.access import RequestScope
 from app.services.computer_service import ComputerService
 from app.services.device_service import disconnect_device
 from app.services.telemetry_service import recent_logs
+from app.schemas.program import ProgramRequest, ProgramResponse
+from app.websockets.manager import computer_manager
 
 router = APIRouter(prefix="/computers", tags=["computers"])
+
+
+@router.post("/{computer_id}/program", response_model=ProgramResponse)
+async def control_program(
+    computer_id: int, data: ProgramRequest, session: SessionDep, scope: RequestScope
+):
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "Turtle not found")
+    if row.owner_id != scope.user.id and not scope.org.share_control:
+        raise HTTPException(403, "Turtle control is not shared")
+    if row.type != "turtle":
+        raise HTTPException(409, "Program controls are only supported on turtles")
+    rate_limits.consume(("program-control-user", scope.user.id), 20, burst=4)
+    rate_limits.consume(("program-control-device", row.id), 20, burst=4)
+    audit(session, "explorer_" + data.action + "_requested", scope.user, row.id)
+    try:
+        response = await computer_manager.request_program(row.id, data.action)
+    except HTTPException:
+        audit(session, "explorer_" + data.action + "_unconfirmed", scope.user, row.id)
+        raise
+    audit(
+        session,
+        "explorer_" + data.action + "_" + response["status"],
+        scope.user,
+        row.id,
+    )
+    return response
 
 
 @router.get("/", response_model=list[ComputerResponse])

@@ -1,6 +1,7 @@
 -- lua tests/lua/startup_exploration_test.lua
 -- Regression: CC:Tweaked loadfile chunks do not inherit program-level require.
 local logs, started, cancelled = {}, 0, false
+local remote, state
 local logger = { draw = function() end, scroll = function() end, offset = 0 }
 for _, level in ipairs({ "info", "warning", "error" }) do
     logger[level] = function(message) logs[#logs + 1] = { level, message } end
@@ -8,6 +9,8 @@ end
 package.loaded["controller/turtle"] = {
     logger = logger, position = { get = function() return { x = 0, y = 63, z = 0 } end },
     network = { has_credentials = function() return true end, close = function() end,
+        connected = function() return true end,
+        set_program_handler = function(handler, status) remote, state = handler, status end,
         run = function() while true do coroutine.yield() end end },
 }
 package.loaded["controller/server_exploration"] = { run = function(stop)
@@ -36,8 +39,16 @@ parallel = { waitForAny = function(...)
         tasks[#tasks + 1] = task
         assert(coroutine.resume(task))
     end
-    for _, key in ipairs({ keys.r, keys.x, keys.q }) do
-        queued[#queued + 1] = { "key", key }
+    for _, key in ipairs({ keys.r, keys.x, "start", "duplicate", "pause", keys.q }) do
+        if key == "start" then
+            assert(state() == "idle" and remote("start") == "accepted")
+            assert(state() == "exploring")
+        elseif key == "duplicate" then
+            assert(remote("start") == "already_running")
+        elseif key == "pause" then
+            assert(remote("pause") == "pausing" and state() == "pausing")
+            queued[#queued + 1] = { "timer", 1 }
+        else queued[#queued + 1] = { "key", key } end
         while #queued > 0 do
             local event = table.remove(queued, 1)
             for _, task in ipairs(tasks) do
@@ -50,7 +61,8 @@ parallel = { waitForAny = function(...)
     error("Dashboard failed to quit")
 end }
 dofile("computers/main/startup.lua")
-assert(started == 1, "R must launch exploration through the program's require")
+assert(started == 2, "Local and remote starts must each launch once, through the shared worker")
+assert(remote("start") == "busy", "Remote start cannot undo a local quit")
 assert(cancelled, "X must reach the explorer's cancellation callback")
 for _, log in ipairs(logs) do assert(log[1] ~= "error", log[2]) end
 print("Lua startup regression passed: R launches module without loadfile, X cancels, Q exits")

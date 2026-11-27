@@ -2,6 +2,7 @@
 
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field
+from app.schemas.program import ProgramState
 
 FuelValue = (
     Annotated[int, Field(strict=True, ge=0, le=1000000000)] | Literal["unlimited"]
@@ -16,9 +17,11 @@ class PositionMessage(BaseModel):
     # Live rendering hint measured on-device; never used for identity or movement.
     turn_duration_ms: int | None = Field(default=None, strict=True, ge=1, le=60000)
     fuel: FuelValue | None = None
+    program_status: ProgramState | None = None
 
 
 class RegisterMessage(PositionMessage):
+    program_control: int | None = Field(default=None, strict=True, ge=1, le=1)
     label: str = Field(default="", max_length=100)
     type: Literal["turtle", "computer", "pocket"] = "turtle"
 
