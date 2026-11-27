@@ -7,5 +7,5 @@ export const turtleHeadingYaw: Record<string, number> = {
 }
 
 // The bundled GLB's screen/front is authored along +X. Normalize it to -Z
-// before applying the world heading. Do not rotate the separate -Z indicator.
+// before applying the world heading.
 export const TURTLE_MODEL_YAW = Math.PI / 2

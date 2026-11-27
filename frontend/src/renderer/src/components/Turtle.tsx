@@ -70,11 +70,6 @@ export function Turtle({
             <TurtleBody />
           </Suspense>
         </ModelBoundary>
-        {/* Explicit -Z forward indicator; does not depend on GLB authoring axes. */}
-        <mesh position={[0, 0, -0.65]} rotation={[-Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[0.12, 0.25, 4]} />
-          <meshBasicMaterial color={online ? '#65e5b2' : '#888888'} />
-        </mesh>
       </group>
       <Html position={[0, 0.8, 0]} center style={{ pointerEvents: 'none' }}>
         <span className={`turtle-label ${selected ? 'selected' : ''}`}>

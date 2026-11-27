@@ -10,12 +10,10 @@ for (const [heading, expected] of [
   ['north', [0, 0, -1]], ['east', [1, 0, 0]],
   ['south', [0, 0, 1]], ['west', [-1, 0, 0]]
 ]) {
-  test(`GLB front and heading indicator both face ${heading}`, () => {
+  test(`GLB front faces ${heading}`, () => {
     const front = new Vector3(1, 0, 0)
       .applyAxisAngle(yAxis, TURTLE_MODEL_YAW)
       .applyAxisAngle(yAxis, turtleHeadingYaw[heading])
-    const indicator = new Vector3(0, 0, -1).applyAxisAngle(yAxis, turtleHeadingYaw[heading])
     assert.ok(front.distanceTo(new Vector3(...expected)) < 1e-8)
-    assert.ok(front.distanceTo(indicator) < 1e-8)
   })
 }
