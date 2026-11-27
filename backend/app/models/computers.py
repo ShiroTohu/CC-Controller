@@ -1,12 +1,24 @@
 from datetime import datetime
 from sqlmodel import SQLModel, Field
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import Column, JSON, UniqueConstraint
 
 
 class Computer(SQLModel, table=True):
     """Computer database model."""
-    __table_args__ = (UniqueConstraint("org_id", "world_id", "dimension", "owner_id", "x", "y", "z", name="uix_computer_scope_xyz"),)
-    
+
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id",
+            "world_id",
+            "dimension",
+            "owner_id",
+            "x",
+            "y",
+            "z",
+            name="uix_computer_scope_xyz",
+        ),
+    )
+
     id: int = Field(default=None, primary_key=True)
     org_id: int | None = Field(default=None, foreign_key="organisation.id", index=True)
     owner_id: int | None = Field(default=None, foreign_key="user.id", index=True)
@@ -19,5 +31,6 @@ class Computer(SQLModel, table=True):
     y: int = Field(index=True)
     z: int = Field(index=True)
     direction: str | None = Field(default=None, max_length=10)
+    fuel: int | str | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     online: bool = Field(default=False, index=True)
     last_online: datetime = Field(default_factory=datetime.now)

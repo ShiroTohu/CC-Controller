@@ -62,6 +62,17 @@ def ready(client, headers):
     return imported
 
 
+def test_rpc_reports_root_fuel_without_changing_pose_fencing(client, session):
+    headers = device(session)
+    call(client, headers, payload(pose={**POSE, "fuel": 99}, fuel=1000))
+    session.expire_all()
+    assert session.get(Computer, 81).fuel == 1000
+    imported = call(client, headers, payload("import", 1, final=True, fuel="unlimited"))
+    assert imported["command"]["kind"] == "survey"
+    session.expire_all()
+    assert session.get(Computer, 81).fuel == "unlimited"
+
+
 def test_authenticated_idempotent_steps_and_pause_resume(client, session, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr("app.core.rate_limits.monotonic", lambda: clock[0])

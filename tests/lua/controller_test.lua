@@ -53,6 +53,7 @@ os.getComputerLabel = function() return "Scout" end
 local fail_next = false
 local action_duration = 400
 turtle = {}
+turtle.getFuelLevel = function() return 1234 end
 for _, action in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight" }) do
     turtle[action] = function()
         if fail_next then fail_next = false; return false, "Movement obstructed" end
@@ -173,7 +174,10 @@ equal(logger.status, "Connected")
 local block_count, heartbeat_count = 0, 0
 for _, packet in ipairs(sent) do
     if packet.message == "block" then block_count = block_count + 1 end
-    if packet.message == "heartbeat" then heartbeat_count = heartbeat_count + 1 end
+    if packet.message == "heartbeat" then
+        heartbeat_count = heartbeat_count + 1
+        equal(packet.data.fuel, 1234)
+    end
 end
 equal(block_count, config.block_queue_limit)
 assert(heartbeat_count > 0)
@@ -188,8 +192,10 @@ assert(next_block >= throttled_at + 6000)
 assert(heartbeat_during_backoff)
 equal(sent[1].data.label, "Scout")
 equal(sent[1].data.type, "turtle")
+equal(sent[1].data.fuel, 1234)
 equal(sent[1].data.turn_duration_ms, 400)
 drop = true
+turtle.getFuelLevel = function() return "unlimited" end
 turtle.up()
 for _ = 1, 200 do
     local ok, failure = coroutine.resume(task)
@@ -201,6 +207,7 @@ for _, packet in ipairs(sent) do
     if packet.message == "register" then latest = packet.data end
 end
 equal(latest.y, 64)
+equal(latest.fuel, "unlimited")
 equal(logger.status, "Connected")
 equal(credential_writes, 0)
 -- The measured action time follows live server speed, without waiting a minute

@@ -24,7 +24,7 @@ async def exploration_control(data: ExplorationRequest, request: Request):
     )
     if pose:
         computer = await run_in_threadpool(
-            update_computer, response["computer_id"], pose
+            update_computer, response["computer_id"], {**pose, "fuel": data.fuel}
         )
         await client_events.publish("computer", computer)
         for block in observations:

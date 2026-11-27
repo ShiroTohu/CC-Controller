@@ -7,6 +7,16 @@ from sqlalchemy import inspect, text
 from sqlalchemy.schema import CreateTable
 
 
+def migrate_computer_fuel(engine):
+    """Add last-reported fuel without rewriting existing accounts/maps/devices."""
+    inspector = inspect(engine)
+    if inspector.has_table("computer") and "fuel" not in {
+        c["name"] for c in inspector.get_columns("computer")
+    }:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE computer ADD COLUMN fuel JSON"))
+
+
 def migrate_ownership(engine):
     inspector = inspect(engine)
     legacy = [

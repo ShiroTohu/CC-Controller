@@ -1,7 +1,11 @@
 """Wire protocol for turtle telemetry. Identity comes from the connection."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, Field
+
+FuelValue = (
+    Annotated[int, Field(strict=True, ge=0, le=1000000000)] | Literal["unlimited"]
+)
 
 
 class PositionMessage(BaseModel):
@@ -11,6 +15,7 @@ class PositionMessage(BaseModel):
     direction: Literal["north", "east", "south", "west"]
     # Live rendering hint measured on-device; never used for identity or movement.
     turn_duration_ms: int | None = Field(default=None, strict=True, ge=1, le=60000)
+    fuel: FuelValue | None = None
 
 
 class RegisterMessage(PositionMessage):
