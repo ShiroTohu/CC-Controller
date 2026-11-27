@@ -58,6 +58,7 @@ export function Turtle({
   const online = live && computer.online
   return (
     <group
+      userData={{ viewportKind: 'turtle' }}
       position={[computer.x, computer.y, computer.z]}
       onClick={(event) => {
         event.stopPropagation()

@@ -7,6 +7,7 @@ import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from './WorldGr
 import { Turtle } from './Turtle'
 import { TurtleDiagnostics } from './TurtleDiagnostics'
 import { TurtleLogPanel } from './TurtleLogPanel'
+import { ViewportStatisticsFooter, ViewportStatisticsSampler } from './ViewportStatistics'
 import { CompassCamera, ViewportCompass } from './ViewportCompass'
 import { useWorldStream } from '../hooks/useWorldStream'
 import type { ComputerData, WorldState } from '../lib/worldState'
@@ -84,6 +85,7 @@ function Map({
   compassXYZ: boolean
 }): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
+  const [statistics, setStatistics] = useState({ blocks: 0, turtles: 0, vertices: 0 })
   const [view, setView] = useState<{ direction: CompassDirection } | null>(null)
   const world = useWorldStream(worldId, dimension)
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -99,9 +101,6 @@ function Map({
   return (
     <div className="world-layout">
       <div className="world-viewport">
-        <div className="world-summary">
-          Blocks: {world.blocks.length} · Turtles: {turtles.length}
-        </div>
         <Canvas
           camera={{
             position: [50, SEA_LEVEL + 50, 50],
@@ -127,6 +126,7 @@ function Map({
           ))}
           <WorldCamera world={world} focus={focus} view={view} />
           <CompassCamera compass={compass} />
+          <ViewportStatisticsSampler onChange={setStatistics} />
         </Canvas>
         <ViewportCompass
           compass={compass}
@@ -147,6 +147,7 @@ function Map({
         selectedId={selectedId}
         onSelect={setSelectedId}
       />
+      <ViewportStatisticsFooter statistics={statistics} />
     </div>
   )
 }

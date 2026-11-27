@@ -91,9 +91,9 @@ button:focus-visible,
 }
 .world-layout {
   display: grid;
-  grid-template-areas: 'viewport diagnostics' 'logs diagnostics';
+  grid-template-areas: 'viewport diagnostics' 'logs diagnostics' 'footer footer';
   grid-template-columns: minmax(0, 1fr) 310px;
-  grid-template-rows: minmax(0, 1fr) min(28%, 300px);
+  grid-template-rows: minmax(0, 1fr) min(28%, 300px) auto;
   width: 100%;
   height: 100%;
   background: #1a1a1a;
@@ -104,16 +104,17 @@ button:focus-visible,
   min-width: 0;
   position: relative;
 }
-.world-summary {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 1;
-  padding: 7px 10px;
-  background: #111c;
-  border-radius: 4px;
-  font: 12px monospace;
-  pointer-events: none;
+.world-footer {
+  grid-area: footer;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 4px 12px;
+  border-top: 1px solid #383838;
+  background: #181818;
+  color: #aaa;
+  font: 11px/1.5 monospace;
 }
 .turtle-diagnostics {
   grid-area: diagnostics;
@@ -299,9 +300,9 @@ button:focus-visible,
 }
 @media (max-width: 640px) {
   .world-layout {
-    grid-template-areas: 'viewport' 'diagnostics' 'logs';
+    grid-template-areas: 'viewport' 'diagnostics' 'logs' 'footer';
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 24% 32%;
+    grid-template-rows: minmax(0, 1fr) 24% 32% auto;
   }
   .turtle-diagnostics {
     border-left: none;
