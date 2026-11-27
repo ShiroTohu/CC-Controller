@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, useLayoutEffect } from "react"
-import { Object3D } from "three"
+import { InstancedMesh, Object3D } from "three"
 import { BlockData } from "./BlockData"
 
 // Generate a consistent color based on a string (name)
@@ -65,21 +65,25 @@ export const InstancedBlocks = memo(function InstancedBlocks({ blocks }: { block
 
 // Component for a single group of blocks with the same name
 const InstancedBlockGroup = memo(function InstancedBlockGroup({ name, blocks }: { name: string, blocks: BlockData[] }) {
-  const meshRef = useRef<any>(null)
+  const meshRef = useRef<InstancedMesh>(null)
   const color = stringToColor(name)
   
   useLayoutEffect(() => {
-    if (!meshRef.current) return
+    const mesh = meshRef.current
+    if (!mesh) return
     
     const tempObject = new Object3D()
     
     blocks.forEach((block, i) => {
       tempObject.position.set(block.x, block.y, block.z)
       tempObject.updateMatrix()
-      meshRef.current.setMatrixAt(i, tempObject.matrix)
+      mesh.setMatrixAt(i, tempObject.matrix)
     })
     
-    meshRef.current.instanceMatrix.needsUpdate = true
+    mesh.instanceMatrix.needsUpdate = true
+    // Live updates can move instances outside the previous cached bounds.
+    mesh.computeBoundingSphere()
+    mesh.computeBoundingBox()
   }, [blocks])
   
   return (

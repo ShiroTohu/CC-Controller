@@ -12,3 +12,171 @@ body {
   height: 100%;
 }
 
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  color: #ddd;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: #292929;
+  border: 1px solid #484848;
+  border-radius: 4px;
+  padding: 4px 7px;
+  cursor: pointer;
+}
+button:hover {
+  background: #383838;
+}
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid #65e5b2;
+  outline-offset: 2px;
+}
+.world-layout {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  background: #1a1a1a;
+}
+.world-viewport {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+.world-summary {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 1;
+  padding: 7px 10px;
+  background: #111c;
+  border-radius: 4px;
+  font: 12px monospace;
+  pointer-events: none;
+}
+.turtle-diagnostics {
+  width: 310px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid #383838;
+  background: #202020;
+  padding: 12px;
+  gap: 10px;
+  box-sizing: border-box;
+  font-size: 12px;
+}
+.turtle-diagnostics header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.turtle-diagnostics p,
+.turtle-diagnostics small {
+  color: #aaa;
+}
+.stream-status {
+  color: #e0b75a;
+}
+.stream-status.live {
+  color: #65e5b2;
+}
+.turtle-list {
+  overflow-y: auto;
+  max-height: 40%;
+  flex-shrink: 0;
+}
+.turtle-list article {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid #444;
+  border-radius: 4px;
+  margin-bottom: 6px;
+}
+.turtle-list article.selected {
+  border-color: #65e5b2;
+}
+.turtle-select {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  overflow-wrap: anywhere;
+}
+.turtle-log-scroll {
+  flex: 1;
+  min-height: 100px;
+  overflow: hidden;
+}
+.turtle-log-viewport {
+  width: 100%;
+  height: 100%;
+}
+.turtle-logs {
+  font: 11px/1.65 monospace;
+  overflow-wrap: anywhere;
+  padding-right: 12px;
+}
+.log-debug {
+  color: #999;
+}
+.log-info {
+  color: #ddd;
+}
+.log-warning {
+  color: #edc46c;
+}
+.log-error {
+  color: #ff8585;
+}
+.turtle-logs time {
+  opacity: 0.7;
+}
+.log-scrollbar {
+  display: flex;
+  width: 7px;
+  background: #181818;
+  border-radius: 4px;
+}
+.log-scroll-thumb {
+  flex: 1;
+  background: #666;
+  border-radius: 4px;
+}
+.turtle-label {
+  display: block;
+  white-space: nowrap;
+  background: #181818df;
+  border: 1px solid #666;
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 11px;
+  transform: translateY(-14px);
+}
+.turtle-label.selected {
+  border-color: #65e5b2;
+}
+@media (max-width: 640px) {
+  .world-layout {
+    flex-direction: column;
+  }
+  .world-viewport {
+    min-height: 50%;
+  }
+  .turtle-diagnostics {
+    width: 100%;
+    height: 45%;
+    border-left: none;
+    border-top: 1px solid #383838;
+  }
+}

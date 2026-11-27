@@ -1,117 +1,105 @@
-import { useEffect, useState, useMemo } from "react"
-import { Canvas } from "@react-three/fiber"
-import { OrbitControls } from "@react-three/drei"
+import { useEffect, useRef, useState } from 'react'
+import { Canvas, useThree } from '@react-three/fiber'
+import { OrbitControls } from '@react-three/drei'
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
+import { InstancedBlocks } from './Block'
+import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from './WorldGrid'
+import { Turtle } from './Turtle'
+import { TurtleDiagnostics } from './TurtleDiagnostics'
+import { useWorldStream } from '../hooks/useWorldStream'
+import type { ComputerData, WorldState } from '../lib/worldState'
 
-import { InstancedBlocks } from "./Block"
-import { BlockData } from "./BlockData"
-import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from "./WorldGrid"
+function WorldCamera({
+  world,
+  focus
+}: {
+  world: WorldState
+  focus: { x: number; y: number; z: number; request: number } | null
+}): React.JSX.Element {
+  const controls = useRef<OrbitControlsImpl>(null)
+  const framed = useRef(false)
+  const lastFocus = useRef(focus)
+  const camera = useThree((state) => state.camera)
+
+  useEffect(() => {
+    if (!world.ready || !controls.current || (framed.current && lastFocus.current === focus)) return
+    const target = focus ||
+      world.computers.find((row) => row.type === 'turtle') ||
+      world.blocks[0] || { x: 0, y: SEA_LEVEL, z: 0 }
+    const distance = focus ? 8 : 50
+    controls.current.target.set(target.x, target.y, target.z)
+    camera.position.set(target.x + distance, target.y + distance, target.z + distance)
+    controls.current.update()
+    framed.current = true
+    lastFocus.current = focus
+    // Frame once per initial snapshot or explicit Focus request, never on movement.
+  }, [world.ready, world.computers, world.blocks, focus, camera])
+
+  return (
+    <OrbitControls
+      ref={controls}
+      enablePan
+      enableZoom
+      enableRotate
+      maxDistance={VIEW_DISTANCE * 0.75}
+    />
+  )
+}
 
 function Map(): React.JSX.Element {
-    const [blocks, setBlocks] = useState<BlockData[]>([])
+  const world = useWorldStream()
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [focus, setFocus] = useState<{ x: number; y: number; z: number; request: number } | null>(
+    null
+  )
+  const turtles = world.computers.filter((row) => row.type === 'turtle')
+  const focusTurtle = (computer: ComputerData) => {
+    setSelectedId(computer.id)
+    setFocus({ x: computer.x, y: computer.y, z: computer.z, request: Date.now() })
+  }
 
-    useEffect(() => {
-        const fetchBlocks = async () => {
-            try {
-                // Browser dev servers proxy API requests; packaged Electron uses localhost.
-                const apiUrl = window.location.protocol === 'file:'
-                    ? 'http://localhost:8000/api/v1/blocks/'
-                    : '/api/v1/blocks/'
-                const response = await fetch(apiUrl)
-                if (!response.ok) {
-                    throw new Error(`HTTP error! status: ${response.status}`)
-                }
-                const data = await response.json()
-                setBlocks(data)
-            } catch (error) {
-                console.error("Error fetching blocks:", error)
-            }
-        }
-        fetchBlocks()
-    }, [])
-
-    // Calculate the center of all blocks
-    const center = useMemo(() => {
-        if (blocks.length === 0) return { x: 0, y: SEA_LEVEL, z: 0 }
-        
-        const sum = blocks.reduce(
-            (acc, block) => ({
-                x: acc.x + block.x,
-                y: acc.y + block.y,
-                z: acc.z + block.z
-            }),
-            { x: 0, y: 0, z: 0 }
-        )
-        
-        return {
-            x: sum.x / blocks.length,
-            y: sum.y / blocks.length,
-            z: sum.z / blocks.length
-        }
-    }, [blocks])
-
-    // Calculate camera distance based on spread of blocks
-    const cameraDistance = useMemo(() => {
-        if (blocks.length === 0) return 50
-        
-        const distances = blocks.map(block => 
-            Math.sqrt(
-                Math.pow(block.x - center.x, 2) +
-                Math.pow(block.y - center.y, 2) +
-                Math.pow(block.z - center.z, 2)
-            )
-        )
-        
-        const maxDistance = Math.max(...distances, 10)
-        // Keep the initial view inside the fog range, even for very large datasets.
-        return Math.min(maxDistance * 2.5, VIEW_DISTANCE / 4)
-    }, [blocks, center])
-
-    return (
-        <div style={{ width: '100%', height: '100%', background: SCENE_BACKGROUND, position: 'relative' }}>
-            {/* Debug overlay */}
-            <div style={{ 
-                position: 'absolute', 
-                top: 10, 
-                left: 10, 
-                color: 'white', 
-                background: 'rgba(0,0,0,0.7)',
-                padding: '10px',
-                borderRadius: '5px',
-                zIndex: 1000,
-                fontFamily: 'monospace'
-            }}>
-                <div>Blocks loaded: {blocks.length}</div>
-                <div>Center: ({center.x.toFixed(1)}, {center.y.toFixed(1)}, {center.z.toFixed(1)})</div>
-                <div>Camera distance: {cameraDistance.toFixed(1)}</div>
-                <div>Camera position: ({center.x + cameraDistance}, {center.y + cameraDistance}, {center.z + cameraDistance})</div>
-            </div>
-
-            <Canvas camera={{ 
-                position: [center.x + cameraDistance, center.y + cameraDistance, center.z + cameraDistance],
-                fov: 75,
-                near: 0.1,
-                far: VIEW_DISTANCE * 2
-            }}>
-                <color attach="background" args={[SCENE_BACKGROUND]} />
-                <fog attach="fog" args={[SCENE_BACKGROUND, VIEW_DISTANCE / 3, VIEW_DISTANCE]} />
-                <ambientLight intensity={0.5} />
-                <directionalLight position={[center.x + 10, center.y + 10, center.z + 5]} intensity={1} />
-                
-                <WorldGrid />
-                
-                {/* Use instanced rendering for better performance */}
-                <InstancedBlocks blocks={blocks} />
-                
-                <OrbitControls 
-                    target={[center.x, center.y, center.z]}
-                    enablePan={true} 
-                    enableZoom={true} 
-                    enableRotate={true} 
-                    maxDistance={VIEW_DISTANCE * 0.75}
-                />
-            </Canvas>
+  return (
+    <div className="world-layout">
+      <div className="world-viewport">
+        <div className="world-summary">
+          Blocks: {world.blocks.length} · Turtles: {turtles.length}
         </div>
-    )
+        <Canvas
+          camera={{
+            position: [50, SEA_LEVEL + 50, 50],
+            fov: 75,
+            near: 0.1,
+            far: VIEW_DISTANCE * 2
+          }}
+        >
+          <color attach="background" args={[SCENE_BACKGROUND]} />
+          <fog attach="fog" args={[SCENE_BACKGROUND, VIEW_DISTANCE / 3, VIEW_DISTANCE]} />
+          <ambientLight intensity={0.7} />
+          <directionalLight position={[10, 100, 5]} intensity={1} />
+          <WorldGrid />
+          <InstancedBlocks blocks={world.blocks} />
+          {turtles.map((computer) => (
+            <Turtle
+              key={computer.id}
+              computer={computer}
+              live={world.status === 'live'}
+              selected={selectedId === computer.id}
+              onSelect={() => setSelectedId(computer.id)}
+            />
+          ))}
+          <WorldCamera world={world} focus={focus} />
+        </Canvas>
+      </div>
+      <TurtleDiagnostics
+        computers={world.computers}
+        logs={world.logs}
+        status={world.status}
+        selectedId={selectedId}
+        onSelect={setSelectedId}
+        onFocus={focusTurtle}
+      />
+    </div>
+  )
 }
 
 export default Map

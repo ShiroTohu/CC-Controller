@@ -14,6 +14,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     proxy: {
+      '/client/ws': {
+        target: process.env.API_PROXY_TARGET || 'http://localhost:8000',
+        ws: true
+      },
       '/api': {
         target: process.env.API_PROXY_TARGET || 'http://localhost:8000',
         changeOrigin: true

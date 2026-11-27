@@ -18,6 +18,10 @@ export default defineConfig({
     plugins: [react()],
     server: {
       proxy: {
+        '/client/ws': {
+          target: 'http://localhost:8000',
+          ws: true
+        },
         '/api': {
           target: 'http://localhost:8000',
           changeOrigin: true
