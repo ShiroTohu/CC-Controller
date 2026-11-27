@@ -67,6 +67,7 @@ body {
   width: 100%;
 }
 .turtle-diagnostics button,
+.turtle-log-panel button,
 .access-settings-toggle,
 .login-page > button {
   font: inherit;
@@ -78,6 +79,7 @@ body {
   cursor: pointer;
 }
 .turtle-diagnostics button:hover,
+.turtle-log-panel button:hover,
 .access-settings-toggle:hover,
 .login-page > button:hover {
   background: #383838;
@@ -88,13 +90,17 @@ button:focus-visible,
   outline-offset: 2px;
 }
 .world-layout {
-  display: flex;
+  display: grid;
+  grid-template-areas: 'viewport diagnostics' 'logs logs';
+  grid-template-columns: minmax(0, 1fr) 310px;
+  grid-template-rows: minmax(0, 1fr) min(28%, 300px);
   width: 100%;
   height: 100%;
   background: #1a1a1a;
 }
 .world-viewport {
-  flex: 1;
+  grid-area: viewport;
+  min-height: 0;
   min-width: 0;
   position: relative;
 }
@@ -110,8 +116,9 @@ button:focus-visible,
   pointer-events: none;
 }
 .turtle-diagnostics {
-  width: 310px;
-  flex-shrink: 0;
+  grid-area: diagnostics;
+  min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   border-left: 1px solid #383838;
@@ -166,6 +173,38 @@ button:focus-visible,
   align-items: center;
   justify-content: space-between;
 }
+.turtle-log-panel {
+  grid-area: logs;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  border-top: 1px solid #383838;
+  background: #202020;
+  font-size: 12px;
+}
+.turtle-log-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.turtle-log-panel header strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.turtle-log-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.turtle-log-panel small {
+  color: #aaa;
+}
 .turtle-diagnostics p,
 .turtle-diagnostics small {
   color: #aaa;
@@ -178,8 +217,8 @@ button:focus-visible,
 }
 .turtle-list {
   overflow-y: auto;
-  max-height: 40%;
-  flex-shrink: 0;
+  min-height: 0;
+  flex: 1;
 }
 .turtle-list article {
   display: flex;
@@ -207,7 +246,7 @@ button:focus-visible,
 }
 .turtle-log-scroll {
   flex: 1;
-  min-height: 100px;
+  min-height: 0;
   overflow: hidden;
 }
 .turtle-log-viewport {
@@ -260,14 +299,11 @@ button:focus-visible,
 }
 @media (max-width: 640px) {
   .world-layout {
-    flex-direction: column;
-  }
-  .world-viewport {
-    min-height: 50%;
+    grid-template-areas: 'viewport' 'diagnostics' 'logs';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 24% 32%;
   }
   .turtle-diagnostics {
-    width: 100%;
-    height: 45%;
     border-left: none;
     border-top: 1px solid #383838;
   }

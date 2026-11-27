@@ -6,6 +6,7 @@ import { InstancedBlocks } from './Block'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from './WorldGrid'
 import { Turtle } from './Turtle'
 import { TurtleDiagnostics } from './TurtleDiagnostics'
+import { TurtleLogPanel } from './TurtleLogPanel'
 import { CompassCamera, ViewportCompass } from './ViewportCompass'
 import { useWorldStream } from '../hooks/useWorldStream'
 import type { ComputerData, WorldState } from '../lib/worldState'
@@ -135,11 +136,16 @@ function Map({
       </div>
       <TurtleDiagnostics
         computers={world.computers}
-        logs={world.logs}
         status={world.status}
         selectedId={selectedId}
         onSelect={setSelectedId}
         onFocus={focusTurtle}
+      />
+      <TurtleLogPanel
+        logs={world.logs}
+        computers={world.computers}
+        selectedId={selectedId}
+        onSelect={setSelectedId}
       />
     </div>
   )
