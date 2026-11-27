@@ -449,6 +449,39 @@ button:focus-visible,
   margin: 8px 0 12px;
   font-size: 11px;
 }
+.turtle-program-controls {
+  border-top: 1px solid #48584f;
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.turtle-program-controls label {
+  display: grid;
+  gap: 5px;
+}
+.turtle-program-controls select {
+  min-width: 0;
+  width: 100%;
+  padding: 6px;
+  color: inherit;
+  background: #181e1b;
+  border: 1px solid #48584f;
+  border-radius: 4px;
+}
+.program-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.program-actions span,
+.turtle-program-controls p {
+  font-size: 11px;
+}
+.turtle-program-controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
 .turtle-teleport-command input {
   box-sizing: border-box;
   width: 100%;

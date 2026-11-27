@@ -19,6 +19,9 @@ export interface ComputerData {
   exploration_status?: string
   exploration_reason?: string
   fuel?: number | 'unlimited' | null
+  owner_id?: number
+  program_control?: boolean
+  program_status?: 'idle' | 'exploring' | 'pausing' | 'busy' | null
   online: boolean
   last_online: string
 }

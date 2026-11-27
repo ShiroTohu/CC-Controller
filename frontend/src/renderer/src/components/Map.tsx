@@ -95,13 +95,17 @@ function Map({
   dimension,
   compassXYZ,
   onAccount,
-  accountOpen
+  accountOpen,
+  controlUserId,
+  sharedControl
 }: {
   worldId: number
   dimension: string
   compassXYZ: boolean
   onAccount: () => void
   accountOpen: boolean
+  controlUserId: number
+  sharedControl: boolean
 }): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
   const blockTooltip = useRef<HTMLDivElement>(null)
@@ -165,6 +169,9 @@ function Map({
         onFocus={focusTurtle}
         onAccount={onAccount}
         accountOpen={accountOpen}
+        canControl={(computer) => computer.owner_id === controlUserId || sharedControl}
+        worldId={worldId}
+        dimension={dimension}
       />
       <TurtleLogPanel
         logs={world.logs}

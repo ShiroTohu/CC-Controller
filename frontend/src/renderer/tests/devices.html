@@ -16,12 +16,22 @@
       import { WorldCamera } from '../src/components/Map'
       import { Turtle } from '../src/components/Turtle'
       import '../src/assets/app.css'
+      window.programRequests = []
+      const originalFetch = window.fetch
+      window.fetch = (url, options) => {
+        if(!String(url).includes('/program?'))return originalFetch(url,options)
+        window.programRequests.push({url,body:JSON.parse(options.body)})
+        return new Promise(resolve => {window.programReply=(body,status=200)=>resolve(new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}}))})
+      }
       const base = {
         x: 1,
         y: 63,
         z: 2,
         direction: 'north',
         online: true,
+        owner_id: 1,
+        program_control: true,
+        program_status: 'idle',
         last_online: new Date().toISOString()
       }
       const initial = [
@@ -54,6 +64,7 @@
         const [computers, setComputers] = React.useState(initial)
         const [status, setStatus] = React.useState('live')
         const [accountOpen, setAccountOpen] = React.useState(false)
+        const [controlAllowed, setControlAllowed] = React.useState(true)
         const [selectedId, onSelect] = React.useState(null)
         const [focus, setFocus] = React.useState(null)
         const focusTurtle = (computer) => {
@@ -61,7 +72,7 @@
           window.deviceFocusPoint = { x: computer.x, y: computer.y, z: computer.z }
           setFocus({ ...window.deviceFocusPoint, request: Date.now() })
         }
-        window.deviceFixture = { setComputers, setStatus, onSelect, initial }
+        window.deviceFixture = { setComputers, setStatus, onSelect, initial, setControlAllowed }
         return React.createElement(
           ResizableWorldLayout,
           null,
@@ -108,6 +119,9 @@
             onSelect,
             accountOpen,
             onAccount: () => setAccountOpen((open) => !open),
+            canControl: () => controlAllowed,
+            worldId: 1,
+            dimension: 'minecraft:overworld',
             onFocus: focusTurtle
           }),
           React.createElement(TurtleLogPanel, { logs, computers, selectedId, onSelect }),

@@ -7,15 +7,22 @@ import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
 import { SidebarAccountBar } from './SidebarAccountBar'
+import { ProgramControls } from './ProgramControls'
 
 function SelectedDeviceDiagnostics({
   computer,
   status,
-  onFocus
+  onFocus,
+  canControl,
+  worldId,
+  dimension
 }: {
   computer: ComputerData
   status: StreamStatus
   onFocus: (computer: ComputerData) => void
+  canControl: boolean
+  worldId: number
+  dimension: string
 }): React.JSX.Element {
   const [now, setNow] = useState(Date.now())
   const fuelHistory = useMemo(() => new FuelBurnEstimator(), [computer.id])
@@ -100,6 +107,16 @@ function SelectedDeviceDiagnostics({
       {computer.type === 'turtle' && computer.exploration_reason && (
         <p>{computer.exploration_reason}</p>
       )}
+      {computer.type === 'turtle' && (
+        <ProgramControls
+          key={computer.id}
+          computer={computer}
+          status={status}
+          canControl={canControl}
+          worldId={worldId}
+          dimension={dimension}
+        />
+      )}
     </>
   )
 }
@@ -111,7 +128,10 @@ export function DeviceExplorer({
   onSelect,
   onFocus,
   onAccount,
-  accountOpen = false
+  accountOpen = false,
+  canControl,
+  worldId = 0,
+  dimension = 'minecraft:overworld'
 }: {
   computers: ComputerData[]
   status: StreamStatus
@@ -120,6 +140,9 @@ export function DeviceExplorer({
   onFocus: (computer: ComputerData) => void
   onAccount?: () => void
   accountOpen?: boolean
+  canControl?: (computer: ComputerData) => boolean
+  worldId?: number
+  dimension?: string
 }): React.JSX.Element {
   const devices = useMemo(() => [...computers].sort((a, b) => a.id - b.id), [computers])
   const selected = devices.find((computer) => computer.id === selectedId)
@@ -149,7 +172,14 @@ export function DeviceExplorer({
         diagnostics={
           <>
             {selected ? (
-              <SelectedDeviceDiagnostics computer={selected} status={status} onFocus={onFocus} />
+              <SelectedDeviceDiagnostics
+                computer={selected}
+                status={status}
+                onFocus={onFocus}
+                canControl={canControl?.(selected) || false}
+                worldId={worldId}
+                dimension={dimension}
+              />
             ) : (
               <>
                 <strong>Diagnostics</strong>

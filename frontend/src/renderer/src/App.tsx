@@ -115,6 +115,8 @@ function App(): React.JSX.Element {
           compassXYZ={compassXYZ}
           onAccount={() => setSettings((open) => !open)}
           accountOpen={settings}
+          controlUserId={user.id}
+          sharedControl={user.organisation.share_control}
         />
       </div>
       {settings && (
