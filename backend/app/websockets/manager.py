@@ -88,7 +88,19 @@ class ComputerConnectionManager:
                 raise HTTPException(
                     503, "Connection changed before acknowledgement; outcome unknown"
                 )
-            if status not in {"accepted", "already_running", "pausing", "idle"}:
+            expected = (
+                {"accepted", "already_running"}
+                if action == "start"
+                else {"pausing", "idle"}
+            )
+            if (
+                status in {"accepted", "already_running", "pausing", "idle"}
+                and status not in expected
+            ):
+                raise HTTPException(
+                    502, "Turtle returned an inconsistent program acknowledgement"
+                )
+            if status not in expected:
                 detail = {
                     "busy": "Turtle is busy or still stopping",
                     "expired": "Request expired before execution",

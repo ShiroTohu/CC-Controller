@@ -92,6 +92,51 @@ def test_offline_and_legacy_clients_do_not_queue_commands(client, session):
     assert 77 not in computer_manager._program_pending
 
 
+@pytest.mark.parametrize(
+    "status,code",
+    [
+        ("busy", 409),
+        ("expired", 409),
+        ("unsupported", 409),
+        ("error", 409),
+        ("idle", 502),
+    ],
+)
+def test_rejected_or_inconsistent_acknowledgements_are_not_success(
+    client, status, code
+):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        request = executor.submit(
+            client.post, URL, json={"program": "explorer", "action": "start"}
+        )
+        command = socket.receive_json()["data"]
+        socket.send_json(
+            {
+                "message": "program_result",
+                "data": {"request_id": command["request_id"], "status": status},
+            }
+        )
+        assert request.result(timeout=3).status_code == code
+        assert 77 not in computer_manager._program_pending
+
+
+def test_anonymous_program_requests_require_login(anonymous_client):
+    assert (
+        anonymous_client.post(
+            URL, json={"program": "explorer", "action": "start"}
+        ).status_code
+        == 401
+    )
+
+
+def test_non_turtles_cannot_receive_program_controls(client, session):
+    session.add(Computer(id=77, type="computer", x=77, y=63, z=0))
+    session.commit()
+    response = client.post(URL, json={"program": "explorer", "action": "start"})
+    assert response.status_code == 409 and "only supported on turtles" in response.text
+
+
 def test_control_requires_csrf_scope_and_shared_control(client, session):
     with device_connect(client, 77) as socket:
         register(socket)

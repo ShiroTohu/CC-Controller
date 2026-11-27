@@ -222,6 +222,7 @@ equal(command(string.rep("c",32), "start", now-1), "expired")
 equal(command(string.rep("d",32), "start", now+5000, "shell"), "unsupported")
 equal(program_calls, 2)
 equal(sent[1].data.turn_duration_ms, 400)
+local first_connection_token = controller.network.connection_token()
 drop = true
 turtle.getFuelLevel = function() return "unlimited" end
 turtle.up()
@@ -230,6 +231,7 @@ for _ = 1, 200 do
     assert(ok, failure)
 end
 equal(connections, 2)
+assert(controller.network.connection_token() ~= first_connection_token)
 local latest
 for _, packet in ipairs(sent) do
     if packet.message == "register" then latest = packet.data end

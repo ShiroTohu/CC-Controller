@@ -11,6 +11,8 @@ local observations, observation_count = {}, 0
 local server_exploration = false
 local program_handler, program_status
 local program_results, program_order = {}, {}
+local connection_generation = 0
+function network.connection_token() return registered and connection_generation or nil end
 
 function network.set_program_handler(handler, status)
     program_handler, program_status = handler, status
@@ -197,6 +199,7 @@ function network.run()
                             local decoded, message = pcall(textutils.unserializeJSON, raw)
                             if decoded and type(message) == "table" then
                                 if message.message == "registered" then
+                                    connection_generation = connection_generation + 1
                                     registered, dirty, delay = true, true, config.reconnect_delay
                                     logger.status = "Connected"
                                     logger.info("Connected; idle until you choose an action")

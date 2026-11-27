@@ -4,11 +4,12 @@ local logger, network = controller.logger, controller.network
 local updater = require("controller/update")
 local busy, stopping, quitting = false, false, false
 local program = "Idle"
-local active_action
+local active_action, active_connection
 
-local function launch(action)
+local function launch(action, connection)
     if busy or quitting then return false end
     busy, stopping, active_action = true, false, action
+    active_connection = connection
     os.queueEvent("controller_action", action)
     return true
 end
@@ -21,7 +22,7 @@ network.set_program_handler(function(action)
     end
     if busy then return active_action == "scan" and not stopping and "already_running" or "busy" end
     if not network.connected() then return "busy" end
-    return launch("scan") and "accepted" or "busy"
+    return launch("scan", network.connection_token()) and "accepted" or "busy"
 end, function()
     if not busy then return "idle" end
     if active_action == "scan" then return stopping and "pausing" or "exploring" end
@@ -61,18 +62,24 @@ local function worker()
         program = action == "scan" and "World explorer" or action
         local ok, failure = pcall(function()
             if action == "scan" then
+                if active_connection and network.connection_token() ~= active_connection then
+                    logger.warning("Remote start cancelled: connection changed before execution")
+                    return
+                end
                 logger.info("Starting world explorer (X pauses safely)")
                 -- CC's loadfile environment lacks the program-level require.
                 -- Use this program's module loader, preserving the controller's
                 -- shared positioning/network wrappers and cooperative cancellation.
-                require("controller/server_exploration").run(function() return stopping end)
+                require("controller/server_exploration").run(function()
+                    return stopping or (active_connection ~= nil and network.connection_token() ~= active_connection)
+                end)
                 logger.info("World explorer paused/finished (R resumes)")
             else
                 turtle[action]()
             end
         end)
         if not ok then logger.error(failure) end
-        busy, program, active_action = false, "Idle", nil
+        busy, program, active_action, active_connection = false, "Idle", nil, nil
     end
 end
 
