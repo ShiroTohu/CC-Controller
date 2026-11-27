@@ -1,7 +1,7 @@
 # Device explorer
 
-The right-side panel contains a file-explorer-style **Devices** tree instead of
-the former turtle cards. This first version lists **enrolled turtles and other
+The right-side panel contains a **React Arborist** file-explorer-style **Devices**
+tree instead of the former turtle cards. It lists **enrolled turtles and other
 ComputerCraft computers already supplied by the scoped live stream**. It does not
 add peripheral discovery, filesystem access, new device firmware, or command controls.
 
@@ -16,6 +16,11 @@ Devices
 
 - Expand/collapse the Devices root by clicking its row. Entries are ordered by
   server device ID and show a type icon, label (or fallback name), ID, and status.
+  Alternating lighter/darker backgrounds separate device rows; selection uses a
+  distinct green highlight and keyboard focus has an outline. Long lists are
+  virtualized, so only visible rows (plus a small buffer) are mounted. The tree
+  remains read-only: dragging, dropping, renaming, deletion, and multi-selection
+  are disabled.
 - Select an entry to show **its diagnostics beneath the tree**: type, status,
   position, facing, and age of its last report. Turtles also show available planner
   status/reason and a **Focus** button for the map camera.
@@ -84,7 +89,9 @@ with an idempotent additive migration. It does not reset maps, jobs, or accounts
 
 ## Keyboard controls
 
-The tree uses a single tab stop with roving focus:
+React Arborist manages tree navigation and virtualization with a single tree tab
+stop and programmatic row focus. Enter keeps the existing select/toggle behavior
+rather than starting a rename; keyboard selection never zooms the map:
 
 | Key | Action |
 | --- | --- |
@@ -111,7 +118,8 @@ terminal remains separately tracked in [the TODO list](TODO.md).
 The frontend build/typecheck and existing state tests remain applicable. The
 frontend-only browser fixture checks mixed device types, selection, diagnostics,
 log filtering, turtle focus, keyboard navigation, live updates, unavailable/empty
-states, and mobile layout. It also compares rendered preview images to check real
+states, alternating row colors, selection contrast, long-label truncation,
+virtualized list navigation, and mobile layout. It also compares rendered preview images to check real
 rotation and reduced-motion stillness, and checks that offscreen previews pause:
 
 ```sh
@@ -122,3 +130,8 @@ Run with Vite on port 15173 and a separate Chromium instance exposing remote
 debugging on port 19222. The fixture uses synthetic devices and does not contact
 the backend. The optional authenticated `live-browser-smoke.mjs` also uses the new
 tree selection before checking live diagnostics and focus.
+
+React Arborist and its required React DnD peers are frontend dependencies. After
+updating this checkout, local development needs `yarn install` in `frontend/`;
+Docker users must rebuild the frontend image (`docker compose up -d --build frontend`).
+No turtle controller update or database migration is needed for this UI change.
