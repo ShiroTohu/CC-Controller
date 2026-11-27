@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Live map stress test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { Canvas, useThree } from '@react-three/fiber'
+      import { InstancedBlocks } from '../src/components/Block'
+      import { BlockHover } from '../src/components/BlockHover'
+      import { ViewportStatisticsSampler } from '../src/components/ViewportStatistics'
+      import { useWorldStream } from '../src/hooks/useWorldStream'
+      import '../src/assets/app.css'
+
+      const h = React.createElement
+      const blocks = Array.from({ length: 50000 }, (_, i) => ({
+        x: (i % 224) - 112,
+        y: 62,
+        z: Math.floor(i / 224) - 112,
+        name: 'stone',
+        direction: null
+      }))
+      window.testCloses = []
+      window.testBlocks = blocks
+      window.WebSocket = class {
+        constructor() {
+          window.testSocket = this
+          queueMicrotask(() => {
+            this.onopen?.()
+            this.sendEvent({ message: 'snapshot', data: { blocks, computers: [], logs: [] } })
+          })
+        }
+        sendEvent(event) {
+          this.onmessage?.({ data: JSON.stringify(event) })
+        }
+        close(code = 1000) {
+          window.testCloses.push(code)
+          this.onclose?.({ code })
+        }
+      }
+      function Probe() {
+        const scene = useThree((state) => state.scene)
+        window.testScene = scene
+        return null
+      }
+      function Fixture() {
+        const world = useWorldStream(1, 'minecraft:overworld')
+        const tooltip = React.useRef(null)
+        const [stats, setStats] = React.useState({ blocks: 0 })
+        return h(
+          React.Fragment,
+          null,
+          h(
+            'div',
+            { style: { height: '90%' } },
+            h(
+              Canvas,
+              { camera: { position: [40, 100, 40] }, dpr: 0.5, gl: {antialias:false} },
+              h('ambientLight', { intensity: 1 }),
+              h(InstancedBlocks, { blocks: world.blocks }),
+              h(BlockHover, { blocks: world.blocks, computers: world.computers, tooltip }),
+              h(ViewportStatisticsSampler, { onChange: setStats }),
+              h(Probe)
+            )
+          ),
+          h('div', { ref: tooltip, hidden: true }),
+          h(
+            'div',
+            {
+              id: 'test-status',
+              'data-ready': world.ready,
+              'data-blocks': world.blocks.length,
+              'data-status': world.status,
+              'data-logs': world.logs.length
+            },
+            `Visible ${stats.blocks}`
+          )
+        )
+      }
+      createRoot(document.getElementById('root')).render(h(Fixture))
+    </script>
+  </body>
+</html>
