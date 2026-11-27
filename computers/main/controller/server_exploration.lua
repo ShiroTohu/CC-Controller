@@ -1,0 +1,190 @@
+-- Thin executor: one command and at most six observations. World search/storage live on the server.
+local executor = {}
+local headings = { north = 1, east = 2, south = 3, west = 4 }
+local deltas = { north = { 0, 0, -1 }, east = { 1, 0, 0 }, south = { 0, 0, 1 }, west = { -1, 0, 0 } }
+local run_counter = 0
+
+local function point(value)
+    if type(value) ~= "table" then return false end
+    for _, axis in ipairs({ "x", "y", "z" }) do
+        if type(value[axis]) ~= "number" or value[axis] ~= math.floor(value[axis]) then return false end
+    end
+    return math.abs(value.x) <= 30000000 and math.abs(value.z) <= 30000000 and value.y >= -64 and value.y <= 319
+end
+local function same(a, b)
+    return a.x == b.x and a.y == b.y and a.z == b.z and a.direction == b.direction
+end
+
+function executor.run(stopping, services)
+    local controller = services or require("controller/turtle")
+    local bot, pose, network, logger = controller.turtle or turtle, controller.position, controller.network, controller.logger
+    local config = controller.config or require("controller/config")
+    local settings = config.planner or {}
+    local timeout, retries = settings.request_timeout or 15, settings.retries or 3
+    local pause = controller.sleep or sleep
+    local epoch = controller.epoch or function() return os.epoch("utc") end
+    local scope = network.identity()
+    if not scope then logger.warning("Enroll the turtle before server exploration"); return end
+    run_counter = run_counter + 1
+    local run = tostring(os.getComputerID()) .. ":" .. tostring(epoch()) .. ":" .. run_counter
+    local sequence, last, pending, executed = 0, nil, nil, -1
+    local last_reason
+    local function alive() return not stopping() and network.connected() and network.identity() == scope end
+    local function wait(seconds)
+        local until_time = epoch() + seconds * 1000
+        while epoch() < until_time do
+            if stopping() then return false end
+            pause(0.1)
+        end
+        return not stopping()
+    end
+    local function data(op)
+        local current = pose.get()
+        current.facing = nil
+        return { op = op, run = run, sequence = sequence, pose = current, fuel = bot.getFuelLevel() }
+    end
+    local function request(body)
+        local failures = 0
+        while not stopping() do
+            local response, failure = network.exploration(body)
+            if response then
+                if response.run ~= run or response.sequence ~= body.sequence then error("Stale/mismatched planner response; paused", 0) end
+                last, sequence = response, response.sequence + 1
+                if response.reason ~= last_reason then
+                    logger[response.status == "paused" and "warning" or "info"](tostring(response.reason or response.status))
+                    last_reason = response.reason
+                end
+                return response
+            end
+            failure = failure or {}
+            if failure.status == 429 then
+                logger.info("Planner/upload rate limited; waiting safely (X pauses)")
+                if not wait(failure.retry_after or 2) then return nil end
+            else
+                failures = failures + 1
+                if (failure.status and failure.status < 500) or failures >= retries then
+                    error(failure.message or "Lost server connection; paused without another move", 0)
+                end
+                if not wait(2) then return nil end
+            end
+        end
+    end
+    local function survey()
+        local rows = {}
+        local function inspect(action, delta)
+            if not alive() then return false end
+            local found, block = bot[action]()
+            local current = pose.get()
+            local x, y, z = current.x + delta[1], current.y + delta[2], current.z + delta[3]
+            if math.abs(x) <= 30000000 and math.abs(z) <= 30000000 and y >= -64 and y <= 320 then
+                rows[#rows + 1] = { x = x, y = y, z = z, name = found and block.name or "minecraft:air",
+                    direction = found and block.state and block.state.facing or nil }
+            end
+            return true
+        end
+        if not inspect("inspectUp", {0,1,0}) or not inspect("inspectDown", {0,-1,0}) then return false, rows end
+        for _ = 1, 4 do
+            if not inspect("inspect", deltas[pose.get().direction]) or not alive() then return false, rows end
+            if not bot.turnRight() then error("Cannot turn while surveying; paused", 0) end
+        end
+        return true, rows
+    end
+    local function execute(command)
+        if command.id ~= last.sequence or command.id <= executed or not point(command.expected)
+            or not same(command.expected, pose.get()) then error("Instruction does not match current pose/sequence; paused", 0) end
+        if command.kind ~= "survey" and command.kind ~= "move" then error("Unsupported planner instruction; paused", 0) end
+        local moved = true
+        if command.kind == "move" then
+            local current, target = pose.get(), command.target
+            if not point(target) or math.abs(target.x-current.x) + math.abs(target.y-current.y) + math.abs(target.z-current.z) ~= 1 then
+                error("Planner target must be one adjacent cell; paused", 0)
+            end
+            local action, inspect = "forward", "inspect"
+            if target.y ~= current.y then
+                action, inspect = target.y > current.y and "up" or "down", target.y > current.y and "inspectUp" or "inspectDown"
+            else
+                local heading = target.x > current.x and "east" or target.x < current.x and "west" or target.z > current.z and "south" or "north"
+                while pose.get().direction ~= heading do
+                    if not alive() then return false, {} end
+                    local difference = (headings[heading] - headings[pose.get().direction]) % 4
+                    if not bot[difference == 3 and "turnLeft" or "turnRight"]() then error("Cannot turn on server route", 0) end
+                end
+            end
+            moved = false
+            for attempt = 1, 3 do
+                if not alive() then return false, {} end
+                local fuel = bot.getFuelLevel()
+                if type(fuel) == "number" and fuel < 1 then error("Out of fuel; paused before movement", 0) end
+                if bot[inspect]() then break end -- No digging or entry into inspected liquids/blocks.
+                if not alive() then return false, {} end
+                if bot[action]() then moved = true; break end
+                if attempt < 3 and not wait(0.5) then return false, {} end
+            end
+            if not moved then logger.warning("Step obstructed; reporting to server for rerouting") end
+        end
+        local scanned, rows = survey()
+        return moved and scanned, rows
+    end
+    local function work()
+        local deadline = epoch() + timeout * 1000
+        while not network.connected() do
+            if stopping() then return end
+            if epoch() >= deadline then error("Waiting for live connection timed out; press R after reconnect", 0) end
+            pause(0.1)
+        end
+        network.set_server_exploration(true)
+        local response = request(data("start"))
+        if not response or response.status == "paused" then return end
+        if response.needs_import then
+            local store = controller.store or require("controller/exploration_store")
+            local legacy = store.load()
+            if legacy and (legacy.version ~= 1 or legacy.scope ~= scope or type(legacy.cells) ~= "table" or not point(legacy.home)) then
+                error("Legacy checkpoint scope/format mismatch; preserved for manual recovery", 0)
+            end
+            local batch = {}
+            if legacy then
+                logger.info("Importing legacy air trail to server; checkpoint files are not changed")
+                for key, kind in pairs(legacy.cells) do
+                    if stopping() then return end
+                    if kind == "air" then
+                        local x,y,z = key:match("^(%-?%d+),(%-?%d+),(%-?%d+)$")
+                        local cell = { x=tonumber(x),y=tonumber(y),z=tonumber(z),scanned=legacy.scanned and legacy.scanned[key] or false }
+                        if not point(cell) then error("Invalid legacy air cell; checkpoint preserved", 0) end
+                        batch[#batch + 1] = cell
+                        if #batch == 128 then
+                            local body = data("import"); body.visits, body.home = batch, legacy.home
+                            response = request(body)
+                            if not response or response.status == "paused" then return end
+                            batch = {}
+                        end
+                    end
+                end
+            end
+            local body = data("import")
+            body.final, body.home = true, legacy and legacy.home or nil
+            if #batch > 0 then body.visits = batch end
+            response = request(body)
+            legacy, batch = nil, nil -- No world map is retained during execution.
+        end
+        while response and response.command and alive() do
+            local success, rows = execute(response.command)
+            executed = response.command.id
+            pending = { command_id = executed, success = success }
+            if #rows > 0 then pending.observations = rows end
+            if not alive() then break end
+            local body = data("step"); body.result = pending
+            response = request(body)
+            if response then pending = nil end
+        end
+    end
+    local ok, failure = pcall(work)
+    if not ok then logger.warning(tostring(failure)) end
+    if last and (stopping() or not ok or not network.connected()) then
+        local body = data("pause"); body.result = pending
+        pcall(network.exploration, body) -- No further movement even if this notification cannot be delivered.
+        logger.info("Exploration paused locally; R resumes server progress")
+    end
+    network.set_server_exploration(false)
+end
+
+return executor

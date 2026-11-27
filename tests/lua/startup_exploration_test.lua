@@ -10,7 +10,7 @@ package.loaded["controller/turtle"] = {
     network = { has_credentials = function() return true end, close = function() end,
         run = function() while true do coroutine.yield() end end },
 }
-package.loaded["controller/exploration"] = { run = function(stop)
+package.loaded["controller/server_exploration"] = { run = function(stop)
     started = started + 1
     assert(type(stop) == "function" and not stop())
     while not stop() do coroutine.yield() end

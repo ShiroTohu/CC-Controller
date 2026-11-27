@@ -46,6 +46,8 @@ export function TurtleDiagnostics({
                   {computer.x}, {computer.y}, {computer.z} · {computer.direction || '?'}
                 </span>
                 <span>Last seen {Number.isFinite(age) ? `${age}s ago` : 'unknown'}</span>
+                {computer.exploration_status && <span>Planner: {computer.exploration_status}</span>}
+                {computer.exploration_reason && <span>{computer.exploration_reason}</span>}
               </button>
               <button
                 onClick={() => onFocus(computer)}

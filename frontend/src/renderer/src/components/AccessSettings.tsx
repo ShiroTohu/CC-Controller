@@ -418,8 +418,12 @@ export function AccessSettings({
             .add(config, 'registration_mode', ['admin', 'invite', 'public'])
             .name('Registration')
           server.add(config, 'login_mode', ['password', 'both', 'oidc']).name('Login methods')
+          const blockRate = server
+            .add(config, 'blocks_per_minute', 1, 600000, 1)
+            .name('Block observations/min/turtle')
+          blockRate.domElement.title =
+            'Upload rate, not map size. A survey sends up to 6 observations. User/org rates are 5×/20× this value. Try 30000 for fast-tick servers; tune to server capacity. Save to apply without restarting.'
           for (const key of [
-            'blocks_per_minute',
             'devices_per_user',
             'devices_per_org',
             'blocks_per_user',
@@ -427,7 +431,7 @@ export function AccessSettings({
           ] as const) {
             server
               .add(config, key)
-              .min(key.startsWith('blocks_per_') && key !== 'blocks_per_minute' ? 100 : 1)
+              .min(key.startsWith('blocks_per_') ? 100 : 1)
               .step(1)
           }
           server

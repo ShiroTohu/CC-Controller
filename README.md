@@ -26,10 +26,11 @@ The bottom footer shows block, turtle, and vertex counts for the current camera 
 
 ## Autonomous exploration
 
-Press **R** on the turtle to start/resume bounded, non-destructive 3D exploration.
-It surveys reachable air around trees and into connected caves using frontier
-selection and A* routes, with fuel-aware return and saved progress. **X** pauses.
-See [exploration setup, limits, and first in-game checks](docs/exploration.md).
+Press **R** on the turtle to start/resume server-led, non-destructive 3D exploration.
+The server stores progress and plans A* routes using permitted shared world data;
+the turtle executes one checked step at a time, with fuel-aware return. **X** pauses.
+The old local 4,096-cell cap is removed from the default controller; legacy progress
+can be imported without deleting its checkpoint. See [upgrade and recovery](docs/exploration.md).
 
 ## Accounts and turtle enrollment
 

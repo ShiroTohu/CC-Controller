@@ -8,6 +8,36 @@ local dirty, registered = true, false
 local turn_duration_ms
 local blocks = {}
 local observations, observation_count = {}, 0
+local server_exploration = false
+
+function network.connected() return registered and not network.enrollment_required end
+function network.set_server_exploration(active)
+    server_exploration = active
+    if active then observations, observation_count = {}, 0 end
+end
+
+function network.exploration(request)
+    if not network.has_credentials() then return nil, { status = 401, message = "Enrollment required" } end
+    local ok, response, _, failure = pcall(http.post, {
+        url = config.server_url:gsub("/$", "") .. "/api/v1/device/exploration",
+        body = textutils.serializeJSON(request),
+        headers = { ["Content-Type"] = "application/json", Authorization = "Bearer " .. credentials.credential },
+        timeout = (config.planner or {}).request_timeout or 15,
+    })
+    if not ok then return nil, { message = "Cannot contact exploration server" } end
+    response = response or failure
+    if not response then return nil, { message = "Exploration server unavailable" } end
+    local status = response.getResponseCode()
+    local headers = response.getResponseHeaders and response.getResponseHeaders() or {}
+    local raw = response.readAll(); response.close()
+    if #raw > 16384 then return nil, { message = "Oversized planner response" } end
+    local decoded, value = pcall(textutils.unserializeJSON, raw)
+    if status == 200 and decoded and type(value) == "table" then return value end
+    if status == 401 then network.enrollment_required = true; network.close() end
+    local message = decoded and type(value) == "table" and ((value.error and value.error.message) or value.detail)
+    return nil, { status = status, message = type(message) == "string" and message or "Planner rejected the request",
+        retry_after = math.max(1, math.min(3600, tonumber(headers["Retry-After"] or headers["retry-after"]) or 2)) }
+end
 
 function network.pending_blocks() return #blocks end
 function network.queued_blocks()
@@ -104,6 +134,7 @@ local function telemetry_position()
 end
 
 function network.block(name, x, y, z, direction)
+    if server_exploration then return end -- The planner report carries the six observations durably.
     if y < -64 or y > 320 then return end
     local key, value = x .. "," .. y .. "," .. z, name .. ":" .. (direction or "")
     if observations[key] == value then return end

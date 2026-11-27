@@ -229,6 +229,23 @@ http.post = function(url, data, headers)
 end
 assert(controller.network.enroll())
 equal(credential_writes, 1)
+local transport_closed = false
+http.post = function(options)
+    assert(type(options) == "table" and options.url:match("/api/v1/device/exploration$"))
+    equal(options.headers.Authorization, "Bearer " .. credential_file.credential)
+    equal(options.headers["Content-Type"], "application/json")
+    equal(options.timeout, 15)
+    return { getResponseCode = function() return 200 end,
+        readAll = function() return {run="transport-test",sequence=0,status="paused"} end,
+        close = function() transport_closed = true end }
+end
+equal(controller.network.exploration({run="transport-test",sequence=0}).status, "paused")
+assert(transport_closed)
+local pending_before = controller.network.pending_blocks()
+controller.network.set_server_exploration(true)
+controller.network.block("minecraft:stone", 900, 63, 0)
+equal(controller.network.pending_blocks(), pending_before)
+controller.network.set_server_exploration(false)
 for _, entry in ipairs(logger.entries) do
     assert(not entry.message:find("single-use-enrollment-key", 1, true))
     assert(not entry.message:find("replacement-device-secret", 1, true))
@@ -275,7 +292,7 @@ equal(offsets[3], 0)
 equal(offsets[4], 3)
 equal(offsets[5], 0)
 local stop_checks = 0
-package.loaded["controller/exploration"] = { run = function(stop)
+package.loaded["controller/server_exploration"] = { run = function(stop)
     while not stop() do end
 end }
 assert(loadfile("computers/main/main.lua"))(function()

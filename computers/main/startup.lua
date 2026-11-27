@@ -42,7 +42,7 @@ local function worker()
                 -- CC's loadfile environment lacks the program-level require.
                 -- Use this program's module loader, preserving the controller's
                 -- shared positioning/network wrappers and cooperative cancellation.
-                require("controller/exploration").run(function() return stopping end)
+                require("controller/server_exploration").run(function() return stopping end)
                 logger.info("World explorer paused/finished (R resumes)")
             else
                 turtle[action]()

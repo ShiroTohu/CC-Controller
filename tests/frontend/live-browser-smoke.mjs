@@ -180,6 +180,21 @@ try {
   await waitForText(`${position.x}, 64, 16`)
   await waitForText('west')
   await waitForText('Smoke-test diagnostic')
+  const plannerRun = `browser-${Date.now()}`
+  const plannerCall = async data => {
+    const response = await fetch(`${api.replace(/^ws/, 'http')}/api/v1/device/exploration`, {
+      method:'POST', headers:{'Content-Type':'application/json', Authorization:`Bearer ${device.credential}`},
+      body:JSON.stringify({run:plannerRun,pose:position,fuel:1000,...data})
+    })
+    assert.equal(response.status,200,await response.clone().text())
+    return response.json()
+  }
+  assert.equal((await plannerCall({op:'start',sequence:0})).needs_import,true)
+  await waitForText('Planner: importing')
+  assert.equal((await plannerCall({op:'import',sequence:1,final:true})).command.kind,'survey')
+  await waitForText('Planner: running')
+  assert.equal((await plannerCall({op:'pause',sequence:2})).status,'paused')
+  await waitForText('Planner: paused')
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('article')].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
   await command('Runtime.evaluate', { expression: 'new Promise(resolve => { const start = performance.now(); function frame() { if (performance.now() - start > 500) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
   const turtleClip = await command('Runtime.evaluate', { expression:`(() => {
@@ -281,6 +296,7 @@ try {
   await waitForText('Smoke-test diagnostic')
   await waitForText(`Blocks: ${blockCount.result.value}`)
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll("article")].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
+  await waitForText('Planner: paused')
   // Allow model loading and WebGL rendering to settle before the screenshot.
   await command('Runtime.evaluate', { expression: 'new Promise(resolve => { let frames = 0; function frame() { if (++frames >= 30) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
   const footerStats = await command('Runtime.evaluate', { expression: `(() => {

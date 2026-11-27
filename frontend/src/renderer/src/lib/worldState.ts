@@ -9,6 +9,8 @@ export interface ComputerData {
   z: number
   direction: string | null
   turn_duration_ms?: number | null
+  exploration_status?: string
+  exploration_reason?: string
   online: boolean
   last_online: string
 }

@@ -1,98 +1,146 @@
-# Autonomous world exploration
+# Server-led world exploration
 
-## Try it in Minecraft
+The server now owns frontier selection, A* routing, shared-map lookup, and durable
+exploration progress. The turtle is a non-destructive **one-step executor**: it
+keeps its pose, one instruction, and at most six observations, not a growing map.
+The former 4,096-cell/radius/step caps no longer stop the default explorer.
 
-1. Stop the old controller, back up any customized `controller/config.lua`, run
-   `wget run http://localhost:8000/install.lua` again, restore your server URL and
-   desired exploration limits, and reboot. Existing position/enrollment files
-   remain in place; installation alone does not start movement.
-2. Verify the coordinates and heading, refuel the turtle, and open the map in the
-   browser. Put the turtle somewhere with an open route around a tree and, for a
-   cave test, a reachable cave entrance.
-3. Press **R**. The first start establishes the current coordinates as **home**.
-   The turtle inspects all six neighbors, chooses an unvisited known-air frontier,
-   and uses A* through known air to reach it. Solid-neighbor frontiers are favored
-   and upward exploration is penalized, rather than blindly climbing tree canopies.
-4. Press **X** to pause between completed actions; **R** resumes. **Q** stops the
-   controller safely. Restarting still boots into the idle dashboard.
-5. When fuel approaches the known return-path cost plus its reserve, or a map/step
-   limit is reached, it returns home. It also returns when there are no currently
-   reachable frontiers. If the route home is blocked or fuel is already inadequate,
-   it pauses and logs the problem rather than digging or repeatedly burning fuel.
+## Upgrade and recover a capped turtle
 
-It **never digs, attacks, places blocks, consumes inventory fuel, or enters an
-inspected non-air cell**, including leaves, water and lava. Routes are re-inspected
-before each move. Entity-like obstructions get at most three attempts per directed
-edge per run, then the planner tries another route. A new R/run retries those edges.
-Fuel must be supplied manually; unlimited-fuel servers are supported.
+1. Press **X** to pause the old explorer, then **Q** to exit its dashboard. Keep
+   `position.json`, `credentials.json`, `exploration.json`, and its `.bak` intact.
+2. Back up the backend database and update/restart the backend. New planning tables
+   are added automatically; existing maps/accounts are not dropped. With the local
+   development setup, use `docker compose up --build -d`.
+3. Back up your customized `controller/config.lua`, reinstall the Lua files with
+   `wget run http://localhost:8000/install.lua` (use your actual server address),
+   restore your configuration, and reboot. Existing configs without the new
+   `planner` section use safe defaults. The dashboard still starts **idle**.
+4. Check the tracked pose, refuel, and press **R**. If a matching legacy checkpoint
+   exists, its known-air trail/survey flags are imported in batches of **128**.
+   Its original home is preserved. The checkpoint files are not modified/deleted.
+   This restores return-route knowledge even where occupied cells were removed
+   from the old visible block map. Existing solid observations stay on the server.
+5. Once imported, subsequent starts skip loading the legacy map. Old local
+   `exploration.radius/depth/height/max_cells/max_steps` settings are not used by
+   the server planner. There is no automatic 4,096-cell stop or 32-block radius.
 
-## Bounds and storage
+A checkpoint from another server/enrollment, or with invalid coordinates, is not
+silently imported. Preserve it and resolve the scope/pose mismatch before retrying.
+Do not delete progress to work around a capacity message.
 
-Defaults in `controller/config.lua`:
+## Controls and behavior
 
-```lua
-exploration = {
-    radius = 32, depth = 384, height = 16,
-    max_cells = 4096, max_steps = 10000, fuel_reserve = 20,
-}
-```
+- **R:** start/resume the persisted server job. A new run invalidates its previous
+  instruction sequence and starts with a fresh local survey.
+- **X:** pause locally between completed native actions. It never starts another
+  step after cancellation; the server is notified when reachable.
+- **Q:** exit after safely stopping the worker. **E:** re-enroll while idle.
+- Each instruction is either a six-neighbor **survey** or a **move to one adjacent
+  cell** followed by a survey. No executable Lua, arbitrary commands, or long route
+  queues are accepted. Expected pose/run/sequence must match before execution.
+- The turtle re-inspects before movement, never digs/attacks/places blocks, and
+  avoids inspected solids, leaves, water, and lava. Entity-like failures get at
+  most three attempts; the server temporarily avoids that edge and replans.
+- Fuel is reported to the server. It plans a known-air return route and returns
+  before the reserve is exhausted. At home, refuel manually and press R to continue.
+  No inventory is consumed automatically. Unlimited-fuel servers are supported.
+- Lost connection, revoked credentials, bad/stale instructions, and unresolvable
+  return paths stop further movement. Partial native actions are not cancelled;
+  successful movement still updates `position.json`.
 
-- X and Z stay within home ±32 blocks; Y extends down to the world minimum
-  (−64) and up to home +16, clamped to Y=319. World-border coordinates are bounded.
-- The **4,096-cell cap counts air and non-air observations**, not only visible
-  blocks. It will often stop before covering the full bounding volume. This is
-  intentionally a conservative first expedition, not an infinite-world promise.
-- `max_steps` counts successful moves across resumed runs. Returning is allowed
-  beyond this exploration limit. Turns do not consume movement fuel.
-- A sparse `exploration.json` checkpoint holds home, observations, surveyed cells,
-  move count, a bounded pending upload queue, and enrollment identity (never the
-  credential). A temporary file and `.bak` allow recovery from an interrupted
-  checkpoint replacement. Checkpoints are made after surveys/moves and on pause.
-- Position tracking remains in `position.json`; do not relocate the turtle without
-  correcting its tracked coordinates. Pending checkpoint uploads are replayed
-  idempotently when resumed; map events are not a fully acknowledged delivery log.
-- To start a **new expedition**, while idle archive/rename both `exploration.json`
-  and `exploration.json.bak`, then press R. This resets home and local planning,
-  **not** the website's stored map. Do this when changing bounds/world/enrollment.
-  Increasing the cell/step cap alone can resume the existing expedition.
+The right panel shows **Planner status and reason**, and status changes appear in
+the logs. `GET /api/v1/exploration/{computer_id}` exposes the persisted status,
+reason, home, move count, and known-air visit count under existing turtle-view
+permissions. If a pause notification cannot reach the server, its last status may
+remain "running" until the next R; the executor nevertheless stays stopped.
 
-Unchanged observations are deduplicated before upload. When the 128-cell upload
-queue approaches capacity, exploration waits for network/rate-limit capacity and
-remains cancellable. Offline/manual movement still has only a bounded best-effort
-queue; server quota/rejection logs must be checked rather than ignored.
+## Server storage, compute and sharing
 
-## What the website receives
+- `ExplorationJob` stores the current run, cached response, home, status, and bounded
+  temporary edge exclusions. `ExplorationVisit` stores known-air/survey information
+  in SQLite. Ordinary scoped block observations remain in the existing block table.
+- Map data is loaded lazily in **16×16×16 chunks** with a bounded LRU cache per
+  request. A bounded number of planners run off the API event loop concurrently.
+  There is no full-world map retained in turtle RAM or a process-global map cache.
+- Existing ownership, organisation map-sharing, world and dimension rules apply.
+  Permitted observations/survey flags from other turtles guide routes and frontier
+  choice. Private maps do not become shared merely by enabling exploration.
+- Shared observations can be stale. The physical executor still checks every step.
+  This is not a fleet-wide frontier reservation/task-assignment system; turtles can
+  choose overlapping work and physical obstructions are handled conservatively.
+- New observations and acknowledgements are stored with the next response in one
+  transaction. Retries of the current request return the cached instruction rather
+  than advancing twice. A restart resumes from the reported pose, not by replaying
+  an old motor command. Only one command is ever in flight on the turtle.
+- Machine control uses `POST /api/v1/device/exploration` with the existing enrolled
+  bearer credential. Browser cookies alone cannot control a turtle. Start/import/
+  step/pause requests are bounded and sequenced. Observation batches still consume
+  the existing device/user/org upload limits; rate-limit waits remain cancellable.
+- Automatic duplicate socket block uploads are suppressed during server execution;
+  pose, turn timing, heartbeat, and logs still stream over the existing WebSocket.
 
-Solid blocks and `minecraft:air` observations use the existing authenticated,
-owner/world/dimension-scoped `block` messages. The server already supports these
-names and stores air observations durably. The frontend treats air as empty space,
-removing stale visible blocks live and filtering air from reconnect snapshots.
-The local planner distinguishes **unknown**, **air**, and **non-air**; the website
-does not yet visualize that distinction as an exploration/coverage overlay.
+Server environment settings (restart the backend after changing them):
 
-## Limits and first verification
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `EXPLORATION_CACHE_CHUNKS` | 32 | Maximum map chunks cached per request |
+| `EXPLORATION_PARALLEL_PLANS` | 2 | Concurrent CPU/SQL planners |
+| `EXPLORATION_SEARCH_NODES` | 50000 | Maximum expanded nodes per search |
+| `EXPLORATION_SEARCH_SECONDS` | 3 | Planning time budget per request |
+| `EXPLORATION_VISITS_PER_DEVICE` | 1000000 | Durable known-air visit quota |
+| `EXPLORATION_FUEL_RESERVE` | 20 | Fuel kept beyond the known return route |
 
-This only maps surfaces next to **reachable air** within the configured bounds.
-Sealed caves, buried ores, tree interiors, and other hidden solids cannot be seen
-through blocks. Trees are left intact. Loaded/ticking Minecraft chunks and a
-working connection are still required; the controller does not provide chunk
-loading. Dynamic cave-ins/liquid flows or modded inspection behavior can invalidate
-a previously safe route, so do not assume guaranteed unattended recovery.
+The existing **Server policy → blocks per user/org** settings still limit terrain
+storage. Resource exhaustion is **not unlimited growth**: the job pauses with an
+explicit quota/planning-budget reason and no further movement. Increase the named
+server limit (or resolve the blockage/fuel/pose issue), then press R to resume the
+same progress. It does not reset the map or silently keep running a dead loop.
+Use one API worker, as required by the existing in-process live-event architecture.
 
-The automated simulation covers tree trunks/canopies, connected vertical caves,
-inspected water, shortest-path detours, cancellation/resume, enrollment mismatch,
-fuel return, map/step caps, entity retry bounds, queued uploads, and interrupted
-checkpoint recovery. Run from the repository root:
+### Fast-tick servers and upload limits
+
+As a server administrator, open **Access settings → Server policy → Block
+observations/min/turtle**, enter a rate, then click **Save server policy**. The
+default is **300**; the supported range is **1–600,000**. This limits uploads,
+not stored map size. A survey reports up to six block observations, so 40 surveys
+per real second need roughly 14,400 observations/minute. **30,000** is a starting
+point for a fast-tick server (including 200 ticks/second), not a performance guarantee.
+Tune it to the actual request rate and server capacity.
+
+The upload burst allowance and planner-control rate scale with this policy.
+Changes take effect on subsequent requests without rebooting the turtle or
+restarting the backend. User/org upload limits remain 5×/20× the per-turtle rate.
+Other telemetry, storage and planning safeguards remain separate; increasing the
+Minecraft tick rate does not speed up the server's real-time rate-limit clock.
+
+## Boundaries and verification
+
+Only surfaces next to reachable air can be mapped. Sealed caves, buried ores, and
+tree interiors still require a future scanner/excavation mode. Vanilla-height
+coordinates (Y −64…319), Minecraft world-border bounds, loaded/ticking chunks,
+dead-reckoned positioning, and a working connection still apply. There is no chunk
+loader, automatic refueling, or guarantee of recovery through cave-ins/liquid flows.
+
+Automated tests cover server A* tree detours and caves, a finite simulated expedition
+returning home, shared/private map boundaries, bounded caches/searches, fuel return,
+capacity recovery above the old cap, idempotent requests, token revocation, invalid
+commands/poses, local cancellation/disconnection, and bounded legacy import.
 
 ```sh
-lua tests/lua/pathfinding_test.lua
-lua tests/lua/exploration_test.lua
-lua tests/lua/exploration_store_test.lua
+cd backend
+.venv/bin/pytest tests/api/test_server_exploration.py tests/unit/test_exploration_planner.py
+```
+
+From the repository root:
+
+```sh
+lua tests/lua/server_exploration_test.lua
 lua tests/lua/controller_test.lua
 lua tests/lua/startup_exploration_test.lua
 ```
 
-**An actual Minecraft run is still required.** First check that the turtle travels
-beneath/around the canopy, descends a reachable cave entrance, resumes after X/R,
-and returns before exhausting fuel. Then inspect the resulting browser map for
-gaps or bad coordinates before increasing expedition limits.
+Legacy local-planner/checkpoint tests are retained for recovery compatibility.
+**A real Minecraft upgrade/expedition remains the next acceptance check**: confirm
+legacy import, R/X behavior, planner status, correct map coordinates, and a return
+before fuel exhaustion before leaving a larger run unattended.
