@@ -6,6 +6,16 @@ from app.core.config import get_settings
 settings = get_settings()
 
 
+class HideAuthQueries(logging.Filter):
+    def filter(self, record):
+        if record.name == "uvicorn.access" and isinstance(record.args, tuple) and len(record.args) == 5:
+            values = list(record.args)
+            if isinstance(values[2], str) and values[2].startswith("/api/v1/auth/"):
+                values[2] = values[2].split("?", 1)[0]
+                record.args = tuple(values)
+        return True
+
+
 def setup_logging():
     """Configure application logging."""
     log_level = logging.DEBUG if settings.debug else logging.INFO
@@ -17,6 +27,7 @@ def setup_logging():
             logging.StreamHandler(sys.stdout)
         ]
     )
+    logging.getLogger("uvicorn.access").addFilter(HideAuthQueries())
     
     # Set specific loggers
     logging.getLogger("sqlalchemy.engine").setLevel(

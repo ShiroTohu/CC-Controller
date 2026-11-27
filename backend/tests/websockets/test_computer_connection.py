@@ -3,13 +3,14 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 from app.websockets.manager import computer_manager
+from tests.auth_helpers import device_connect
 
 
 def test_computer_websocket_connect(client: TestClient, session: Session):
     """Test that a computer can connect via WebSocket."""
     computer_id = 1
     
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         # Verify connection is established
         assert computer_manager.is_connected(computer_id)
         assert computer_manager.get_connection_count() == 1
@@ -20,7 +21,7 @@ def test_computer_websocket_disconnect(client: TestClient, session: Session):
     """Test that a computer properly disconnects from WebSocket."""
     computer_id = 2
     
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         assert computer_manager.is_connected(computer_id)
     
     # After context manager exits, connection should be cleaned up
@@ -35,7 +36,7 @@ def test_multiple_computers_connect(client: TestClient, session: Session):
     
     try:
         for computer_id in computer_ids:
-            ws = client.websocket_connect(f"/computer/ws?id={computer_id}")
+            ws = device_connect(client, computer_id)
             ws.__enter__()
             websockets.append(ws)
         
@@ -59,13 +60,13 @@ def test_computer_reconnect_with_same_id(client: TestClient, session: Session):
     computer_id = 30
     
     # First connection
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         assert computer_manager.is_connected(computer_id)
     
     assert not computer_manager.is_connected(computer_id)
     
     # Second connection with same ID
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         assert computer_manager.is_connected(computer_id)
         assert computer_manager.get_connection_count() == 1
 
@@ -77,4 +78,3 @@ def test_computer_websocket_connect_without_id(client: TestClient):
         # Connection should be accepted but immediately closed
         # The context manager will handle the closure
         pass
-

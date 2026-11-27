@@ -1,3 +1,12 @@
 node_modules/
 .pytest_cache/
 *.code-workspace
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db.*.bak
+*.pre-auth-*.bak

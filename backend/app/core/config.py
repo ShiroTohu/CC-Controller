@@ -16,10 +16,19 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     debug: bool = False
     heartbeat_timeout: float = Field(default=20, gt=0)
+    public_base_url: str = "http://localhost:5173"
+    secure_cookies: bool = False
+    session_ttl_seconds: int = Field(default=28800, ge=300, le=604800)
+    audit_retention: int = Field(default=10000, ge=1000, le=1000000)
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_allowed_algorithms: list[str] = ["RS256", "ES256"]
     
     # CORS
     cors_origins: list[str] = [
         "http://localhost:5173",
+        "http://localhost:5174",
         "http://localhost:3000",
         "http://localhost:8080"
     ]

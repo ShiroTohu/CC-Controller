@@ -20,4 +20,4 @@ ENV DATABASE_URL=sqlite:////data/database.db \
     COMPUTERS_FOLDER_PATH=/app/computers
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--ws-max-size", "16384"]

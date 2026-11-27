@@ -5,6 +5,7 @@ from app.models.turtle_logs import TurtleLog
 from app.services import telemetry_service
 from app.websockets.events import ClientEvents
 from sqlmodel import select
+from tests.auth_helpers import device_connect
 
 
 def register(socket, **overrides):
@@ -20,7 +21,7 @@ def test_live_position_heartbeat_logs_and_disconnect(client, session):
         assert browser.receive_json() == {"message": "snapshot", "data": {
             "computers": [], "blocks": [], "logs": [],
         }}
-        with client.websocket_connect("/computer/ws?id=90") as turtle:
+        with device_connect(client, 90) as turtle:
             register(turtle)
             event = browser.receive_json()
             assert event["data"]["online"] is True
@@ -43,7 +44,7 @@ def test_live_position_heartbeat_logs_and_disconnect(client, session):
 
 
 def test_reconnect_snapshot_contains_latest_state_and_logs(client):
-    with client.websocket_connect("/computer/ws?id=91") as turtle:
+    with device_connect(client, 91) as turtle:
         register(turtle, x=16)
         turtle.send_json({"message": "log", "data": {"message": "Ready"}})
         # Heartbeat acknowledgement is a barrier after log persistence.
@@ -56,7 +57,7 @@ def test_reconnect_snapshot_contains_latest_state_and_logs(client):
 
 
 def test_bad_packets_do_not_kill_connection(client):
-    with client.websocket_connect("/computer/ws?id=92") as turtle:
+    with device_connect(client, 92) as turtle:
         for packet in ["not json", "[]", '{"message":"position","data":null}']:
             turtle.send_text(packet)
             assert turtle.receive_json()["message"] == "error"
@@ -71,7 +72,7 @@ def test_bad_packets_do_not_kill_connection(client):
 def test_live_blocks_and_movement_clear_old_block(client, session):
     with client.websocket_connect("/client/ws") as browser:
         browser.receive_json()
-        with client.websocket_connect("/computer/ws?id=93") as turtle:
+        with device_connect(client, 93) as turtle:
             register(turtle)
             browser.receive_json()
             turtle.send_json({"message": "block", "data": {"x": 1, "y": 63, "z": 0, "name": "minecraft:stone"}})
@@ -83,6 +84,9 @@ def test_live_blocks_and_movement_clear_old_block(client, session):
 
 def test_log_retention_is_bounded_and_survives_connections(client, session, monkeypatch):
     monkeypatch.setattr(telemetry_service, "LOG_RETENTION", 3)
+    from tests.auth_helpers import Computer as OwnedComputer
+    session.add(OwnedComputer(id=94, x=94, y=63, z=0))
+    session.commit()
     for number in range(5):
         telemetry_service.append_log(94, "info", str(number))
     assert [row.message for row in session.exec(select(TurtleLog).order_by(TurtleLog.id))] == ["2", "3", "4"]
@@ -93,7 +97,9 @@ def test_slow_client_queue_is_bounded():
     async def exercise():
         events = ClientEvents()
         socket = object()
-        queue = events.subscribe(socket, {})
+        from types import SimpleNamespace
+        context = SimpleNamespace(scope=lambda: SimpleNamespace(allows=lambda *args: True))
+        queue = events.subscribe(socket, {}, context)
         for _ in range(256):
             await events.publish("computer", {})
         assert socket not in events.clients
@@ -109,7 +115,7 @@ def test_heartbeat_timeout_marks_turtle_offline(client, session, monkeypatch):
     monkeypatch.setattr(get_settings(), "heartbeat_timeout", 0.2)
     with client.websocket_connect("/client/ws") as browser:
         browser.receive_json()
-        with client.websocket_connect("/computer/ws?id=95") as turtle:
+        with device_connect(client, 95) as turtle:
             register(turtle)
             browser.receive_json()
             with pytest.raises(WebSocketDisconnect) as closed:
@@ -119,9 +125,9 @@ def test_heartbeat_timeout_marks_turtle_offline(client, session, monkeypatch):
 
 
 def test_duplicate_connection_does_not_mark_replacement_offline(client, session):
-    with client.websocket_connect("/computer/ws?id=96") as first:
+    with device_connect(client, 96) as first:
         register(first)
-        with client.websocket_connect("/computer/ws?id=96") as second:
+        with device_connect(client, 96) as second:
             register(second, label="Replacement")
             second.send_json({"message": "heartbeat", "data": {"x": 0, "y": 63, "z": 0, "direction": "south"}})
             assert second.receive_json()["message"] == "heartbeat"

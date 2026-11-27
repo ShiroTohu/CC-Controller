@@ -5,9 +5,14 @@ from sqlalchemy import UniqueConstraint
 
 class Computer(SQLModel, table=True):
     """Computer database model."""
-    __table_args__ = (UniqueConstraint("x", "y", "z", name="uix_computer_xyz"),)
+    __table_args__ = (UniqueConstraint("org_id", "world_id", "dimension", "owner_id", "x", "y", "z", name="uix_computer_scope_xyz"),)
     
     id: int = Field(default=None, primary_key=True)
+    org_id: int | None = Field(default=None, foreign_key="organisation.id", index=True)
+    owner_id: int | None = Field(default=None, foreign_key="user.id", index=True)
+    world_id: int | None = Field(default=None, foreign_key="world.id", index=True)
+    dimension: str = "minecraft:overworld"
+    minecraft_id: int | None = None
     label: str = Field(default="", index=True, max_length=100)
     type: str = Field(default="computer", max_length=50)
     x: int = Field(index=True)

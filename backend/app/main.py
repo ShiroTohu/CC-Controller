@@ -1,6 +1,7 @@
 """Main FastAPI application."""
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
@@ -12,6 +13,7 @@ from app.core.config import get_settings, get_computers_folder
 from app.api.v1.router import api_router
 from app.core.database import create_db_and_tables, get_engine
 from app.core.logging import setup_logging, get_logger
+from app.core.http_security import RequestBodyLimit
 from app.models.computers import Computer
 from app.websockets import computer, client
 from app.exceptions.handlers import (
@@ -34,6 +36,12 @@ async def lifespan(app: FastAPI):
     Runs on startup and shutdown.
     """
     # Startup
+    public = urlsplit(settings.public_base_url)
+    local = public.hostname in ("localhost", "127.0.0.1", "::1")
+    if (public.scheme != "https" and not (public.scheme == "http" and local)) or public.username or public.password:
+        raise RuntimeError("PUBLIC_BASE_URL must use HTTPS outside loopback development")
+    if public.scheme == "https" and not settings.secure_cookies:
+        raise RuntimeError("Set SECURE_COOKIES=true for HTTPS deployments")
     create_db_and_tables()
     
     # Reconcile computer online status - clear stale state from crashes
@@ -60,11 +68,21 @@ app = FastAPI(
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=list({*settings.cors_origins, f"{urlsplit(settings.public_base_url).scheme}://{urlsplit(settings.public_base_url).netloc}"}),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RequestBodyLimit)
+
+
+@app.middleware("http")
+async def private_responses(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 # Register exception handlers
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
@@ -161,7 +179,7 @@ def download_computer_file(file_path: str):
     try:
         requested_file = requested_file.resolve()
         computers_folder = computers_folder.resolve()
-        if not str(requested_file).startswith(str(computers_folder)):
+        if not requested_file.is_relative_to(computers_folder):
             logger.warning(f"Path traversal attempt: {file_path}")
             raise StarletteHTTPException(status_code=403, detail="Access denied")
     except Exception as e:

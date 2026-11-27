@@ -2,8 +2,7 @@
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from app.models.computers import Computer
-from app.models.blocks import Block
+from tests.auth_helpers import Computer, Block
 
 
 def test_create_computer(client: TestClient, session: Session):
@@ -217,7 +216,7 @@ def test_execute_command(client: TestClient, session: Session):
     
     # The actual response depends on websocket availability
     # We should at least check it doesn't crash
-    assert response.status_code in [200, 400, 503]  # 200 success, 400/503 if computer not connected
+    assert response.status_code == 501  # Structured turtle client does not execute arbitrary Lua.
 
 
 def test_execute_command_empty(client: TestClient, session: Session):
@@ -334,4 +333,3 @@ def test_update_computer_to_block_coordinates(client: TestClient, session: Sessi
     assert "already exists" in response.json()["error"]["message"].lower()
     assert "block" in response.json()["error"]["message"].lower()
     assert "(100, 64, 100)" in response.json()["error"]["message"]
-

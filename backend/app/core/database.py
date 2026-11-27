@@ -37,6 +37,9 @@ def clear_engine_override():
 
 def create_db_and_tables():
     """Create database tables."""
+    from app.models import auth  # noqa: F401 - register identity tables
+    from app.core.migrations import migrate_ownership
+    migrate_ownership(get_engine())
     SQLModel.metadata.create_all(get_engine())
 
 

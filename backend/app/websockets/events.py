@@ -1,39 +1,85 @@
-"""Single-process, bounded fan-out. A slow browser must not block turtles."""
+"""Bounded fan-out with fresh, per-recipient authorization on every event."""
 import asyncio
 import json
 from contextlib import suppress
-
+from dataclasses import dataclass
+from time import time
 from fastapi import WebSocket
+from sqlmodel import Session
+
+from app.core.database import get_engine
+from app.models.auth import BrowserSession, User
+from app.services.access import get_scope
+
+
+@dataclass
+class StreamContext:
+    session_hash: str
+    user_id: int
+    org_id: int
+    world_id: int
+    dimension: str
+
+    def scope(self):
+        with Session(get_engine()) as session:
+            record = session.get(BrowserSession, self.session_hash)
+            user = session.get(User, self.user_id)
+            if not record or record.user_id != self.user_id or record.expires_at <= time() or not user or not user.enabled:
+                return None
+            return get_scope(session, user, self.world_id, self.dimension)
+
+
+@dataclass
+class Subscription:
+    queue: asyncio.Queue
+    context: StreamContext
 
 
 class ClientEvents:
     def __init__(self):
-        self.clients: dict[WebSocket, asyncio.Queue] = {}
+        self.clients: dict[WebSocket, Subscription] = {}
 
-    def subscribe(self, websocket: WebSocket, snapshot: dict) -> asyncio.Queue:
+    def subscribe(self, websocket: WebSocket, snapshot: dict, context: StreamContext) -> asyncio.Queue:
         queue = asyncio.Queue(maxsize=256)
         queue.put_nowait({"message": "snapshot", "data": snapshot})
-        self.clients[websocket] = queue
+        self.clients[websocket] = Subscription(queue, context)
         return queue
 
+    def stop(self, websocket):
+        subscription = self.clients.pop(websocket, None)
+        if subscription:
+            while not subscription.queue.empty():
+                subscription.queue.get_nowait()
+            subscription.queue.put_nowait(None)
+
+    async def invalidate(self, *, org_id=None, user_id=None):
+        for websocket, subscription in list(self.clients.items()):
+            context = subscription.context
+            if (org_id is None or context.org_id == org_id) and (user_id is None or context.user_id == user_id):
+                self.stop(websocket)
+
     async def publish(self, message: str, data: dict):
-        for websocket, queue in list(self.clients.items()):
-            try:
-                queue.put_nowait({"message": message, "data": data})
-            except asyncio.QueueFull:
-                self.clients.pop(websocket, None)
-                # Tell the writer to close; do not wait for a slow network here.
-                while not queue.empty():
-                    queue.get_nowait()
-                queue.put_nowait(None)
+        for websocket, subscription in list(self.clients.items()):
+            scope = subscription.context.scope()
+            if scope is None:
+                self.stop(websocket)
+            elif scope.allows(data, message):
+                try:
+                    subscription.queue.put_nowait({"message": message, "data": data})
+                except asyncio.QueueFull:
+                    self.stop(websocket)
 
     async def write(self, websocket: WebSocket, queue: asyncio.Queue):
         while True:
             event = await queue.get()
             if event is None:
                 with suppress(Exception):
-                    await asyncio.wait_for(websocket.close(code=1013), timeout=5)
+                    await asyncio.wait_for(websocket.close(code=4003, reason="Resynchronize authorization"), timeout=5)
                 return
+            subscription = self.clients.get(websocket)
+            if subscription is None or subscription.context.scope() is None:
+                self.stop(websocket)
+                continue
             await asyncio.wait_for(websocket.send_text(json.dumps(event)), timeout=5)
 
 

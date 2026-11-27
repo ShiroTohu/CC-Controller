@@ -8,9 +8,12 @@ authors = [
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "authlib>=1.6,<2",
     "coverage>=7.12.0",
     "fastapi[standard]>=0.121.0,<0.122.0",
+    "httpx>=0.28,<1",
     "mkdocs-material>=9.7.0",
+    "pwdlib[argon2]>=0.3,<0.4",
     "pydantic-settings>=2.12.0",
     "pytest>=9.0.0",
     "sqlmodel>=0.0.27,<0.0.28",

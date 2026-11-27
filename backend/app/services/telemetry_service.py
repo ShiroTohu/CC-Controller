@@ -4,9 +4,9 @@ from sqlalchemy import delete
 from sqlmodel import Session, select
 
 from app.core.database import get_engine
-from app.models.blocks import Block
 from app.models.computers import Computer
 from app.models.turtle_logs import TurtleLog
+from app.services.access import Scope
 
 LOG_RETENTION = 1000  # Per computer, not per connection.
 
@@ -19,20 +19,29 @@ def serialize(row) -> dict:
     return data
 
 
-def recent_logs(session: Session, computer_id: int | None = None, limit: int = 200):
+def recent_logs(session: Session, computer_id: int | None = None, limit: int = 200, *, scope: Scope | None = None):
     query = select(TurtleLog)
+    if scope is not None:
+        visible = scope.query(Computer).with_only_columns(Computer.id)
+        query = query.where(TurtleLog.computer_id.in_(visible))
     if computer_id is not None:
         query = query.where(TurtleLog.computer_id == computer_id)
     rows = session.exec(query.order_by(TurtleLog.id.desc()).limit(limit)).all()
-    return [serialize(row) for row in reversed(rows)]
+    return [serialize_log(session, row) for row in reversed(rows)]
 
 
-def snapshot() -> dict:
+def serialize_log(session, entry):
+    computer = session.get(Computer, entry.computer_id)
+    return {**serialize(entry), **{key: getattr(computer, key) for key in ("org_id", "owner_id", "world_id", "dimension")}}
+
+
+def snapshot(scope: Scope) -> dict:
     with Session(get_engine()) as session:
+        from app.services.block_service import BlockService
         return {
-            "computers": [serialize(row) for row in session.exec(select(Computer)).all()],
-            "blocks": [serialize(row) for row in session.exec(select(Block)).all()],
-            "logs": recent_logs(session),
+            "computers": [serialize(row) for row in session.exec(scope.query(Computer)).all()],
+            "blocks": [serialize(row) for row in BlockService(session, scope).get_all_blocks()],
+            "logs": recent_logs(session, scope=scope),
         }
 
 
@@ -48,4 +57,4 @@ def append_log(computer_id: int, level: str, message: str) -> dict:
         session.exec(delete(TurtleLog).where(TurtleLog.id.in_(stale_ids)))
         session.commit()
         session.refresh(entry)
-        return serialize(entry)
+        return serialize_log(session, entry)

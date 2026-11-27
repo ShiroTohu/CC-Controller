@@ -7,6 +7,7 @@ from sqlmodel import Session
 
 from app.models.computers import Computer
 from .conftest import create_test_computer, send_json_message, create_register_data, create_block_data, create_command_data
+from tests.auth_helpers import device_connect
 
 
 def test_computer_websocket_register_message(client: TestClient, session: Session):
@@ -25,7 +26,7 @@ def test_computer_websocket_register_message(client: TestClient, session: Sessio
         }
     }
     
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         # Send register message
         websocket.send_text(json.dumps(register_data))
         
@@ -57,7 +58,7 @@ def test_computer_websocket_block_message(client: TestClient, session: Session):
         }
     }
     
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         # Send block message (currently just logged, not stored)
         websocket.send_text(json.dumps(block_data))
         
@@ -77,7 +78,7 @@ def test_computer_websocket_command_message(client: TestClient, session: Session
         }
     }
     
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         # Send command message (currently just handled, not stored)
         websocket.send_text(json.dumps(command_data))
         
@@ -93,7 +94,7 @@ def test_computer_websocket_unknown_message(client: TestClient, session: Session
         "data": {"some": "data"}
     }
     
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         # Send unknown message type (should be logged as warning)
         websocket.send_text(json.dumps(unknown_data))
         
@@ -105,7 +106,7 @@ def test_computer_websocket_invalid_json(client: TestClient, session: Session):
     """Test handling of invalid JSON from computer."""
     computer_id = 13
     
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         # Send invalid JSON
         websocket.send_text("this is not json")
 
@@ -119,7 +120,7 @@ def test_computer_websocket_missing_message_type(client: TestClient, session: Se
         # Missing "message" field
     }
     
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         # Send message without type (should be handled gracefully)
         websocket.send_text(json.dumps(invalid_data))
         
@@ -152,7 +153,7 @@ def test_computer_websocket_register_overwrites_existing(client: TestClient, ses
         }
     }
     
-    with client.websocket_connect(f"/computer/ws?id={computer_id}") as websocket:
+    with device_connect(client, computer_id) as websocket:
         websocket.send_text(json.dumps(register_data))
         
         time.sleep(0.1)
@@ -160,4 +161,3 @@ def test_computer_websocket_register_overwrites_existing(client: TestClient, ses
     # Note: Due to SQLAlchemy merge behavior, this might create a new row
     # or update the existing one depending on session state
     # The test verifies the register handler was called
-

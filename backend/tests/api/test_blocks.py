@@ -2,8 +2,7 @@
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from app.models.blocks import Block
-from app.models.computers import Computer
+from tests.auth_helpers import Block, Computer
 
 
 def test_create_block(client: TestClient):
@@ -299,4 +298,3 @@ def test_create_block_where_computer_exists(client: TestClient, session: Session
     assert "already exists" in response.json()["error"]["message"].lower()
     assert "computer" in response.json()["error"]["message"].lower()
     assert "(50, 64, 50)" in response.json()["error"]["message"]
-

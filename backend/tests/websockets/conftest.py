@@ -68,6 +68,7 @@ def create_test_computer(
         Created Computer instance
     """
     computer = Computer(
+        org_id=1, owner_id=1, world_id=1,
         id=computer_id,
         label=label,
         type=computer_type,
@@ -170,4 +171,3 @@ def create_command_data(
         "command": command,
         "result": result
     }
-

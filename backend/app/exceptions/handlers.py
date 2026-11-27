@@ -26,6 +26,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     
     return JSONResponse(
         status_code=exc.status_code,
+        headers=exc.headers,
         content={
             "error": {
                 "type": "http_error",
@@ -48,9 +49,10 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     Returns:
         JSON response with validation error details
     """
-    logger.warning(
-        f"Validation error on {request.method} {request.url.path}: {exc.errors()}"
-    )
+    # Pydantic's default errors include the submitted input (passwords/keys).
+    details = [{key: value for key, value in error.items() if key in ("type", "loc", "msg")}
+               for error in exc.errors()]
+    logger.warning("Validation error on %s %s", request.method, request.url.path)
     
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -59,7 +61,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
                 "type": "validation_error",
                 "status_code": status.HTTP_422_UNPROCESSABLE_ENTITY,
                 "message": "Validation failed",
-                "details": exc.errors(),
+                "details": details,
                 "path": str(request.url.path)
             }
         }
@@ -77,10 +79,7 @@ async def general_exception_handler(request: Request, exc: Exception):
     Returns:
         JSON response with error details
     """
-    logger.error(
-        f"Unhandled exception on {request.method} {request.url.path}: {exc}",
-        exc_info=True
-    )
+    logger.error("Unhandled %s on %s %s", type(exc).__name__, request.method, request.url.path)
     
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -93,4 +92,3 @@ async def general_exception_handler(request: Request, exc: Exception):
             }
         }
     )
-
