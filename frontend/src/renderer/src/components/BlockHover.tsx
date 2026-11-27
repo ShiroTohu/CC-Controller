@@ -1,0 +1,119 @@
+import { useEffect, useMemo, useRef } from 'react'
+import type { RefObject } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import { BoxGeometry, Matrix4, Vector2, Vector3 } from 'three'
+import type { LineSegments } from 'three'
+import type { BlockData } from './BlockData'
+import type { ComputerData } from '../lib/worldState'
+import { createBlockPicker, easeBlockOutline } from '../lib/blockPicking'
+import { VIEW_DISTANCE } from './WorldGrid'
+
+export function BlockHover({
+  blocks,
+  computers,
+  tooltip
+}: {
+  blocks: BlockData[]
+  computers: ComputerData[]
+  tooltip: RefObject<HTMLDivElement | null>
+}): React.JSX.Element {
+  const canvas = useThree((state) => state.gl.domElement)
+  const outline = useRef<LineSegments>(null)
+  const pointer = useRef({ inside: false, dragging: false, x: 0, y: 0, dirty: true })
+  const elapsed = useRef(0)
+  const lastCamera = useMemo(() => new Matrix4(), [])
+  const normalized = useMemo(() => new Vector2(), [])
+  const targetPosition = useMemo(() => new Vector3(), [])
+  const pick = useMemo(() => createBlockPicker(VIEW_DISTANCE), [])
+  const box = useMemo(() => new BoxGeometry(1.004, 1.004, 1.004), [])
+
+  useEffect(() => () => box.dispose(), [box])
+  useEffect(() => {
+    pointer.current.dirty = true
+  }, [blocks, computers])
+  useEffect(() => {
+    const hide = () => {
+      if (outline.current) outline.current.visible = false
+      if (tooltip.current) tooltip.current.hidden = true
+    }
+    const move = (event: PointerEvent) => {
+      const state = pointer.current
+      state.x = event.clientX
+      state.y = event.clientY
+      state.inside = event.pointerType !== 'touch'
+      state.dragging = event.buttons !== 0
+      state.dirty = true
+      if (!state.inside || state.dragging) hide()
+    }
+    const leave = () => {
+      pointer.current.inside = false
+      hide()
+    }
+    canvas.addEventListener('pointerenter', move)
+    canvas.addEventListener('pointermove', move)
+    canvas.addEventListener('pointerdown', move)
+    canvas.addEventListener('pointerup', move)
+    canvas.addEventListener('pointerleave', leave)
+    canvas.addEventListener('pointercancel', leave)
+    return () => {
+      canvas.removeEventListener('pointerenter', move)
+      canvas.removeEventListener('pointermove', move)
+      canvas.removeEventListener('pointerdown', move)
+      canvas.removeEventListener('pointerup', move)
+      canvas.removeEventListener('pointerleave', leave)
+      canvas.removeEventListener('pointercancel', leave)
+      hide()
+    }
+  }, [canvas, tooltip])
+
+  useFrame((_, delta) => {
+    if (outline.current?.visible) {
+      // Frame-rate-independent easing, with no overshoot into neighboring blocks.
+      easeBlockOutline(outline.current.position, targetPosition, delta)
+    }
+  })
+
+  useFrame(({ scene, camera }, delta) => {
+    elapsed.current += delta
+    const state = pointer.current
+    const label = tooltip.current
+    const edges = outline.current
+    if (!state.inside || state.dragging || !label || !edges || elapsed.current < 1 / 30) return
+    camera.updateMatrixWorld()
+    if (!state.dirty && lastCamera.equals(camera.matrixWorld) && elapsed.current < 0.25) return
+    elapsed.current = 0
+    state.dirty = false
+    lastCamera.copy(camera.matrixWorld)
+    const bounds = canvas.getBoundingClientRect()
+    const x = state.x - bounds.left
+    const y = state.y - bounds.top
+    if (x < 0 || y < 0 || x >= bounds.width || y >= bounds.height) {
+      edges.visible = false
+      label.hidden = true
+      return
+    }
+    normalized.set((x / bounds.width) * 2 - 1, -(y / bounds.height) * 2 + 1)
+    const block = pick(scene, camera, normalized)
+    const alreadyVisible = edges.visible
+    edges.visible = !!block
+    label.hidden = !block
+    if (!block) return
+    targetPosition.set(block.x, block.y, block.z)
+    if (!alreadyVisible) edges.position.copy(targetPosition)
+    if (label.textContent !== block.name) label.textContent = block.name
+    const left = Math.max(8, Math.min(x + 14, bounds.width - label.offsetWidth - 8))
+    const top = Math.max(
+      8,
+      y + 14 + label.offsetHeight > bounds.height - 8 ? y - label.offsetHeight - 14 : y + 14
+    )
+    label.style.transform = `translate(${left}px, ${top}px)`
+    label.dataset.block = `${block.x},${block.y},${block.z}`
+  })
+
+  return (
+    <lineSegments ref={outline} visible={false} renderOrder={1} raycast={() => null}>
+      <edgesGeometry args={[box]} />
+      <lineBasicMaterial color="#ffffff" depthWrite={false} toneMapped={false} />
+    </lineSegments>
+  )
+}

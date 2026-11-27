@@ -100,6 +100,17 @@ entry. The log viewer uses Radix Scroll Area and retains severity colors and
 timestamps. On narrow screens, the viewport, turtle list, and logs stack vertically.
 This is a layout change only: stream permissions, server retention, and the
 200-entry browser history cap are unchanged.
+The visible history-retention banner has been removed from the log panel.
+
+Hover a mapped block in the viewport to outline it and show its full namespaced
+block name beside the cursor. The outline eases between hovered blocks without
+overshoot; the label follows the pointer and stays within the viewport. Hover
+inspection hides during camera drags, over empty space/turtle bodies, and when
+leaving the viewport. It refreshes when blocks or the camera change, including
+removal of a block while the pointer is stationary. Tooltip and outline do not
+intercept clicks or change turtle selection, and the outline is excluded from
+the footer's geometry counts. Touch camera gestures do not activate hover labels.
+Run `yarn test:picking` for ray-picking, occlusion, live-data and easing checks.
 
 At the very bottom, a narrow full-width footer shows only **Blocks**, **Turtles**,
 and **Vertices** for geometry intersecting the camera frustum. The former floating

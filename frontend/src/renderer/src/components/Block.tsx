@@ -87,7 +87,7 @@ const InstancedBlockGroup = memo(function InstancedBlockGroup({ name, blocks }: 
   }, [blocks])
   
   return (
-    <instancedMesh ref={meshRef} args={[undefined, undefined, blocks.length]} userData={{ viewportKind: 'blocks' }}>
+    <instancedMesh ref={meshRef} args={[undefined, undefined, blocks.length]} userData={{ viewportKind: 'blocks', blocks }}>
       <boxGeometry args={[1, 1, 1]} />
       <meshStandardMaterial color={color} />
     </instancedMesh>

@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { InstancedBlocks } from './Block'
+import { BlockHover } from './BlockHover'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from './WorldGrid'
 import { Turtle } from './Turtle'
 import { TurtleDiagnostics } from './TurtleDiagnostics'
@@ -85,6 +86,7 @@ function Map({
   compassXYZ: boolean
 }): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
+  const blockTooltip = useRef<HTMLDivElement>(null)
   const [statistics, setStatistics] = useState({ blocks: 0, turtles: 0, vertices: 0 })
   const [view, setView] = useState<{ direction: CompassDirection } | null>(null)
   const world = useWorldStream(worldId, dimension)
@@ -115,6 +117,7 @@ function Map({
           <directionalLight position={[10, 100, 5]} intensity={1} />
           <WorldGrid />
           <InstancedBlocks blocks={world.blocks} />
+          <BlockHover blocks={world.blocks} computers={world.computers} tooltip={blockTooltip} />
           {turtles.map((computer) => (
             <Turtle
               key={computer.id}
@@ -128,6 +131,7 @@ function Map({
           <CompassCamera compass={compass} />
           <ViewportStatisticsSampler onChange={setStatistics} />
         </Canvas>
+        <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
         <ViewportCompass
           compass={compass}
           xyz={compassXYZ}

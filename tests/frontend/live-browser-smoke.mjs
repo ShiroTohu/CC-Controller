@@ -186,8 +186,62 @@ try {
   const observedCell = { x: position.x + 2, y: position.y, z: position.z }
   send('block', { ...observedCell, name: 'minecraft:stone' })
   await waitForText(`Blocks: ${blockCount.result.value + 1}`)
+  // Focus places the camera at target + [8,8,8]. Project the test cell's +X
+  // offset using that known view, without exposing renderer internals to tests.
+  const hoverPoint = await command('Runtime.evaluate', { expression: `(() => {
+    const bounds = document.querySelector('.world-viewport').getBoundingClientRect();
+    const depth = 22 / Math.sqrt(3), tangent = Math.tan(75 * Math.PI / 360);
+    return { x: bounds.left + bounds.width / 2 + (2 / Math.sqrt(2)) * bounds.height / (2 * depth * tangent),
+      y: bounds.top + bounds.height / 2 + (2 / Math.sqrt(6)) * bounds.height / (2 * depth * tangent) };
+  })()`, returnByValue: true })
+  await command('Input.dispatchMouseEvent', { type:'mouseMoved', ...hoverPoint.result.value })
+  await waitForText('minecraft:stone')
+  const hovered = await command('Runtime.evaluate', { expression: `(() => {
+    const label = document.querySelector('.block-tooltip');
+    const box = label.getBoundingClientRect();
+    const view = document.querySelector('.world-viewport').getBoundingClientRect();
+    return { visible: !label.hidden, name: label.textContent,
+      block: label.dataset.block, passthrough: getComputedStyle(label).pointerEvents === 'none',
+      inside: box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom };
+  })()`, returnByValue: true })
+  assert.deepEqual(hovered.result.value, {visible:true, name:'minecraft:stone', block:`${observedCell.x},${observedCell.y},${observedCell.z}`, passthrough:true, inside:true})
+  const hoverScreenshot = await command('Page.captureScreenshot', { format:'png' })
+  await writeFile('/tmp/opencode/cc-block-hover.png', Buffer.from(hoverScreenshot.data, 'base64'))
+  await command('Input.dispatchMouseEvent', { type:'mousePressed', ...hoverPoint.result.value, button:'left', clickCount:1 })
+  const dragHidden = await command('Runtime.evaluate', { expression:`document.querySelector('.block-tooltip').hidden`, returnByValue:true })
+  assert.equal(dragHidden.result.value, true, 'Hover inspection must hide while dragging')
+  await command('Input.dispatchMouseEvent', { type:'mouseReleased', ...hoverPoint.result.value, button:'left', clickCount:1 })
+  await waitForText('minecraft:stone')
+  const adjacentCell = { ...observedCell, x:observedCell.x + 1 }
+  send('block', { ...adjacentCell, name:'minecraft:dirt' })
+  await waitForText(`Blocks: ${blockCount.result.value + 2}`)
+  const adjacentPoint = await command('Runtime.evaluate', { expression: `(() => {
+    const bounds = document.querySelector('.world-viewport').getBoundingClientRect();
+    const depth = 21 / Math.sqrt(3), tangent = Math.tan(75 * Math.PI / 360);
+    return { x: bounds.left + bounds.width / 2 + (3 / Math.sqrt(2)) * bounds.height / (2 * depth * tangent),
+      y: bounds.top + bounds.height / 2 + (3 / Math.sqrt(6)) * bounds.height / (2 * depth * tangent) };
+  })()`, returnByValue:true })
+  await command('Input.dispatchMouseEvent', { type:'mouseMoved', ...adjacentPoint.result.value })
+  await waitForText('minecraft:dirt')
+  const adjacentHover = await command('Runtime.evaluate', { expression:`document.querySelector('.block-tooltip').dataset.block`, returnByValue:true })
+  assert.equal(adjacentHover.result.value, `${adjacentCell.x},${adjacentCell.y},${adjacentCell.z}`)
+  await command('Input.dispatchMouseEvent', { type:'mouseMoved', x:20, y:650 })
+  const leftViewport = await command('Runtime.evaluate', { expression:`document.querySelector('.block-tooltip').hidden`, returnByValue:true })
+  assert.equal(leftViewport.result.value, true, 'Tooltip must hide outside the viewport')
+  await command('Input.dispatchMouseEvent', { type:'mouseMoved', ...hoverPoint.result.value })
+  await waitForText('minecraft:stone')
+  send('block', { ...adjacentCell, name:'minecraft:air' })
+  await waitForText(`Blocks: ${blockCount.result.value + 1}`)
   send('block', { ...observedCell, name: 'minecraft:air' })
   await waitForText(`Blocks: ${blockCount.result.value}`)
+  await command('Runtime.evaluate', { expression: `new Promise((resolve, reject) => {
+    const deadline = performance.now() + 3000;
+    function check() {
+      if (document.querySelector('.block-tooltip').hidden) return resolve();
+      if (performance.now() > deadline) return reject(new Error('Removed block still hovered'));
+      requestAnimationFrame(check);
+    } check();
+  })`, awaitPromise:true })
   const reloaded = new Promise((resolve) => { onLoad = resolve })
   await command('Page.reload')
   await reloaded
@@ -224,11 +278,12 @@ try {
       fullHeightSide: Math.abs(side.getBoundingClientRect().bottom - footer.top) < 1,
       belowMap: bounds.top >= map.bottom - 1,
       noSideLogs: !side.querySelector('[role="log"]'),
+      noHistoryBanner: !panel.querySelector('small'),
       selected: panel.querySelector('header').textContent.includes('Logs · #${device.device_id}'),
       containsDiagnostic: panel.textContent.includes('Smoke-test diagnostic')
     };
   })()`, returnByValue: true })
-  assert.deepEqual(panelLayout.result.value, {bottom:true, viewportWidth:true, fullHeightSide:true, belowMap:true, noSideLogs:true, selected:true, containsDiagnostic:true})
+  assert.deepEqual(panelLayout.result.value, {bottom:true, viewportWidth:true, fullHeightSide:true, belowMap:true, noSideLogs:true, noHistoryBanner:true, selected:true, containsDiagnostic:true})
   await command('Runtime.evaluate', { expression: `document.querySelector('.turtle-log-panel button').click()` })
   await waitForText('All turtle logs')
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('article')].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('.turtle-select').click()` })
@@ -367,7 +422,7 @@ try {
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
   await waitForValue('.account-tools input[aria-label="Password-reset key"]', '')
   assert.deepEqual(errors, [], 'Browser console errors')
-  console.log('Browser smoke passed: auth/admin, enrollment, bottom logs, statistics footer, responsive layout, camera gizmo and logout/data clearing')
+  console.log('Browser smoke passed: auth/admin, block hover/name/live removal, logs without banner, statistics footer, responsive layout, camera gizmo and logout/data clearing')
 } finally {
   clearInterval(heartbeat)
   turtle.close()

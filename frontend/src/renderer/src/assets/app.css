@@ -116,6 +116,22 @@ button:focus-visible,
   color: #aaa;
   font: 11px/1.5 monospace;
 }
+.block-tooltip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  pointer-events: none;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid #666;
+  border-radius: 4px;
+  background: #181818ef;
+  color: #eee;
+  font: 12px monospace;
+  overflow-wrap: anywhere;
+}
 .turtle-diagnostics {
   grid-area: diagnostics;
   min-height: 0;
@@ -202,9 +218,6 @@ button:focus-visible,
   display: flex;
   gap: 8px;
   flex-shrink: 0;
-}
-.turtle-log-panel small {
-  color: #aaa;
 }
 .turtle-diagnostics p,
 .turtle-diagnostics small {
