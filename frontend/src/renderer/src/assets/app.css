@@ -241,33 +241,108 @@ button:focus-visible,
 .stream-status.live {
   color: #65e5b2;
 }
-.turtle-list {
-  overflow-y: auto;
+.device-panel-body {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
   min-height: 0;
   flex: 1;
 }
-.turtle-list article {
+.device-tree {
+  min-height: 0;
+  overflow: auto;
+}
+.device-tree-root-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px;
-  border: 1px solid #444;
+  gap: 6px;
+  padding: 6px 3px;
+  cursor: pointer;
   border-radius: 4px;
-  margin-bottom: 6px;
 }
-.turtle-list article.selected {
-  border-color: #65e5b2;
+.device-tree-root:focus-visible {
+  outline: none;
 }
-.turtle-select {
+.device-tree-root:focus-visible > .device-tree-root-row {
+  outline: 2px solid #65e5b2;
+  outline-offset: -2px;
+}
+.device-tree-root-row:hover {
+  background: #292929;
+}
+.device-tree-chevron {
+  width: 10px;
+}
+.device-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: #b9c9c3;
+}
+.device-count {
+  margin-left: auto;
+  color: #aaa;
+}
+.device-tree-children {
+  border-left: 1px solid #444;
+  margin-left: 12px;
+  padding-left: 7px;
+}
+.turtle-diagnostics .device-tree-item {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 4px;
   text-align: left;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
   background: transparent;
   border: none;
+  border-left: 2px solid transparent;
+}
+.turtle-diagnostics .device-tree-item[aria-selected='true'] {
+  background: #243a32;
+  border-left-color: #65e5b2;
+}
+.device-tree-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-tree-name small {
+  display: block;
+  font-size: 10px;
+}
+.device-connection {
+  color: #aaa;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+.device-connection.online {
+  color: #65e5b2;
+}
+.selected-device-diagnostics {
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid #444;
+  padding-top: 10px;
+}
+.selected-device-diagnostics header strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.device-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 10px 0;
+}
+.device-details dt {
+  color: #aaa;
+}
+.device-details dd {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 .turtle-log-scroll {

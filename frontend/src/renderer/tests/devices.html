@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Device explorer test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { DeviceExplorer } from '../src/components/DeviceExplorer'
+      import { TurtleLogPanel } from '../src/components/TurtleLogPanel'
+      import { ResizableWorldLayout } from '../src/components/ResizableWorldLayout'
+      import '../src/assets/app.css'
+      const base = {
+        x: 1,
+        y: 63,
+        z: 2,
+        direction: 'north',
+        online: true,
+        last_online: new Date().toISOString()
+      }
+      const initial = [
+        { ...base, id: 7, type: 'computer', label: 'Base terminal' },
+        { ...base, id: 11, type: 'turtle', label: '', online: false },
+        {
+          ...base,
+          id: 2,
+          type: 'turtle',
+          label: 'Scout',
+          exploration_status: 'running',
+          exploration_reason: 'Exploring'
+        }
+      ]
+      const logs = [
+        { id: 1, computer_id: 2, level: 'info', message: 'Scout log', timestamp: base.last_online },
+        {
+          id: 2,
+          computer_id: 7,
+          level: 'info',
+          message: 'Computer log',
+          timestamp: base.last_online
+        }
+      ]
+      function Fixture() {
+        const [computers, setComputers] = React.useState(initial)
+        const [status, setStatus] = React.useState('live')
+        const [selectedId, onSelect] = React.useState(null)
+        window.deviceFixture = { setComputers, setStatus, onSelect, initial }
+        return React.createElement(
+          ResizableWorldLayout,
+          null,
+          React.createElement(
+            'div',
+            { className: 'world-viewport' },
+            React.createElement(
+              'button',
+              { id: 'select-on-map', onClick: () => onSelect(2) },
+              'Select Scout on map'
+            )
+          ),
+          React.createElement(DeviceExplorer, {
+            computers,
+            status,
+            selectedId,
+            onSelect,
+            onFocus: (computer) => {
+              window.focusedDevice = computer.id
+            }
+          }),
+          React.createElement(TurtleLogPanel, { logs, computers, selectedId, onSelect }),
+          React.createElement('footer', { className: 'world-footer' }, 'Statistics')
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+    </script>
+  </body>
+</html>

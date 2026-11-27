@@ -174,6 +174,7 @@ const heartbeat = setInterval(() => send('heartbeat', position), 5000)
 try {
   await waitForText(label)
   await waitForText('Online')
+  await command('Runtime.evaluate', { expression: `document.querySelector('[data-device-id="${device.device_id}"]').click()` })
   position = { x: position.x - 16, y: 64, z: 16, direction: 'west' }
   send('position', position)
   send('log', { level: 'error', message: 'Smoke-test diagnostic' })
@@ -292,6 +293,8 @@ try {
   const reloaded = new Promise((resolve) => { onLoad = resolve })
   await command('Page.reload')
   await reloaded
+  await waitForText(label)
+  await command('Runtime.evaluate', { expression: `document.querySelector('[data-device-id="${device.device_id}"]').click()` })
   await waitForText(`${position.x}, 64, 16`)
   await waitForText('Smoke-test diagnostic')
   await waitForText(`Blocks: ${blockCount.result.value}`)
@@ -333,8 +336,8 @@ try {
   })()`, returnByValue: true })
   assert.deepEqual(panelLayout.result.value, {bottom:true, viewportWidth:true, fullHeightSide:true, belowMap:true, noSideLogs:true, noHistoryBanner:true, selected:true, containsDiagnostic:true})
   await command('Runtime.evaluate', { expression: `document.querySelector('.turtle-log-panel button').click()` })
-  await waitForText('All turtle logs')
-  await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('article')].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('.turtle-select').click()` })
+  await waitForText('All device logs')
+  await command('Runtime.evaluate', { expression: `document.querySelector('[data-device-id="${device.device_id}"]').click()` })
   for (let index = 0; index < 20; index++) send('log', { level: 'info', message: `Bottom panel entry ${index} ` + 'details '.repeat(24) })
   await waitForText('Bottom panel entry 19')
   const filtered = await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('.turtle-logs > div')].every(row => row.textContent.includes('#${device.device_id} ['))`, returnByValue: true })

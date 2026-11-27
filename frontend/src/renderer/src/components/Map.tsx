@@ -6,7 +6,7 @@ import { TerrainBlocks } from './Block'
 import { BlockHover } from './BlockHover'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from './WorldGrid'
 import { Turtle } from './Turtle'
-import { TurtleDiagnostics } from './TurtleDiagnostics'
+import { DeviceExplorer } from './DeviceExplorer'
 import { TurtleLogPanel } from './TurtleLogPanel'
 import { ResizableWorldLayout } from './ResizableWorldLayout'
 import { ViewportStatisticsFooter, ViewportStatisticsSampler } from './ViewportStatistics'
@@ -139,7 +139,7 @@ function Map({
           onView={(direction) => setView({ direction })}
         />
       </div>
-      <TurtleDiagnostics
+      <DeviceExplorer
         computers={world.computers}
         status={world.status}
         selectedId={selectedId}

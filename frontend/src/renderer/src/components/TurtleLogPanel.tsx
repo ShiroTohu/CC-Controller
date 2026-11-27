@@ -39,15 +39,15 @@ export function TurtleLogPanel({
   }, [])
 
   return (
-    <section className="turtle-log-panel" aria-label="Turtle logs">
+    <section className="turtle-log-panel" aria-label="Device logs">
       <header>
         <strong>
           {selectedId === null
-            ? 'All turtle logs'
+            ? 'All device logs'
             : `Logs · #${selectedId}${selected?.label ? ` · ${selected.label}` : ''}`}
         </strong>
         <div className="turtle-log-actions">
-          <button onClick={() => onSelect(null)}>All turtles</button>
+          <button onClick={() => onSelect(null)}>All devices</button>
           <button
             onClick={() => {
               follow.current = true
@@ -64,7 +64,7 @@ export function TurtleLogPanel({
           ref={viewport}
           className="turtle-log-viewport"
           tabIndex={0}
-          aria-label="Turtle log history"
+          aria-label="Device log history"
           onScroll={() => {
             const element = viewport.current
             if (!element) return
