@@ -353,6 +353,30 @@ button:focus-visible,
   gap: 4px 8px;
   margin: 10px 0;
 }
+.device-diagnostics-summary {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.device-diagnostics-summary .device-details {
+  flex: 1;
+  min-width: 0;
+}
+.turtle-preview {
+  width: clamp(56px, 30%, 96px);
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  margin-top: 10px;
+  pointer-events: none;
+}
+.turtle-preview > div {
+  width: 100%;
+  height: 100%;
+}
+.turtle-preview span {
+  color: #aaa;
+  font-size: 10px;
+}
 .device-details dt {
   color: #aaa;
 }

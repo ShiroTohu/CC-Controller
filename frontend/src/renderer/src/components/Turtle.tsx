@@ -47,8 +47,19 @@ function TurtleBody(): React.JSX.Element {
 
   return (
     <group scale={model.scale} rotation={[0, TURTLE_MODEL_YAW, 0]}>
-      <primitive object={model.clone} position={model.center.clone().negate()} />
+      <primitive object={model.clone} position={model.center.clone().negate()} dispose={null} />
     </group>
+  )
+}
+
+/** Shared normalized asset; each view gets its own clone without disposing cached resources. */
+export function TurtleModel(): React.JSX.Element {
+  return (
+    <ModelBoundary>
+      <Suspense fallback={<FallbackBody />}>
+        <TurtleBody />
+      </Suspense>
+    </ModelBoundary>
   )
 }
 
@@ -102,11 +113,7 @@ export function Turtle({
       }}
     >
       <group ref={heading} rotation={[0, initialYaw.current, 0]}>
-        <ModelBoundary>
-          <Suspense fallback={<FallbackBody />}>
-            <TurtleBody />
-          </Suspense>
-        </ModelBoundary>
+        <TurtleModel />
       </group>
       <Html position={[0, 0.8, 0]} center style={{ pointerEvents: 'none' }}>
         <span className={`turtle-label ${selected ? 'selected' : ''}`}>

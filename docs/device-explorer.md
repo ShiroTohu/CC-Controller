@@ -19,6 +19,12 @@ Devices
 - Select an entry to show **its diagnostics beneath the tree**: type, status,
   position, facing, and age of its last report. Turtles also show available planner
   status/reason and a **Focus** button for the map camera.
+  A small 3D turtle preview spins beside the information (one revolution in about
+  30 seconds). It is decorative, not the turtle's reported heading. Computers do
+  not show this preview. It pauses when offscreen or the page is hidden, and stays
+  still when the browser requests reduced motion. The preview shares the existing
+  model asset and uses a low-resolution, demand-rendered view capped at 30 updates
+  per second; it does not add objects to the world or its statistics.
 - Device selection filters the bottom log panel. **All devices** restores combined
   logs and clears the selected-device diagnostics. Selecting a turtle in the 3D
   viewport uses the same selection as the tree and log panel.
@@ -70,7 +76,8 @@ terminal remains separately tracked in [the TODO list](TODO.md).
 The frontend build/typecheck and existing state tests remain applicable. The
 frontend-only browser fixture checks mixed device types, selection, diagnostics,
 log filtering, turtle focus, keyboard navigation, live updates, unavailable/empty
-states, and mobile layout:
+states, and mobile layout. It also compares rendered preview images to check real
+rotation and reduced-motion stillness, and checks that offscreen previews pause:
 
 ```sh
 node tests/frontend/device-explorer-smoke.mjs

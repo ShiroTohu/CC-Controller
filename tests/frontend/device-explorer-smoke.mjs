@@ -10,8 +10,10 @@ const socket = new WebSocket(tab.webSocketDebuggerUrl)
 await new Promise(resolve => socket.on('open',resolve))
 const pending = new Map(), errors = []
 let id=0
+let onLoad
 socket.on('message',raw => {
   const event=JSON.parse(raw)
+  if(event.method==='Page.loadEventFired' && onLoad) {onLoad();onLoad=undefined}
   if(event.method==='Runtime.exceptionThrown') errors.push(event.params.exceptionDetails.text)
   const entry=pending.get(event.id)
   if(!entry)return
@@ -35,6 +37,13 @@ async function act(expression) {
 const details = () => evaluate(`document.querySelector('.selected-device-diagnostics').innerText`)
 const selected = () => evaluate(`document.querySelector('[data-device-id][aria-selected="true"]')?.dataset.deviceId || null`)
 const split = () => evaluate(`(() => {const body=document.querySelector('.device-panel-body').getBoundingClientRect(),pane=document.querySelector('.device-explorer-pane').getBoundingClientRect();return {height:pane.height,available:body.height-6,ratio:pane.height/(body.height-6)}})()`)
+async function waitFor(condition) {
+  await evaluate(`new Promise((resolve,reject) => {
+    const deadline=performance.now()+10000;
+    function check() {if(${condition})return resolve(true);if(performance.now()>deadline)return reject(new Error('Preview state did not settle'));requestAnimationFrame(check)}check();
+  })`)
+}
+const pauseForPreview = () => evaluate(`new Promise(resolve => setTimeout(resolve,1100))`)
 async function key(key) {
   const native = key==='Enter' ? {windowsVirtualKeyCode:13,code:'Enter'} : key===' ' ? {windowsVirtualKeyCode:32,code:'Space'} : {}
   await command('Input.dispatchKeyEvent',{type:'keyDown',key,...native})
@@ -43,6 +52,8 @@ async function key(key) {
 }
 try {
   await command('Runtime.enable')
+  await command('Page.enable')
+  await command('Page.bringToFront')
   await command('Emulation.setDeviceMetricsOverride',{width:1200,height:800,deviceScaleFactor:1,mobile:false})
   await command('Page.navigate',{url:`${web}/tests/devices.html`})
   await evaluate(`new Promise((resolve,reject) => {
@@ -63,7 +74,9 @@ try {
   await key('ArrowUp')
   assert.ok(Math.abs((await split()).height-initialSplit.height-70)<1)
   const preferred=await evaluate(`JSON.parse(localStorage.getItem('cc-device-explorer-split-v1'))`)
+  const reloaded=new Promise(resolve => {onLoad=resolve})
   await command('Page.reload')
+  await reloaded
   await evaluate(`new Promise((resolve,reject) => {
     const deadline=performance.now()+10000;
     function check() {if(document.querySelectorAll('[data-device-id]').length===3) return resolve(true);
@@ -81,6 +94,7 @@ try {
   assert.match(await details(),/Base terminal/)
   assert.match(await details(),/Computer/)
   assert.equal(await evaluate(`!!document.querySelector('.selected-device-diagnostics button[aria-label^="Focus"]')`),false)
+  assert.equal(await evaluate(`!!document.querySelector('.turtle-preview')`),false)
   assert.match(await evaluate(`document.querySelector('.turtle-log-panel').innerText`),/Computer log/)
   assert.doesNotMatch(await evaluate(`document.querySelector('.turtle-log-panel').innerText`),/Scout log/)
   await act(`[...document.querySelectorAll('.turtle-log-panel button')].find(button => button.textContent==='All devices').click()`)
@@ -90,11 +104,34 @@ try {
   assert.match(await evaluate(`document.querySelector('.turtle-log-panel').innerText`),/Computer log/)
   await act(`document.querySelector('[data-device-root]').focus()`)
   await key('ArrowDown'); assert.equal(await selected(),'2')
+  assert.equal(await evaluate(`!!document.querySelector('.turtle-preview canvas')`),true)
+  await waitFor(`document.querySelector('.turtle-preview')?.dataset.spinning==='true'`)
+  await pauseForPreview()
+  const clip=await evaluate(`(() => {const r=document.querySelector('.turtle-preview').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`)
+  assert.ok(clip.width>=56 && clip.width<=96)
+  assert.ok(await evaluate(`(() => {const info=document.querySelector('.device-details').getBoundingClientRect(),preview=document.querySelector('.turtle-preview').getBoundingClientRect();return preview.left>=info.right && preview.top<info.bottom})()`),'Preview should sit beside the information')
+  const firstPreview=await command('Page.captureScreenshot',{format:'png',clip})
+  await pauseForPreview()
+  const rotatedPreview=await command('Page.captureScreenshot',{format:'png',clip})
+  assert.notEqual(firstPreview.data,rotatedPreview.data,'The 3D model must actually rotate')
+  await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+  await waitFor(`document.querySelector('.turtle-preview')?.dataset.spinning==='false'`)
+  await act('true')
+  const staticPreview=await command('Page.captureScreenshot',{format:'png',clip})
+  await pauseForPreview()
+  assert.equal((await command('Page.captureScreenshot',{format:'png',clip})).data,staticPreview.data,'Reduced motion must leave a still model')
+  await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]})
+  await waitFor(`document.querySelector('.turtle-preview')?.dataset.spinning==='true'`)
+  await act(`document.querySelector('.turtle-preview').style.transform='translateY(2000px)'`)
+  await waitFor(`document.querySelector('.turtle-preview')?.dataset.spinning==='false'`)
+  await act(`document.querySelector('.turtle-preview').style.transform=''`)
+  await waitFor(`document.querySelector('.turtle-preview')?.dataset.spinning==='true'`)
   assert.match(await details(),/Planner: running/)
   await act(`document.querySelector('.selected-device-diagnostics button[aria-label^="Focus"]').click()`)
   assert.equal(await evaluate('window.focusedDevice'),2)
   await act(`document.querySelector('[data-device-id="2"]').focus()`)
   await key('ArrowDown'); assert.equal(await selected(),'7')
+  assert.equal(await evaluate(`!!document.querySelector('.turtle-preview')`),false)
   await act(`document.querySelector('[data-device-id="11"]').focus()`)
   await key('Enter'); assert.equal(await selected(),'11')
   await act(`document.querySelector('[data-device-id="7"]').focus()`)
@@ -142,5 +179,5 @@ try {
   assert.match(await details(),/Computer 99/)
   assert.ok(await evaluate(`(() => {const tree=document.querySelector('.device-tree');return tree.scrollHeight>tree.clientHeight && tree.scrollTop>0})()`))
   assert.deepEqual(errors,[])
-  console.log('Device explorer browser check passed: 25% default, draggable/persistent split, device tree, diagnostics, keyboard, logs, offline/empty states and mobile layout')
+  console.log('Device explorer browser check passed: saved split, device tree, diagnostics, rotating 3D preview, reduced motion/offscreen pause, keyboard, logs and mobile layout')
 } finally {socket.close();await fetch(`${debug}/json/close/${tab.id}`)}

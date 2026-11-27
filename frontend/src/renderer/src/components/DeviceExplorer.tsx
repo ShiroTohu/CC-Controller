@@ -3,6 +3,7 @@ import type { KeyboardEvent } from 'react'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import { DevicePanelSplit } from './DevicePanelSplit'
+import { TurtlePreview } from './TurtlePreview'
 
 const deviceName = (computer: ComputerData) =>
   computer.label || `${computer.type === 'turtle' ? 'Turtle' : 'Computer'} #${computer.id}`
@@ -61,22 +62,25 @@ function SelectedDeviceDiagnostics({
           </button>
         )}
       </header>
-      <dl className="device-details">
-        <dt>Device</dt>
-        <dd>
-          #{computer.id} · {deviceType(computer)}
-        </dd>
-        <dt>Status</dt>
-        <dd>{connection(computer, status)}</dd>
-        <dt>Position</dt>
-        <dd>
-          {computer.x}, {computer.y}, {computer.z}
-        </dd>
-        <dt>Facing</dt>
-        <dd>{computer.direction || 'Unknown'}</dd>
-        <dt>Last seen</dt>
-        <dd>{Number.isFinite(age) ? `${age}s ago` : 'Unknown'}</dd>
-      </dl>
+      <div className="device-diagnostics-summary">
+        <dl className="device-details">
+          <dt>Device</dt>
+          <dd>
+            #{computer.id} · {deviceType(computer)}
+          </dd>
+          <dt>Status</dt>
+          <dd>{connection(computer, status)}</dd>
+          <dt>Position</dt>
+          <dd>
+            {computer.x}, {computer.y}, {computer.z}
+          </dd>
+          <dt>Facing</dt>
+          <dd>{computer.direction || 'Unknown'}</dd>
+          <dt>Last seen</dt>
+          <dd>{Number.isFinite(age) ? `${age}s ago` : 'Unknown'}</dd>
+        </dl>
+        {computer.type === 'turtle' && <TurtlePreview />}
+      </div>
       {computer.type === 'turtle' && computer.exploration_status && (
         <p>Planner: {computer.exploration_status}</p>
       )}
