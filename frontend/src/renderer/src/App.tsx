@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Map from './components/Map'
 import { Login } from './components/Login'
 import { AccessSettings } from './components/AccessSettings'
+import { SidebarAccountBar } from './components/SidebarAccountBar'
 import { api } from './lib/api'
 import type { Account, LoginOptions } from './lib/api'
 
@@ -11,6 +12,7 @@ function App(): React.JSX.Element {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [settings, setSettings] = useState(false)
+  const [loginOpen, setLoginOpen] = useState(false)
   const [compassXYZ, setCompassXYZ] = useState(true)
   const [worldId, setWorldId] = useState(0)
   const [dimension, setDimension] = useState('minecraft:overworld')
@@ -18,6 +20,7 @@ function App(): React.JSX.Element {
   const logout = useCallback(() => {
     setUser(null)
     setSettings(false)
+    setLoginOpen(false)
   }, [])
   const changeView = useCallback((world: number, dimension: string) => {
     setWorldId(world)
@@ -25,6 +28,7 @@ function App(): React.JSX.Element {
   }, [])
   const login = useCallback((account: Account) => {
     setUser(account)
+    setLoginOpen(false)
     setWorldId(account.worlds[0]?.id || 0)
   }, [])
   const refresh = useCallback(async () => {
@@ -48,11 +52,11 @@ function App(): React.JSX.Element {
       return
     }
     let stopped = false
-    const expired = () => {
+    const expired = (): void => {
       setUser(null)
       setSettings(false)
     }
-    const update = () => {
+    const update = (): void => {
       void refresh().catch(() => expired())
     }
     window.addEventListener('cc-auth-expired', expired)
@@ -88,20 +92,29 @@ function App(): React.JSX.Element {
         <button onClick={() => window.location.reload()}>Retry</button>
       </main>
     )
-  if (!user) return <Login options={options} onLogin={login} />
+  if (!user)
+    return (
+      <main className="signed-out-app">
+        <aside className="signed-out-sidebar" aria-label="Account sidebar">
+          <SidebarAccountBar
+            signedIn={false}
+            open={loginOpen}
+            onOpen={() => setLoginOpen((open) => !open)}
+          />
+          {loginOpen ? <Login options={options} onLogin={login} /> : <p>Log in to view devices.</p>}
+        </aside>
+      </main>
+    )
   return (
     <div className="authenticated-app">
-      {!settings && (
-        <button className="access-settings-toggle" onClick={() => setSettings(true)}>
-          Access settings
-        </button>
-      )}
       <div className="authenticated-map">
         <Map
           key={`${user.id}:${worldId}:${dimension}`}
           worldId={worldId}
           dimension={dimension}
           compassXYZ={compassXYZ}
+          onAccount={() => setSettings((open) => !open)}
+          accountOpen={settings}
         />
       </div>
       {settings && (

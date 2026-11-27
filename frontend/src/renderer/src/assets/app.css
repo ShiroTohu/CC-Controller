@@ -29,11 +29,57 @@ body {
   flex: 1;
   min-height: 0;
 }
-.access-settings-toggle {
-  position: absolute;
-  z-index: 20;
-  top: 46px;
-  left: 10px;
+.signed-out-app {
+  height: 100%;
+  display: flex;
+  justify-content: flex-end;
+  background: #1a1a1a;
+}
+.signed-out-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(310px, 100%);
+  min-width: 0;
+  padding: 12px;
+  box-sizing: border-box;
+  background: #202020;
+  border-left: 1px solid #383838;
+  font-size: 12px;
+}
+.signed-out-sidebar .login-controls {
+  position: static;
+  width: 100%;
+  min-height: 0;
+  max-height: none;
+  flex: 1;
+}
+.sidebar-account-bar {
+  height: var(--world-footer-height, 26px);
+  flex: 0 0 var(--world-footer-height, 26px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  margin: -12px -12px 0;
+  padding: 0 8px;
+  border-bottom: 1px solid #383838;
+  background: #181818;
+}
+.sidebar-account-bar button,
+.turtle-diagnostics .sidebar-account-bar button {
+  font:
+    11px/1.2 system-ui,
+    sans-serif;
+  padding: 2px 7px;
+  color: #ddd;
+  border: 1px solid #484848;
+  border-radius: 4px;
+  background: #292929;
+  cursor: pointer;
+}
+.sidebar-account-bar button:hover {
+  background: #383838;
 }
 .login-page {
   display: flex;
@@ -68,7 +114,6 @@ body {
 }
 .turtle-diagnostics button,
 .turtle-log-panel button,
-.access-settings-toggle,
 .login-page > button {
   font: inherit;
   color: inherit;
@@ -80,7 +125,6 @@ body {
 }
 .turtle-diagnostics button:hover,
 .turtle-log-panel button:hover,
-.access-settings-toggle:hover,
 .login-page > button:hover {
   background: #383838;
 }

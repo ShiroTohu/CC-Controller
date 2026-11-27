@@ -6,6 +6,7 @@ import { TurtlePreview } from './TurtlePreview'
 import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
+import { SidebarAccountBar } from './SidebarAccountBar'
 
 function SelectedDeviceDiagnostics({
   computer,
@@ -108,19 +109,24 @@ export function DeviceExplorer({
   status,
   selectedId,
   onSelect,
-  onFocus
+  onFocus,
+  onAccount,
+  accountOpen = false
 }: {
   computers: ComputerData[]
   status: StreamStatus
   selectedId: number | null
   onSelect: (id: number | null) => void
   onFocus: (computer: ComputerData) => void
+  onAccount?: () => void
+  accountOpen?: boolean
 }): React.JSX.Element {
   const devices = useMemo(() => [...computers].sort((a, b) => a.id - b.id), [computers])
   const selected = devices.find((computer) => computer.id === selectedId)
 
   return (
     <aside className="turtle-diagnostics device-explorer" aria-label="Device explorer">
+      {onAccount && <SidebarAccountBar signedIn open={accountOpen} onOpen={onAccount} />}
       <DevicePanelSplit
         explorer={
           <>

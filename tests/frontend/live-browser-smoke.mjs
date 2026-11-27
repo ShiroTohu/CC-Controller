@@ -80,6 +80,8 @@ await command('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, 
 const loaded = new Promise((resolve) => { onLoad = resolve })
 await command('Page.navigate', { url: web })
 await loaded
+await waitForText('Log in to view devices.')
+await command('Runtime.evaluate', { expression: 'document.querySelector(".sidebar-account-bar button").click()' })
 await waitForText('CC-Controller')
 const signInUI = await command('Runtime.evaluate', { expression: `({
   forms: document.querySelectorAll('form').length,
@@ -107,8 +109,8 @@ await command('Runtime.evaluate', { expression: `(() => {
   input.dispatchEvent(new Event('input', {bubbles:true}));
   input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', bubbles:true}));
 })()` })
-await waitForText('Access settings')
-await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Access settings").click()' })
+await waitForText('Account')
+await command('Runtime.evaluate', { expression: 'document.querySelector(".sidebar-account-bar button").click()' })
 await waitForText('Generate turtle key (30 min)')
 // The async policy folder is added only by the active StrictMode effect.
 await waitForText('Server policy')
@@ -451,9 +453,11 @@ try {
   clearInterval(heartbeat)
   turtle.close()
   await waitForText('Offline')
-  await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Access settings").click()' })
+  await command('Runtime.evaluate', { expression: 'document.querySelector(".sidebar-account-bar button").click()' })
   await waitForText('Close settings')
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Log out").click()' })
+  await waitForText('Log in to view devices.')
+  await command('Runtime.evaluate', { expression: 'document.querySelector(".sidebar-account-bar button").click()' })
   await waitForText('CC-Controller')
   const cleared = await command('Runtime.evaluate', { expression: `!document.body.innerText.includes(${JSON.stringify(label)}) && !document.querySelector('.turtle-log-panel')`, returnByValue: true })
   assert.equal(cleared.result.value, true, 'Logout must discard private world data')

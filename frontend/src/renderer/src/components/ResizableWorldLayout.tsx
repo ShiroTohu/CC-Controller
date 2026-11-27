@@ -11,7 +11,8 @@ export function ResizableWorldLayout({ children }: { children: ReactNode }): Rea
   const root = useRef<HTMLDivElement>(null)
   const [bounds, setBounds] = useState({
     width: window.innerWidth,
-    height: window.innerHeight - 32
+    height: window.innerHeight - 32,
+    footerHeight: 26
   })
   const [sizes, setSizes] = useState(() => {
     try {
@@ -34,7 +35,8 @@ export function ResizableWorldLayout({ children }: { children: ReactNode }): Rea
     const measure = () =>
       setBounds({
         width: element.clientWidth,
-        height: Math.max(0, element.clientHeight - (footer?.getBoundingClientRect().height || 0))
+        height: Math.max(0, element.clientHeight - (footer?.getBoundingClientRect().height || 0)),
+        footerHeight: footer?.getBoundingClientRect().height || 26
       })
     const observer = new ResizeObserver(measure)
     observer.observe(element)
@@ -140,7 +142,8 @@ export function ResizableWorldLayout({ children }: { children: ReactNode }): Rea
       style={
         {
           '--diagnostics-size': `${fitted.diagnostics}px`,
-          '--logs-size': `${fitted.logs}px`
+          '--logs-size': `${fitted.logs}px`,
+          '--world-footer-height': `${bounds.footerHeight}px`
         } as CSSProperties
       }
     >

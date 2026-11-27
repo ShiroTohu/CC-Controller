@@ -469,5 +469,12 @@ export function AccessSettings({
     onCompassXYZChange
   ])
 
-  return <section ref={container} className="gui-panel" aria-label="Access settings" />
+  return (
+    <section
+      id="access-settings"
+      ref={container}
+      className="gui-panel"
+      aria-label="Access settings"
+    />
+  )
 }

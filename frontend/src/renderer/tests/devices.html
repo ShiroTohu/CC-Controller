@@ -53,6 +53,7 @@
       function Fixture() {
         const [computers, setComputers] = React.useState(initial)
         const [status, setStatus] = React.useState('live')
+        const [accountOpen, setAccountOpen] = React.useState(false)
         const [selectedId, onSelect] = React.useState(null)
         const [focus, setFocus] = React.useState(null)
         const focusTurtle = (computer) => {
@@ -105,6 +106,8 @@
             status,
             selectedId,
             onSelect,
+            accountOpen,
+            onAccount: () => setAccountOpen((open) => !open),
             onFocus: focusTurtle
           }),
           React.createElement(TurtleLogPanel, { logs, computers, selectedId, onSelect }),

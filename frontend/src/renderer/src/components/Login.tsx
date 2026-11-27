@@ -115,9 +115,9 @@ export function Login({
   }, [tools, options, onLogin])
 
   return (
-    <main className="login-controls" aria-label="Authentication">
+    <section id="login-controls" className="login-controls" aria-label="Authentication">
       <section ref={container} aria-label="Sign in" />
       {tools && !options.setup_required && <AccountTools options={options} />}
-    </main>
+    </section>
   )
 }

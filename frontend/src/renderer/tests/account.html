@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Account bar test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import App from '../src/App'
+      import '../src/assets/app.css'
+      const account = {
+        id: 1,
+        username: 'tester',
+        org_id: 1,
+        role: 'member',
+        is_server_admin: false,
+        organisation: {
+          id: 1,
+          name: 'Fixture',
+          share_map: false,
+          share_turtles: false,
+          share_control: false
+        },
+        worlds: [{ id: 1, name: 'Test world' }]
+      }
+      const options = {
+        registration_mode: 'admin',
+        login_mode: 'password',
+        oidc_available: false,
+        setup_required: false
+      }
+      let signedIn = false
+      window.accountFixture = { sockets: 0 }
+      const originalFetch = window.fetch
+      window.fetch = async (url, init) => {
+        if (!String(url).startsWith('/api/v1/')) return originalFetch(url, init)
+        let body,
+          status = 200
+        if (url === '/api/v1/auth/options') body = options
+        else if (url === '/api/v1/auth/login') {
+          signedIn = true
+          body = account
+        } else if (url === '/api/v1/auth/logout') {
+          signedIn = false
+          status = 204
+        } else if (url === '/api/v1/auth/me') {
+          status = signedIn ? 200 : 401
+          body = signedIn ? account : { detail: 'Not logged in' }
+        } else if (url.startsWith('/api/v1/computers/')) body = []
+        else throw new Error('Unexpected fixture request: ' + url)
+        return new Response(status === 204 ? null : JSON.stringify(body), {
+          status,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      }
+      const NativeSocket = window.WebSocket
+      window.WebSocket = class {
+        constructor(url) {
+          if (!String(url).includes('/client/ws')) return new NativeSocket(url)
+          window.accountFixture.sockets++
+          setTimeout(() => {
+            if (this.closed) return
+            this.onopen?.({})
+            this.onmessage?.({
+              data: JSON.stringify({
+                message: 'snapshot',
+                data: { computers: [], blocks: [], logs: [] }
+              })
+            })
+          }, 0)
+        }
+        close() {
+          this.closed = true
+        }
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(App))
+    </script>
+  </body>
+</html>

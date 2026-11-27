@@ -93,11 +93,15 @@ export function WorldCamera({
 function Map({
   worldId,
   dimension,
-  compassXYZ
+  compassXYZ,
+  onAccount,
+  accountOpen
 }: {
   worldId: number
   dimension: string
   compassXYZ: boolean
+  onAccount: () => void
+  accountOpen: boolean
 }): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
   const blockTooltip = useRef<HTMLDivElement>(null)
@@ -159,6 +163,8 @@ function Map({
         selectedId={selectedId}
         onSelect={setSelectedId}
         onFocus={focusTurtle}
+        onAccount={onAccount}
+        accountOpen={accountOpen}
       />
       <TurtleLogPanel
         logs={world.logs}
