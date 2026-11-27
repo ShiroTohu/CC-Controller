@@ -1,7 +1,7 @@
 # CC-Controller
 
 > [!IMPORTANT]  
-> **AI assistance:** Much of the original codebase was developed with Claude Sonnet 4.5, alongside manual contributions. AI tools also assist with ongoing planning and development.
+> **AI disclosure:** This project is developed with substantial AI assistance alongside manual contributions. The original codebase was largely created with Claude Sonnet 4.5; ongoing recovery, planning, and implementation also use OpenAI models through OpenCode. AI-generated code may contain errors and should be reviewed and tested before use.
 
 <img width="1613" height="819" alt="render" src="https://github.com/user-attachments/assets/35adb783-fd7e-42b1-b147-75f2b7ff39ec" />
 
