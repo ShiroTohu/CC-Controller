@@ -52,7 +52,8 @@ bootstrap the first administrator locally:
 docker compose exec backend python -m app.cli bootstrap --username admin
 ```
 
-Log in on the website and use **Access settings** to issue a 30-minute, single-use
+Use **Login** at the right of the sidebar's top strip, then **Account** to open
+access settings and issue a 30-minute, single-use
 turtle enrollment key. For restored turtles, select their existing record and use
 a replacement key. The API and live streams now enforce ownership; ID-only turtle
 connections no longer work. Optional OIDC and organisation sharing are documented

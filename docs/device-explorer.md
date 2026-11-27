@@ -14,6 +14,14 @@ Devices
 
 ## Selection and diagnostics
 
+A non-resizable account strip sits directly above Explorer, spanning only the
+sidebar. Its height follows the footer's height; opening controls never expands
+the strip. The right-aligned **Login** button opens the existing sign-in controls
+when signed out. After login it becomes **Account**, opening the existing access
+settings (including logout). The former floating Access settings button is replaced
+by this entry point. Signed-out visitors see only an account sidebar, not private
+devices, maps, logs, or a live world connection.
+
 - Expand/collapse the Devices root by clicking its row. Entries are ordered by
   server device ID and show a type icon, label (or fallback name), ID, and status.
   Alternating lighter/darker backgrounds separate device rows; selection uses a
