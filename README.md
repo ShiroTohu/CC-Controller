@@ -32,6 +32,9 @@ the turtle executes one checked step at a time, with fuel-aware return. **X** pa
 The old local 4,096-cell cap is removed from the default controller; legacy progress
 can be imported without deleting its checkpoint. See [upgrade and recovery](docs/exploration.md).
 
+The browser uses [greedy terrain surface meshing](docs/terrain-meshing.md) to remove
+hidden internal faces and merge matching exposed faces, while keeping per-block hover.
+
 ## Accounts and turtle enrollment
 
 See [authentication setup and security boundaries](docs/authentication.md).

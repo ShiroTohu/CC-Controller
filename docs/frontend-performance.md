@@ -5,10 +5,12 @@ additional display latency). Terrain is indexed by coordinates; repeated solid
 observations and air reports for already-empty cells do not invalidate its buffers.
 Each batch copies changed terrain once rather than once per incoming observation.
 
-Terrain meshes are grouped by 16×16×16 spatial chunk and block type. Unchanged
-groups keep their arrays/GPU buffers, and instance capacity grows in powers of two
-instead of reallocating for each new block. Hover picking and viewport statistics
-can reject offscreen/unrelated chunks before checking their instances.
+Terrain uses **16×16×16 greedy surface meshes**. Shared internal faces are removed,
+and adjacent exposed faces with the same material are merged into rectangles.
+Unchanged chunks keep their GPU buffers; an edit invalidates its chunk and immediate
+occupied neighbors so faces at chunk boundaries stay correct. Hover picking and
+viewport statistics reject unrelated chunks before doing detailed work.
+See [terrain meshing](terrain-meshing.md) for the algorithm, counters, and limits.
 
 If the browser queues over 4,096 events without applying a batch (for example in
 an overloaded or background tab), the live connection is re-established for an
