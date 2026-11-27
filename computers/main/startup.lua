@@ -1,6 +1,7 @@
 -- Boot into a persistent dashboard, not the terrain scanner.
 local controller = require("controller/turtle")
 local logger, network = controller.logger, controller.network
+local updater = require("controller/update")
 local busy, stopping, quitting = false, false, false
 local program = "Idle"
 
@@ -55,7 +56,7 @@ end
 
 logger.info("Controller ready; waiting for connection")
 if not network.has_credentials() then network.enroll() end
-local ok, failure = pcall(function() parallel.waitForAny(network.run, dashboard, worker) end)
+local ok, failure = pcall(function() parallel.waitForAny(network.run, dashboard, worker, updater.run) end)
 network.close()
 if not ok then logger.error(failure) end
 logger.draw(controller.position.get(), "Stopped")

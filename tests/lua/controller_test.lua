@@ -107,6 +107,11 @@ equal(lines[1].text, "Scout")
 equal(lines[2].color, colors.lime)
 assert(lines[17].text:find("Visible error", 1, true))
 equal(lines[17].color, colors.red)
+logger.update_available = true
+logger.draw(controller.position.get(), "Idle")
+equal(lines[6].text, "Update available! Q, then run update.lua")
+equal(lines[6].color, colors.yellow)
+logger.update_available = false
 logger.scroll(100000)
 logger.draw(controller.position.get(), "Idle")
 assert(logger.offset > 0)
@@ -271,6 +276,7 @@ os.pullEvent = function(filter)
     end
 end
 controller.network.run = function() while true do coroutine.yield() end end
+package.loaded["controller/update"] = { run = function() while true do coroutine.yield() end end }
 local boot_writes = writes
 local draw = logger.draw
 local offsets = {}

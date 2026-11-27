@@ -16,6 +16,7 @@ package.loaded["controller/server_exploration"] = { run = function(stop)
     while not stop() do coroutine.yield() end
     cancelled = true
 end }
+package.loaded["controller/update"] = { run = function() while true do coroutine.yield() end end }
 keys = { w = 1, s = 2, a = 3, d = 4, space = 5, leftShift = 6, pageUp = 7,
     pageDown = 8, ["end"] = 9, x = 10, q = 11, r = 12, e = 13 }
 local queued = {}

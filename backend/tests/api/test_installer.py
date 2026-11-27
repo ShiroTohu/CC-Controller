@@ -83,6 +83,27 @@ def test_manifest_returns_lua_files(client: TestClient, temp_computers_folder):
         assert file_info["url"].startswith("/computers/")
 
 
+def test_manifest_version_tracks_content_and_installer(client, temp_computers_folder):
+    root = temp_computers_folder["computers"]
+    original = client.get("/manifest").json()
+    assert len(original["version"]) == 64
+    assert client.get("/manifest").json() == original
+    (root / "main" / "main.lua").write_text("print('Updated')")
+    updated = client.get("/manifest").json()
+    assert updated["version"] != original["version"]
+    (root / "installer" / "install.lua").write_text("print('Installer updated')")
+    assert client.get("/manifest").json()["version"] != updated["version"]
+
+
+def test_manifest_installs_update_command_and_checker(client, monkeypatch):
+    root = Path(__file__).resolve().parents[3] / "computers"
+    monkeypatch.setattr("app.main.get_computers_folder", lambda: root)
+    files = {item["path"]: item["url"] for item in client.get("/manifest").json()["files"]}
+    assert files["update.lua"] == "/computers/main/update.lua"
+    assert files["controller/update.lua"] == "/computers/main/controller/update.lua"
+    assert client.get(files["update.lua"]).status_code == 200
+
+
 def test_manifest_excludes_non_lua_files(client: TestClient, temp_computers_folder):
     """Test that manifest only returns .lua files, not .txt or other files."""
     response = client.get("/manifest")
@@ -284,4 +305,3 @@ def test_backslash_traversal_blocked(client: TestClient, temp_computers_folder):
         # Should be blocked with 400 (Bad Request), 403 (Forbidden), or 404 (Not Found)
         assert response.status_code in [400, 403, 404], \
             f"Backslash traversal '{attempt}' should be blocked"
-

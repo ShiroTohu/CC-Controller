@@ -1,5 +1,6 @@
 """Main FastAPI application."""
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 from fastapi import FastAPI
@@ -142,10 +143,15 @@ def get_manifest():
         return {"files": []}
     
     files = []
+    version = sha256()
     # Recursively find all .lua files
-    for lua_file in computers_folder.rglob("*.lua"):
+    for lua_file in sorted(computers_folder.rglob("*.lua")):
         # Get relative path from computers folder
         relative_path = lua_file.relative_to(computers_folder)
+        version.update(relative_path.as_posix().encode())
+        version.update(b"\0")
+        version.update(lua_file.read_bytes())
+        version.update(b"\0")
         
         # Exclude files in the installer folder
         parts = relative_path.parts
@@ -163,7 +169,7 @@ def get_manifest():
         })
     
     logger.info(f"Manifest requested: {len(files)} files found")
-    return {"files": files}
+    return {"files": files, "version": version.hexdigest()}
 
 
 @app.get("/computers/{file_path:path}", include_in_schema=False)

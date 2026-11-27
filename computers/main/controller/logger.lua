@@ -45,7 +45,8 @@ function logger.draw(position, program)
     row(3, "Heartbeat: " .. heartbeat)
     row(4, string.format("XYZ %d %d %d | %s", position.x, position.y, position.z, position.facing))
     row(5, "Program: " .. program)
-    row(6, string.rep("-", width), colors.gray)
+    row(6, logger.update_available and "Update available! Q, then run update.lua" or string.rep("-", width),
+        logger.update_available and colors.yellow or colors.gray)
 
     local rows = {}
     for _, entry in ipairs(logger.entries) do

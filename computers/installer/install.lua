@@ -1,122 +1,64 @@
--- ComputerCraft Controller Installer
--- This script downloads all required files from the controller server
+-- Controller installer/update entry point. Runtime state is never part of the manifest.
+local arguments = { ... }
+local BASE_URL = (arguments[1] or "http://localhost:8000"):gsub("/+$", "")
+if not BASE_URL:match("^https?://[^%s]+$") then error("Expected an HTTP(S) server URL", 0) end
 
-local BASE_URL = "http://localhost:8000"
-
--- Helper function to ensure directory exists
-local function ensureDir(path)
-    local parts = {}
-    for part in string.gmatch(path, "[^/]+") do
-        table.insert(parts, part)
-    end
-    
-    -- Remove the filename (last part)
-    table.remove(parts)
-    
-    -- Create each directory in the path
-    local currentPath = ""
-    for _, part in ipairs(parts) do
-        if currentPath == "" then
-            currentPath = part
-        else
-            currentPath = currentPath .. "/" .. part
-        end
-        
-        if not fs.exists(currentPath) then
-            fs.makeDir(currentPath)
-            print("Created directory: " .. currentPath)
-        end
-    end
+local function download(url)
+    local response = http.get({ url = url, timeout = 15 })
+    if not response then error("Cannot download " .. url, 0) end
+    local status = response.getResponseCode()
+    local content = response.readAll(); response.close()
+    if status ~= 200 then error("Download failed (HTTP " .. status .. "): " .. url, 0) end
+    return content
 end
 
--- Helper function to download a file
-local function downloadFile(url, path)
-    local response = http.get(url)
-    if not response then
-        return false, "Failed to download"
-    end
-    
-    local content = response.readAll()
-    response.close()
-    
-    -- Ensure parent directories exist
-    if string.find(path, "/") then
-        ensureDir(path)
-    end
-    
-    -- Write the file
+local function write(path, content)
+    local parent = fs.getDir(path)
+    if parent ~= "" and not fs.exists(parent) then fs.makeDir(parent) end
     local file = fs.open(path, "w")
-    if not file then
-        return false, "Failed to open file for writing"
+    if not file then error("Cannot write " .. path .. "; retry update before rebooting", 0) end
+    file.write(content); file.close()
+end
+
+print("ComputerCraft Controller Installer / Update")
+print("Fetching manifest from " .. BASE_URL)
+local manifest = textutils.unserializeJSON(download(BASE_URL .. "/manifest"))
+if type(manifest) ~= "table" or type(manifest.files) ~= "table" or #manifest.files == 0
+    or type(manifest.version) ~= "string" or #manifest.version ~= 64
+    or not manifest.version:match("^[a-f0-9]+$") then
+    error("Invalid or outdated server manifest; no files changed", 0)
+end
+
+-- Download and syntax-check everything before replacing any installed program.
+local staged, paths = {}, {}
+for _, entry in ipairs(manifest.files) do
+    local path = type(entry) == "table" and entry.path
+    if type(path) ~= "string" or path:sub(1, 1) == "/" or path:find("\\", 1, true)
+        or path:find("..", 1, true) or not path:match("%.lua$") or paths[path]
+        or type(entry.url) ~= "string" or entry.url:sub(1, 11) ~= "/computers/" then
+        error("Invalid manifest file; no files changed", 0)
     end
-    
-    file.write(content)
-    file.close()
-    
-    return true
-end
-
--- Main installation process
-print("ComputerCraft Controller Installer")
-print("===================================")
-print("")
-
--- Fetch the manifest
-print("Fetching manifest...")
-local manifestUrl = BASE_URL .. "/manifest"
-local response = http.get(manifestUrl)
-
-if not response then
-    print("ERROR: Could not connect to server at " .. BASE_URL)
-    print("Please ensure the controller server is running.")
-    return
-end
-
-local manifestJson = response.readAll()
-response.close()
-
-local manifest = textutils.unserializeJSON(manifestJson)
-
-if not manifest or not manifest.files then
-    print("ERROR: Invalid manifest received")
-    return
-end
-
-local fileCount = #manifest.files
-print("Found " .. fileCount .. " file(s) to install")
-print("")
-
--- Download each file
-local successCount = 0
-local failCount = 0
-
-for i, fileInfo in ipairs(manifest.files) do
-    local path = fileInfo.path
-    local url = BASE_URL .. fileInfo.url
-    
-    print("[" .. i .. "/" .. fileCount .. "] Downloading: " .. path)
-    
-    local success, err = downloadFile(url, path)
-    if success then
-        successCount = successCount + 1
+    paths[path] = true
+    path = "/" .. path
+    -- Preserve custom server/timing settings on every subsequent install.
+    if path == "/controller/config.lua" and fs.exists(path) then
+        print("Keeping existing controller/config.lua")
     else
-        failCount = failCount + 1
-        print("  ERROR: " .. err)
+        print("Downloading " .. entry.path)
+        local content = download(BASE_URL .. entry.url)
+        if path == "/controller/config.lua" then
+            content = content:gsub('server_url = "[^"]*"', function()
+                return "server_url = " .. string.format("%q", BASE_URL)
+            end, 1)
+        end
+        local chunk, reason = load(content, "@" .. entry.path, "t", _ENV)
+        if not chunk then error("Invalid Lua in " .. entry.path .. ": " .. tostring(reason), 0) end
+        staged[#staged + 1] = { path = path, content = content }
     end
 end
 
-print("")
-print("===================================")
-print("Installation complete!")
-print("Success: " .. successCount .. " file(s)")
-if failCount > 0 then
-    print("Failed: " .. failCount .. " file(s)")
-end
-print("")
-
-if successCount > 0 then
-    print("Files have been installed successfully.")
-    print("You can now run your programs!")
-else
-    print("No files were installed. Please check the errors above.")
-end
+for _, entry in ipairs(staged) do write(entry.path, entry.content) end
+-- Only acknowledge the version after every file has been written successfully.
+write("/.controller-version.json", textutils.serializeJSON({ version = manifest.version, server_url = BASE_URL }))
+print("Installed " .. #staged .. " files. Credentials, position and exploration state kept.")
+print("Type reboot to load the controller. Future updates: update.lua")
