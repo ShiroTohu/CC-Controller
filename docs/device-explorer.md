@@ -46,6 +46,12 @@ Devices
   or **double-click** to smoothly focus/zoom the map on it, just like the tree.
   Tags are keyboard-focusable buttons, with a visible focus outline; Enter/Space
   selects without moving the camera. Clicking a tag does not start a map drag.
+  Turtle diagnostics also include a read-only **Teleport to turtle** text field
+  beneath the preview/details, containing `/tp @s x y z` at the latest reported
+  position. Focus it to select the command for copying, then paste it in Minecraft
+  while in the turtle's dimension (with the necessary command permissions).
+  Offline turtles use their last known position. This does not execute a command
+  from the website or grant any new permissions.
 - No device is implicitly chosen when the panel opens. If a selected device
   disappears from the current view, the panel says it is no longer available rather
   than displaying stale diagnostics or silently selecting another device.

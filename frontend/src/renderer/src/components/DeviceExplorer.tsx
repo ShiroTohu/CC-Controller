@@ -79,6 +79,20 @@ function SelectedDeviceDiagnostics({
         </dl>
         {computer.type === 'turtle' && <TurtlePreview />}
       </div>
+      {computer.type === 'turtle' && (
+        <label className="turtle-teleport-command">
+          <span>Teleport to turtle</span>
+          <input
+            type="text"
+            readOnly
+            value={`/tp @s ${computer.x} ${computer.y} ${computer.z}`}
+            onFocus={(event) => event.currentTarget.select()}
+            spellCheck={false}
+            title="Copy and run in Minecraft in the turtle's dimension. Uses its last reported position."
+          />
+          <small>Last reported position. Run in the turtle&apos;s dimension.</small>
+        </label>
+      )}
       {computer.type === 'turtle' && computer.exploration_status && (
         <p>Planner: {computer.exploration_status}</p>
       )}
