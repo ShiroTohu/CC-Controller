@@ -3,14 +3,8 @@ import type { ReactNode } from 'react'
 import { Html, useGLTF } from '@react-three/drei'
 import { Box3, Vector3 } from 'three'
 import type { ComputerData } from '../lib/worldState'
+import { TURTLE_MODEL_YAW, turtleHeadingYaw } from '../lib/turtleOrientation'
 import modelUrl from '../assets/models/turtle.glb?url'
-
-const rotation: Record<string, number> = {
-  north: 0,
-  east: -Math.PI / 2,
-  south: Math.PI,
-  west: Math.PI / 2
-}
 
 function FallbackBody(): React.JSX.Element {
   return (
@@ -44,7 +38,7 @@ function TurtleBody(): React.JSX.Element {
   }, [scene])
 
   return (
-    <group scale={model.scale}>
+    <group scale={model.scale} rotation={[0, TURTLE_MODEL_YAW, 0]}>
       <primitive object={model.clone} position={model.center.clone().negate()} />
     </group>
   )
@@ -70,7 +64,7 @@ export function Turtle({
         onSelect()
       }}
     >
-      <group rotation={[0, rotation[computer.direction || 'north'] || 0, 0]}>
+      <group rotation={[0, turtleHeadingYaw[computer.direction || 'north'] || 0, 0]}>
         <ModelBoundary>
           <Suspense fallback={<FallbackBody />}>
             <TurtleBody />

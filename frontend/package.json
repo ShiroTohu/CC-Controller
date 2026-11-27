@@ -16,6 +16,7 @@
     "dev:web": "vite --config vite.web.config.ts",
     "test:state": "node --experimental-strip-types --test ../tests/frontend/world-state.test.mjs",
     "test:compass": "node --experimental-strip-types --test ../tests/frontend/compass.test.mjs",
+    "test:orientation": "node --experimental-strip-types --test ../tests/frontend/turtle-orientation.test.mjs",
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
