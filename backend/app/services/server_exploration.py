@@ -30,6 +30,7 @@ from app.services.exploration_planner import (
 )
 from app.services.observations import store_observation
 from app.services.telemetry_service import serialize
+from app.core.observability import observed
 
 _locks = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
@@ -145,6 +146,7 @@ def acknowledge(session, job, computer, request):
     return observations
 
 
+@observed("exploration.plan")
 def plan(session, job, computer, owner, request):
     if not job.legacy_imported:
         job.status, job.reason = (
@@ -244,6 +246,7 @@ def reply(session, job, request, command=None):
     return response
 
 
+@observed("exploration.control")
 def control(authorization: str | None, request: ExplorationRequest):
     with Session(get_engine()) as session:
         computer, _ = authenticate_device(session, authorization)

@@ -9,6 +9,7 @@ from fastapi import HTTPException, WebSocket
 from sqlmodel import Session
 
 from app.core.database import get_engine
+from app.core.observability import observed
 from app.models.auth import BrowserSession, User
 from app.services.access import get_scope
 
@@ -73,6 +74,7 @@ class ClientEvents:
             ):
                 self.stop(websocket)
 
+    @observed("stream.publish", trace_span=False)
     async def publish(self, message: str, data: dict):
         for websocket, subscription in list(self.clients.items()):
             scope = subscription.context.scope()

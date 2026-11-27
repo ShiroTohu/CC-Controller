@@ -2,7 +2,8 @@
 
 from functools import lru_cache
 from pathlib import Path
-from pydantic import ConfigDict, Field, field_validator
+from urllib.parse import urlsplit
+from pydantic import ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -41,6 +42,34 @@ class Settings(BaseSettings):
     # Application
     app_name: str = "ComputerCraft Controller API"
     app_version: str = "0.1.0"
+
+    # Opt-in OTLP/HTTP protobuf export. No collector is contacted when disabled.
+    otel_enabled: bool = False
+    otel_service_name: str = Field(
+        default="cc-controller-backend", min_length=1, max_length=100
+    )
+    otel_exporter_otlp_endpoint: str = ""
+    otel_exporter_otlp_headers: SecretStr = SecretStr("")
+    otel_exporter_otlp_timeout: float = Field(default=5, gt=0, le=30)
+    otel_traces_sampler_arg: float = Field(default=0.1, ge=0, le=1)
+    otel_metric_export_interval_ms: int = Field(default=60000, ge=1000)
+
+    @model_validator(mode="after")
+    def validate_otel(self):
+        if self.otel_enabled:
+            endpoint = urlsplit(self.otel_exporter_otlp_endpoint)
+            if (
+                endpoint.scheme not in ("http", "https")
+                or not endpoint.hostname
+                or endpoint.username
+                or endpoint.password
+                or endpoint.query
+                or endpoint.fragment
+            ):
+                raise ValueError(
+                    "OTEL_EXPORTER_OTLP_ENDPOINT must be an HTTP(S) base URL without credentials, query, or fragment"
+                )
+        return self
 
     # File Paths
     computers_folder_path: str = Field(

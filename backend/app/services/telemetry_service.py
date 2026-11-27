@@ -5,6 +5,7 @@ from sqlalchemy import delete
 from sqlmodel import Session, select
 
 from app.core.database import get_engine
+from app.core.observability import observed
 from app.models.computers import Computer
 from app.models.exploration import ExplorationJob
 from app.models.turtle_logs import TurtleLog
@@ -58,6 +59,7 @@ def serialize_log(session, entry):
     }
 
 
+@observed("stream.snapshot")
 def snapshot(scope: Scope) -> dict:
     with Session(get_engine()) as session:
         from app.services.block_service import BlockService

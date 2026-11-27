@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlmodel import Session, select
 
@@ -15,6 +16,7 @@ from app.api.v1.router import api_router
 from app.core.database import create_db_and_tables, get_engine
 from app.core.logging import setup_logging, get_logger
 from app.core.http_security import RequestBodyLimit
+from app.core.observability import TelemetryMiddleware, create_telemetry
 from app.models.computers import Computer
 from app.websockets import computer, client
 from app.exceptions.handlers import (
@@ -45,18 +47,23 @@ async def lifespan(app: FastAPI):
         raise RuntimeError("PUBLIC_BASE_URL must use HTTPS outside loopback development")
     if public.scheme == "https" and not settings.secure_cookies:
         raise RuntimeError("Set SECURE_COOKIES=true for HTTPS deployments")
-    create_db_and_tables()
-    
-    # Reconcile computer online status - clear stale state from crashes
-    with Session(get_engine()) as session:
-        computers = session.exec(select(Computer)).all()
-        for computer in computers:
-            computer.online = False
-        session.commit()
-        logger.info(f"Reconciled online status for {len(computers)} computers")
-    
-    yield
-    # Shutdown (cleanup if needed)
+    telemetry = create_telemetry(settings)
+    app.state.telemetry = telemetry
+    try:
+        create_db_and_tables()
+
+        # Reconcile computer online status - clear stale state from crashes
+        with Session(get_engine()) as session:
+            computers = session.exec(select(Computer)).all()
+            for computer in computers:
+                computer.online = False
+            session.commit()
+            logger.info(f"Reconciled online status for {len(computers)} computers")
+        yield
+    finally:
+        app.state.telemetry = None
+        if telemetry is not None:
+            await run_in_threadpool(telemetry.shutdown)
 
 
 # Create FastAPI application
@@ -86,6 +93,8 @@ async def private_responses(request, call_next):
         response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+app.add_middleware(TelemetryMiddleware)
 
 # Register exception handlers
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)

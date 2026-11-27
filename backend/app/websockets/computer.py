@@ -15,6 +15,7 @@ from sqlmodel import Session, select
 from app.core.config import get_settings
 from app.core.database import get_engine
 from app.core.logging import get_logger
+from app.core.observability import observed
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.services.observations import store_observation
@@ -33,6 +34,7 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 
+@observed("telemetry.computer.update", trace_span=False)
 def update_computer(computer_id: int, data: dict | None = None, *, online=True):
     # Timing is transient live telemetry, not a new database column. Old clients
     # and reconnect snapshots remain compatible without an animation hint.
@@ -81,6 +83,7 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
         return result
 
 
+@observed("telemetry.block.store", trace_span=False)
 def save_block(data: dict, computer: Computer):
     with Session(get_engine()) as session:
         block = store_observation(session, computer, data)
