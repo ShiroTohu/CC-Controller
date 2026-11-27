@@ -64,5 +64,176 @@
 6. Tests for cross-user/organisation isolation, sharing, CSRF/origins, token replay,
    expiry/revocation, OIDC verification, quotas, migration and legacy-data adoption.
 
-Implementation status and operating instructions will be added as each increment
-is verified. This document records the design, not a claim of completed features.
+## Implemented status
+
+The account, enrollment, scoped REST/live-stream, quota, OIDC, turtle-client and
+temporary settings paths are implemented on `feat/authentication-and-enrollment`.
+The old unauthenticated data API and computer-ID-only socket are no longer usable.
+OIDC is verified with signed tokens and a mocked provider in tests; configuring a
+real provider and checking actual Minecraft enrollment remain deployment checks.
+
+## First start / upgrading the existing development environment
+
+Stop using the old unauthenticated instance before upgrading. Preserve the Docker
+database volume: **do not use `docker compose down --volumes`**.
+
+```sh
+docker compose up --build -d
+docker compose exec backend python -m app.cli bootstrap --username admin --organisation "My organisation"
+```
+
+The bootstrap command prompts twice for a password (12–256 characters); passwords
+are not command-line arguments. It runs only when there are no users. Visit
+<http://localhost:5173>, log in, and open **Access settings**.
+
+On the first upgraded start, legacy SQLite computer/block tables are rebuilt in
+a transaction with organisation/user/world/dimension keys. Existing IDs and logs
+are retained. A consistent `database.db.pre-auth-<UTC timestamp>.bak` is created
+beside the database with owner-only filesystem permissions. Bootstrap assigns
+unowned legacy records to the initial administrator and their default world.
+Backups contain private data; protect them and do not commit them. Other database
+engines do not have an automatic legacy migration in this release.
+
+### Enroll a turtle
+
+1. Select the correct world and dimension in the website.
+2. For a **new** turtle, choose **Generate turtle key (30 min)**. For a restored
+   legacy turtle, select its existing record under **Turtle credentials** and
+   choose **Replacement enrollment key**. This preserves its device ID/history
+   and avoids creating a second turtle in the same cell.
+3. Reinstall the Lua files and reboot the turtle. On first boot, enter its current
+   coordinates/direction, then paste the enrollment key into the masked prompt.
+4. It saves `credentials.json` and reconnects automatically afterward. That is the
+   only new runtime file; no log files are created. Treat it as a password.
+
+If a credential is revoked, the dashboard displays **Enrollment required (E)**.
+Press **E** while idle and enter a fresh replacement key. It never silently claims
+another owner. Copying files cannot securely distinguish a cloned turtle; a
+duplicate connection replaces the old connection and creates an audit event.
+
+A dropped enrollment response can consume the key without delivering credentials.
+Use a replacement key for the resulting website record rather than repeatedly
+creating new records. Enrollment is not keyed by Minecraft computer ID: those
+IDs can collide across worlds.
+
+## Account and organisation administration
+
+- Server policy defaults to **admin-created accounts, password login**. A server
+  administrator can create users in an existing organisation or leave organisation
+  ID blank to create a private organisation for that user.
+- Enable `invite` or `public` registration in the temporary lil-gui server panel.
+  Organisation owners/admins can then issue invitations. Invitations last seven
+  days, are single-use, and assign the invited account to that organisation.
+- Public signup without an invitation creates a private organisation. Existing
+  accounts do not silently switch organisations by redeeming an invitation;
+  membership/ownership transfers are not implemented.
+- Organisation owners/admins change map visibility and turtle/log visibility.
+  Control sharing is independent, but requires turtle visibility. Owners/admins
+  always see organisation data; they do not automatically gain another user's
+  control permission. No sharing crosses organisation boundaries.
+- Map observations remain per-user in storage, with world/dimension scope.
+  Shared maps resolve duplicate cells by highest observation row ID. Turning
+  sharing off does not delete private observations. Active streams are closed
+  and clients discard their old state before resynchronizing.
+- Owners manage administrator roles. The last enabled organisation owner and
+  last enabled server administrator cannot be disabled. Disabling an account
+  revokes its browser sessions and device credentials; re-enrollment is required
+after re-enabling it.
+- Device revocation also cancels pending replacement keys for that device. Use
+  **Cancel my unclaimed turtle keys** if an unused enrollment key may have leaked.
+  Token redemption rechecks the issuer's current permissions, and password reset
+  invalidates that account's pending keys as well as its browser sessions.
+- Use **Issue password-reset key** for manual recovery without email. The user
+  chooses the reset action on the login screen and enters that 30-minute key.
+  Password reset revokes browser sessions. No existing password is revealed.
+
+Local operator recovery (not an unauthenticated web endpoint):
+
+```sh
+docker compose exec backend python -m app.cli enable-password-login
+docker compose exec backend python -m app.cli reset-password --username admin
+```
+
+## Optional OIDC
+
+Copy `.env.example` to `.env` and configure `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and
+`OIDC_CLIENT_SECRET` for the provider. These secrets are never exposed by the
+settings API. Set `PUBLIC_BASE_URL` to the website origin. Register this callback:
+
+```text
+<PUBLIC_BASE_URL>/api/v1/auth/oidc/callback
+```
+
+Recreate the backend after environment changes. Set login mode to `both`, then
+use **Link my OIDC identity** while logged in. Only after verifying that login
+should an administrator select `oidc`-only mode; the server refuses that switch
+until the current administrator has a linked identity. Administrators can bind
+a verified provider **subject**, not an email, to a pre-created user.
+
+OIDC uses authorization code + PKCE, a short-lived one-use server-side state flow,
+nonce, signature verification (RS256/ES256), issuer/audience/expiry checks, and
+explicit linking. Unknown OIDC identities obey the same admin/invite/public
+provisioning policy as password accounts. Matching email addresses never link
+accounts. Provider availability and its logout behavior are provider-specific;
+application logout revokes the application session, not the provider's SSO session.
+
+## Browser/transport security and deployment boundaries
+
+- Browser sessions are opaque, revocable server records, capped at ten per user;
+  password hashes use Argon2id. Cookies are HttpOnly/SameSite=Lax, and unsafe
+  browser requests need both an allowed Origin and a session-bound CSRF header.
+  Secure deployments use host-only `__Host-` cookie names. Live sockets validate
+  Origin, session expiry, and per-event data access, including queued-state resets.
+- Outside loopback development, use HTTPS/WSS, set `PUBLIC_BASE_URL=https://...`
+  and `SECURE_COOKIES=true`, and keep the backend port private behind a trusted
+  reverse proxy. Route `/api/`, `/client/ws`, `/computer/ws`, and public installer
+  paths appropriately. Configure trusted proxy addresses so client-IP limits
+  cannot be spoofed and do not treat every user as the proxy itself.
+- Set `CORS_ORIGINS` to only the trusted website origins for deployment. Installer,
+  manifest, and Lua-code downloads remain public; they contain no device secrets.
+- The packaged Electron client must use `CC_CONTROLLER_URL` pointing to the hosted
+  website. `file://` authentication and trusting arbitrary `Origin: null` are
+  intentionally unsupported. Development Electron can use its proxied web origin.
+- Single API worker only. Limiters, live fan-out, and active-device ownership are
+  in-process. Multiple workers need shared rate-limit/pub-sub coordination.
+- Live browser connections are limited to eight per user, with connection-rate
+  limits. Permission changes invalidate existing streams instead of trusting a
+  stale client-side role or retaining a queued private snapshot.
+- This is a development implementation, not a substitute for an independent
+  security review before public deployment. Remote Lua execution remains a
+  separate feature and returns HTTP 501 after permission checks.
+
+## Abuse/storage defaults
+
+- Block observations: 300/minute/device with a 10-observation burst; aggregate
+  user/organisation limits are 5×/20× that rate, with bounded bursts.
+- Logs: 120/minute/device plus user/organisation aggregate limits. The turtle
+  client paces block/log uploads and respects `throttled` backoff without pausing
+  heartbeats. Repeated invalid/excessive uploads close the device connection.
+- Independent telemetry/frame limits, 16 KiB request/frame limits, and bounded
+  HTTP-body read time. Login, registration, enrollment and key issuance are limited.
+- Devices: 32/user and 256/organisation; terrain: 1,000,000 rows/user and
+  5,000,000 rows/organisation. Server administrators can adjust these limits.
+- At most 100 active single-use keys of each kind per issuing user. Expired and
+  consumed token rows are pruned. Turtle diagnostic retention remains 1,000/device;
+  security audit retention defaults to 10,000 global events (`AUDIT_RETENTION`).
+- Organisation admins can read `/api/v1/auth/audit`; server admins can read
+  `/api/v1/auth/server/audit`, including failed login/enrollment events. These
+  contain metadata, not turtle log payloads or credentials.
+
+Limits constrain volume, not the truthfulness of block observations. A trusted
+Minecraft-side integration would be needed to prove world contents.
+
+## Verification
+
+The automated suite covers anonymous/ID-only denial, CSRF/Origin/session checks,
+tenant/world/dimension isolation, sharing and control boundaries, atomic claim
+races, expiry/replay/revocation, quotas, safe migration/adoption, OIDC signatures
+and claims, mocked authorization-code exchange/linking, and restricted provisioning.
+Lua mocks cover masked enrollment, credential storage, authenticated reconnect,
+revocation, bounded queues, and the existing dashboard/movement behavior.
+
+The browser smoke test now requires `SMOKE_USERNAME` and `SMOKE_PASSWORD` for a
+disposable account/database. Set the isolated API's `PUBLIC_BASE_URL` to the test
+website origin; it exercises actual form login, lil-gui enrollment, device/live
+updates, reconnect snapshots, and clearing private data on logout.

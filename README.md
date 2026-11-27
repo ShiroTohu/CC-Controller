@@ -21,8 +21,23 @@ available in this backup.
 Turtles boot into an idle status/log dashboard and report position, direction,
 heartbeats, block observations, and colored diagnostic logs. The browser renders
 the turtle model and updates the world/status/log panel live. See
-[setup, controls, and limitations](docs/turtle-telemetry.md). Authentication is
-still pending; keep this development setup local.
+[setup, controls, and limitations](docs/turtle-telemetry.md).
+
+## Accounts and turtle enrollment
+
+See [authentication setup and security boundaries](docs/authentication.md).
+Accounts default to administrator-created only. After starting the upgraded API,
+bootstrap the first administrator locally:
+
+```sh
+docker compose exec backend python -m app.cli bootstrap --username admin
+```
+
+Log in on the website and use **Access settings** to issue a 30-minute, single-use
+turtle enrollment key. For restored turtles, select their existing record and use
+a replacement key. The API and live streams now enforce ownership; ID-only turtle
+connections no longer work. Optional OIDC and organisation sharing are documented
+in the authentication guide. Keep development ports local.
 
 ## Local development with Docker
 

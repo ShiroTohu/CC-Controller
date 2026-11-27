@@ -14,7 +14,17 @@ are recorded for later; their detailed design remains open.
 The lost version had user authentication implemented with FastAPI. Its exact design
 is unknown; replan it rather than attempting to reproduce an assumed implementation.
 
-### Decisions needed before implementation
+### Agreed and implemented design
+
+See [authentication and ownership](authentication.md) for the agreed plan,
+implementation, upgrade instructions and remaining deployment checks. The
+`feat/authentication-and-enrollment` branch includes username/password and optional
+OIDC, administrator-created accounts by default (plus invite/public modes),
+organisation settings, private-by-default maps/turtles, server-issued device IDs,
+30-minute one-use enrollment keys, revocable device credentials, scoped REST/live
+events, rate/storage limits, and a temporary lil-gui settings panel.
+
+### Original planning questions (now resolved in the authentication guide)
 
 - Account provisioning: one administrator, invite-only accounts, or public signup?
 - Session mechanism: browser cookies versus bearer tokens, including how the
@@ -25,7 +35,7 @@ is unknown; replan it rather than attempting to reproduce an assumed implementat
   sending a user's password from Lua.
 - Which installer/download endpoints should remain public, if any?
 
-### Proposed implementation scope (pending agreement)
+### Original implementation scope
 
 - FastAPI user persistence, secure password hashing, login, current-user lookup,
   and logout with the chosen session mechanism.
@@ -34,7 +44,8 @@ is unknown; replan it rather than attempting to reproduce an assumed implementat
 - Protect cookie-based sessions against CSRF where applicable; define allowed
   origins, credential storage, and HTTPS requirements for non-local deployments.
 - Keep credentials and session secrets out of source control and logs.
-- Add a minimal login UI using Radix Primitives, with project-owned styling.
+- Add a minimal login UI; settings use lil-gui pending later UI/UX design. The
+  existing diagnostics panel continues to use Radix Scroll Area.
 - Test invalid credentials, expired/revoked sessions, unauthenticated requests,
   WebSocket authentication, and unauthorized turtle access.
 
@@ -125,7 +136,8 @@ Initial implementation is available on `feat/turtle-live-telemetry`: idle boot
 dashboard with name/connection/heartbeat/pose, colored keyboard/mouse-scroll logs,
 local movement and explicit scanning controls, bounded memory queues, automatic
 reconnect, SQLite log retention, and a live browser diagnostics panel using Radix
-Scroll Area. Authentication and general remote command execution remain separate.
+Scroll Area. Authentication has since been added on its own feature branch;
+general remote command execution remains separate.
 Mocked Lua, backend integration, frontend state, and browser smoke checks cover
 the new paths; real in-game verification is still required.
 
@@ -167,10 +179,9 @@ aligned to the new authentication design; its implementation order remains open.
 
 ## Next planning decisions
 
-1. Agree on account provisioning, session mechanism, and turtle access rules.
-2. Confirm the grid's sea-level plane and whether it needs per-world settings.
-3. Agree on the initial turtle telemetry fields, heartbeat timing, and log storage
-   and retention policy.
-4. Implement and verify authentication, grid, and turtle telemetry/logging before
-   expanding the deferred panels and interaction features. Include the minimal
-   status/log display needed to make diagnostics usable; full panel design can wait.
+1. Verify enrollment and rate/backoff behavior in Minecraft and test a configured
+   real OIDC provider. Automated backend/Lua/browser checks cover the local paths.
+2. Decide whether grid height needs per-dimension/world settings.
+3. Decide whether to add fuel, inventory, and running-program telemetry.
+4. Design the full panels/interaction UX and review deployment security before
+   exposing the development service publicly.

@@ -22,6 +22,9 @@ reboot
 First boot asks for the turtle's **current** integer coordinates and cardinal
 direction. A valid existing `position.json` is reused. Label the turtle with
 `label set Scout` from its shell if desired, then reboot to refresh registration.
+It also prompts for a website-issued enrollment key if `credentials.json` is
+missing. See [authentication setup](authentication.md), including replacement
+keys for restored turtles. Press E while idle to re-enroll after revocation.
 
 Configure the server address and timing in `controller/config.lua`. For a server
 elsewhere, also change the installer's `BASE_URL` before using it. HTTP(S) URLs
@@ -42,6 +45,7 @@ coordinates/facing, and current-program header. It connects automatically and
 | R | Start terrain scanning |
 | X | Request scanner stop between actions |
 | Q | Stop the controller and return to the shell; waits for an active scanner to stop |
+| E | Enter a new single-use enrollment key while idle |
 | Page Up / Page Down | Scroll older / newer log rows |
 | Mouse wheel | Scroll logs on supported terminals |
 | End | Follow the newest logs again |
@@ -61,14 +65,15 @@ terminal multiplexer for arbitrary shell programs.
 ## Storage and reconnect behavior
 
 - The turtle has seven installed Lua program/config files. Logging creates no
-  files. Only the existing `position.json` is written during movement/turns.
+  files. `position.json` is written during movement/turns; `credentials.json` is
+  written only on enrollment. Do not share that credential file.
 - Local history and unsent-log queues are each capped at **120 entries** with
   **256 characters per message**. Entries share references while in both queues;
   message text is bounded to roughly 60 KiB at worst, plus Lua table/UI overhead.
 - Offline block observations are deduplicated and capped at **128 cells**.
   Position telemetry is coalesced to the latest pose, not an unbounded event queue.
 - Heartbeats run every **5 seconds**. The default acknowledgement/server timeout
-  is **20 seconds**. Turtle reconnect delay grows from 2 seconds up to 30 seconds;
+  is **20 seconds**. Turtle reconnect delay grows from 2 seconds up to 60 seconds;
   successful registration resets it. Each reconnect re-registers the latest pose.
 - The server retains the newest **1,000 diagnostic entries per turtle** in SQLite,
   across reconnects/restarts. Timestamps are server receipt times in UTC.
@@ -86,7 +91,8 @@ panel filters its recent received entries; it does not page through full history
 ## Wire protocol and integration points
 
 All turtle packets use `{"message": "...", "data": {...}}` on
-`/computer/ws?id=<computer-id>`:
+`/computer/ws`, authenticated with the enrolled credential in the Authorization
+header. Minecraft IDs are metadata, not authentication or global identity:
 
 | Message | Data / behavior |
 | --- | --- |
@@ -112,10 +118,9 @@ camera to a selected turtle; routine telemetry does not reset the user's camera.
 
 ### Deliberate boundaries
 
-- **Authentication is not implemented here.** IDs are not credentials. Socket
-  authentication, origin validation, ownership, log access, and command permissions
-  must be integrated with the separately planned authentication flow before
-  exposing the service beyond the local development environment.
+- **Authentication is now enforced.** See [the authentication guide](authentication.md)
+  for bootstrap, enrollment, OIDC, organisation sharing, rate limits and deployment
+  restrictions. Keep credentials out of logs and require HTTPS/WSS outside loopback.
 - Event fan-out is in-process: run **one API worker**. Multiple workers/instances
   require shared pub/sub and connection ownership/heartbeat coordination.
 - Position is dead-reckoned from successful turtle API calls, not GPS. Teleports,
@@ -139,7 +144,9 @@ terminal/network behavior still needs an in-game check.
 `tests/frontend/live-browser-smoke.mjs` optionally tests an isolated API on
 `127.0.0.1:18000`, Vite on `127.0.0.1:15173` (set
 `API_PROXY_TARGET=http://127.0.0.1:18000`), and headless Chromium with remote
-debugging on port 19222. It simulates turtle #7001, so use a disposable database.
+debugging on port 19222. It enrolls a simulated turtle, so use a disposable database
+and account (`SMOKE_USERNAME`, `SMOKE_PASSWORD`). Set the test API's
+`PUBLIC_BASE_URL=http://127.0.0.1:15173` to allow that test website's Origin.
 Run it with Node 22+; `SMOKE_API`, `SMOKE_WEB`, and `SMOKE_DEBUGGER` override the
 addresses. It verifies snapshot, live pose/logs, reconnect snapshot, focus, and
 offline status, and captures `/tmp/opencode/cc-telemetry-smoke.png`.
