@@ -18,6 +18,7 @@ export interface ComputerData {
   turn_duration_ms?: number | null
   exploration_status?: string
   exploration_reason?: string
+  fuel?: number | 'unlimited' | null
   online: boolean
   last_online: string
 }

@@ -56,6 +56,28 @@ and diagnostics have independent scrolling so long device lists or diagnostic
 messages do not push other panels out of view. The stacked layout is retained on
 narrow screens; very short explorer panes can scroll their header/tree together.
 
+## Turtle fuel
+
+Turtle diagnostics include **Fuel** (last reported level, **Unlimited**, or
+**Unknown**) and **Time left**, an approximate exhaustion time at the recent
+real-time fuel-use rate, not Minecraft tick speed. This is not the exploration
+job's duration: pausing, stopping, or returning home can stop consumption earlier.
+
+The selected turtle needs at least ten seconds of observed consumption before an
+estimate appears. History is limited to roughly a minute and 62 samples, and is
+discarded on selection changes, refuelling, or disconnects. Idle turtles show
+**No recent fuel use**; stale telemetry suppresses predictions. Resuming movement
+collects a fresh rate rather than reusing a pre-pause estimate. Fuel remains a
+last-known reading while offline, but the time estimate is unavailable.
+
+Updated Lua reports fuel in registration, position, and heartbeat messages.
+Reinstall/update the turtle controller for idle/manual/refuelling reports.
+Existing server-exploration RPCs already report fuel during exploration. Older
+clients without fuel remain supported and show **Unknown**.
+
+Backend startup adds a nullable JSON `computer.fuel` column to existing databases
+with an idempotent additive migration. It does not reset maps, jobs, or accounts.
+
 ## Keyboard controls
 
 The tree uses a single tab stop with roving focus:

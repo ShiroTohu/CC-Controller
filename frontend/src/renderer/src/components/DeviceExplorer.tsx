@@ -4,6 +4,7 @@ import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import { DevicePanelSplit } from './DevicePanelSplit'
 import { TurtlePreview } from './TurtlePreview'
+import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 
 const deviceName = (computer: ComputerData) =>
   computer.label || `${computer.type === 'turtle' ? 'Turtle' : 'Computer'} #${computer.id}`
@@ -47,6 +48,12 @@ function SelectedDeviceDiagnostics({
   onFocus: (computer: ComputerData) => void
 }): React.JSX.Element {
   const [now, setNow] = useState(Date.now())
+  const fuelHistory = useMemo(() => new FuelBurnEstimator(), [computer.id])
+  useEffect(() => {
+    if (status === 'live' && computer.online && typeof computer.fuel === 'number')
+      fuelHistory.observe(computer.fuel, Date.now())
+    else fuelHistory.reset()
+  }, [fuelHistory, computer.fuel, computer.last_online, computer.online, status])
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
@@ -78,6 +85,28 @@ function SelectedDeviceDiagnostics({
           <dd>{computer.direction || 'Unknown'}</dd>
           <dt>Last seen</dt>
           <dd>{Number.isFinite(age) ? `${age}s ago` : 'Unknown'}</dd>
+          {computer.type === 'turtle' && (
+            <>
+              <dt>Fuel</dt>
+              <dd>
+                {computer.fuel === 'unlimited'
+                  ? 'Unlimited'
+                  : typeof computer.fuel === 'number'
+                    ? computer.fuel.toLocaleString()
+                    : 'Unknown'}
+              </dd>
+              <dt>Time left</dt>
+              <dd title="Approximate time at recent fuel-use rate. Pausing or returning home may stop fuel use earlier.">
+                {status !== 'live' || !computer.online
+                  ? 'Unavailable while offline'
+                  : computer.fuel === 'unlimited'
+                    ? 'Unlimited'
+                    : typeof computer.fuel !== 'number'
+                      ? 'Unknown'
+                      : formatFuelTime(fuelHistory.estimate(now))}
+              </dd>
+            </>
+          )}
         </dl>
         {computer.type === 'turtle' && <TurtlePreview />}
       </div>
