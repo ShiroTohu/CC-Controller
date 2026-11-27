@@ -263,28 +263,55 @@ button:focus-visible,
 .device-details-resizer {
   cursor: row-resize;
 }
-.device-tree {
+.device-tree-shell {
   flex: 1;
   min-height: 28px;
+  overflow: hidden;
+}
+.device-tree {
   overflow: auto;
+}
+.device-tree-shell [role='tree']:focus-visible {
+  outline: 1px solid #65e5b2;
+  outline-offset: -1px;
+}
+.device-tree-row {
+  box-sizing: border-box;
+  cursor: pointer;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid #151918;
+}
+.device-tree-row.device-row-light {
+  background: #2c3330;
+}
+.device-tree-row.device-row-dark {
+  background: #202623;
+}
+.device-tree-row:hover {
+  background: #39473f;
+}
+.device-tree-row[aria-selected='true'] {
+  background: #284b3d;
+  border-left-color: #65e5b2;
+}
+.device-tree-row.focused:focus {
+  outline: 2px solid #65e5b2;
+  outline-offset: -2px;
+}
+.device-tree-empty {
+  font-size: 11px;
 }
 .device-tree-root-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 3px;
+  height: 100%;
+  padding: 0 6px;
   cursor: pointer;
   border-radius: 4px;
 }
-.device-tree-root:focus-visible {
-  outline: none;
-}
-.device-tree-root:focus-visible > .device-tree-root-row {
-  outline: 2px solid #65e5b2;
-  outline-offset: -2px;
-}
-.device-tree-root-row:hover {
-  background: #292929;
+.device-tree-root {
+  background: #181e1b;
 }
 .device-tree-chevron {
   width: 10px;
@@ -299,25 +326,17 @@ button:focus-visible,
   margin-left: auto;
   color: #aaa;
 }
-.device-tree-children {
-  border-left: 1px solid #444;
-  margin-left: 12px;
-  padding-left: 7px;
-}
 .turtle-diagnostics .device-tree-item {
   display: flex;
   align-items: center;
   gap: 7px;
   width: 100%;
-  padding: 6px 4px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 0 6px;
   text-align: left;
   background: transparent;
   border: none;
-  border-left: 2px solid transparent;
-}
-.turtle-diagnostics .device-tree-item[aria-selected='true'] {
-  background: #243a32;
-  border-left-color: #65e5b2;
 }
 .device-tree-name {
   min-width: 0;

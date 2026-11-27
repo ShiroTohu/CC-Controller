@@ -33,6 +33,9 @@
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.4.0",
     "lil-gui": "^0.21.0",
+    "react-arborist": "^4.0.2",
+    "react-dnd": "^16",
+    "react-dnd-html5-backend": "^16",
     "three": "^0.181.1"
   },
   "devDependencies": {
