@@ -25,9 +25,12 @@ Devices
   camera focus. Dragging/zooming the map interrupts the animation, and another
   focus request retargets from the current camera pose. This is a one-time focus,
   not automatic camera following as new positions arrive.
-  A small 3D turtle preview spins beside the information (one revolution in about
-  30 seconds). It is decorative, not the turtle's reported heading. Computers do
-  not show this preview. It pauses when offscreen or the page is hidden, and stays
+  A 3D turtle preview, about **50% larger** than the initial version (84–144 px wide),
+  spins beside the information (one revolution in about 30 seconds). It is
+  decorative, not the turtle's reported heading. Computers do
+  not show this preview. In very narrow sidebars it sits above the information
+  instead, so the larger model does not squeeze the text. It pauses when offscreen
+  or the page is hidden, and stays
   still when the browser requests reduced motion. The preview shares the existing
   model asset and uses a low-resolution, demand-rendered view capped at 30 updates
   per second; it does not add objects to the world or its statistics.

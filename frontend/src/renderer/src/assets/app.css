@@ -339,6 +339,7 @@ button:focus-visible,
   color: #65e5b2;
 }
 .selected-device-diagnostics {
+  container-type: inline-size;
   min-height: 0;
   overflow: auto;
   padding-top: 10px;
@@ -363,7 +364,7 @@ button:focus-visible,
   min-width: 0;
 }
 .turtle-preview {
-  width: clamp(56px, 30%, 96px);
+  width: clamp(84px, 45%, 144px);
   aspect-ratio: 1;
   flex-shrink: 0;
   margin-top: 10px;
@@ -376,6 +377,21 @@ button:focus-visible,
 .turtle-preview span {
   color: #aaa;
   font-size: 10px;
+}
+@container (max-width: 240px) {
+  .device-diagnostics-summary {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .device-diagnostics-summary .device-details {
+    flex: none;
+    width: 100%;
+  }
+  .turtle-preview {
+    width: 128px;
+    max-width: 100%;
+    align-self: center;
+  }
 }
 .device-details dt {
   color: #aaa;
