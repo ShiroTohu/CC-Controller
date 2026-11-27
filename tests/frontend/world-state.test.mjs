@@ -45,3 +45,14 @@ test('log history is bounded and duplicate events are idempotent', () => {
   state = worldReducer(state, { message: 'log', data: state.logs.at(-1) })
   assert.equal(state.logs.length, LOG_LIMIT)
 })
+
+test('air observations clear stale blocks without rendering air, including after reconnect', () => {
+  const stone = { x: 4, y: 63, z: 0, name: 'minecraft:stone' }
+  let state = worldReducer(initialWorld, { message: 'block', data: stone })
+  state = worldReducer(state, { message: 'block', data: { ...stone, name: 'minecraft:air' } })
+  assert.equal(state.blocks.length, 0)
+  state = worldReducer(state, { message: 'snapshot', data: {
+    computers: [], logs: [], blocks: [stone, { x: 5, y: 63, z: 0, name: 'minecraft:cave_air' }]
+  } })
+  assert.deepEqual(state.blocks, [stone])
+})

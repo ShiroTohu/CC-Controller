@@ -6,6 +6,21 @@ local socket, credentials
 local loaded = false
 local dirty, registered = true, false
 local blocks = {}
+local observations, observation_count = {}, 0
+
+function network.pending_blocks() return #blocks end
+function network.queued_blocks()
+    local queued = {}
+    for _, block in ipairs(blocks) do
+        queued[#queued + 1] = { name = block.name, x = block.x, y = block.y,
+            z = block.z, direction = block.direction }
+    end
+    return queued
+end
+function network.identity()
+    if not network.has_credentials() then return nil end
+    return credentials.server_url .. ":" .. credentials.device_id
+end
 
 function network.has_credentials()
     if not loaded then
@@ -70,6 +85,7 @@ function network.enroll()
     file.write(textutils.serializeJSON(value))
     file.close()
     credentials, network.enrollment_required, dirty = value, false, true
+    blocks, observations, observation_count = {}, {}, 0
     logger.info("Turtle linked successfully")
     return true
 end
@@ -77,6 +93,12 @@ end
 function network.position_changed() dirty = true end
 
 function network.block(name, x, y, z, direction)
+    if y < -64 or y > 320 then return end
+    local key, value = x .. "," .. y .. "," .. z, name .. ":" .. (direction or "")
+    if observations[key] == value then return end
+    if observation_count >= 8192 then observations, observation_count = {}, 0 end
+    if not observations[key] then observation_count = observation_count + 1 end
+    observations[key] = value
     for _, block in ipairs(blocks) do
         if block.x == x and block.y == y and block.z == z then
             block.name, block.direction = name, direction
@@ -84,7 +106,10 @@ function network.block(name, x, y, z, direction)
         end
     end
     blocks[#blocks + 1] = { name = name, x = x, y = y, z = z, direction = direction }
-    if #blocks > config.block_queue_limit then table.remove(blocks, 1) end
+    if #blocks > config.block_queue_limit then
+        local dropped = table.remove(blocks, 1)
+        observations[dropped.x .. "," .. dropped.y .. "," .. dropped.z] = nil
+    end
 end
 
 local function send(kind, data)

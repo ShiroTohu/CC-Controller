@@ -17,14 +17,12 @@ local deltas = {
 for _, name in ipairs({ "inspect", "inspectUp", "inspectDown" }) do
     turtle[name] = function()
         local found, data = original[name]()
-        if found then
-            local position = positioning.get()
-            local delta = deltas[position.direction]
-            if name == "inspectUp" then delta = { 0, 1, 0 }
-            elseif name == "inspectDown" then delta = { 0, -1, 0 } end
-            network.block(data.name, position.x + delta[1], position.y + delta[2],
-                position.z + delta[3], data.state and data.state.facing)
-        end
+        local position = positioning.get()
+        local delta = deltas[position.direction]
+        if name == "inspectUp" then delta = { 0, 1, 0 }
+        elseif name == "inspectDown" then delta = { 0, -1, 0 } end
+        network.block(found and data.name or "minecraft:air", position.x + delta[1],
+            position.y + delta[2], position.z + delta[3], found and data.state and data.state.facing or nil)
         return found, data
     end
 end

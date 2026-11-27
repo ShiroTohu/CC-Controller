@@ -36,13 +36,20 @@ export type WorldEvent =
 
 export const initialWorld: WorldState = { computers: [], blocks: [], logs: [], ready: false }
 export const LOG_LIMIT = 200
+const isAir = (block: BlockData) =>
+  ['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'].includes(block.name)
 
 export function worldReducer(state: WorldState, event: WorldEvent): WorldState {
   switch (event.message) {
     case 'reset':
       return initialWorld
     case 'snapshot':
-      return { ...event.data, logs: event.data.logs.slice(-LOG_LIMIT), ready: true }
+      return {
+        ...event.data,
+        blocks: event.data.blocks.filter((block) => !isAir(block)),
+        logs: event.data.logs.slice(-LOG_LIMIT),
+        ready: true
+      }
     case 'computer': {
       const computer = event.data
       return {
@@ -68,7 +75,7 @@ export function worldReducer(state: WorldState, event: WorldEvent): WorldState {
           ...state.blocks.filter(
             (row) => row.x !== block.x || row.y !== block.y || row.z !== block.z
           ),
-          block
+          ...(!isAir(block) ? [block] : [])
         ]
       }
     }

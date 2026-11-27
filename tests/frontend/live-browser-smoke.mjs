@@ -180,11 +180,18 @@ try {
   await waitForText(`${position.x}, 64, 16`)
   await waitForText('west')
   await waitForText('Smoke-test diagnostic')
+  const blockCount = await command('Runtime.evaluate', { expression: `Number(document.querySelector('.world-summary').textContent.match(/Blocks: (\\d+)/)[1])`, returnByValue: true })
+  const observedCell = { x: position.x + 2, y: position.y, z: position.z }
+  send('block', { ...observedCell, name: 'minecraft:stone' })
+  await waitForText(`Blocks: ${blockCount.result.value + 1} ·`)
+  send('block', { ...observedCell, name: 'minecraft:air' })
+  await waitForText(`Blocks: ${blockCount.result.value} ·`)
   const reloaded = new Promise((resolve) => { onLoad = resolve })
   await command('Page.reload')
   await reloaded
   await waitForText(`${position.x}, 64, 16`)
   await waitForText('Smoke-test diagnostic')
+  await waitForText(`Blocks: ${blockCount.result.value} ·`)
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll("article")].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
   // Allow model loading and WebGL rendering to settle before the screenshot.
   await command('Runtime.evaluate', { expression: 'new Promise(resolve => { let frames = 0; function frame() { if (++frames >= 30) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
