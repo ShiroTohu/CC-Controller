@@ -81,15 +81,32 @@ const loaded = new Promise((resolve) => { onLoad = resolve })
 await command('Page.navigate', { url: web })
 await loaded
 await waitForText('CC-Controller')
+const signInUI = await command('Runtime.evaluate', { expression: `({
+  forms: document.querySelectorAll('form').length,
+  usernameInGUI: !!document.querySelector('input[name="username"]')?.closest('.lil-gui'),
+  passwordInGUI: !!document.querySelector('input[name="password"]')?.closest('.lil-gui'),
+  passwordMasked: document.querySelector('input[name="password"]')?.type === 'password'
+})`, returnByValue: true })
+assert.deepEqual(signInUI.result.value, {forms: 0, usernameInGUI: true, passwordInGUI: true, passwordMasked: true})
+const signInScreenshot = await command('Page.captureScreenshot', { format: 'png' })
+await writeFile('/tmp/opencode/cc-gui-sign-in.png', Buffer.from(signInScreenshot.data, 'base64'))
 await command('Runtime.evaluate', { expression: `(() => {
   const set = (name, value) => {
     const input = document.querySelector('input[name="' + name + '"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
     input.dispatchEvent(new Event('input', {bubbles:true}));
   };
-  set('username', ${JSON.stringify(username)}); set('password', ${JSON.stringify(password)});
+  set('username', ${JSON.stringify(username)}); set('password', 'deliberately-wrong-smoke-password');
 })()` })
-await command('Runtime.evaluate', { expression: 'document.querySelector("form").requestSubmit()' })
+await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Log in").click()' })
+await waitForValue('input[aria-label="Status"]', 'Invalid username or password')
+await waitForValue('input[name="password"]', '')
+await command('Runtime.evaluate', { expression: `(() => {
+  const input = document.querySelector('input[name="password"]');
+  input.value = ${JSON.stringify(password)};
+  input.dispatchEvent(new Event('input', {bubbles:true}));
+  input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', bubbles:true}));
+})()` })
 await waitForText('Access settings')
 await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Access settings").click()' })
 await waitForText('Generate turtle key (30 min)')
@@ -189,7 +206,7 @@ try {
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
   await waitForValue('.account-tools input[aria-label="Password-reset key"]', '')
   assert.deepEqual(errors, [], 'Browser console errors')
-  console.log('Browser smoke passed: minimal login, native lil-gui admin/recovery, masked secret cleanup, enrollment, live state and logout/data clearing')
+  console.log('Browser smoke passed: native lil-gui sign-in, failed-login cleanup, Enter-to-login, admin/recovery, enrollment and logout/data clearing')
 } finally {
   clearInterval(heartbeat)
   turtle.close()

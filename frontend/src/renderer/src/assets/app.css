@@ -44,27 +44,13 @@ body {
   flex-direction: column;
   background: #1a1a1a;
 }
-.sign-in {
-  width: min(360px, 90vw);
-  max-height: 100%;
-}
-.sign-in form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.sign-in form label {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.sign-in form input {
-  font: inherit;
-  color: inherit;
-  background: #171717;
-  border: 1px solid #555;
-  padding: 6px;
-  border-radius: 3px;
+.login-controls {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  width: min(320px, calc(100% - 20px));
+  max-height: calc(100% - 20px);
+  overflow: auto;
 }
 .gui-panel {
   position: absolute;
@@ -76,11 +62,10 @@ body {
   overflow: auto;
 }
 .gui-panel > .lil-gui,
+.login-controls > section > .lil-gui,
 .account-tools > .lil-gui {
   width: 100%;
 }
-.sign-in > button,
-.sign-in form button,
 .turtle-diagnostics button,
 .access-settings-toggle,
 .login-page > button {
@@ -92,8 +77,6 @@ body {
   padding: 4px 7px;
   cursor: pointer;
 }
-.sign-in > button:hover,
-.sign-in form button:hover,
 .turtle-diagnostics button:hover,
 .access-settings-toggle:hover,
 .login-page > button:hover {

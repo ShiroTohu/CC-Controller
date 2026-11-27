@@ -69,9 +69,11 @@
 The account, enrollment, scoped REST/live-stream, quota, OIDC, turtle-client and
 temporary settings paths are implemented on `feat/authentication-and-enrollment`.
 The old unauthenticated data API and computer-ID-only socket are no longer usable.
-Account administration, world selection, logout, key display, signup, and password
-recovery use native lil-gui folders/controllers. Only the minimal sign-in form is
-custom HTML; these controls are scaffolding, not the final UI/UX design.
+Sign-in, account administration, world selection, logout, key display, signup,
+and password recovery all use native lil-gui folders/controllers. There is no
+separate sign-in page or HTML account form; these controls are scaffolding, not
+the final UI/UX design. Enter a username/password in the sign-in GUI and click
+**Log in** or press Enter. OIDC login appears there when enabled by server policy.
 There is no separate account toolbar or custom administration form. Use the
 floating **Access settings** button; world/dimension selection and logout are
 inside that GUI. Native password/reset-key fields are masked, and secret fields
@@ -247,8 +249,10 @@ revocation, bounded queues, and the existing dashboard/movement behavior.
 
 The browser smoke test now requires `SMOKE_USERNAME` and `SMOKE_PASSWORD` for a
 disposable account/database. Set the isolated API's `PUBLIC_BASE_URL` to the test
-website origin; it exercises actual form login, lil-gui enrollment, device/live
+website origin; it exercises native GUI login, lil-gui enrollment, device/live
 updates, reconnect snapshots, and clearing private data on logout.
 It also creates an account through native lil-gui controllers and checks that
 administration/recovery no longer use custom forms, passwords stay masked, and
 closing/reopening account tools discards entered reset keys.
+Sign-in checks also verify there are no HTML forms, passwords remain masked,
+failed attempts clear the password, and Enter submits a successful login.

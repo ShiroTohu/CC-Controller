@@ -22,6 +22,10 @@ function App(): React.JSX.Element {
     setWorldId(world)
     setDimension(dimension)
   }, [])
+  const login = useCallback((account: Account) => {
+    setUser(account)
+    setWorldId(account.worlds[0]?.id || 0)
+  }, [])
   const refresh = useCallback(async () => {
     const [account, choices] = await Promise.all([
       api<Account>('/auth/me'),
@@ -83,16 +87,7 @@ function App(): React.JSX.Element {
         <button onClick={() => window.location.reload()}>Retry</button>
       </main>
     )
-  if (!user)
-    return (
-      <Login
-        options={options}
-        onLogin={(account) => {
-          setUser(account)
-          setWorldId(account.worlds[0]?.id || 0)
-        }}
-      />
-    )
+  if (!user) return <Login options={options} onLogin={login} />
   return (
     <div className="authenticated-app">
       {!settings && (

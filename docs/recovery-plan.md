@@ -44,7 +44,7 @@ events, rate/storage limits, and a temporary lil-gui settings panel.
 - Protect cookie-based sessions against CSRF where applicable; define allowed
   origins, credential storage, and HTTPS requirements for non-local deployments.
 - Keep credentials and session secrets out of source control and logs.
-- Add a minimal login UI; settings use lil-gui pending later UI/UX design. The
+- Sign-in and account/settings controls use lil-gui pending later UI/UX design. The
   existing diagnostics panel continues to use Radix Scroll Area.
 - Test invalid credentials, expired/revoked sessions, unauthenticated requests,
   WebSocket authentication, and unauthorized turtle access.
