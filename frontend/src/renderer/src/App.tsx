@@ -13,7 +13,15 @@ function App(): React.JSX.Element {
   const [settings, setSettings] = useState(false)
   const [worldId, setWorldId] = useState(0)
   const [dimension, setDimension] = useState('minecraft:overworld')
-  const [dimensionInput, setDimensionInput] = useState('minecraft:overworld')
+  const closeSettings = useCallback(() => setSettings(false), [])
+  const logout = useCallback(() => {
+    setUser(null)
+    setSettings(false)
+  }, [])
+  const changeView = useCallback((world: number, dimension: string) => {
+    setWorldId(world)
+    setDimension(dimension)
+  }, [])
   const refresh = useCallback(async () => {
     const [account, choices] = await Promise.all([
       api<Account>('/auth/me'),
@@ -87,56 +95,11 @@ function App(): React.JSX.Element {
     )
   return (
     <div className="authenticated-app">
-      <header className="account-bar">
-        <span>
-          {user.username} · {user.organisation.name}
-        </span>
-        <label>
-          World{' '}
-          <select value={worldId} onChange={(event) => setWorldId(Number(event.target.value))}>
-            {user.worlds.map((world) => (
-              <option key={world.id} value={world.id}>
-                {world.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Dimension{' '}
-          <input
-            aria-label="Dimension"
-            value={dimensionInput}
-            maxLength={100}
-            onChange={(event) => setDimensionInput(event.target.value)}
-          />
-        </label>
-        <button
-          onClick={() => {
-            if (!/^[a-z0-9_.-]+:[a-z0-9_/.-]+$/.test(dimensionInput)) {
-              setError('Use a dimension such as minecraft:overworld')
-              return
-            }
-            setError('')
-            setDimension(dimensionInput)
-          }}
-        >
-          Apply dimension
+      {!settings && (
+        <button className="access-settings-toggle" onClick={() => setSettings(true)}>
+          Access settings
         </button>
-        <button onClick={() => setSettings((open) => !open)}>Access settings</button>
-        <button
-          onClick={() =>
-            void api('/auth/logout', 'POST')
-              .then(() => {
-                setUser(null)
-                setSettings(false)
-              })
-              .catch((reason) => setError(reason.message))
-          }
-        >
-          Log out
-        </button>
-      </header>
-      {error && <p role="alert">{error}</p>}
+      )}
       <div className="authenticated-map">
         <Map key={`${user.id}:${worldId}:${dimension}`} worldId={worldId} dimension={dimension} />
       </div>
@@ -147,7 +110,9 @@ function App(): React.JSX.Element {
           worldId={worldId}
           dimension={dimension}
           refresh={refresh}
-          close={() => setSettings(false)}
+          close={closeSettings}
+          onLogout={logout}
+          onViewChange={changeView}
         />
       )}
     </div>
