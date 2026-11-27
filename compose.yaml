@@ -1,0 +1,39 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DATABASE_URL: sqlite:////data/database.db
+      COMPUTERS_FOLDER_PATH: /app/computers
+    volumes:
+      - ./backend/app:/app/backend/app:ro
+      - ./backend/tests:/app/backend/tests:ro
+      - ./computers:/app/computers:ro
+      - backend-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:5173:5173"
+    environment:
+      API_PROXY_TARGET: http://backend:8000
+    volumes:
+      - ./frontend/src/renderer:/app/frontend/src/renderer:ro
+      - ./frontend/vite.web.config.ts:/app/frontend/vite.web.config.ts:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  backend-data:

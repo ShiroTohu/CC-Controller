@@ -1,0 +1,13 @@
+.git
+**/node_modules
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.coverage*
+**/htmlcov
+**/*.db
+**/.env
+**/.env.*
+frontend/out
+frontend/dist
+frontend/.cache

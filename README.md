@@ -1,13 +1,55 @@
 # CC-Controller
 
 > [!IMPORTANT]  
-> **AI-Disclaimer: Majority of this project was created using Claude Sonnet 4.5 with small amount of manual coding done by me.**
+> **AI assistance:** Much of the original codebase was developed with Claude Sonnet 4.5, alongside manual contributions. AI tools also assist with ongoing planning and development.
 
 <img width="1613" height="819" alt="render" src="https://github.com/user-attachments/assets/35adb783-fd7e-42b1-b147-75f2b7ff39ec" />
 
 **CC-Controller** is a frontend that allows for users to control a [turtle](https://tweaked.cc/module/turtle.html) from the [CC:Tweaked](https://tweaked.cc/) mod. It provides the user a view of the minecraft world from their browser and allows them to interact with it.
 
 The model of the world is built on the information gained by the turtle/s. This includes the blocks found infront, above, and below it. It supports multiple turtles concurrently.
+
+## Recovery plan
+
+The project is being rebuilt from an older backup after repository files were lost.
+See [the recovery plan](docs/recovery-plan.md) for remembered features, current
+priorities, and decisions still to be made. Planned features are not necessarily
+available in this backup.
+
+## Local development with Docker
+
+Requires Docker Engine and Docker Compose, with permission to access the Docker daemon.
+From the repository root:
+
+```sh
+docker compose up --build -d
+```
+
+- Frontend: http://localhost:5173
+- API documentation: http://localhost:8000/docs
+- Turtle installer (run in the turtle terminal): `wget run http://localhost:8000/install.lua`
+
+The frontend runs in a browser rather than launching Electron inside Docker. Frontend
+source and backend Python changes reload automatically; Lua files are served directly
+from `computers/`. Rebuild after changing dependencies or Dockerfiles.
+
+SQLite data persists in the `backend-data` Docker volume across container restarts.
+The services are bound to localhost for local development only. For Minecraft on
+another computer, deliberately configure network access and update the hardcoded
+addresses in `computers/installer/install.lua` and
+`computers/main/controller/websocket.lua`. CC:Tweaked must allow HTTP and WebSocket
+requests to the server address.
+
+```sh
+docker compose logs -f
+docker compose exec backend python -m pytest
+docker compose exec frontend yarn typecheck
+docker compose down
+```
+
+`docker compose down` preserves the database; adding `--volumes` deletes it.
+If Docker reports permission denied for its socket, run these commands with your
+existing administrator access or ask your administrator to configure Docker access.
 
 ## Repository Structure
 The repository is split up into three parts:

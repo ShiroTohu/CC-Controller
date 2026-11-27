@@ -1,0 +1,97 @@
+import { useMemo } from 'react'
+import { Color, DoubleSide } from 'three'
+
+export const SEA_LEVEL = 63
+export const CHUNK_SIZE = 16
+export const VIEW_DISTANCE = CHUNK_SIZE * 48
+export const SCENE_BACKGROUND = '#1a1a1a'
+
+const vertexShader = /* glsl */ `
+  uniform float fadeDistance;
+  varying vec2 gridPosition;
+  varying vec2 cameraOffset;
+
+  void main() {
+    // Move only the plane's coverage with the camera. Grid coordinates remain
+    // relative to the fixed mesh origin (-0.5, sea level, -0.5).
+    vec3 localPosition = position.xzy * fadeDistance;
+    localPosition.xz += cameraPosition.xz - modelMatrix[3].xz;
+    vec4 worldPosition = modelMatrix * vec4(localPosition, 1.0);
+    gridPosition = localPosition.xz;
+    cameraOffset = worldPosition.xz - cameraPosition.xz;
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`
+
+const fragmentShader = /* glsl */ `
+  uniform float cellSize;
+  uniform float sectionSize;
+  uniform float fadeDistance;
+  uniform float axisWidth;
+  uniform vec3 cellColor;
+  uniform vec3 sectionColor;
+  uniform vec3 xAxisColor;
+  uniform vec3 zAxisColor;
+  varying vec2 gridPosition;
+  varying vec2 cameraOffset;
+
+  float gridLine(float size, float thickness) {
+    vec2 coordinates = gridPosition / size;
+    vec2 pixelSize = max(fwidth(coordinates), vec2(0.000001));
+    vec2 distanceToLine = abs(fract(coordinates - 0.5) - 0.5) / pixelSize;
+    return 1.0 - clamp(min(distanceToLine.x, distanceToLine.y) + 1.0 - thickness, 0.0, 1.0);
+  }
+
+  void main() {
+    float cell = gridLine(cellSize, 0.75);
+    float section = gridLine(sectionSize, 1.0);
+    vec3 color = mix(cellColor, sectionColor, section);
+    float opacity = max(cell * 0.75, section);
+
+    // Axes are masks in this very same plane, not overlaid geometry. Use
+    // the same derivative-based width and anti-aliasing as the grid lines.
+    vec2 pixelSize = max(fwidth(gridPosition), vec2(0.000001));
+    vec2 axisDistance = abs(gridPosition) / pixelSize;
+    vec2 axes = 1.0 - clamp(axisDistance + 1.0 - axisWidth, 0.0, 1.0);
+    color = mix(color, xAxisColor, axes.y);
+    color = mix(color, zAxisColor, axes.x);
+    opacity = max(opacity, max(axes.x, axes.y));
+
+    float fade = pow(1.0 - min(length(cameraOffset) / fadeDistance, 1.0), 1.5);
+    gl_FragColor = vec4(color, opacity * fade);
+    if (gl_FragColor.a <= 0.0) discard;
+    #include <colorspace_fragment>
+  }
+`
+
+export function WorldGrid(): React.JSX.Element {
+  const uniforms = useMemo(
+    () => ({
+      cellSize: { value: CHUNK_SIZE },
+      sectionSize: { value: CHUNK_SIZE * 4 },
+      fadeDistance: { value: VIEW_DISTANCE },
+      axisWidth: { value: 1 },
+      cellColor: { value: new Color('#666666') },
+      sectionColor: { value: new Color('#999999') },
+      xAxisColor: { value: new Color('#ff0000') },
+      zAxisColor: { value: new Color('#00ff00') }
+    }),
+    []
+  )
+
+  return (
+    // Integer-centered blocks have chunk edges at 16n - 0.5 on X and Z.
+    <mesh position={[-0.5, SEA_LEVEL, -0.5]} frustumCulled={false}>
+      <planeGeometry args={[2, 2]} />
+      <shaderMaterial
+        vertexShader={vertexShader}
+        fragmentShader={fragmentShader}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        side={DoubleSide}
+        toneMapped={false}
+      />
+    </mesh>
+  )
+}
