@@ -89,6 +89,7 @@ lua tests/lua/pathfinding_test.lua
 lua tests/lua/exploration_test.lua
 lua tests/lua/exploration_store_test.lua
 lua tests/lua/controller_test.lua
+lua tests/lua/startup_exploration_test.lua
 ```
 
 **An actual Minecraft run is still required.** First check that the turtle travels

@@ -39,11 +39,10 @@ local function worker()
         local ok, failure = pcall(function()
             if action == "scan" then
                 logger.info("Starting world explorer (X pauses safely)")
-                local scanner, reason = loadfile("main.lua")
-                if not scanner then error(reason, 0) end
-                -- Pass cancellation explicitly; CC program environments need
-                -- not share globals. Never cancel an in-flight turtle action.
-                scanner(function() return stopping end)
+                -- CC's loadfile environment lacks the program-level require.
+                -- Use this program's module loader, preserving the controller's
+                -- shared positioning/network wrappers and cooperative cancellation.
+                require("controller/exploration").run(function() return stopping end)
                 logger.info("World explorer paused/finished (R resumes)")
             else
                 turtle[action]()
