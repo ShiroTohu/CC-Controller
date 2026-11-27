@@ -17,6 +17,90 @@ body {
   font-family: system-ui, sans-serif;
   color: #ddd;
 }
+
+.authenticated-app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.authenticated-map {
+  flex: 1;
+  min-height: 0;
+}
+.account-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+  background: #252525;
+  font-size: 12px;
+}
+.account-bar input {
+  width: 160px;
+}
+.login-page {
+  display: flex;
+  min-height: 100%;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  background: #1a1a1a;
+}
+.account-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, 90vw);
+  padding: 20px;
+  background: #252525;
+  border-radius: 6px;
+  box-sizing: border-box;
+}
+.account-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+input,
+select {
+  font: inherit;
+  color: inherit;
+  background: #171717;
+  border: 1px solid #555;
+  padding: 6px;
+  border-radius: 3px;
+}
+.access-settings {
+  position: absolute;
+  z-index: 20;
+  top: 52px;
+  left: 10px;
+  width: 320px;
+  max-height: calc(100% - 70px);
+  overflow: auto;
+  background: #252525;
+  padding: 10px;
+  border: 1px solid #666;
+  box-sizing: border-box;
+  font-size: 12px;
+}
+.access-settings .lil-gui.root {
+  width: 100%;
+}
+.access-settings .account-form {
+  width: 100%;
+  padding: 8px;
+}
+.access-settings p {
+  overflow-wrap: anywhere;
+}
+.issued-key {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+}
 button {
   font: inherit;
   color: inherit;

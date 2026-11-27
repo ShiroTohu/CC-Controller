@@ -3,11 +3,12 @@ import { initialWorld, worldReducer } from '../lib/worldState'
 
 export type StreamStatus = 'connecting' | 'syncing' | 'live' | 'reconnecting'
 
-export function useWorldStream() {
+export function useWorldStream(worldId: number, dimension: string) {
   const [world, dispatch] = useReducer(worldReducer, initialWorld)
   const [status, setStatus] = useState<StreamStatus>('connecting')
 
   useEffect(() => {
+    dispatch({ message: 'reset', data: {} })
     let stopped = false
     let socket: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
@@ -18,7 +19,9 @@ export function useWorldStream() {
         window.location.protocol === 'file:'
           ? 'ws://localhost:8000/client/ws'
           : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/client/ws`
-      socket = new WebSocket(url)
+      socket = new WebSocket(
+        url + `?world_id=${worldId}&dimension=${encodeURIComponent(dimension)}`
+      )
       socket.onopen = () => {
         if (!stopped) setStatus('syncing')
       }
@@ -42,8 +45,14 @@ export function useWorldStream() {
           console.error('Invalid world stream event', error)
         }
       }
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (stopped) return
+        if ([4003, 4401, 4403].includes(event.code)) dispatch({ message: 'reset', data: {} })
+        if (event.code === 4401) {
+          window.dispatchEvent(new Event('cc-auth-expired'))
+          return
+        }
+        if (event.code === 4003) window.dispatchEvent(new Event('cc-auth-refresh'))
         setStatus('reconnecting')
         retry = setTimeout(connect, Math.min(1000 * 2 ** attempts++, 15000))
       }
@@ -56,7 +65,7 @@ export function useWorldStream() {
       if (retry) clearTimeout(retry)
       socket?.close()
     }
-  }, [])
+  }, [worldId, dimension])
 
   return { ...world, status }
 }

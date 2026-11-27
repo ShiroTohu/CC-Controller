@@ -46,8 +46,8 @@ function WorldCamera({
   )
 }
 
-function Map(): React.JSX.Element {
-  const world = useWorldStream()
+function Map({ worldId, dimension }: { worldId: number; dimension: string }): React.JSX.Element {
+  const world = useWorldStream(worldId, dimension)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [focus, setFocus] = useState<{ x: number; y: number; z: number; request: number } | null>(
     null

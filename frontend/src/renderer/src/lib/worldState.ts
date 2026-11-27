@@ -28,6 +28,7 @@ export interface WorldState {
 }
 
 export type WorldEvent =
+  | { message: 'reset'; data: Record<string, never> }
   | { message: 'snapshot'; data: Omit<WorldState, 'ready'> }
   | { message: 'computer'; data: ComputerData }
   | { message: 'block'; data: BlockData }
@@ -38,6 +39,8 @@ export const LOG_LIMIT = 200
 
 export function worldReducer(state: WorldState, event: WorldEvent): WorldState {
   switch (event.message) {
+    case 'reset':
+      return initialWorld
     case 'snapshot':
       return { ...event.data, logs: event.data.logs.slice(-LOG_LIMIT), ready: true }
     case 'computer': {

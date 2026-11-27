@@ -11,6 +11,11 @@ test('snapshot replaces stale state after reconnect', () => {
   assert.deepEqual(fresh, { ...initialWorld, ready: true })
 })
 
+test('authorization reset discards all private data', () => {
+  const stale = { ...initialWorld, computers: [computer], logs: [{ id: 1, message: 'Private' }], ready: true }
+  assert.deepEqual(worldReducer(stale, { message: 'reset', data: {} }), initialWorld)
+})
+
 test('position, facing and disconnect update one turtle without duplicates', () => {
   let state = worldReducer(initialWorld, { message: 'computer', data: computer })
   state = worldReducer(state, { message: 'computer', data: { ...computer, x: -16, direction: 'west' } })
