@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Panel resize test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { ResizableWorldLayout } from '../src/components/ResizableWorldLayout'
+      import '../src/assets/app.css'
+      createRoot(document.getElementById('root')).render(
+        React.createElement(
+          ResizableWorldLayout,
+          null,
+          React.createElement('div', { className: 'world-viewport' }, 'Map'),
+          React.createElement('aside', { className: 'turtle-diagnostics' }, 'Diagnostics'),
+          React.createElement('section', { className: 'turtle-log-panel' }, 'Logs'),
+          React.createElement('footer', { className: 'world-footer' }, 'Statistics')
+        )
+      )
+    </script>
+  </body>
+</html>

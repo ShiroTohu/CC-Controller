@@ -91,12 +91,31 @@ button:focus-visible,
 }
 .world-layout {
   display: grid;
-  grid-template-areas: 'viewport diagnostics' 'logs diagnostics' 'footer footer';
-  grid-template-columns: minmax(0, 1fr) 310px;
-  grid-template-rows: minmax(0, 1fr) min(28%, 300px) auto;
+  grid-template-areas: 'viewport diagnostics-resizer diagnostics' 'logs-resizer diagnostics-resizer diagnostics' 'logs diagnostics-resizer diagnostics' 'footer footer footer';
+  grid-template-columns: minmax(0, 1fr) 6px var(--diagnostics-size, 310px);
+  grid-template-rows: minmax(0, 1fr) 6px var(--logs-size, 220px) auto;
   width: 100%;
   height: 100%;
   background: #1a1a1a;
+}
+.panel-resizer {
+  background: #292929;
+  touch-action: none;
+  user-select: none;
+  z-index: 4;
+}
+.panel-resizer:hover,
+.panel-resizer:focus-visible {
+  background: #65e5b2;
+  outline-offset: -2px;
+}
+.diagnostics-resizer {
+  grid-area: diagnostics-resizer;
+  cursor: col-resize;
+}
+.logs-resizer {
+  grid-area: logs-resizer;
+  cursor: row-resize;
 }
 .world-viewport {
   grid-area: viewport;
@@ -313,9 +332,15 @@ button:focus-visible,
 }
 @media (max-width: 640px) {
   .world-layout {
-    grid-template-areas: 'viewport' 'diagnostics' 'logs' 'footer';
+    grid-template-areas: 'viewport' 'diagnostics-resizer' 'diagnostics' 'logs-resizer' 'logs' 'footer';
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 24% 32% auto;
+    grid-template-rows: minmax(0, 1fr) 6px var(--diagnostics-size, 160px) 6px var(
+        --logs-size,
+        200px
+      ) auto;
+  }
+  .diagnostics-resizer {
+    cursor: row-resize;
   }
   .turtle-diagnostics {
     border-left: none;

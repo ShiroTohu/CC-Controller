@@ -8,6 +8,7 @@ import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from './WorldGr
 import { Turtle } from './Turtle'
 import { TurtleDiagnostics } from './TurtleDiagnostics'
 import { TurtleLogPanel } from './TurtleLogPanel'
+import { ResizableWorldLayout } from './ResizableWorldLayout'
 import { ViewportStatisticsFooter, ViewportStatisticsSampler } from './ViewportStatistics'
 import { CompassCamera, ViewportCompass } from './ViewportCompass'
 import { useWorldStream } from '../hooks/useWorldStream'
@@ -101,7 +102,7 @@ function Map({
   }
 
   return (
-    <div className="world-layout">
+    <ResizableWorldLayout>
       <div className="world-viewport">
         <Canvas
           camera={{
@@ -152,7 +153,7 @@ function Map({
         onSelect={setSelectedId}
       />
       <ViewportStatisticsFooter statistics={statistics} />
-    </div>
+    </ResizableWorldLayout>
   )
 }
 
