@@ -90,6 +90,16 @@ The server can return retained history with
 `GET /api/v1/computers/{id}/logs?limit=200` (maximum 500 per request). The current
 panel filters its recent received entries; it does not page through full history.
 
+The right-hand panel shows turtle status, coordinates, heading, and **Focus**.
+It keeps the full app height on desktop; logs occupy a separate bottom panel
+under the 3D viewport, not under the right panel. Selecting a turtle in the list
+or viewport filters those logs; **All turtles** restores the combined view.
+Scrolling up pauses automatic following; **Latest ↓** returns to the newest
+entry. The log viewer uses Radix Scroll Area and retains severity colors and
+timestamps. On narrow screens, the viewport, turtle list, and logs stack vertically.
+This is a layout change only: stream permissions, server retention, and the
+200-entry browser history cap are unchanged.
+
 ## Wire protocol and integration points
 
 All turtle packets use `{"message": "...", "data": {...}}` on

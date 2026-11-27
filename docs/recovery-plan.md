@@ -127,8 +127,10 @@ snapshots. See [the telemetry guide](turtle-telemetry.md) for verification and l
 
 - Use **Radix Primitives** for accessible UI behavior, with custom styling; Radix
   Primitives are not a complete visual theme.
-- Restore a side panel and lower panel as layout foundations.
-- Their contents were mostly boilerplate and remain intentionally unspecified.
+- The right panel now holds turtle status/focus controls. A separate bottom log
+  panel sits beneath the viewport, leaving the desktop right panel full height.
+  Selection filters logs; Radix scrolling, follow/latest behavior, and responsive
+  stacked layout are verified by the browser smoke test.
 
 ## 5. Turtle telemetry and logging — priority
 

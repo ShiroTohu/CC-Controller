@@ -26,6 +26,18 @@ export function TurtleLogPanel({
       viewport.current.scrollTop = viewport.current.scrollHeight
   }, [logs, selectedId])
 
+  useEffect(() => {
+    const element = viewport.current
+    if (!element) return
+    const resize = new ResizeObserver(() => {
+      if (follow.current) element.scrollTop = element.scrollHeight
+    })
+    resize.observe(element)
+    const content = element.querySelector('[role="log"]')
+    if (content) resize.observe(content)
+    return () => resize.disconnect()
+  }, [])
+
   return (
     <section className="turtle-log-panel" aria-label="Turtle logs">
       <header>

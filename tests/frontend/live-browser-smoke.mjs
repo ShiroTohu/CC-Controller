@@ -195,6 +195,65 @@ try {
   await command('Runtime.evaluate', { expression: `[...document.querySelectorAll("article")].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('button[aria-label^="Focus"]').click()` })
   // Allow model loading and WebGL rendering to settle before the screenshot.
   await command('Runtime.evaluate', { expression: 'new Promise(resolve => { let frames = 0; function frame() { if (++frames >= 30) resolve(); else requestAnimationFrame(frame) } requestAnimationFrame(frame) })', awaitPromise: true })
+  const panelLayout = await command('Runtime.evaluate', { expression: `(() => {
+    const panel = document.querySelector('.turtle-log-panel');
+    const bounds = panel.getBoundingClientRect();
+    const map = document.querySelector('.world-viewport').getBoundingClientRect();
+    const side = document.querySelector('.turtle-diagnostics');
+    return {
+      bottom: Math.abs(bounds.bottom - innerHeight) < 1,
+      viewportWidth: Math.abs(bounds.width - map.width) < 1,
+      fullHeightSide: Math.abs(side.getBoundingClientRect().height - innerHeight) < 1,
+      belowMap: bounds.top >= map.bottom - 1,
+      noSideLogs: !side.querySelector('[role="log"]'),
+      selected: panel.querySelector('header').textContent.includes('Logs · #${device.device_id}'),
+      containsDiagnostic: panel.textContent.includes('Smoke-test diagnostic')
+    };
+  })()`, returnByValue: true })
+  assert.deepEqual(panelLayout.result.value, {bottom:true, viewportWidth:true, fullHeightSide:true, belowMap:true, noSideLogs:true, selected:true, containsDiagnostic:true})
+  await command('Runtime.evaluate', { expression: `document.querySelector('.turtle-log-panel button').click()` })
+  await waitForText('All turtle logs')
+  await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('article')].find(article => article.textContent.includes(${JSON.stringify(label)})).querySelector('.turtle-select').click()` })
+  for (let index = 0; index < 20; index++) send('log', { level: 'info', message: `Bottom panel entry ${index} ` + 'details '.repeat(24) })
+  await waitForText('Bottom panel entry 19')
+  const filtered = await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('.turtle-logs > div')].every(row => row.textContent.includes('#${device.device_id} ['))`, returnByValue: true })
+  assert.equal(filtered.result.value, true, 'Selection must filter the bottom panel to that turtle')
+  await command('Runtime.evaluate', { expression: `(() => {
+    const viewport = document.querySelector('.turtle-log-viewport');
+    viewport.scrollTop = 0;
+    viewport.dispatchEvent(new Event('scroll', {bubbles:true}));
+  })()` })
+  await waitForText('Latest ↓')
+  send('log', { level: 'warning', message: 'Bottom panel while reading' })
+  await waitForText('Bottom panel while reading')
+  const pausedScroll = await command('Runtime.evaluate', { expression: `document.querySelector('.turtle-log-viewport').scrollTop`, returnByValue: true })
+  assert.equal(pausedScroll.result.value, 0, 'New logs must not move a reader who scrolled up')
+  await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('.turtle-log-panel button')].find(button => button.textContent === 'Latest ↓').click()` })
+  await waitForText('Following')
+  const atBottom = await command('Runtime.evaluate', { expression: `(() => {
+    const viewport = document.querySelector('.turtle-log-viewport');
+    return viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 24;
+  })()`, returnByValue: true })
+  assert.equal(atBottom.result.value, true)
+  const bottomPanelScreenshot = await command('Page.captureScreenshot', { format: 'png' })
+  await writeFile('/tmp/opencode/cc-bottom-log-panel.png', Buffer.from(bottomPanelScreenshot.data, 'base64'))
+  await command('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:false })
+  await command('Runtime.evaluate', { expression: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))', awaitPromise: true })
+  const mobilePanel = await command('Runtime.evaluate', { expression: `(() => {
+    const panel = document.querySelector('.turtle-log-panel').getBoundingClientRect();
+    const map = document.querySelector('.world-viewport').getBoundingClientRect();
+    const side = document.querySelector('.turtle-diagnostics').getBoundingClientRect();
+    return { noOverflow: document.documentElement.scrollWidth <= innerWidth,
+      bottom: Math.abs(panel.bottom - innerHeight) < 1,
+      stacked: panel.top >= side.bottom - 1 && side.top >= map.bottom - 1,
+      following: document.querySelector('.turtle-log-panel').textContent.includes('Following'),
+      usable: map.height > 150 && document.querySelector('.turtle-log-viewport').clientHeight > 50 };
+  })()`, returnByValue: true })
+  assert.deepEqual(mobilePanel.result.value, {noOverflow:true, bottom:true, stacked:true, following:true, usable:true})
+  const mobileScreenshot = await command('Page.captureScreenshot', { format: 'png' })
+  await writeFile('/tmp/opencode/cc-bottom-log-panel-mobile.png', Buffer.from(mobileScreenshot.data, 'base64'))
+  await command('Emulation.clearDeviceMetricsOverride')
+  await command('Runtime.evaluate', { expression: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))', awaitPromise: true })
   const compass = await command('Runtime.evaluate', { expression: `(() => {
     const viewport = document.querySelector('.world-viewport').getBoundingClientRect();
     const compass = document.querySelector('.viewport-compass');
@@ -271,7 +330,7 @@ try {
   await waitForText('Close settings')
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Log out").click()' })
   await waitForText('CC-Controller')
-  const cleared = await command('Runtime.evaluate', { expression: `!document.body.innerText.includes(${JSON.stringify(label)})`, returnByValue: true })
+  const cleared = await command('Runtime.evaluate', { expression: `!document.body.innerText.includes(${JSON.stringify(label)}) && !document.querySelector('.turtle-log-panel')`, returnByValue: true })
   assert.equal(cleared.result.value, true, 'Logout must discard private world data')
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
   await waitForText('Reset password')
@@ -289,7 +348,7 @@ try {
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
   await waitForValue('.account-tools input[aria-label="Password-reset key"]', '')
   assert.deepEqual(errors, [], 'Browser console errors')
-  console.log('Browser smoke passed: lil-gui auth/admin, enrollment, XYZ/cardinal gizmo, click/keyboard camera transitions, axis inversion and logout/data clearing')
+  console.log('Browser smoke passed: auth/admin, enrollment, bottom logs with selection/following, full-height sidebar, mobile layout, camera gizmo and logout/data clearing')
 } finally {
   clearInterval(heartbeat)
   turtle.close()
