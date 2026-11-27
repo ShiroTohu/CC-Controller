@@ -51,10 +51,12 @@ os.epoch = function() return now end
 os.getComputerID = function() return 7 end
 os.getComputerLabel = function() return "Scout" end
 local fail_next = false
+local action_duration = 400
 turtle = {}
 for _, action in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight" }) do
     turtle[action] = function()
         if fail_next then fail_next = false; return false, "Movement obstructed" end
+        now = now + action_duration
         return true
     end
 end
@@ -186,6 +188,7 @@ assert(next_block >= throttled_at + 6000)
 assert(heartbeat_during_backoff)
 equal(sent[1].data.label, "Scout")
 equal(sent[1].data.type, "turtle")
+equal(sent[1].data.turn_duration_ms, 400)
 drop = true
 turtle.up()
 for _ = 1, 200 do
@@ -200,6 +203,18 @@ end
 equal(latest.y, 64)
 equal(logger.status, "Connected")
 equal(credential_writes, 0)
+-- The measured action time follows live server speed, without waiting a minute
+-- or mistaking browser/network latency for Minecraft tick duration.
+for _, duration in ipairs({ 800, 200 }) do
+    action_duration = duration
+    turtle.turnRight()
+    for _ = 1, 20 do assert(coroutine.resume(task)) end
+    local position_packet
+    for _, packet in ipairs(sent) do
+        if packet.message == "position" then position_packet = packet end
+    end
+    equal(position_packet.data.turn_duration_ms, duration)
+end
 revoke = true
 for _ = 1, 20 do assert(coroutine.resume(task)) end
 equal(connections, 2)

@@ -5,6 +5,7 @@ local network = { enrollment_required = false }
 local socket, credentials
 local loaded = false
 local dirty, registered = true, false
+local turn_duration_ms
 local blocks = {}
 local observations, observation_count = {}, 0
 
@@ -90,7 +91,17 @@ function network.enroll()
     return true
 end
 
-function network.position_changed() dirty = true end
+function network.position_changed(action, duration)
+    dirty = true
+    if action == "turnLeft" or action == "turnRight" then turn_duration_ms = duration end
+end
+
+local function telemetry_position()
+    local position = positioning.get()
+    position.facing = nil
+    position.turn_duration_ms = turn_duration_ms
+    return position
+end
 
 function network.block(name, x, y, z, direction)
     if y < -64 or y > 320 then return end
@@ -135,8 +146,7 @@ function network.run()
                 local last_refill = os.epoch("utc")
                 local blocked = {}
                 local success = pcall(function()
-                    local data = positioning.get()
-                    data.facing = nil
+                    local data = telemetry_position()
                     data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
                     data.type = "turtle"
                     send("register", data)
@@ -184,8 +194,7 @@ function network.run()
                             log_tokens = math.min(5, log_tokens + elapsed * log_rate)
                             if now - last_ack > config.heartbeat_timeout * 1000 then error("Heartbeat timed out", 0) end
                             if registered then
-                                local position = positioning.get()
-                                position.facing = nil
+                                local position = telemetry_position()
                                 -- Heartbeats are independent of upload backoff.
                                 if now - last_heartbeat >= config.heartbeat_interval * 1000 then
                                     send("heartbeat", position)

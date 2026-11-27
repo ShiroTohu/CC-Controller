@@ -35,6 +35,14 @@ logger = get_logger(__name__)
 
 
 def update_computer(computer_id: int, data: dict | None = None, *, online=True):
+    # Timing is transient live telemetry, not a new database column. Old clients
+    # and reconnect snapshots remain compatible without an animation hint.
+    turn_duration_ms = data.get("turn_duration_ms") if data else None
+    data = (
+        {key: value for key, value in data.items() if key != "turn_duration_ms"}
+        if data
+        else data
+    )
     with Session(get_engine()) as session:
         computer = session.get(Computer, computer_id)
         if computer is None:
@@ -68,7 +76,10 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
         session.add(computer)
         session.commit()
         session.refresh(computer)
-        return serialize(computer)
+        result = serialize(computer)
+        if turn_duration_ms is not None:
+            result["turn_duration_ms"] = turn_duration_ms
+        return result
 
 
 def save_block(data: dict, computer: Computer):

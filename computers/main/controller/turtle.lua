@@ -35,11 +35,13 @@ end
 
 for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight" }) do
     turtle[name] = function(...)
+        local started = os.epoch("utc")
         local success, reason = original[name](...)
+        local duration = math.max(1, math.min(60000, os.epoch("utc") - started))
         if success then
             -- Never update coordinates for an unsuccessful Minecraft action.
             positioning.move(name)
-            network.position_changed()
+            network.position_changed(name, duration)
             local position = positioning.get()
             logger.debug(string.format("%s -> %d %d %d %s", name,
                 position.x, position.y, position.z, position.direction))
