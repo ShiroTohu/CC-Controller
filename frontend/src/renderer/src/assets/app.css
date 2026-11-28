@@ -254,9 +254,11 @@ button:focus-visible,
   position: absolute;
   top: 0;
   right: calc(var(--viewport-gizmo-size) + 10px);
-  width: 96px;
+  width: 84px;
   box-sizing: border-box;
-  padding: 6px 8px;
+  padding: 3px 5px;
+  display: grid;
+  place-items: center;
   text-align: center;
   background: #181818cc;
   border: 1px solid #48484899;
@@ -438,7 +440,7 @@ button:focus-visible,
   margin-inline: 12px;
 }
 .device-explorer-controls input,
-.device-folder-create input {
+.folder-inline-name {
   min-width: 0;
   box-sizing: border-box;
   padding: 6px;
@@ -462,12 +464,16 @@ button:focus-visible,
   opacity: 0.5;
   cursor: default;
 }
-.device-folder-create {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content max-content;
-  gap: 4px;
-  margin-inline: 12px;
-  flex-shrink: 0;
+.folder-inline-name {
+  flex: 1;
+  width: 100%;
+  height: 24px;
+  padding: 2px 4px;
+  font: inherit;
+  border-color: #65e5b2;
+}
+.explorer-view-option[data-disabled] {
+  opacity: 0.5;
 }
 .explorer-view-menu {
   z-index: 60;

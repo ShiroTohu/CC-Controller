@@ -10,6 +10,8 @@ type FolderControls = {
   error: string
   reload: () => void
   create: (name: string) => Promise<boolean>
+  rename: (id: number, name: string) => Promise<boolean>
+  remove: (id: number) => Promise<boolean>
 }
 
 function sortedFolders(folders: ExplorerFolder[]): ExplorerFolder[] {
@@ -86,11 +88,40 @@ export function useExplorerFolders(worldId: number, dimension: string): FolderCo
       throw error
     }
   }
+  const mutate = async (id: number, name?: string): Promise<boolean> => {
+    if (worldId <= 0) return false
+    const target = `/explorer/folders/${id}?${new URLSearchParams({ world_id: String(worldId), dimension })}`
+    try {
+      const folder = await api<ExplorerFolder>(
+        target,
+        name === undefined ? 'DELETE' : 'PATCH',
+        name === undefined ? undefined : { name }
+      )
+      if (!mounted.current || scope !== currentScope.current) return false
+      sequence.current++
+      setState((previous) => ({
+        scope,
+        folders: sortedFolders([
+          ...(previous.scope === scope ? previous.folders : []).filter((item) => item.id !== id),
+          ...(name === undefined ? [] : [folder])
+        ]),
+        loading: false,
+        error: ''
+      }))
+      reload()
+      return true
+    } catch (error) {
+      if (!mounted.current || scope !== currentScope.current) return false
+      throw error
+    }
+  }
   return {
     folders: state.scope === scope ? state.folders : [],
     loading: worldId > 0 && (state.scope !== scope || state.loading),
     error: state.scope === scope ? state.error : '',
     reload,
-    create
+    create,
+    rename: (id, name) => mutate(id, name),
+    remove: (id) => mutate(id)
   }
 }

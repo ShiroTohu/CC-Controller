@@ -9,8 +9,7 @@ import { deviceName, deviceType, connection } from '../lib/devicePresentation'
 import { SidebarAccountBar } from './SidebarAccountBar'
 import { ProgramControls } from './ProgramControls'
 import { ExplorerViewMenu } from './ExplorerViewMenu'
-import { ExplorerTooltip } from './ExplorerTooltip'
-import { IconFolderPlus } from '@tabler/icons-react'
+import { ExplorerAddMenu } from './ExplorerAddMenu'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
 import type { Account } from '../lib/api'
 
@@ -157,23 +156,43 @@ export function DeviceExplorer({
   const selected = devices.find((computer) => computer.id === selectedId)
   const [search, setSearch] = useState('')
   const folders = useExplorerFolders(worldId, dimension)
-  const [addingFolder, setAddingFolder] = useState(false)
-  const [folderName, setFolderName] = useState('')
+  const [editingFolder, setEditingFolder] = useState<{ id: number; name: string } | null>(null)
   const [folderError, setFolderError] = useState('')
   const [creatingFolder, setCreatingFolder] = useState(false)
   const folderRequest = useRef(false)
-  const addFolder = async (): Promise<void> => {
-    if (folderRequest.current || !folderName.trim()) return
+  const saveFolder = async (): Promise<void> => {
+    if (folderRequest.current || !editingFolder) return
+    if (!editingFolder.name.trim()) {
+      setFolderError('Enter a folder name')
+      return
+    }
     folderRequest.current = true
     setCreatingFolder(true)
     setFolderError('')
     try {
-      if (await folders.create(folderName)) {
-        setAddingFolder(false)
-        setFolderName('')
+      if (
+        await (editingFolder.id === -1
+          ? folders.create(editingFolder.name)
+          : folders.rename(editingFolder.id, editingFolder.name))
+      ) {
+        setEditingFolder(null)
       }
     } catch (error) {
-      setFolderError(error instanceof Error ? error.message : 'Could not create folder')
+      setFolderError(error instanceof Error ? error.message : 'Could not save folder')
+    } finally {
+      folderRequest.current = false
+      setCreatingFolder(false)
+    }
+  }
+  const deleteFolder = async (id: number): Promise<void> => {
+    if (folderRequest.current) return
+    folderRequest.current = true
+    setCreatingFolder(true)
+    setFolderError('')
+    try {
+      await folders.remove(id)
+    } catch (error) {
+      setFolderError(error instanceof Error ? error.message : 'Could not delete folder')
     } finally {
       folderRequest.current = false
       setCreatingFolder(false)
@@ -192,21 +211,27 @@ export function DeviceExplorer({
           <>
             <div className="device-explorer-controls">
               <ExplorerViewMenu />
-              <ExplorerTooltip label="Add explorer folder">
-                <button
-                  type="button"
-                  className="explorer-icon-button"
-                  aria-label="Add explorer folder"
-                  disabled={worldId <= 0 || folders.loading || creatingFolder}
-                  onClick={() => {
-                    setAddingFolder(true)
-                    setFolderName('')
-                    setFolderError('')
-                  }}
-                >
-                  <IconFolderPlus size={18} stroke={1.5} aria-hidden="true" />
-                </button>
-              </ExplorerTooltip>
+              <ExplorerAddMenu
+                disabled={worldId <= 0 || folders.loading || creatingFolder || !!editingFolder}
+                onFolder={() => {
+                  setSearch('')
+                  setFolderError('')
+                  let name = 'New folder',
+                    suffix = 2
+                  const names = new Set(
+                    folders.folders.map((folder) => folder.name.normalize('NFKC').toLowerCase())
+                  )
+                  while (names.has(name.toLowerCase())) name = `New folder (${suffix++})`
+                  setEditingFolder({ id: -1, name })
+                }}
+                onDevice={
+                  onAccount
+                    ? () => {
+                        if (!accountOpen) onAccount()
+                      }
+                    : undefined
+                }
+              />
               <input
                 type="search"
                 aria-label="Search devices"
@@ -223,47 +248,6 @@ export function DeviceExplorer({
                 }}
               />
             </div>
-            {addingFolder && (
-              <form
-                className="device-folder-create"
-                aria-label="New explorer folder"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  void addFolder()
-                }}
-              >
-                <input
-                  aria-label="Folder name"
-                  placeholder="Folder name"
-                  autoFocus
-                  maxLength={100}
-                  required
-                  value={folderName}
-                  disabled={creatingFolder}
-                  onChange={(event) => setFolderName(event.currentTarget.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape' && !creatingFolder) {
-                      event.preventDefault()
-                      setAddingFolder(false)
-                      setFolderError('')
-                    }
-                  }}
-                />
-                <button type="submit" disabled={creatingFolder || !folderName.trim()}>
-                  Add
-                </button>
-                <button
-                  type="button"
-                  disabled={creatingFolder}
-                  onClick={() => {
-                    setAddingFolder(false)
-                    setFolderError('')
-                  }}
-                >
-                  Cancel
-                </button>
-              </form>
-            )}
             {folderError && <p role="alert">{folderError}</p>}
             {folders.error && (
               <p role="alert">
@@ -283,7 +267,34 @@ export function DeviceExplorer({
               onSelect={onSelect}
               onFocus={onFocus}
               search={search}
-              folders={folders.folders}
+              folders={[
+                ...folders.folders,
+                ...(editingFolder?.id === -1 ? [{ id: -1, name: editingFolder.name }] : [])
+              ]}
+              folderActions={{
+                editing: editingFolder,
+                busy: creatingFolder,
+                error: folderError,
+                begin: (folder) => {
+                  setSearch('')
+                  setFolderError('')
+                  setEditingFolder({ ...folder })
+                },
+                change: (name) =>
+                  setEditingFolder((previous) => (previous ? { ...previous, name } : null)),
+                commit: () => {
+                  void saveFolder()
+                },
+                cancel: () => {
+                  if (!folderRequest.current) {
+                    setEditingFolder(null)
+                    setFolderError('')
+                  }
+                },
+                remove: (folder) => {
+                  void deleteFolder(folder.id)
+                }
+              }}
             />
           </>
         }

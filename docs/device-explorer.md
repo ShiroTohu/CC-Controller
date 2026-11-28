@@ -25,7 +25,7 @@ settings (including logout). The former floating Access settings button is repla
 by this entry point. Signed-out visitors see only an account sidebar, not private
 devices, maps, logs, or a live world connection.
 
-The old Explorer heading is replaced by an **icon-only view menu**, a **folder-plus**
+The old Explorer heading is replaced by an **icon-only view menu**, a **+ menu**
 button beside it, and a **Search devices** field on the right. Icons use Tabler;
 the accessible view popup shows both the icon and **Tree view**, currently its only
 option. Additional viewing methods are reserved for later work, not
@@ -35,22 +35,35 @@ each space-separated term must match the same device. Parent folders are retaine
 for matching entries, and live updates refresh the results. Personal folders are
 also searchable by name.
 
-The folder-plus button opens a name form (Escape cancels). Folders are saved to
+The + menu offers **Folder** and **Computer / turtle**. The latter opens the
+existing Account enrollment controls; it does not create a fake device or bypass
+enrollment. Folder inserts a new row with its name selected for inline editing,
+not a separate form. Enter or leaving the field saves; Escape cancels an unsaved
+draft or rename. Right-click a folder for **Rename** and **Delete**; **F2** also
+starts renaming. Delete is only offered for empty user folders, never the Devices
+root or enrolled devices. All current organizational folders are empty because
+device assignment and nesting have not yet been implemented.
+
+Folders are saved to
 your account on the server, privately scoped to the organisation, world, and
 dimension; they follow your account across browsers, even when devices are shared.
 Names are trimmed, limited to 100 characters, and deduplicated using Unicode
 normalization and case folding. Each account/view supports up to 100 folders.
 This initial version creates **flat, empty organizational folders under Devices**,
-not turtle filesystem directories. Device assignment, nesting, rename, and deletion
-are not implemented. Creating or selecting a folder preserves device diagnostics.
-Folders refresh on mount, view changes, window focus, and creation, rather than
+not turtle filesystem directories. Creating, renaming, deleting, or selecting a
+folder preserves device diagnostics.
+Folders refresh on mount, view changes, window focus, and mutations, rather than
 through WebSocket live synchronization. Failed loads offer Retry.
 
 The API is `GET/POST /api/v1/explorer/folders?world_id=…&dimension=…`;
-POST accepts only `{"name":"…"}`. Startup creates the folder table additively,
+POST accepts only `{"name":"…"}`. `PATCH /api/v1/explorer/folders/{id}` renames
+with the same body and scope query; `DELETE` removes the empty folder. Mutations
+enforce account-private scope, CSRF, name validation, rate limits, and auditing.
+Startup creates the folder table additively,
 without resetting maps or exploration progress. Reinstall frontend dependencies
 (`yarn install`) and rebuild the frontend after updating; this adds
-`@tabler/icons-react`, `@radix-ui/react-dropdown-menu`, and `@radix-ui/react-tooltip`.
+`@tabler/icons-react`, `@radix-ui/react-dropdown-menu`, `@radix-ui/react-tooltip`,
+and `@radix-ui/react-context-menu`.
 
 Filtering does not change the selected device, its diagnostics, or its log filter,
 even if the selected row is hidden. An empty result shows **No devices match your
@@ -66,15 +79,15 @@ the tree retains its own navigation behavior.
   Status dots are **green for Online**, **grey for Offline**, and **amber for Unknown**.
   Hover or keyboard-focus a dot for its status tooltip. Unknown explains connecting,
   synchronizing, or reconnecting; offline does not invent a disconnect reason when
-  none was reported. View/folder-plus icons also have hover/focus tooltips; Escape
+  none was reported. View/+ icons also have hover/focus tooltips; Escape
   dismisses them. Tooltips stay visible when hovered and render outside clipped rows.
   Alternating lighter/darker backgrounds separate device rows; selection uses a
   distinct green highlight and keyboard focus has an outline. Folder/device row
   backgrounds and highlights extend to the sidebar edges, while text/icons retain
   their padding and hierarchy indentation. Long lists are
   virtualized, so only visible rows (plus a small buffer) are mounted. The tree
-  remains read-only: dragging, dropping, renaming, deletion, and multi-selection
-  are disabled.
+  supports folder name editing and empty-folder deletion; dragging, dropping,
+  device renaming/deletion, and multi-selection remain disabled.
 - Select an entry to show **its diagnostics beneath the tree**: type, status,
   position, facing, and age of its last report. Turtles also show available planner
   status/reason and a **Focus** button for the map camera.
@@ -228,6 +241,11 @@ rather than starting a rename; keyboard selection never zooms the map:
 | Left | Return from a device to Devices; collapse when already on the root |
 | Home / End | Go to the first/last visible row |
 | Enter / Space | Select a device or toggle the root |
+| F2 on a user folder | Edit its name inline |
+
+While editing a folder name, Enter saves and Escape cancels; tree navigation
+does not intercept the input's cursor keys. The context menu also supports the
+keyboard context-menu key/Shift+F10 on a focused folder.
 
 The selected device's Focus button and log controls remain separate keyboard targets.
 

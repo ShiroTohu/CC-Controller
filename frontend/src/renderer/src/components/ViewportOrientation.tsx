@@ -38,7 +38,7 @@ export function ViewportOrientation({
           Math.min(
             1,
             (parent.clientHeight - footer - 20) / (gizmo + 8 + 114),
-            (parent.clientWidth - 20) / (gizmo + 106)
+            (parent.clientWidth - 20) / (gizmo + 94)
           )
         )
       )

@@ -21,6 +21,36 @@
       let folderStore = JSON.parse(sessionStorage.getItem('cc-folder-test-store') || '{}')
       const originalFetch = window.fetch
       window.fetch = (url, options) => {
+        if (/\/explorer\/folders\/\d+\?/.test(String(url))) {
+          window.folderRequests.push({ url, method: options?.method })
+          const parsed = new URL(url, location.origin),
+            key = parsed.searchParams.get('world_id') + ':' + parsed.searchParams.get('dimension'),
+            id = Number(parsed.pathname.split('/').pop())
+          const folders = folderStore[key] || [],
+            folder = folders.find((item) => item.id === id)
+          if (!folder)
+            return Promise.resolve(
+              new Response(JSON.stringify({ detail: 'Folder not found' }), { status: 404 })
+            )
+          if (options.method === 'DELETE') {
+            folderStore[key] = folders.filter((item) => item.id !== id)
+            sessionStorage.setItem('cc-folder-test-store', JSON.stringify(folderStore))
+            return Promise.resolve(new Response(null, { status: 204 }))
+          }
+          const name = JSON.parse(options.body).name.trim()
+          if (
+            folders.some((item) => item.id !== id && item.name.toLowerCase() === name.toLowerCase())
+          )
+            return Promise.resolve(
+              new Response(JSON.stringify({ detail: 'A folder with this name already exists' }), {
+                status: 409
+              })
+            )
+          const renamed = { id, name }
+          folderStore[key] = folders.map((item) => (item.id === id ? renamed : item))
+          sessionStorage.setItem('cc-folder-test-store', JSON.stringify(folderStore))
+          return Promise.resolve(new Response(JSON.stringify(renamed), { status: 200 }))
+        }
         if (String(url).includes('/explorer/folders?')) {
           window.folderRequests.push({ url, method: options?.method || 'GET' })
           const query = new URL(url, location.origin).searchParams,
