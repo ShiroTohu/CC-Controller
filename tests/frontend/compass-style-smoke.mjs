@@ -41,7 +41,7 @@ try {
       ellipses:svg.querySelectorAll('ellipse').length,legend:gizmo.querySelector('span')?.textContent || null,
       colors:Object.fromEntries([...svg.querySelectorAll('[data-direction]')].map(el => [el.dataset.direction,el.querySelector('circle').getAttribute('fill')]))};
   })()`)
-  assert.equal(style.width,114);assert.equal(style.height,114)
+  assert.equal(style.width,86);assert.equal(style.height,86)
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.compass-labels text')].map(el=>el.textContent).sort()`),['X','Y','Z'])
   assert.ok(await evaluate(`['N','W','Down'].every(direction=>!document.querySelector('[data-direction="'+direction+'"] text'))`),'Negative-axis orbs should have no visible labels')
   assert.equal(await evaluate(`document.querySelector('[data-direction="W"]').getAttribute('aria-label')`),'View from negative X')

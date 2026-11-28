@@ -20,7 +20,7 @@ camera-linked orientation gizmo. It stays
 inside the viewport, beside (not over) the turtle diagnostics panel, and does not
 intercept mouse or touch controls outside the orbs.
 
-The gizmo is **114 px wide** (50% larger than the previous 76 px version), with no surrounding
+The gizmo is **86 px wide** (about 25% smaller than the 114 px version), with no surrounding
 circle/rim, center orb, or bottom legend. Axis orbs are filled: **X is red, Z is
 green, and Y is blue**. Both ends of an axis share its color, and X/Z use the same
 palette as the grid's origin axes. Labels use contrasting text; hover/keyboard
