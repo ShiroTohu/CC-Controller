@@ -95,3 +95,74 @@ def test_creation_requires_csrf_and_respects_folder_quota(client, monkeypatch):
 def test_anonymous_users_cannot_list_or_create_folders(anonymous_client):
     assert anonymous_client.get(URL).status_code == 401
     assert anonymous_client.post(URL, json={"name": "Folder"}).status_code == 401
+
+
+def folder_url(folder_id):
+    return URL.replace("folders?", f"folders/{folder_id}?")
+
+
+def test_rename_and_delete_empty_folder_are_persisted_and_audited(client, session):
+    first = client.post(URL, json={"name": "Mining"}).json()
+    target = folder_url(first["id"])
+    renamed = client.patch(target, json={"name": "  Storage  "})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json() == {**first, "name": "Storage"}
+    login(client, "admin")
+    assert client.get(URL).json() == [renamed.json()]
+    assert client.delete(target).status_code == 204
+    assert client.get(URL).json() == []
+    assert client.delete(target).status_code == 404
+    actions = [event.action for event in session.exec(select(AuditEvent)).all()]
+    assert "explorer_folder_renamed" in actions and "explorer_folder_deleted" in actions
+
+
+@pytest.mark.parametrize("name", ["", " ", "x" * 101, "bad\nname", 123])
+def test_rename_validates_name(client, name):
+    folder = client.post(URL, json={"name": "Original"}).json()
+    assert (
+        client.patch(folder_url(folder["id"]), json={"name": name}).status_code == 422
+    )
+    assert client.get(URL).json() == [folder]
+
+
+def test_rename_rejects_normalized_duplicates_and_unexpected_fields(client):
+    first = client.post(URL, json={"name": "Mining"}).json()
+    second = client.post(URL, json={"name": "Storage"}).json()
+    target = folder_url(second["id"])
+    assert client.patch(target, json={"name": "Ｍｉｎｉｎｇ"}).status_code == 409
+    assert (
+        client.patch(target, json={"name": "Other", "owner_id": 2}).status_code == 422
+    )
+    assert client.get(URL).json() == [first, second]
+
+
+def test_mutations_require_csrf_and_private_view_scope(client, session):
+    folder = client.post(URL, json={"name": "Private"}).json()
+    target = folder_url(folder["id"])
+    client.headers["X-CSRF-Token"] = "wrong"
+    assert client.patch(target, json={"name": "Other"}).status_code == 403
+    assert client.delete(target).status_code == 403
+    client.headers["X-CSRF-Token"] = client.cookies["cc_csrf"]
+    session.add(World(id=2, org_id=1, name="Second"))
+    session.add(
+        User(id=2, org_id=1, username="member", password_hash=TEST_HASH, role="member")
+    )
+    session.commit()
+    for query in [
+        target.replace("world_id=1", "world_id=2"),
+        target.replace("overworld", "the_nether"),
+    ]:
+        assert client.patch(query, json={"name": "Other"}).status_code == 404
+        assert client.delete(query).status_code == 404
+    login(client, "member")
+    assert client.patch(target, json={"name": "Other"}).status_code == 404
+    assert client.delete(target).status_code == 404
+    login(client, "admin")
+    assert client.get(URL).json() == [folder]
+
+
+def test_anonymous_users_cannot_rename_or_delete_folders(anonymous_client):
+    assert (
+        anonymous_client.patch(folder_url(1), json={"name": "Other"}).status_code == 401
+    )
+    assert anonymous_client.delete(folder_url(1)).status_code == 401

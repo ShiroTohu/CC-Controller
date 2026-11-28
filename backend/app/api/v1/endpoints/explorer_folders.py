@@ -51,3 +51,42 @@ def create_folder(data: ExplorerFolderCreate, session: SessionDep, scope: Reques
     audit(session, "explorer_folder_created", scope.user, folder.id)
     session.refresh(folder)
     return folder
+
+
+def owned_folder(folder_id, session, scope):
+    folder = session.exec(
+        folder_query(scope).where(ExplorerFolder.id == folder_id)
+    ).first()
+    if folder is None:
+        raise HTTPException(404, "Folder not found")
+    return folder
+
+
+@router.patch("/{folder_id}", response_model=ExplorerFolderResponse)
+def rename_folder(
+    folder_id: int, data: ExplorerFolderCreate, session: SessionDep, scope: RequestScope
+):
+    folder = owned_folder(folder_id, session, scope)
+    rate_limits.consume(("explorer-folder-edit", scope.user.id), 30, burst=5)
+    folder.name = data.name
+    folder.name_key = unicodedata.normalize("NFKC", data.name).casefold()
+    session.add(folder)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, "A folder with this name already exists in this view")
+    audit(session, "explorer_folder_renamed", scope.user, folder_id)
+    session.refresh(folder)
+    return folder
+
+
+@router.delete("/{folder_id}", status_code=204)
+def delete_folder(folder_id: int, session: SessionDep, scope: RequestScope):
+    folder = owned_folder(folder_id, session, scope)
+    rate_limits.consume(("explorer-folder-edit", scope.user.id), 30, burst=5)
+    # All folders are empty: the model has no device membership or child folders.
+    # Any future membership feature must add an atomic non-empty check here.
+    session.delete(folder)
+    session.commit()
+    audit(session, "explorer_folder_deleted", scope.user, folder_id)
