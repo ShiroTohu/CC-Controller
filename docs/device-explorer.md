@@ -193,6 +193,9 @@ reports become stale. A replacement is chosen randomly; terminals are never sour
 Hover or focus the clock to see its time turtle. The hoverable popup contains a
 link that selects the turtle's explorer diagnostics and focuses the map on it.
 It also supports click/touch, Tab to the link, and Escape to dismiss.
+The compact clock uses a 24 px height and a small optical baseline correction
+to centre its visible digits. If no turtle link is available, the source popup
+is hidden (including an already-open popup when its source disappears).
 The interactive source popup uses `@radix-ui/react-popover`; install updated
 frontend dependencies and rebuild when upgrading.
 Reports come from ComputerCraft `os.time("ingame")` during registration, position

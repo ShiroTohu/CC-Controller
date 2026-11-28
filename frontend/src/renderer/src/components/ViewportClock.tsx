@@ -51,22 +51,27 @@ export function ViewportClock({
         )
       : undefined
   const time = source ? formatGameTime(source.game_time!) : null
+  const hasLink = !!source && !!onSelectTurtle
+  useEffect(() => {
+    if (!hasLink) setOpen(false)
+  }, [hasLink])
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root open={open && hasLink} onOpenChange={(value) => setOpen(value && hasLink)}>
       <Popover.Trigger asChild>
         <button
           type="button"
           ref={trigger}
           className="viewport-clock"
+          disabled={!hasLink}
           aria-label={time ? `In-game time: ${time}` : 'In-game time unavailable'}
           onPointerEnter={() => {
             cancelClose()
-            setOpen(true)
+            setOpen(hasLink)
           }}
           onPointerLeave={scheduleClose}
           onFocus={() => {
             cancelClose()
-            setOpen(true)
+            setOpen(hasLink)
           }}
           onBlur={scheduleClose}
           onKeyDown={(event) => {
@@ -81,7 +86,7 @@ export function ViewportClock({
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.preventDefault()
-            setOpen(true)
+            setOpen(hasLink)
           }}
         >
           <time>{time || '--:--'}</time>
@@ -110,7 +115,7 @@ export function ViewportClock({
           }}
           onPointerDown={(event) => event.stopPropagation()}
         >
-          {source ? (
+          {source && onSelectTurtle && (
             <>
               <span>Time turtle: </span>
               <a
@@ -125,10 +130,6 @@ export function ViewportClock({
               </a>
               <small>{'Reporting os.time("ingame")'}</small>
             </>
-          ) : (
-            <span>
-              No fresh time from a connected turtle. Update the turtle controller if needed.
-            </span>
           )}
         </Popover.Content>
       </Popover.Portal>
