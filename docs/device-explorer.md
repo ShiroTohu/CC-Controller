@@ -25,7 +25,9 @@ devices, maps, logs, or a live world connection.
 - Expand/collapse the Devices root by clicking its row. Entries are ordered by
   server device ID and show a type icon, label (or fallback name), ID, and status.
   Alternating lighter/darker backgrounds separate device rows; selection uses a
-  distinct green highlight and keyboard focus has an outline. Long lists are
+  distinct green highlight and keyboard focus has an outline. Folder/device row
+  backgrounds and highlights extend to the sidebar edges, while text/icons retain
+  their padding and hierarchy indentation. Long lists are
   virtualized, so only visible rows (plus a small buffer) are mounted. The tree
   remains read-only: dragging, dropping, renaming, deletion, and multi-selection
   are disabled.

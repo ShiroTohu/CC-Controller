@@ -67,9 +67,13 @@ function DeviceRow({
 function DeviceNodeContent({ node, style }: NodeRendererProps<DeviceNode>): React.JSX.Element {
   const { status } = useContext(DeviceTreeContext)
   const computer = node.data.computer
+  // Keep content aligned with the padded sidebar while row backgrounds run edge-to-edge.
+  const indent =
+    typeof style.paddingLeft === 'number' ? `${style.paddingLeft}px` : style.paddingLeft || '0px'
+  const contentStyle = { ...style, paddingLeft: `calc(${indent} + 12px)` }
   if (!computer)
     return (
-      <div className="device-tree-root-row" style={style}>
+      <div className="device-tree-root-row" style={contentStyle}>
         <span aria-hidden="true" className="device-tree-chevron">
           {node.isOpen ? '▾' : '▸'}
         </span>
@@ -88,7 +92,7 @@ function DeviceNodeContent({ node, style }: NodeRendererProps<DeviceNode>): Reac
       </div>
     )
   return (
-    <div className="device-tree-item" style={style}>
+    <div className="device-tree-item" style={contentStyle}>
       <svg
         className="device-icon"
         viewBox="0 0 24 24"

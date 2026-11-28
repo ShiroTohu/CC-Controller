@@ -37,6 +37,11 @@ async function act(expression) {
 const details = () => evaluate(`document.querySelector('.selected-device-diagnostics').innerText`)
 const selected = () => evaluate(`document.querySelector('[data-device-id][aria-selected="true"]')?.dataset.deviceId || null`)
 const split = () => evaluate(`(() => {const body=document.querySelector('.device-panel-body').getBoundingClientRect(),pane=document.querySelector('.device-explorer-pane').getBoundingClientRect();return {height:pane.height,available:body.height-6,ratio:pane.height/(body.height-6)}})()`)
+const fullWidthRows = () => evaluate(`(() => {
+  const panel=document.querySelector('.device-explorer'),pane=document.querySelector('.device-explorer-pane'),tree=document.querySelector('.device-tree'),bounds=panel.getBoundingClientRect(),style=getComputedStyle(panel);
+  const left=bounds.left+parseFloat(style.borderLeftWidth),right=bounds.right-parseFloat(style.borderRightWidth)-(tree.offsetWidth-tree.clientWidth)-(pane.offsetWidth-pane.clientWidth);
+  return [...document.querySelectorAll('.device-tree-row')].every(row=>{const r=row.getBoundingClientRect();return Math.abs(r.left-left)<1 && Math.abs(r.right-right)<1});
+})()`)
 async function waitFor(condition) {
   await evaluate(`new Promise((resolve,reject) => {
     const deadline=performance.now()+10000;
@@ -95,6 +100,7 @@ try {
   await act(`document.querySelector('.device-details-resizer').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`)
   assert.ok(Math.abs((await split()).ratio-.25)<.002)
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-device-id]')].map(el => el.dataset.deviceId)`),['2','7','11'])
+  assert.ok(await fullWidthRows(),'Folder and device backgrounds must reach both sidebar edges')
   const rowColors=await evaluate(`[...document.querySelectorAll('[data-device-id]')].map(el=>getComputedStyle(el).backgroundColor)`)
   assert.notEqual(rowColors[0],rowColors[1],'Adjacent device rows need contrasting backgrounds')
   assert.equal(rowColors[0],rowColors[2],'Row backgrounds should alternate consistently')
@@ -152,6 +158,7 @@ try {
   await waitFor(`document.querySelector('.turtle-preview')?.dataset.spinning==='true'`)
   const sidebarWidth=await evaluate(`document.querySelector('.world-layout').style.getPropertyValue('--diagnostics-size')`)
   await act(`document.querySelector('.world-layout').style.setProperty('--diagnostics-size','200px')`)
+  assert.ok(await fullWidthRows(),'Narrow sidebars must keep edge-to-edge row backgrounds')
   assert.ok(await evaluate(`(() => {const p=document.querySelector('.turtle-preview').getBoundingClientRect(),info=document.querySelector('.device-details').getBoundingClientRect();return p.width>=56 && p.width<=96 && p.left>=info.right})()`),'Narrow sidebar should keep a compact preview beside the details')
   await act(`document.querySelector('.world-layout').style.setProperty('--diagnostics-size',${JSON.stringify(sidebarWidth)})`)
   await waitFor(`document.querySelector('.turtle-preview').getBoundingClientRect().left>=document.querySelector('.device-details').getBoundingClientRect().right`)
@@ -235,6 +242,7 @@ try {
   const mobileSplit = await split()
   assert.ok(Math.abs(mobileSplit.ratio-.25)<.002, JSON.stringify(mobileSplit))
   assert.ok(await evaluate(`document.documentElement.scrollWidth<=390`))
+  assert.ok(await fullWidthRows(),'Mobile sidebars must keep edge-to-edge row backgrounds')
   assert.ok(Math.abs((await accountBarLayout()).height-(await accountBarLayout()).footer)<1,'Account bar must match the footer on mobile too')
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial.filter(c => c.id!==2))`)
   assert.match(await details(),/no longer available/)
