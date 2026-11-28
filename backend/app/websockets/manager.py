@@ -20,6 +20,21 @@ class ComputerConnectionManager:
         self._lock = asyncio.Lock()
         self._program_info = {}
         self._program_pending = {}
+        self._game_times = {}
+
+    def set_game_time(self, computer_id, websocket, value):
+        if self.get_connection(computer_id) is not websocket:
+            return
+        if value is None:
+            self._game_times.pop(computer_id, None)
+        else:
+            self._game_times[computer_id] = {
+                "game_time": value,
+                "game_time_observed_at": int(time() * 1000),
+            }
+
+    def game_time_info(self, computer_id):
+        return dict(self._game_times.get(computer_id, {}))
 
     def _cancel_program(self, computer_id):
         pending = self._program_pending.pop(computer_id, None)
@@ -142,6 +157,7 @@ class ComputerConnectionManager:
         async with self._lock:
             self._cancel_program(computer_id)
             self._program_info.pop(computer_id, None)
+            self._game_times.pop(computer_id, None)
             self._active_connections[computer_id] = websocket
         logger.info(
             f"Computer {computer_id} connected. Total active: {len(self._active_connections)}"
@@ -163,6 +179,7 @@ class ComputerConnectionManager:
             if computer_id in self._active_connections:
                 del self._active_connections[computer_id]
                 self._program_info.pop(computer_id, None)
+                self._game_times.pop(computer_id, None)
                 self._cancel_program(computer_id)
                 logger.info(
                     f"Computer {computer_id} disconnected. Total active: {len(self._active_connections)}"

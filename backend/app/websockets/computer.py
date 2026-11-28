@@ -44,7 +44,13 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
         {
             key: value
             for key, value in data.items()
-            if key not in {"turn_duration_ms", "program_status", "program_control"}
+            if key
+            not in {
+                "turn_duration_ms",
+                "program_status",
+                "program_control",
+                "game_time",
+            }
         }
         if data
         else data
@@ -165,6 +171,9 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     # 'name' was used by the old Lua client; tolerate it on upgrade.
                     data = {**data, "label": data.get("label", data.get("name", ""))}
                     registration = RegisterMessage.model_validate(data)
+                    computer_manager.set_game_time(
+                        id, websocket, registration.game_time
+                    )
                     computer_manager.set_program_info(
                         id,
                         websocket,
@@ -188,6 +197,9 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     await client_events.publish("computer", computer)
                 elif kind in ("position", "heartbeat"):
                     position = PositionMessage.model_validate(data).model_dump()
+                    computer_manager.set_game_time(
+                        id, websocket, position.get("game_time")
+                    )
                     computer_manager.set_program_info(
                         id, websocket, status=position.get("program_status")
                     )

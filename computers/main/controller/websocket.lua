@@ -139,6 +139,7 @@ local function telemetry_position()
     position.facing = nil
     position.turn_duration_ms = turn_duration_ms
     if turtle and turtle.getFuelLevel then position.fuel = turtle.getFuelLevel() end
+    position.game_time = os.time("ingame")
     if program_status then position.program_status = program_status() end
     return position
 end

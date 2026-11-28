@@ -26,6 +26,7 @@ def serialize(row) -> dict:
 def serialize_computer(session, computer):
     result = serialize(computer)
     result.update(computer_manager.program_info(computer.id))
+    result.update(computer_manager.game_time_info(computer.id))
     job = session.get(ExplorationJob, computer.id)
     if job:
         result["exploration_status"] = job.status

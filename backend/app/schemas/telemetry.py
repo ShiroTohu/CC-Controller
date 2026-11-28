@@ -18,6 +18,9 @@ class PositionMessage(BaseModel):
     turn_duration_ms: int | None = Field(default=None, strict=True, ge=1, le=60000)
     fuel: FuelValue | None = None
     program_status: ProgramState | None = None
+    game_time: float | None = Field(
+        default=None, strict=True, ge=0, lt=24, allow_inf_nan=False
+    )
 
 
 class RegisterMessage(PositionMessage):
