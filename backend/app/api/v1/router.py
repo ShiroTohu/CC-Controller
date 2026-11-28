@@ -9,6 +9,7 @@ from app.api.v1.endpoints import (
     devices,
     exploration,
     explorer_folders,
+    minecraft_profile,
     oidc,
 )
 
@@ -22,3 +23,4 @@ api_router.include_router(devices.router)
 api_router.include_router(oidc.router)
 api_router.include_router(exploration.router)
 api_router.include_router(explorer_folders.router)
+api_router.include_router(minecraft_profile.router)

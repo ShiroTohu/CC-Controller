@@ -41,6 +41,7 @@ def create_db_and_tables():
     from app.models import auth  # noqa: F401 - register identity tables
     from app.models import exploration  # noqa: F401 - register planning tables
     from app.models import explorer_folder  # noqa: F401 - register personal folders
+    from app.models import minecraft_profile  # noqa: F401 - register private skin cache
     from app.core.migrations import migrate_computer_fuel, migrate_ownership
 
     migrate_ownership(get_engine())
