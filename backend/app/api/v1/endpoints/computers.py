@@ -1,4 +1,5 @@
-from fastapi import APIRouter, HTTPException, Query
+import asyncio
+from fastapi import APIRouter, HTTPException, Query, Response
 from app.core.database import SessionDep
 from app.core.rate_limits import rate_limits
 from app.core.security import audit
@@ -13,10 +14,115 @@ from app.services.access import RequestScope
 from app.services.computer_service import ComputerService
 from app.services.device_service import disconnect_device
 from app.services.telemetry_service import recent_logs
-from app.schemas.program import ProgramRequest, ProgramResponse
+from app.schemas.program import (
+    ProgramRequest,
+    ProgramResponse,
+    BatchProgramRequest,
+    BatchProgramResponse,
+)
+from app.schemas.filesystem import (
+    DirectoryQuery,
+    DirectoryResult,
+    FileQuery,
+    FileResponse,
+)
 from app.websockets.manager import computer_manager
 
 router = APIRouter(prefix="/computers", tags=["computers"])
+
+
+@router.post("/program-batch", response_model=BatchProgramResponse)
+async def control_program_batch(
+    data: BatchProgramRequest, session: SessionDep, scope: RequestScope
+):
+    # Authorize the entire explicit selection before delivering any command.
+    rows = []
+    for computer_id in data.computer_ids:
+        row = ComputerService(session, scope).get_computer_by_id(computer_id)
+        if row is None:
+            raise HTTPException(404, "A selected turtle is not available in this view")
+        if row.owner_id != scope.user.id and not scope.org.share_control:
+            raise HTTPException(
+                403, "Turtle control is not shared for every selected turtle"
+            )
+        if row.type != "turtle":
+            raise HTTPException(409, "Program controls are only supported on turtles")
+        rows.append(row)
+    rate_limits.consume(("program-control-user", scope.user.id), 20, burst=4)
+    for row in rows:
+        rate_limits.consume(("program-control-device", row.id), 20, burst=4)
+    for row in rows:
+        audit(session, "explorer_" + data.action + "_requested", scope.user, row.id)
+    gate = asyncio.Semaphore(4)
+
+    async def deliver(computer_id):
+        async with gate:
+            try:
+                return await computer_manager.request_program(computer_id, data.action)
+            except HTTPException as error:
+                return {
+                    "computer_id": computer_id,
+                    "status": "error",
+                    "detail": str(error.detail),
+                    "status_code": error.status_code,
+                }
+
+    results = await asyncio.gather(*(deliver(row.id) for row in rows))
+    for result in results:
+        audit(
+            session,
+            "explorer_"
+            + data.action
+            + "_"
+            + ("unconfirmed" if result["status"] == "error" else result["status"]),
+            scope.user,
+            result["computer_id"],
+        )
+    return {"program": data.program, "action": data.action, "results": results}
+
+
+@router.post("/{computer_id}/file", response_model=FileResponse)
+async def read_file(
+    computer_id: int,
+    data: FileQuery,
+    session: SessionDep,
+    scope: RequestScope,
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "Turtle not found")
+    if row.owner_id != scope.user.id:
+        raise HTTPException(403, "Only the turtle owner can open its files")
+    if row.type != "turtle":
+        raise HTTPException(409, "File browsing is only supported on turtles")
+    if data.path.rsplit("/", 1)[-1].lower() == "credentials.json":
+        raise HTTPException(403, "Controller credentials cannot be opened")
+    rate_limits.consume(("file-read-user", scope.user.id), 60, burst=10)
+    rate_limits.consume(("file-read-device", row.id), 60, burst=10)
+    result = await computer_manager.request_file(row.id, data.path)
+    session.expire_all()
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None or row.owner_id != scope.user.id:
+        raise HTTPException(403, "Turtle access changed while loading the file")
+    return result
+
+
+@router.post("/{computer_id}/directory", response_model=DirectoryResult)
+async def list_directory(
+    computer_id: int, data: DirectoryQuery, session: SessionDep, scope: RequestScope
+):
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "Turtle not found")
+    if row.owner_id != scope.user.id:
+        raise HTTPException(403, "Only the turtle owner can browse its files")
+    if row.type != "turtle":
+        raise HTTPException(409, "File browsing is only supported on turtles")
+    rate_limits.consume(("directory-user", scope.user.id), 120, burst=20)
+    rate_limits.consume(("directory-device", row.id), 120, burst=20)
+    return await computer_manager.request_directory(row.id, data)
 
 
 @router.post("/{computer_id}/program", response_model=ProgramResponse)

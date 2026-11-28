@@ -17,6 +17,7 @@ from app.core.database import get_engine
 from app.core.logging import get_logger
 from app.core.observability import observed
 from app.schemas.program import ProgramResultMessage
+from app.schemas.filesystem import DirectoryResult, FileChunk
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.services.observations import store_observation
@@ -49,6 +50,8 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 "turn_duration_ms",
                 "program_status",
                 "program_control",
+                "filesystem",
+                "file_read",
                 "game_time",
             }
         }
@@ -171,6 +174,12 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     # 'name' was used by the old Lua client; tolerate it on upgrade.
                     data = {**data, "label": data.get("label", data.get("name", ""))}
                     registration = RegisterMessage.model_validate(data)
+                    computer_manager.set_file_read(
+                        id, websocket, registration.file_read == 1
+                    )
+                    computer_manager.set_filesystem(
+                        id, websocket, registration.filesystem == 1
+                    )
                     computer_manager.set_game_time(
                         id, websocket, registration.game_time
                     )
@@ -216,6 +225,13 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                             }
                         )
                     await client_events.publish("computer", computer)
+                elif kind == "file_result":
+                    computer_manager.acknowledge_file(
+                        id, websocket, FileChunk.model_validate(data)
+                    )
+                elif kind == "directory_result":
+                    result = DirectoryResult.model_validate(data)
+                    computer_manager.acknowledge_directory(id, websocket, result)
                 elif kind == "program_result":
                     result = ProgramResultMessage.model_validate(data)
                     computer_manager.acknowledge_program(

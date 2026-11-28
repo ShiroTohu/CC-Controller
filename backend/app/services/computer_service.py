@@ -9,6 +9,7 @@ from app.models.auth import DeviceCredential
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.models.turtle_logs import TurtleLog
+from app.models.explorer_folder import ExplorerFolderMember
 from app.schemas.computer import ComputerCreate, ComputerUpdate
 from app.services.access import Scope, can_manage_device
 
@@ -104,6 +105,7 @@ class ComputerService:
             delete(DeviceCredential).where(DeviceCredential.computer_id == computer_id)
         )
         self.session.exec(delete(TurtleLog).where(TurtleLog.computer_id == computer_id))
+        self.session.exec(delete(ExplorerFolderMember).where(ExplorerFolderMember.computer_id == computer_id))
         self.session.delete(row)
         self.session.commit()
 

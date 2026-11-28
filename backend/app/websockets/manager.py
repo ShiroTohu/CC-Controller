@@ -10,6 +10,7 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 PROGRAM_ACK_SECONDS = 5
+DIRECTORY_ACK_SECONDS = 5
 
 
 class ComputerConnectionManager:
@@ -21,6 +22,211 @@ class ComputerConnectionManager:
         self._program_info = {}
         self._program_pending = {}
         self._game_times = {}
+        self._filesystem = set()
+        self._directory_pending = {}
+        self._file_read = set()
+        self._file_pending = {}
+
+    def set_file_read(self, computer_id, websocket, supported):
+        if self.get_connection(computer_id) is websocket:
+            if supported:
+                self._file_read.add(computer_id)
+            else:
+                self._file_read.discard(computer_id)
+
+    def acknowledge_file(self, computer_id, websocket, chunk):
+        pending = self._file_pending.get(computer_id)
+        if (
+            not pending
+            or pending[0] is not websocket
+            or self.get_connection(computer_id) is not websocket
+        ):
+            return
+        _, request_id, future, path, content, expected_size = pending
+        if chunk.request_id != request_id or future.done():
+            return
+        if chunk.status != "ok":
+            future.set_result(
+                HTTPException(
+                    409,
+                    {
+                        "forbidden": "Controller credentials cannot be opened",
+                        "too_large": "Files must be at most 64 KiB",
+                        "not_file": "File no longer exists",
+                        "expired": "File request expired; try again",
+                    }.get(chunk.status, "Cannot read this file"),
+                )
+            )
+            return
+        data = bytes.fromhex(chunk.data_hex)
+        if (
+            chunk.path != path
+            or chunk.offset != len(content)
+            or (expected_size is not None and chunk.size != expected_size)
+            or len(content) + len(data) > chunk.size
+            or (not data and chunk.size != 0)
+        ):
+            future.set_result(
+                HTTPException(502, "Turtle returned an inconsistent file")
+            )
+            return
+        pending[5] = chunk.size
+        content.extend(data)
+        if len(content) == chunk.size:
+            try:
+                text = content.decode("utf-8")
+                if "\x00" in text:
+                    raise ValueError("Binary file")
+                future.set_result({"path": path, "content": text})
+            except (UnicodeDecodeError, ValueError):
+                future.set_result(
+                    HTTPException(422, "Only UTF-8 text files can be opened")
+                )
+
+    async def request_file(self, computer_id, path):
+        websocket = self.get_connection(computer_id)
+        if websocket is None:
+            raise HTTPException(409, "Turtle is offline; file requests are not queued")
+        if computer_id not in self._file_read:
+            raise HTTPException(409, "Update the turtle controller to open files")
+        if computer_id in self._file_pending:
+            raise HTTPException(409, "A file is already loading; try again shortly")
+        request_id = uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        pending = [websocket, request_id, future, path, bytearray(), None]
+        self._file_pending[computer_id] = pending
+        try:
+            await asyncio.wait_for(
+                websocket.send_json(
+                    {
+                        "message": "file_read",
+                        "data": {
+                            "request_id": request_id,
+                            "path": path,
+                            "expires_at_ms": int(
+                                (time() + DIRECTORY_ACK_SECONDS) * 1000
+                            ),
+                        },
+                    }
+                ),
+                timeout=2,
+            )
+            result = await asyncio.wait_for(future, timeout=DIRECTORY_ACK_SECONDS)
+            if result is None or self.get_connection(computer_id) is not websocket:
+                raise HTTPException(503, "Turtle connection changed; try again")
+            if isinstance(result, HTTPException):
+                raise result
+            return result
+        except TimeoutError:
+            raise HTTPException(504, "Turtle did not return the file; try again")
+        except (OSError, RuntimeError, WebSocketDisconnect):
+            raise HTTPException(503, "Turtle connection unavailable")
+        finally:
+            if self._file_pending.get(computer_id) is pending:
+                self._file_pending.pop(computer_id, None)
+            if not future.done():
+                future.cancel()
+
+    def set_filesystem(self, computer_id, websocket, supported):
+        if self.get_connection(computer_id) is websocket:
+            if supported:
+                self._filesystem.add(computer_id)
+            else:
+                self._filesystem.discard(computer_id)
+
+    def filesystem_info(self, computer_id):
+        return {
+            "filesystem": computer_id in self._filesystem,
+            "file_read": computer_id in self._file_read,
+        }
+
+    def _cancel_directory(self, computer_id):
+        self._file_read.discard(computer_id)
+        reading = self._file_pending.pop(computer_id, None)
+        if reading and not reading[2].done():
+            reading[2].set_result(None)
+        self._filesystem.discard(computer_id)
+        pending = self._directory_pending.pop(computer_id, None)
+        if pending and not pending[2].done():
+            pending[2].set_result(None)
+
+    def acknowledge_directory(self, computer_id, websocket, result):
+        pending = self._directory_pending.get(computer_id)
+        if (
+            pending
+            and self.get_connection(computer_id) is websocket
+            and pending[0] is websocket
+            and pending[1] == result.request_id
+            and not pending[2].done()
+        ):
+            pending[2].set_result(result)
+
+    async def request_directory(self, computer_id, query):
+        websocket = self.get_connection(computer_id)
+        if websocket is None:
+            raise HTTPException(409, "Turtle is offline; file requests are not queued")
+        if computer_id not in self._filesystem:
+            raise HTTPException(409, "Update the turtle controller to browse files")
+        if computer_id in self._directory_pending:
+            raise HTTPException(
+                409, "A directory request is already pending; retry shortly"
+            )
+        request_id = uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        pending = (websocket, request_id, future)
+        self._directory_pending[computer_id] = pending
+        try:
+            await asyncio.wait_for(
+                websocket.send_json(
+                    {
+                        "message": "directory_list",
+                        "data": {
+                            **query.model_dump(),
+                            "request_id": request_id,
+                            "expires_at_ms": int(
+                                (time() + DIRECTORY_ACK_SECONDS) * 1000
+                            ),
+                        },
+                    }
+                ),
+                timeout=2,
+            )
+            result = await asyncio.wait_for(future, timeout=DIRECTORY_ACK_SECONDS)
+            if result is None or self.get_connection(computer_id) is not websocket:
+                raise HTTPException(503, "Turtle connection changed; refresh to retry")
+            if (
+                result.path != query.path
+                or result.offset != query.offset
+                or (
+                    result.next_offset is not None
+                    and result.next_offset != query.offset + len(result.entries)
+                )
+                or (result.next_offset is not None and not result.entries)
+            ):
+                raise HTTPException(
+                    502, "Turtle returned an inconsistent directory listing"
+                )
+            if result.status != "ok":
+                raise HTTPException(
+                    409,
+                    {
+                        "not_directory": "Folder no longer exists",
+                        "expired": "File request expired; refresh to retry",
+                        "too_large": "Folder exceeds directory listing limits",
+                    }.get(result.status, "Cannot list this folder"),
+                )
+            return result
+        except TimeoutError:
+            raise HTTPException(
+                504, "Turtle did not return a directory listing; refresh to retry"
+            )
+        except (OSError, RuntimeError, WebSocketDisconnect):
+            raise HTTPException(503, "Turtle connection unavailable")
+        finally:
+            if self._directory_pending.get(computer_id) is pending:
+                self._directory_pending.pop(computer_id, None)
+            if not future.done():
+                future.cancel()
 
     def set_game_time(self, computer_id, websocket, value):
         if self.get_connection(computer_id) is not websocket:
@@ -156,6 +362,7 @@ class ComputerConnectionManager:
         await websocket.accept()
         async with self._lock:
             self._cancel_program(computer_id)
+            self._cancel_directory(computer_id)
             self._program_info.pop(computer_id, None)
             self._game_times.pop(computer_id, None)
             self._active_connections[computer_id] = websocket
@@ -181,6 +388,7 @@ class ComputerConnectionManager:
                 self._program_info.pop(computer_id, None)
                 self._game_times.pop(computer_id, None)
                 self._cancel_program(computer_id)
+                self._cancel_directory(computer_id)
                 logger.info(
                     f"Computer {computer_id} disconnected. Total active: {len(self._active_connections)}"
                 )

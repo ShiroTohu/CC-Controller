@@ -24,6 +24,8 @@ class PositionMessage(BaseModel):
 
 
 class RegisterMessage(PositionMessage):
+    filesystem: int | None = Field(default=None, strict=True, ge=1, le=1)
+    file_read: int | None = Field(default=None, strict=True, ge=1, le=1)
     program_control: int | None = Field(default=None, strict=True, ge=1, le=1)
     label: str = Field(default="", max_length=100)
     type: Literal["turtle", "computer", "pocket"] = "turtle"

@@ -5,8 +5,9 @@ from contextlib import suppress
 from fastapi import APIRouter
 from fastapi import HTTPException
 from fastapi.websockets import WebSocket, WebSocketDisconnect
+from starlette.concurrency import run_in_threadpool
 
-from app.services.telemetry_service import snapshot
+from app.services.telemetry_service import snapshot, device_snapshot, map_snapshot
 from app.websockets.events import StreamContext, client_events
 from app.core.security import check_origin, find_session
 from app.core.database import get_engine
@@ -22,6 +23,7 @@ async def client_websocket_endpoint(
     websocket: WebSocket,
     world_id: int | None = None,
     dimension: str = "minecraft:overworld",
+    progressive: bool = False,
 ):
     try:
         check_origin(websocket.headers.get("origin"))
@@ -59,10 +61,28 @@ async def client_websocket_endpoint(
     ):
         await websocket.close(code=1013, reason="Too many live connections")
         return
-    # No await between snapshot capture and subscription: incremental events
-    # cannot overtake the initial state on this single-worker development server.
-    queue = client_events.subscribe(websocket, snapshot(scope), context)
-    writer = asyncio.create_task(client_events.write(websocket, queue))
+    # Subscribe BEFORE yielding to a snapshot worker. The bounded queue keeps
+    # intervening observations, replayed after the snapshot so none are lost.
+    queue = client_events.subscribe(websocket, None, context)
+
+    async def write():
+        if progressive:
+            devices = await run_in_threadpool(device_snapshot, scope)
+            if await client_events.send(
+                websocket, {"message": "devices", "data": devices}
+            ):
+                blocks = await run_in_threadpool(map_snapshot, scope)
+                await client_events.send(
+                    websocket,
+                    {"message": "snapshot", "data": {**devices, "blocks": blocks}},
+                )
+        else:
+            # Older clients still receive one snapshot, without blocking HTTP.
+            data = await run_in_threadpool(snapshot, scope)
+            await client_events.send(websocket, {"message": "snapshot", "data": data})
+        await client_events.write(websocket, queue)
+
+    writer = asyncio.create_task(write())
 
     async def receive():
         while True:

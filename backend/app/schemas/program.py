@@ -1,7 +1,7 @@
 """Allowlisted program controls, never executable source or shell arguments."""
 
-from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated, Literal
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 ProgramState = Literal["idle", "exploring", "pausing", "busy"]
 ProgramResult = Literal[
@@ -32,3 +32,28 @@ class ProgramResponse(ProgramRequest):
     request_id: str
     computer_id: int
     status: Literal["accepted", "already_running", "pausing", "idle"]
+
+
+class BatchProgramRequest(ProgramRequest):
+    computer_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(
+        min_length=1, max_length=50
+    )
+
+    @field_validator("computer_ids")
+    @classmethod
+    def unique_ids(cls, value):
+        if len(value) != len(set(value)):
+            raise ValueError("Select each turtle only once")
+        return value
+
+
+class BatchProgramResult(BaseModel):
+    computer_id: int
+    status: Literal["accepted", "already_running", "pausing", "idle", "error"]
+    request_id: str | None = None
+    detail: str | None = None
+    status_code: int | None = None
+
+
+class BatchProgramResponse(ProgramRequest):
+    results: list[BatchProgramResult]

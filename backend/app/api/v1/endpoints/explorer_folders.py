@@ -2,14 +2,15 @@
 
 import unicodedata
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, delete
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from app.core.database import SessionDep
 from app.core.rate_limits import rate_limits
 from app.core.security import audit
-from app.models.explorer_folder import ExplorerFolder
-from app.schemas.explorer_folder import ExplorerFolderCreate, ExplorerFolderResponse
+from app.models.explorer_folder import ExplorerFolder, ExplorerFolderMember
+from app.models.computers import Computer
+from app.schemas.explorer_folder import ExplorerFolderCreate, ExplorerFolderResponse, ExplorerMove
 from app.services.access import RequestScope
 
 router = APIRouter(prefix="/explorer/folders", tags=["explorer"])
@@ -23,9 +24,36 @@ def folder_query(scope):
 
 @router.get("", response_model=list[ExplorerFolderResponse])
 def list_folders(session: SessionDep, scope: RequestScope):
-    return session.exec(
+    folders = session.exec(
         folder_query(scope).order_by(ExplorerFolder.name_key, ExplorerFolder.id)
     ).all()
+    visible = {row.id for row in session.exec(scope.query(Computer)).all()}
+    members = session.exec(select(ExplorerFolderMember).filter_by(**scope.owned())).all()
+    return [{'id':folder.id, 'name':folder.name,
+             'computer_ids': sorted(member.computer_id for member in members
+                                    if member.folder_id == folder.id and member.computer_id in visible)}
+            for folder in folders]
+
+
+@router.post('/move', response_model=list[ExplorerFolderResponse])
+def move_devices(data: ExplorerMove, session: SessionDep, scope: RequestScope):
+    if data.folder_id is not None:
+        owned_folder(data.folder_id, session, scope)
+    visible = {row.id for row in session.exec(scope.query(Computer).where(Computer.id.in_(data.computer_ids))).all()}
+    if visible != set(data.computer_ids):
+        raise HTTPException(404, 'A selected device is not available in this view')
+    rate_limits.consume(('explorer-folder-edit', scope.user.id), 30, burst=5)
+    session.exec(delete(ExplorerFolderMember).filter_by(**scope.owned()).where(ExplorerFolderMember.computer_id.in_(data.computer_ids)))
+    if data.folder_id is not None:
+        for computer_id in data.computer_ids:
+            session.add(ExplorerFolderMember(**scope.owned(), folder_id=data.folder_id, computer_id=computer_id))
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(409, 'Folder assignment changed; refresh and try again')
+    audit(session, 'explorer_devices_moved', scope.user, data.folder_id)
+    return list_folders(session, scope)
 
 
 @router.post("", response_model=ExplorerFolderResponse, status_code=201)
@@ -50,7 +78,7 @@ def create_folder(data: ExplorerFolderCreate, session: SessionDep, scope: Reques
     session.refresh(folder)
     audit(session, "explorer_folder_created", scope.user, folder.id)
     session.refresh(folder)
-    return folder
+    return {'id':folder.id, 'name':folder.name, 'computer_ids':[]}
 
 
 def owned_folder(folder_id, session, scope):
@@ -78,15 +106,19 @@ def rename_folder(
         raise HTTPException(409, "A folder with this name already exists in this view")
     audit(session, "explorer_folder_renamed", scope.user, folder_id)
     session.refresh(folder)
-    return folder
+    return next(row for row in list_folders(session, scope) if row['id'] == folder_id)
 
 
 @router.delete("/{folder_id}", status_code=204)
 def delete_folder(folder_id: int, session: SessionDep, scope: RequestScope):
     folder = owned_folder(folder_id, session, scope)
     rate_limits.consume(("explorer-folder-edit", scope.user.id), 30, burst=5)
-    # All folders are empty: the model has no device membership or child folders.
-    # Any future membership feature must add an atomic non-empty check here.
+    members = session.exec(select(ExplorerFolderMember).filter_by(**scope.owned(), folder_id=folder_id)).all()
+    visible = {row.id for row in session.exec(scope.query(Computer)).all()}
+    if any(member.computer_id in visible for member in members):
+        raise HTTPException(409, 'Move the devices out before deleting this folder')
+    # Stale or no-longer-visible assignments are private metadata, not real devices.
+    session.exec(delete(ExplorerFolderMember).filter_by(**scope.owned(), folder_id=folder_id))
     session.delete(folder)
     session.commit()
     audit(session, "explorer_folder_deleted", scope.user, folder_id)

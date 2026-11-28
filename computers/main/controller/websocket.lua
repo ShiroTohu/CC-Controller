@@ -1,6 +1,7 @@
 local config = require("controller/config")
 local logger = require("controller/logger")
 local positioning = require("controller/positioning")
+local filesystem = require("controller/filesystem")
 local network = { enrollment_required = false }
 local socket, credentials
 local loaded = false
@@ -165,8 +166,8 @@ function network.block(name, x, y, z, direction)
     end
 end
 
-local function send(kind, data)
-    socket.send(textutils.serializeJSON({ message = kind, data = data }))
+local function send(kind, data, options)
+    socket.send(textutils.serializeJSON({ message = kind, data = data }, options))
 end
 
 function network.run()
@@ -192,6 +193,8 @@ function network.run()
                     data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
                     data.type = "turtle"
                     data.program_control = program_handler and 1 or nil
+                    data.filesystem = 1
+                    data.file_read = 1
                     send("register", data)
                     parallel.waitForAny(function()
                         while true do
@@ -209,6 +212,21 @@ function network.run()
                                     if type(message.limits) == "table" then
                                         block_rate = tonumber(message.limits.blocks_per_minute) or 300
                                         log_rate = tonumber(message.limits.logs_per_minute) or 120
+                                    end
+                                elseif message.message == "file_read" then
+                                    if registered then
+                                        filesystem.read(message.data, function(result)
+                                            send("file_result", result, { unicode_strings = true })
+                                        end)
+                                    end
+                                elseif message.message == "directory_list" then
+                                    if registered then
+                                        local result = filesystem.list(message.data)
+                                        if result then
+                                            -- CC serializes plain empty tables as {}, not [].
+                                            if #result.entries == 0 then result.entries = textutils.empty_json_array end
+                                            send("directory_result", result, { unicode_strings = true })
+                                        end
                                     end
                                 elseif message.message == "program_control" then
                                     local command = message.data

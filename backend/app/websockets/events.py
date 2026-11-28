@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from time import time
 from fastapi import HTTPException, WebSocket
 from sqlmodel import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.database import get_engine
 from app.core.observability import observed
@@ -52,10 +53,11 @@ class ClientEvents:
         self.clients: dict[WebSocket, Subscription] = {}
 
     def subscribe(
-        self, websocket: WebSocket, snapshot: dict, context: StreamContext
+        self, websocket: WebSocket, snapshot: dict | None, context: StreamContext
     ) -> asyncio.Queue:
         queue = asyncio.Queue(maxsize=256)
-        queue.put_nowait({"message": "snapshot", "data": snapshot})
+        if snapshot is not None:
+            queue.put_nowait({"message": "snapshot", "data": snapshot})
         self.clients[websocket] = Subscription(queue, context)
         return queue
 
@@ -86,6 +88,16 @@ class ClientEvents:
                 except asyncio.QueueFull:
                     self.stop(websocket)
 
+    async def send(self, websocket: WebSocket, event: dict) -> bool:
+        # Encoding a large terrain payload must not block skin/profile HTTP requests.
+        encoded = await run_in_threadpool(json.dumps, event)
+        subscription = self.clients.get(websocket)
+        if subscription is None or subscription.context.scope() is None:
+            self.stop(websocket)
+            return False
+        await asyncio.wait_for(websocket.send_text(encoded), timeout=5)
+        return True
+
     async def write(self, websocket: WebSocket, queue: asyncio.Queue):
         while True:
             event = await queue.get()
@@ -98,11 +110,7 @@ class ClientEvents:
                         timeout=5,
                     )
                 return
-            subscription = self.clients.get(websocket)
-            if subscription is None or subscription.context.scope() is None:
-                self.stop(websocket)
-                continue
-            await asyncio.wait_for(websocket.send_text(json.dumps(event)), timeout=5)
+            await self.send(websocket, event)
 
 
 client_events = ClientEvents()

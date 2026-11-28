@@ -26,6 +26,7 @@ def serialize(row) -> dict:
 def serialize_computer(session, computer):
     result = serialize(computer)
     result.update(computer_manager.program_info(computer.id))
+    result.update(computer_manager.filesystem_info(computer.id))
     result.update(computer_manager.game_time_info(computer.id))
     job = session.get(ExplorationJob, computer.id)
     if job:
@@ -64,19 +65,28 @@ def serialize_log(session, entry):
 
 @observed("stream.snapshot")
 def snapshot(scope: Scope) -> dict:
-    with Session(get_engine()) as session:
-        from app.services.block_service import BlockService
+    return {**device_snapshot(scope), "blocks": map_snapshot(scope)}
 
+
+@observed("stream.snapshot.devices")
+def device_snapshot(scope: Scope) -> dict:
+    """Small initial payload; never waits for the terrain query."""
+    with Session(get_engine()) as session:
         return {
             "computers": [
                 serialize_computer(session, row)
                 for row in session.exec(scope.query(Computer)).all()
             ],
-            "blocks": [
-                serialize(row) for row in BlockService(session, scope).get_all_blocks()
-            ],
             "logs": recent_logs(session, scope=scope),
         }
+
+
+@observed("stream.snapshot.terrain")
+def map_snapshot(scope: Scope) -> list[dict]:
+    from app.services.block_service import BlockService
+
+    with Session(get_engine()) as session:
+        return [serialize(row) for row in BlockService(session, scope).get_all_blocks()]
 
 
 def append_log(computer_id: int, level: str, message: str) -> dict:

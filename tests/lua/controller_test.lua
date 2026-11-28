@@ -30,7 +30,15 @@ fs = {
         }
     end,
 }
-textutils = { serializeJSON = copy, unserializeJSON = copy }
+textutils = { empty_json_array = {}, unserializeJSON = copy }
+textutils.serializeJSON = function(value, options)
+    if value.message == "file_result" then assert(options.unicode_strings and #value.data.data_hex <= 8192) end
+    if value.message == "directory_result" then
+        assert(options.unicode_strings == true)
+        if #value.data.entries == 0 then assert(value.data.entries == textutils.empty_json_array) end
+    end
+    return copy(value)
+end
 colors = { gray = 1, lightGray = 2, yellow = 3, red = 4, white = 5,
     black = 6, cyan = 7, lime = 8, orange = 9 }
 local lines, tint, row = {}, nil, 1
@@ -48,6 +56,7 @@ term = { current = function() return screen end }
 setmetatable(term, { __index = screen })
 local now = 0
 os.epoch = function() return now end
+os.time = function(clock) assert(clock == "ingame"); return 12 end
 os.getComputerID = function() return 7 end
 os.getComputerLabel = function() return "Scout" end
 local fail_next = false
@@ -205,6 +214,9 @@ equal(sent[1].data.label, "Scout")
 equal(sent[1].data.type, "turtle")
 equal(sent[1].data.fuel, 1234)
 equal(sent[1].data.program_control, 1)
+equal(sent[1].data.filesystem, 1)
+equal(sent[1].data.file_read, 1)
+equal(sent[1].data.game_time, 12)
 equal(sent[1].data.program_status, "idle")
 local function command(id, action, expires, program)
     inbound[#inbound + 1] = {message="program_control",data={request_id=id,program=program or "explorer",action=action,expires_at_ms=expires}}
@@ -221,6 +233,49 @@ equal(command(string.rep("b",32), "pause", now+5000), "pausing")
 equal(command(string.rep("c",32), "start", now-1), "expired")
 equal(command(string.rep("d",32), "start", now+5000, "shell"), "unsupported")
 equal(program_calls, 2)
+local previous_exists = fs.exists
+fs.exists = function(path) return path == "/" end
+fs.isDir = function(path) return path == "/" end
+fs.list = function(path) equal(path, "/"); return { "startup.lua" } end
+inbound[#inbound + 1] = { message = "directory_list", data = {
+    request_id = string.rep("e",32), path = "/", offset = 0, expires_at_ms = now + 5000,
+} }
+for _ = 1, 10 do assert(coroutine.resume(task)) end
+local directory_result
+for _, packet in ipairs(sent) do
+    if packet.message == "directory_result" then directory_result = packet.data end
+end
+assert(directory_result and directory_result.status == "ok")
+equal(directory_result.entries[1].name, "startup.lua")
+equal(directory_result.entries[1].directory, false)
+fs.list = function() return {} end
+inbound[#inbound + 1] = { message = "directory_list", data = {
+    request_id = string.rep("f",32), path = "/", offset = 0, expires_at_ms = now + 5000,
+} }
+for _ = 1, 10 do assert(coroutine.resume(task)) end
+local empty_result
+for _, packet in ipairs(sent) do
+    if packet.message == "directory_result" and packet.data.request_id == string.rep("f",32) then
+        empty_result = packet.data
+    end
+end
+assert(empty_result and empty_result.status == "ok" and #empty_result.entries == 0)
+local previous_open = fs.open
+fs.exists = function(path) return path == "/main.lua" end
+fs.getSize = function() return 11 end
+fs.open = function(path, mode)
+    equal(path, "/main.lua"); equal(mode, "rb")
+    return { read = function(count) equal(count,65537); return "print('hi')" end, close=function() end }
+end
+inbound[#inbound + 1] = { message = "file_read", data = {
+    request_id = string.rep("1",32), path = "/main.lua", expires_at_ms = now + 5000,
+} }
+for _ = 1, 10 do assert(coroutine.resume(task)) end
+local file_result
+for _, packet in ipairs(sent) do if packet.message == "file_result" then file_result = packet.data end end
+assert(file_result and file_result.status == "ok" and file_result.data_hex == "7072696e74282768692729")
+fs.open = previous_open
+fs.exists = previous_exists
 equal(sent[1].data.turn_duration_ms, 400)
 local first_connection_token = controller.network.connection_token()
 drop = true

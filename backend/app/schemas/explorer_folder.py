@@ -1,4 +1,5 @@
 import unicodedata
+from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -20,3 +21,17 @@ class ExplorerFolderResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     name: str
+    computer_ids: list[int] = Field(default_factory=list)
+
+
+class ExplorerMove(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    computer_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(min_length=1, max_length=250)
+    folder_id: Annotated[int, Field(strict=True, gt=0)] | None = None
+
+    @field_validator('computer_ids')
+    @classmethod
+    def unique_ids(cls, value):
+        if len(value) != len(set(value)):
+            raise ValueError('Select each device only once')
+        return value
