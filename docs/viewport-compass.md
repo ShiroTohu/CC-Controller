@@ -20,11 +20,19 @@ camera-linked orientation gizmo. It stays
 inside the viewport, beside (not over) the turtle diagnostics panel, and does not
 intercept mouse or touch controls outside the orbs.
 
-The gizmo is **86 px wide** (about 25% smaller than the 114 px version), with no surrounding
+The gizmo defaults to **86 px wide** (about 25% smaller than the 114 px version), with no surrounding
 circle/rim, center orb, or bottom legend. Axis orbs are filled: **X is red, Z is
 green, and Y is blue**. Both ends of an axis share its color, and X/Z use the same
 palette as the grid's origin axes. Labels use contrasting text; hover/keyboard
 focus adds a white outline without replacing the orb's axis color.
+
+A vertical strip of **three cube-icon buttons** sits 8 px beneath the gizmo,
+aligned with its **right edge**. These are explicitly labelled visual placeholders;
+they have no camera, turtle, or server actions. They show a tooltip explaining
+that no action is configured. Tab enters the strip, Up/Down moves between slots,
+and Home/End focuses the first/last slot. Interacting with the strip does not start
+a map drag. When the map pane is too short or narrow, the gizmo and strip scale
+down together to stay inside it rather than overlapping the explorer or logs.
 
 - **N** is north (**−Z**), **S** is south (**+Z**).
 - **E** is east (**+X**), **W** is west (**−X**).
