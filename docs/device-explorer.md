@@ -50,7 +50,7 @@ The API is `GET/POST /api/v1/explorer/folders?world_id=…&dimension=…`;
 POST accepts only `{"name":"…"}`. Startup creates the folder table additively,
 without resetting maps or exploration progress. Reinstall frontend dependencies
 (`yarn install`) and rebuild the frontend after updating; this adds
-`@tabler/icons-react` and `@radix-ui/react-dropdown-menu`.
+`@tabler/icons-react`, `@radix-ui/react-dropdown-menu`, and `@radix-ui/react-tooltip`.
 
 Filtering does not change the selected device, its diagnostics, or its log filter,
 even if the selected row is hidden. An empty result shows **No devices match your
@@ -59,7 +59,15 @@ unfiltered tree. Search and the view selector are separate keyboard tab stops;
 the tree retains its own navigation behavior.
 
 - Expand/collapse the Devices root by clicking its row. Entries are ordered by
-  server device ID and show a type icon, label (or fallback name), ID, and status.
+  server device ID. Compact **28 px, single-line** rows show a Tabler square-terminal
+  icon, label (or fallback name), and a status dot instead of the former ID/type
+  subtitle and status text. IDs and types remain searchable and available to screen
+  readers; hovering the terminal icon also shows the type and ID.
+  Status dots are **green for Online**, **grey for Offline**, and **amber for Unknown**.
+  Hover or keyboard-focus a dot for its status tooltip. Unknown explains connecting,
+  synchronizing, or reconnecting; offline does not invent a disconnect reason when
+  none was reported. View/folder-plus icons also have hover/focus tooltips; Escape
+  dismisses them. Tooltips stay visible when hovered and render outside clipped rows.
   Alternating lighter/darker backgrounds separate device rows; selection uses a
   distinct green highlight and keyboard focus has an outline. Folder/device row
   backgrounds and highlights extend to the sidebar edges, while text/icons retain

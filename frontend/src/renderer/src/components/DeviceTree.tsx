@@ -4,9 +4,15 @@ import type { NodeRendererProps, RowRendererProps, TreeApi } from 'react-arboris
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import type { ExplorerFolder } from '../hooks/useExplorerFolders'
-import { IconFolder } from '@tabler/icons-react'
+import { IconFolder, IconTerminal2 } from '@tabler/icons-react'
+import { ExplorerTooltip } from './ExplorerTooltip'
 
-import { deviceName, deviceType, connection, deviceMatchesSearch } from '../lib/devicePresentation'
+import {
+  deviceName,
+  deviceType,
+  connectionDescription,
+  deviceMatchesSearch
+} from '../lib/devicePresentation'
 
 type DeviceNode = {
   id: string
@@ -42,7 +48,7 @@ function DeviceRow({
       data-explorer-folder-id={folder?.id}
       aria-label={
         computer
-          ? `${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connection(computer, status)}`
+          ? `${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connectionDescription(computer, status)}`
           : folder
             ? `Folder ${folder.name}`
             : 'Devices'
@@ -57,7 +63,8 @@ function DeviceRow({
       }
       onFocus={(event) => {
         event.stopPropagation()
-        if (!node.isFocused) node.focus()
+        // Do not steal keyboard focus from the status tooltip trigger.
+        if (event.target === event.currentTarget && !node.isFocused) node.focus()
       }}
       onClick={(event) => {
         if (computer) node.handleClick(event)
@@ -88,42 +95,31 @@ function DeviceNodeContent({ node, style }: NodeRendererProps<DeviceNode>): Reac
         <span aria-hidden="true" className="device-tree-chevron">
           {node.isOpen ? '▾' : '▸'}
         </span>
-        <IconFolder className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+        <ExplorerTooltip label={node.data.folder ? 'Explorer folder' : 'Devices'}>
+          <span className="device-icon-label">
+            <IconFolder className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+          </span>
+        </ExplorerTooltip>
         <span className="device-tree-name">{node.data.name}</span>
         {!node.data.folder && <span className="device-count">{node.data.deviceCount || 0}</span>}
       </div>
     )
   return (
     <div className="device-tree-item" style={contentStyle}>
-      <svg
-        className="device-icon"
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      >
-        {computer.type === 'turtle' ? (
-          <>
-            <rect x="5" y="6" width="14" height="12" rx="2" />
-            <path d="M9 6V3h6v3M5 9H2v6h3m14-6h3v6h-3M8 18v3m8-3v3M8 10h8" />
-          </>
-        ) : (
-          <>
-            <rect x="3" y="4" width="18" height="13" rx="2" />
-            <path d="M8 21h8m-4-4v4M7 9l2 2-2 2m5 0h4" />
-          </>
-        )}
-      </svg>
-      <span className="device-tree-name">
-        {deviceName(computer)}
-        <small>
-          #{computer.id} · {deviceType(computer)}
-        </small>
-      </span>
-      <span className={`device-connection ${status === 'live' && computer.online ? 'online' : ''}`}>
-        {connection(computer, status)}
-      </span>
+      <ExplorerTooltip label={`${deviceType(computer)} #${computer.id}`}>
+        <span className="device-icon-label">
+          <IconTerminal2 className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+        </span>
+      </ExplorerTooltip>
+      <span className="device-tree-name">{deviceName(computer)}</span>
+      <ExplorerTooltip label={connectionDescription(computer, status)}>
+        <span
+          className={`device-connection ${status !== 'live' ? 'unknown' : computer.online ? 'online' : 'offline'}`}
+          tabIndex={0}
+          role="img"
+          aria-label={connectionDescription(computer, status)}
+        />
+      </ExplorerTooltip>
     </div>
   )
 }
@@ -227,7 +223,7 @@ export function DeviceTree({
           data={data}
           width="100%"
           height={height}
-          rowHeight={40}
+          rowHeight={28}
           indent={18}
           overscanCount={4}
           className="device-tree"

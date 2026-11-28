@@ -8,6 +8,17 @@ export const deviceType = (computer: ComputerData): string =>
 export const connection = (computer: ComputerData, status: StreamStatus): string =>
   status !== 'live' ? 'Unknown' : computer.online ? 'Online' : 'Offline'
 
+export function connectionDescription(computer: ComputerData, status: StreamStatus): string {
+  if (status === 'connecting') return 'Unknown — Connecting to the world stream.'
+  if (status === 'syncing') return 'Unknown — Synchronizing world data.'
+  if (status === 'reconnecting')
+    return 'Unknown — World stream disconnected; reconnecting. Device status cannot be confirmed.'
+  // The server reports presence, not a device-specific disconnect reason.
+  return computer.online
+    ? 'Online'
+    : 'Offline — Device is not connected. No disconnect reason was reported.'
+}
+
 export function deviceMatchesSearch(computer: ComputerData, query: string): boolean {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const text = `${deviceName(computer)} #${computer.id} ${deviceType(computer)}`.toLowerCase()

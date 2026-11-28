@@ -9,6 +9,7 @@ import { deviceName, deviceType, connection } from '../lib/devicePresentation'
 import { SidebarAccountBar } from './SidebarAccountBar'
 import { ProgramControls } from './ProgramControls'
 import { ExplorerViewMenu } from './ExplorerViewMenu'
+import { ExplorerTooltip } from './ExplorerTooltip'
 import { IconFolderPlus } from '@tabler/icons-react'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
 import type { Account } from '../lib/api'
@@ -186,20 +187,21 @@ export function DeviceExplorer({
           <>
             <div className="device-explorer-controls">
               <ExplorerViewMenu />
-              <button
-                type="button"
-                className="explorer-icon-button"
-                aria-label="Add explorer folder"
-                title="Add folder"
-                disabled={worldId <= 0 || folders.loading || creatingFolder}
-                onClick={() => {
-                  setAddingFolder(true)
-                  setFolderName('')
-                  setFolderError('')
-                }}
-              >
-                <IconFolderPlus size={18} stroke={1.5} aria-hidden="true" />
-              </button>
+              <ExplorerTooltip label="Add explorer folder">
+                <button
+                  type="button"
+                  className="explorer-icon-button"
+                  aria-label="Add explorer folder"
+                  disabled={worldId <= 0 || folders.loading || creatingFolder}
+                  onClick={() => {
+                    setAddingFolder(true)
+                    setFolderName('')
+                    setFolderError('')
+                  }}
+                >
+                  <IconFolderPlus size={18} stroke={1.5} aria-hidden="true" />
+                </button>
+              </ExplorerTooltip>
               <input
                 type="search"
                 aria-label="Search devices"

@@ -550,17 +550,51 @@ button:focus-visible,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.device-tree-name small {
-  display: block;
-  font-size: 10px;
-}
-.device-connection {
-  color: #aaa;
-  font-size: 10px;
+.device-icon-label {
+  display: inline-flex;
   flex-shrink: 0;
 }
-.device-connection.online {
-  color: #65e5b2;
+.device-connection {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.device-connection::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e5b85c;
+  box-shadow: 0 0 0 1px #101512;
+}
+.device-connection.online::before {
+  background: #65e5b2;
+}
+.device-connection.offline::before {
+  background: #aaa;
+}
+.device-connection:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.explorer-tooltip {
+  z-index: 80;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 7px 9px;
+  border: 1px solid #64776c;
+  border-radius: 4px;
+  background: #181e1b;
+  color: #eee;
+  font:
+    12px/1.4 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  box-shadow: 0 3px 12px #0008;
+}
+.explorer-tooltip svg {
+  fill: #64776c;
 }
 .selected-device-diagnostics {
   min-height: 0;

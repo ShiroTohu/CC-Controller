@@ -1,20 +1,22 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { IconCheck, IconListTree } from '@tabler/icons-react'
+import { ExplorerTooltip } from './ExplorerTooltip'
 
 export function ExplorerViewMenu(): React.JSX.Element {
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          className="explorer-icon-button"
-          data-explorer-view-trigger
-          aria-label="Explorer view"
-          title="Tree view"
-        >
-          <IconListTree size={18} stroke={1.5} aria-hidden="true" />
-        </button>
-      </DropdownMenu.Trigger>
+      <ExplorerTooltip label="Explorer view — Tree view">
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            className="explorer-icon-button"
+            data-explorer-view-trigger
+            aria-label="Explorer view"
+          >
+            <IconListTree size={18} stroke={1.5} aria-hidden="true" />
+          </button>
+        </DropdownMenu.Trigger>
+      </ExplorerTooltip>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           className="explorer-view-menu"
