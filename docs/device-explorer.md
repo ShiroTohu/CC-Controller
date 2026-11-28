@@ -22,6 +22,20 @@ settings (including logout). The former floating Access settings button is repla
 by this entry point. Signed-out visitors see only an account sidebar, not private
 devices, maps, logs, or a live world connection.
 
+The old Explorer heading is replaced by a **view dropdown on the left** and a
+**Search devices** field on the right. The dropdown currently contains only
+**Tree view**; additional viewing methods are reserved for later work, not
+implemented alternatives. Search filters the local, authorized device tree by
+name, ID (with or without `#`), and type. Matching ignores case and extra whitespace;
+each space-separated term must match the same device. Parent folders are retained
+for matching entries, and live updates refresh the results.
+
+Filtering does not change the selected device, its diagnostics, or its log filter,
+even if the selected row is hidden. An empty result shows **No devices match your
+search**. Clear the field (or press **Escape** while it is focused) to restore the
+unfiltered tree. Search and the view selector are separate keyboard tab stops;
+the tree retains its own navigation behavior.
+
 - Expand/collapse the Devices root by clicking its row. Entries are ordered by
   server device ID and show a type icon, label (or fallback name), ID, and status.
   Alternating lighter/darker backgrounds separate device rows; selection uses a
@@ -68,7 +82,7 @@ devices, maps, logs, or a live world connection.
 - During a live-stream outage, entries show **Unknown**, not an inferred current
   Online/Offline state; displayed positions remain last known.
 
-The explorer (header and tree) defaults to **one quarter of the sidebar's usable
+The explorer (search/view controls and tree) defaults to **one quarter of the sidebar's usable
 height**, with diagnostics using the remaining three quarters, excluding the divider.
 Drag the horizontal divider between them to change that split. The focused divider
 also supports **Up/Down** (10 px, or 50 px with Shift). **Double-click** it or press
