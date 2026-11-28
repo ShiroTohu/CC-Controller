@@ -14,6 +14,10 @@ Devices
 
 ## Selection and diagnostics
 
+The viewport toolbar shows your sign-in username and square Minecraft face at the
+far right. Click the face for manual skin updates and the hat-layer preference;
+see [Minecraft profile](minecraft-profile.md).
+
 The palette icon beside Account/Login chooses the website theme. **Kanagawa
 Dragon** is the default; Wave and Lotus are also available. See [Themes](themes.md)
 for persistence and customization details.

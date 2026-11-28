@@ -351,6 +351,128 @@ button:focus-visible,
 .viewport-toolbar button:hover {
   background: var(--hover-bg);
 }
+.viewport-avatar {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.viewport-account-username {
+  max-width: min(180px, 25vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+  font:
+    11px/1.2 system-ui,
+    sans-serif;
+}
+.viewport-toolbar .minecraft-profile-trigger {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0;
+}
+.minecraft-face {
+  display: inline-block;
+  position: relative;
+  overflow: hidden;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+  border-radius: 0;
+}
+.minecraft-face img {
+  position: absolute;
+  width: 800%;
+  height: 800%;
+  max-width: none;
+  top: -100%;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+.minecraft-face-base {
+  left: -100%;
+}
+.minecraft-face-hat {
+  left: -500%;
+}
+.minecraft-profile-panel {
+  z-index: 70;
+  width: min(320px, calc(100vw - 16px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 12px;
+  color: var(--fg);
+  background: var(--panel-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px #0008;
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
+}
+.minecraft-profile-panel header,
+.minecraft-profile-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.minecraft-profile-panel header {
+  justify-content: space-between;
+}
+.minecraft-profile-preview span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.minecraft-profile-preview small {
+  display: block;
+  color: var(--muted);
+}
+.minecraft-profile-panel form,
+.minecraft-profile-panel form label {
+  display: grid;
+  gap: 6px;
+}
+.minecraft-profile-panel button,
+.minecraft-profile-panel input {
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 7px;
+  background: var(--input-bg);
+  min-width: 0;
+}
+.minecraft-profile-panel button {
+  background: var(--button-bg);
+  cursor: pointer;
+}
+.minecraft-profile-panel button:hover {
+  background: var(--hover-bg);
+}
+.minecraft-profile-panel button:disabled,
+.minecraft-profile-panel input:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.minecraft-hat-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0;
+}
+.minecraft-profile-note {
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 0;
+}
 .viewport-icon-menu {
   position: absolute;
   z-index: 2;

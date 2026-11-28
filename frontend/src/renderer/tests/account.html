@@ -43,6 +43,15 @@
         let body,
           status = 200
         if (url === '/api/v1/auth/options') body = options
+        else if (url === '/api/v1/auth/minecraft-profile')
+          body = {
+            uuid: null,
+            username: null,
+            show_hat: true,
+            has_skin: false,
+            skin_version: null,
+            updated_at: null
+          }
         else if (url === '/api/v1/auth/login') {
           signedIn = true
           body = account

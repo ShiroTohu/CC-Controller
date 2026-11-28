@@ -116,6 +116,7 @@ function App(): React.JSX.Element {
           onAccount={() => setSettings((open) => !open)}
           accountOpen={settings}
           controlUserId={user.id}
+          accountUsername={user.username}
           sharedControl={user.organisation.share_control}
           worlds={user.worlds}
           onWorldChange={(world) => changeView(world, dimension)}

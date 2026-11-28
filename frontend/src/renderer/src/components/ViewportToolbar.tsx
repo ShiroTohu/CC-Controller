@@ -1,7 +1,16 @@
 import type { ReactNode } from 'react'
+import { MinecraftProfileButton } from './MinecraftProfileButton'
 
 /** Fixed overlay strip; children can supply future viewport actions. */
-export function ViewportToolbar({ children }: { children?: ReactNode }): React.JSX.Element {
+export function ViewportToolbar({
+  children,
+  accountId,
+  accountUsername
+}: {
+  children?: ReactNode
+  accountId?: number
+  accountUsername?: string
+}): React.JSX.Element {
   return (
     <div
       className="viewport-toolbar"
@@ -12,6 +21,11 @@ export function ViewportToolbar({ children }: { children?: ReactNode }): React.J
       onWheel={(event) => event.stopPropagation()}
     >
       {children}
+      <MinecraftProfileButton
+        key={accountId || 0}
+        accountId={accountId}
+        accountUsername={accountUsername}
+      />
     </div>
   )
 }

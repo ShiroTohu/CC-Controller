@@ -500,6 +500,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('.sidebar-account-bar').getBoundingClientRect().height`),signedOutBarHeight)
   await act(`(() => {for(const [name,value] of [['username','tester'],['password','fixture-password']]) {const input=document.querySelector('input[name="'+name+'"]');input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}))}[...document.querySelectorAll('button')].find(b=>b.textContent==='Log in').click()})()`)
   await waitFor(`document.querySelector('.sidebar-account-action')?.textContent==='Account' && document.querySelector('.device-explorer')`)
+  assert.equal(await evaluate(`document.querySelector('.viewport-account-username').textContent`),'tester','Toolbar must show the actual sign-in username')
   await waitFor(`Math.abs(document.querySelector('.sidebar-account-bar').getBoundingClientRect().height-document.querySelector('.device-explorer').getBoundingClientRect().height/10)<1`)
   const viewportBanner = () => evaluate(`(() => {const bar=document.querySelector('.viewport-toolbar').getBoundingClientRect(),view=document.querySelector('.world-viewport').getBoundingClientRect(),footer=document.querySelector('.world-footer').getBoundingClientRect(),gizmo=document.querySelector('.viewport-compass').getBoundingClientRect();return {height:bar.height,footer:footer.height,fullWidth:Math.abs(bar.width-view.width)<1,above:gizmo.top>=bar.bottom+9}})()`)
   let banner = await viewportBanner()

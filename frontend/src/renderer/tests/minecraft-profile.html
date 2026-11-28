@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Minecraft profile test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { ViewportToolbar } from '../src/components/ViewportToolbar'
+      import '../src/assets/app.css'
+      const empty = {
+        uuid: null,
+        username: null,
+        has_skin: false,
+        show_hat: true,
+        skin_version: null,
+        updated_at: null
+      }
+      let activeAccount = 1
+      window.profileRequests = []
+      const originalFetch = window.fetch
+      window.fetch = (url, init) => {
+        if (!String(url).endsWith('/api/v1/auth/minecraft-profile')) return originalFetch(url, init)
+        const account = activeAccount,
+          key = 'cc-minecraft-fixture-' + account
+        const method = init?.method || 'GET',
+          body = init?.body ? JSON.parse(init.body) : null
+        window.profileRequests.push({ account, method, body })
+        const current = JSON.parse(sessionStorage.getItem(key) || 'null') || empty
+        const response = (profile, status = 200) =>
+          new Response(JSON.stringify(profile), {
+            status,
+            headers: { 'Content-Type': 'application/json' }
+          })
+        const save = (profile) => {
+          sessionStorage.setItem(key, JSON.stringify(profile))
+          return response(profile)
+        }
+        if (method === 'GET') return Promise.resolve(response(current))
+        if (method === 'PATCH')
+          return Promise.resolve(save({ ...current, show_hat: body.show_hat }))
+        if (method === 'DELETE')
+          return Promise.resolve(save({ ...empty, show_hat: current.show_hat }))
+        return new Promise((resolve) => {
+          window.replyProfileUpdate = (profile, status = 200) =>
+            resolve(status === 200 ? save(profile) : response(profile, status))
+        })
+      }
+      function Fixture() {
+        const [account, setAccount] = React.useState(1)
+        activeAccount = account
+        window.switchProfileAccount = setAccount
+        return React.createElement(
+          'main',
+          {
+            className: 'world-viewport',
+            style: { position: 'relative', width: '500px', height: '350px' },
+            onPointerDown: () => {
+              window.mapPointerDown = true
+            }
+          },
+          React.createElement(ViewportToolbar, {
+            accountId: account,
+            accountUsername: account === 1 ? 'SignInName' : 'SecondAccount'
+          })
+        )
+      }
+      createRoot(document.getElementById('root')).render(
+        React.createElement(React.StrictMode, null, React.createElement(Fixture))
+      )
+    </script>
+  </body>
+</html>

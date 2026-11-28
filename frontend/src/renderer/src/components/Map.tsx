@@ -100,6 +100,7 @@ function Map({
   onAccount,
   accountOpen,
   controlUserId,
+  accountUsername,
   sharedControl,
   worlds,
   onWorldChange
@@ -110,6 +111,7 @@ function Map({
   onAccount: () => void
   accountOpen: boolean
   controlUserId: number
+  accountUsername?: string
   sharedControl: boolean
   worlds: Account['worlds']
   onWorldChange: (id: number) => void
@@ -161,7 +163,7 @@ function Map({
           <ViewportStatisticsSampler onChange={setStatistics} />
         </Canvas>
         <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
-        <ViewportToolbar />
+        <ViewportToolbar accountId={controlUserId} accountUsername={accountUsername} />
         <ViewportOrientation
           onSelectTurtle={(computer) => {
             setSelectedId(computer.id)
