@@ -14,6 +14,10 @@ Devices
 
 ## Selection and diagnostics
 
+The palette icon beside Account/Login chooses the website theme. **Kanagawa
+Dragon** is the default; Wave and Lotus are also available. See [Themes](themes.md)
+for persistence and customization details.
+
 A non-resizable account panel sits at the very bottom of the sidebar, beneath
 diagnostics. It uses about **10% of the sidebar height**, with a 32 px minimum;
 opening controls never expands it. Its world selector shows a placeholder cube
