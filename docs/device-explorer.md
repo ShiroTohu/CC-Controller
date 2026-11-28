@@ -172,8 +172,16 @@ Like live event fan-out, command delivery currently requires a single API worker
 ## In-game clock
 
 A text clock sits immediately left of the viewport gyroscope, aligned with its
-top, displaying lowercase 12-hour time such as **12:00 pm**. It uses the newest
-fresh time report from an online device in the current authorized world/dimension.
+top, displaying lowercase 12-hour time such as **12:00 pm**. Its background, border,
+and rounded corners match the cube menu beneath the gyroscope. Each view randomly
+chooses one online turtle with fresh time reports from the current authorized
+world/dimension and keeps that source until it goes offline, disappears, or its
+reports become stale. A replacement is chosen randomly; terminals are never sources.
+Hover or focus the clock to see its time turtle. The hoverable popup contains a
+link that selects the turtle's explorer diagnostics and focuses the map on it.
+It also supports click/touch, Tab to the link, and Escape to dismiss.
+The interactive source popup uses `@radix-ui/react-popover`; install updated
+frontend dependencies and rebuild when upgrading.
 Reports come from ComputerCraft `os.time("ingame")` during registration, position
 updates, and heartbeats. Update a device with **Q → `update.lua` → `reboot`** to
 enable this telemetry.

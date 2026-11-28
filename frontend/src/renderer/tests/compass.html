@@ -18,7 +18,14 @@
         const compass = React.useRef(null)
         const [xyz, setXYZ] = React.useState(true)
         const [clock, setClock] = React.useState([
-          { id: 1, online: true, game_time: 12, game_time_observed_at: Date.now() }
+          {
+            id: 1,
+            label: 'Time Scout',
+            type: 'turtle',
+            online: true,
+            game_time: 12,
+            game_time_observed_at: Date.now()
+          }
         ])
         window.setClockFixture = setClock
         React.useLayoutEffect(() => {
@@ -55,6 +62,9 @@
           React.createElement(ViewportOrientation, {
             computers: clock,
             status: 'live',
+            onSelectTurtle: (computer) => {
+              window.clockSelectedTurtle = computer.id
+            },
             compass,
             xyz,
             onView: (direction) => {

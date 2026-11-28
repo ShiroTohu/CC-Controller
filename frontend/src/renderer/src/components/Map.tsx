@@ -164,6 +164,11 @@ function Map({
         <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
         <ViewportToolbar />
         <ViewportOrientation
+          onSelectTurtle={(computer) => {
+            setSelectedId(computer.id)
+            focusTurtle(computer)
+            document.getElementById('device-explorer')?.focus()
+          }}
           computers={world.computers}
           status={world.status}
           compass={compass}

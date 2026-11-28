@@ -181,7 +181,12 @@ export function DeviceExplorer({
   }
 
   return (
-    <aside className="turtle-diagnostics device-explorer" aria-label="Device explorer">
+    <aside
+      id="device-explorer"
+      tabIndex={-1}
+      className="turtle-diagnostics device-explorer"
+      aria-label="Device explorer"
+    >
       <DevicePanelSplit
         explorer={
           <>

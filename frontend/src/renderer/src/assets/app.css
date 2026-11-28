@@ -254,13 +254,41 @@ button:focus-visible,
   position: absolute;
   top: 0;
   right: calc(var(--viewport-gizmo-size) + 10px);
-  width: 78px;
-  text-align: right;
+  width: 96px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  text-align: center;
+  background: #181818cc;
+  border: 1px solid #48484899;
+  border-radius: 6px;
+  cursor: help;
   white-space: nowrap;
   color: #ddd;
   font: 13px/1.4 monospace;
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
+}
+.clock-source-tooltip {
+  z-index: 80;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 9px 11px;
+  border: 1px solid #64776c;
+  border-radius: 6px;
+  background: #181e1b;
+  color: #eee;
+  font:
+    12px/1.5 system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+  box-shadow: 0 3px 12px #0008;
+}
+.clock-source-tooltip small {
+  display: block;
+  color: #aaa;
+}
+.clock-source-tooltip a {
+  color: #65e5b2;
+  text-decoration: underline;
 }
 .viewport-toolbar {
   position: absolute;

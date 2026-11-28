@@ -13,13 +13,15 @@ export function ViewportOrientation({
   onView,
   xyz,
   computers = [],
-  status = 'connecting'
+  status = 'connecting',
+  onSelectTurtle
 }: {
   compass: RefObject<SVGSVGElement | null>
   onView: (direction: CompassDirection) => void
   xyz: boolean
   computers?: ComputerData[]
   status?: StreamStatus
+  onSelectTurtle?: (computer: ComputerData) => void
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
@@ -36,7 +38,7 @@ export function ViewportOrientation({
           Math.min(
             1,
             (parent.clientHeight - footer - 20) / (gizmo + 8 + 114),
-            (parent.clientWidth - 20) / (gizmo + 88)
+            (parent.clientWidth - 20) / (gizmo + 106)
           )
         )
       )
@@ -48,7 +50,7 @@ export function ViewportOrientation({
   }, [])
   return (
     <div className="viewport-orientation" ref={container} style={{ transform: `scale(${scale})` }}>
-      <ViewportClock computers={computers} status={status} />
+      <ViewportClock computers={computers} status={status} onSelectTurtle={onSelectTurtle} />
       <ViewportCompass compass={compass} onView={onView} xyz={xyz} />
       <ViewportIconMenu />
     </div>

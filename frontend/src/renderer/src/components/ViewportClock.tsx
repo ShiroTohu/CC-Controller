@@ -1,32 +1,137 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import * as Popover from '@radix-ui/react-popover'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
-import { currentGameTime } from '../lib/gameTime'
+import { chooseClockSource, formatGameTime } from '../lib/gameTime'
+import { deviceName } from '../lib/devicePresentation'
 
 export function ViewportClock({
   computers,
-  status
+  status,
+  onSelectTurtle
 }: {
   computers: ComputerData[]
   status: StreamStatus
+  onSelectTurtle?: (computer: ComputerData) => void
 }): React.JSX.Element {
   const [now, setNow] = useState(Date.now())
+  const [sourceId, setSourceId] = useState<number | null>(null)
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const cancelClose = (): void => clearTimeout(closeTimer.current)
+  const scheduleClose = (): void => {
+    cancelClose()
+    closeTimer.current = setTimeout(() => {
+      if (
+        document.activeElement !== trigger.current &&
+        !content.current?.contains(document.activeElement)
+      )
+        setOpen(false)
+    }, 200)
+  }
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
+    return () => {
+      clearInterval(timer)
+      clearTimeout(closeTimer.current)
+    }
   }, [])
-  const time = currentGameTime(computers, status, now)
+  useEffect(() => {
+    if (status === 'live')
+      setSourceId((current) => chooseClockSource(computers, current, now)?.id ?? null)
+  }, [computers, status, now])
+  const source =
+    status === 'live'
+      ? computers.find(
+          (computer) =>
+            computer.id === sourceId &&
+            chooseClockSource([computer], sourceId, now)?.id === sourceId
+        )
+      : undefined
+  const time = source ? formatGameTime(source.game_time!) : null
   return (
-    <time
-      className="viewport-clock"
-      aria-label={time ? `In-game time: ${time}` : 'In-game time unavailable'}
-      title={
-        time
-          ? 'In-game time (last reported)'
-          : 'Waiting for fresh in-game time from a connected device. Update the turtle controller if needed.'
-      }
-    >
-      {time || '--:--'}
-    </time>
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          ref={trigger}
+          className="viewport-clock"
+          aria-label={time ? `In-game time: ${time}` : 'In-game time unavailable'}
+          onPointerEnter={() => {
+            cancelClose()
+            setOpen(true)
+          }}
+          onPointerLeave={scheduleClose}
+          onFocus={() => {
+            cancelClose()
+            setOpen(true)
+          }}
+          onBlur={scheduleClose}
+          onKeyDown={(event) => {
+            if (open && event.key === 'Tab' && !event.shiftKey) {
+              const link = content.current?.querySelector('a')
+              if (link) {
+                event.preventDefault()
+                link.focus()
+              }
+            }
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.preventDefault()
+            setOpen(true)
+          }}
+        >
+          <time>{time || '--:--'}</time>
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          ref={content}
+          className="clock-source-tooltip"
+          aria-label="In-game clock source"
+          side="bottom"
+          align="end"
+          sideOffset={6}
+          collisionPadding={8}
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          onPointerEnter={cancelClose}
+          onPointerLeave={scheduleClose}
+          onFocusCapture={cancelClose}
+          onBlurCapture={scheduleClose}
+          onKeyDown={(event) => {
+            if (event.key === 'Tab' && event.shiftKey) {
+              event.preventDefault()
+              trigger.current?.focus()
+            }
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          {source ? (
+            <>
+              <span>Time turtle: </span>
+              <a
+                href="#device-explorer"
+                onClick={(event) => {
+                  event.preventDefault()
+                  onSelectTurtle?.(source)
+                  setOpen(false)
+                }}
+              >
+                {deviceName(source)} (#{source.id})
+              </a>
+              <small>{'Reporting os.time("ingame")'}</small>
+            </>
+          ) : (
+            <span>
+              No fresh time from a connected turtle. Update the turtle controller if needed.
+            </span>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }
