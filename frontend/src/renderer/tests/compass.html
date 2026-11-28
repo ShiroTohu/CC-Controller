@@ -11,6 +11,7 @@
       import { createRoot } from 'react-dom/client'
       import { Euler, Quaternion } from 'three'
       import { ViewportCompass } from '../src/components/ViewportCompass'
+      import { ViewportToolbar } from '../src/components/ViewportToolbar'
       import { projectCompass } from '../src/lib/compass'
       import '../src/assets/app.css'
       function Fixture() {
@@ -27,7 +28,26 @@
         }, [])
         return React.createElement(
           'main',
-          { style: { position: 'relative', width: '400px', height: '300px' } },
+          {
+            style: { position: 'relative', width: '400px', height: '300px' },
+            onPointerDown: () => {
+              window.mapPointerDown = true
+            }
+          },
+          React.createElement(
+            ViewportToolbar,
+            null,
+            React.createElement(
+              'button',
+              {
+                id: 'toolbar-test-action',
+                onClick: () => {
+                  window.toolbarAction = true
+                }
+              },
+              'Test action'
+            )
+          ),
           React.createElement(ViewportCompass, {
             compass,
             xyz,
@@ -37,7 +57,11 @@
           }),
           React.createElement(
             'button',
-            { id: 'switch-labels', onClick: () => setXYZ((value) => !value) },
+            {
+              id: 'switch-labels',
+              style: { position: 'absolute', bottom: 0 },
+              onClick: () => setXYZ((value) => !value)
+            },
             'Switch labels'
           )
         )

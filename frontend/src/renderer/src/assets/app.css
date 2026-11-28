@@ -212,7 +212,7 @@ button:focus-visible,
 }
 .viewport-compass {
   position: absolute;
-  top: 10px;
+  top: calc(var(--world-footer-height, 26px) + 10px);
   right: 10px;
   z-index: 2;
   width: 76px;
@@ -221,6 +221,38 @@ button:focus-visible,
   text-align: center;
   font: 11px monospace;
   color: #aaa;
+}
+.viewport-toolbar {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--world-footer-height, 26px);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 1px solid #48484899;
+  background: #181818cc;
+}
+.viewport-toolbar button {
+  flex-shrink: 0;
+  font:
+    11px/1.2 system-ui,
+    sans-serif;
+  color: #ddd;
+  background: #292929;
+  border: 1px solid #484848;
+  border-radius: 4px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+.viewport-toolbar button:hover {
+  background: #383838;
 }
 .viewport-compass svg {
   display: block;

@@ -42,6 +42,14 @@ try {
       colors:Object.fromEntries([...svg.querySelectorAll('[data-direction]')].map(el => [el.dataset.direction,el.querySelector('circle').getAttribute('fill')]))};
   })()`)
   assert.equal(style.width,76);assert.equal(style.height,76)
+  const banner=await evaluate(`(() => {const element=document.querySelector('.viewport-toolbar'),r=element.getBoundingClientRect(),gizmo=document.querySelector('.viewport-compass').getBoundingClientRect(),style=getComputedStyle(element);return {width:r.width,height:r.height,below:gizmo.top>=r.bottom+9,background:style.backgroundColor}})()`)
+  assert.equal(banner.width,400);assert.equal(banner.height,26);assert.equal(banner.below,true)
+  assert.equal(banner.background,'rgba(24, 24, 24, 0.8)')
+  const tool=await evaluate(`(() => {const r=document.querySelector('#toolbar-test-action').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  await command('Input.dispatchMouseEvent',{type:'mousePressed',...tool,button:'left',clickCount:1})
+  await command('Input.dispatchMouseEvent',{type:'mouseReleased',...tool,button:'left',clickCount:1})
+  assert.equal(await evaluate('window.toolbarAction'),true)
+  assert.equal(await evaluate('window.mapPointerDown || false'),false,'Toolbar actions must not begin a map drag')
   assert.equal(style.circles,6);assert.equal(style.rootCircles,0);assert.equal(style.ellipses,0);assert.equal(style.legend,null)
   assert.deepEqual(style.colors,{N:'#00ff00',E:'#ff0000',S:'#00ff00',W:'#ff0000',Up:'#0000ff',Down:'#0000ff'})
   const orb=await evaluate(`(() => {const r=document.querySelector('[data-direction="E"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
@@ -54,5 +62,5 @@ try {
   await evaluate(`document.querySelector('#switch-labels').click(); new Promise(resolve => requestAnimationFrame(resolve))`)
   assert.equal(await evaluate(`document.querySelector('[data-direction="E"] text').textContent`),'E')
   assert.equal(await evaluate(`document.querySelector('[data-direction="E"] circle').getAttribute('fill')`),'#ff0000')
-  console.log('Compact gizmo browser check passed: size, no rings/hub/legend, filled axis colors, hover, click, keyboard and labels')
+  console.log('Viewport toolbar and compact gizmo browser check passed: translucent fixed banner, action slot, no map drag, gizmo colors and controls')
 } finally {socket.close();await fetch(`${debug}/json/close/${tab.id}`)}

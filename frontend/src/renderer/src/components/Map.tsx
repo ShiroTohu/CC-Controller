@@ -11,6 +11,7 @@ import { TurtleLogPanel } from './TurtleLogPanel'
 import { ResizableWorldLayout } from './ResizableWorldLayout'
 import { ViewportStatisticsFooter, ViewportStatisticsSampler } from './ViewportStatistics'
 import { CompassCamera, ViewportCompass } from './ViewportCompass'
+import { ViewportToolbar } from './ViewportToolbar'
 import { useWorldStream } from '../hooks/useWorldStream'
 import type { ComputerData, WorldState } from '../lib/worldState'
 import { createCompassTransition } from '../lib/compass'
@@ -155,6 +156,7 @@ function Map({
           <ViewportStatisticsSampler onChange={setStatistics} />
         </Canvas>
         <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
+        <ViewportToolbar />
         <ViewportCompass
           compass={compass}
           xyz={compassXYZ}
