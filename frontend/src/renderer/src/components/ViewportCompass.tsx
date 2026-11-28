@@ -59,7 +59,7 @@ export function ViewportCompass({
               data-direction={direction.label}
               role="button"
               tabIndex={0}
-              aria-label={`View from ${xyz ? direction.axis : direction.label}`}
+              aria-label={`View from ${xyz ? `${direction.axis.startsWith('+') ? 'positive' : 'negative'} ${direction.axis.slice(1)}` : direction.label}`}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation()
@@ -73,19 +73,21 @@ export function ViewportCompass({
                 }
               }}
             >
-              <title>{`View from ${xyz ? direction.axis : direction.label}`}</title>
+              <title>{`View from ${xyz ? `${direction.axis.startsWith('+') ? 'positive' : 'negative'} ${direction.axis.slice(1)}` : direction.label}`}</title>
               <circle
                 r={xyz || direction.label.length > 1 ? 16 : 11}
                 fill={direction.color}
                 stroke={direction.color}
               />
-              <text
-                fill={direction.axis.endsWith('Y') ? '#fff' : '#111'}
-                textAnchor="middle"
-                dominantBaseline="central"
-              >
-                {xyz ? direction.axis : direction.label}
-              </text>
+              {(!xyz || direction.axis.startsWith('+')) && (
+                <text
+                  fill={direction.axis.endsWith('Y') ? '#fff' : '#111'}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                >
+                  {xyz ? direction.axis.slice(1) : direction.label}
+                </text>
+              )}
             </g>
           ))}
         </g>

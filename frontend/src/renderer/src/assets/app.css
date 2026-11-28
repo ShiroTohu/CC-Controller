@@ -215,7 +215,7 @@ button:focus-visible,
   top: calc(var(--world-footer-height, 26px) + 10px);
   right: 10px;
   z-index: 2;
-  width: 76px;
+  width: 114px;
   pointer-events: none;
   user-select: none;
   text-align: center;

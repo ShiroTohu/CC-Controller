@@ -115,7 +115,7 @@ await waitForText('Generate turtle key (30 min)')
 // The async policy folder is added only by the active StrictMode effect.
 await waitForText('Server policy')
 const xyzLabels = await command('Runtime.evaluate', { expression: `[...document.querySelectorAll('.compass-labels text')].map(el => el.textContent).sort()`, returnByValue: true })
-assert.deepEqual(xyzLabels.result.value, ['+X', '+Y', '+Z', '−X', '−Y', '−Z'])
+assert.deepEqual(xyzLabels.result.value, ['X', 'Y', 'Z'])
 await command('Runtime.evaluate', { expression: `(() => {
   const label = [...document.querySelectorAll('.lil-gui .lil-name')].find(el => el.textContent === 'XYZ gizmo labels');
   label.parentElement.querySelector('input').click();

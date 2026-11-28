@@ -41,7 +41,10 @@ try {
       ellipses:svg.querySelectorAll('ellipse').length,legend:gizmo.querySelector('span')?.textContent || null,
       colors:Object.fromEntries([...svg.querySelectorAll('[data-direction]')].map(el => [el.dataset.direction,el.querySelector('circle').getAttribute('fill')]))};
   })()`)
-  assert.equal(style.width,76);assert.equal(style.height,76)
+  assert.equal(style.width,114);assert.equal(style.height,114)
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.compass-labels text')].map(el=>el.textContent).sort()`),['X','Y','Z'])
+  assert.ok(await evaluate(`['N','W','Down'].every(direction=>!document.querySelector('[data-direction="'+direction+'"] text'))`),'Negative-axis orbs should have no visible labels')
+  assert.equal(await evaluate(`document.querySelector('[data-direction="W"]').getAttribute('aria-label')`),'View from negative X')
   const banner=await evaluate(`(() => {const element=document.querySelector('.viewport-toolbar'),r=element.getBoundingClientRect(),gizmo=document.querySelector('.viewport-compass').getBoundingClientRect(),style=getComputedStyle(element);return {width:r.width,height:r.height,below:gizmo.top>=r.bottom+9,background:style.backgroundColor}})()`)
   assert.equal(banner.width,400);assert.equal(banner.height,26);assert.equal(banner.below,true)
   assert.equal(banner.background,'rgba(24, 24, 24, 0.8)')
@@ -59,8 +62,11 @@ try {
   assert.equal(await evaluate('window.gizmoSelection'),'E')
   await evaluate(`document.querySelector('[data-direction="Up"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));true`)
   assert.equal(await evaluate('window.gizmoSelection'),'Up')
+  await evaluate(`document.querySelector('[data-direction="W"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));true`)
+  assert.equal(await evaluate('window.gizmoSelection'),'W','Unlabelled negative-axis orbs must remain usable')
   await evaluate(`document.querySelector('#switch-labels').click(); new Promise(resolve => requestAnimationFrame(resolve))`)
   assert.equal(await evaluate(`document.querySelector('[data-direction="E"] text').textContent`),'E')
   assert.equal(await evaluate(`document.querySelector('[data-direction="E"] circle').getAttribute('fill')`),'#ff0000')
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.compass-labels text')].map(el=>el.textContent).sort()`),['Down','E','N','S','Up','W'])
   console.log('Viewport toolbar and compact gizmo browser check passed: translucent fixed banner, action slot, no map drag, gizmo colors and controls')
 } finally {socket.close();await fetch(`${debug}/json/close/${tab.id}`)}

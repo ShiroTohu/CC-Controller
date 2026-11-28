@@ -1,6 +1,9 @@
 # Viewport orientation
 
-The default orb labels are **+X/−X, +Y/−Y, +Z/−Z**. To use cardinal labels,
+The default visible orb labels are **X, Y, Z** on the positive axes only, without
+plus signs. Negative-axis orbs remain visible and clickable but have no text;
+tooltips/accessibility labels still identify positive/negative directions.
+To use cardinal labels,
 open **Account → World / dimension** and turn off **XYZ gizmo labels**.
 This is a local display option; it does not change world coordinates or camera
 behavior. It resets to XYZ on page reload.
@@ -17,7 +20,7 @@ camera-linked orientation gizmo. It stays
 inside the viewport, beside (not over) the turtle diagnostics panel, and does not
 intercept mouse or touch controls outside the orbs.
 
-The compact gizmo is **76 px wide** (half the former size), with no surrounding
+The gizmo is **114 px wide** (50% larger than the previous 76 px version), with no surrounding
 circle/rim, center orb, or bottom legend. Axis orbs are filled: **X is red, Z is
 green, and Y is blue**. Both ends of an axis share its color, and X/Z use the same
 palette as the grid's origin axes. Labels use contrasting text; hover/keyboard
