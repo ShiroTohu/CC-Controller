@@ -357,12 +357,6 @@ button:focus-visible,
 .turtle-diagnostics small {
   color: #aaa;
 }
-.stream-status {
-  color: #e0b75a;
-}
-.stream-status.live {
-  color: #65e5b2;
-}
 .device-panel-body {
   display: grid;
   grid-template-rows: minmax(0, 1fr) 6px minmax(0, 3fr);
@@ -377,9 +371,26 @@ button:focus-visible,
   min-height: 0;
   overflow: auto;
 }
-.device-explorer-pane > header {
+.device-explorer-controls {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px;
   flex-shrink: 0;
   margin-inline: 12px;
+}
+.device-explorer-controls input,
+.device-explorer-controls select {
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px;
+  color: inherit;
+  background: #181e1b;
+  border: 1px solid #48584f;
+  border-radius: 4px;
+  font: inherit;
+}
+.device-explorer-controls input {
+  width: 100%;
 }
 .device-explorer-pane > p {
   margin: 0 12px;

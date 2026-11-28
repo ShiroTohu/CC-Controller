@@ -1,10 +1,10 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Tree } from 'react-arborist'
-import type { NodeRendererProps, RowRendererProps } from 'react-arborist'
+import type { NodeRendererProps, RowRendererProps, TreeApi } from 'react-arborist'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 
-import { deviceName, deviceType, connection } from '../lib/devicePresentation'
+import { deviceName, deviceType, connection, deviceMatchesSearch } from '../lib/devicePresentation'
 
 type DeviceNode = {
   id: string
@@ -30,7 +30,7 @@ function DeviceRow({
       {...attrs}
       style={{ ...attrs.style, minWidth: 0 }}
       ref={innerRef}
-      className={`device-tree-row ${computer ? `device-row-${node.childIndex % 2 ? 'dark' : 'light'}` : 'device-tree-root'} ${node.isFocused ? 'focused' : ''}`}
+      className={`device-tree-row ${computer ? `device-row-${node.rowIndex !== null && node.rowIndex % 2 === 0 ? 'dark' : 'light'}` : 'device-tree-root'} ${node.isFocused ? 'focused' : ''}`}
       data-device-id={computer?.id}
       data-device-root={computer ? undefined : true}
       aria-label={
@@ -131,15 +131,18 @@ export function DeviceTree({
   status,
   selectedId,
   onSelect,
-  onFocus
+  onFocus,
+  search = ''
 }: {
   computers: ComputerData[]
   status: StreamStatus
   selectedId: number | null
   onSelect: (id: number | null) => void
   onFocus: (computer: ComputerData) => void
+  search?: string
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
+  const tree = useRef<TreeApi<DeviceNode>>(null)
   const [height, setHeight] = useState(28)
   useLayoutEffect(() => {
     const element = container.current!
@@ -164,11 +167,27 @@ export function DeviceTree({
     [computers]
   )
   const context = useMemo(() => ({ status, onFocus }), [status, onFocus])
+  const hasMatches = computers.some((computer) => deviceMatchesSearch(computer, search))
   return (
     <DeviceTreeContext.Provider value={context}>
+      {computers.length > 0 && !hasMatches && (
+        <p className="device-tree-empty" role="status">
+          No devices match your search.
+        </p>
+      )}
       <div
         className="device-tree-shell"
         ref={container}
+        onFocusCapture={(event) => {
+          // A selected row may be hidden by search. Enter the visible tree without
+          // clearing selection or stealing focus while the user is still typing.
+          if (
+            (event.target as HTMLElement).getAttribute('role') === 'tree' &&
+            tree.current?.focusedNode?.rowIndex === null
+          ) {
+            tree.current.focus(tree.current.firstNode)
+          }
+        }}
         onKeyDownCapture={(event) => {
           // Keep Enter as selection/toggle, never rename or move the map camera.
           if (event.key !== 'Enter') return
@@ -183,6 +202,7 @@ export function DeviceTree({
         }}
       >
         <Tree<DeviceNode>
+          ref={tree}
           data={data}
           width="100%"
           height={height}
@@ -191,6 +211,10 @@ export function DeviceTree({
           overscanCount={4}
           className="device-tree"
           aria-label="Enrolled devices"
+          searchTerm={search.trim()}
+          searchMatch={(node, term) =>
+            Boolean(node.data.computer && deviceMatchesSearch(node.data.computer, term))
+          }
           selection={
             selectedId !== null && computers.some((c) => c.id === selectedId)
               ? String(selectedId)

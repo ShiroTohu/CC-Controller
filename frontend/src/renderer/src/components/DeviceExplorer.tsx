@@ -146,6 +146,7 @@ export function DeviceExplorer({
 }): React.JSX.Element {
   const devices = useMemo(() => [...computers].sort((a, b) => a.id - b.id), [computers])
   const selected = devices.find((computer) => computer.id === selectedId)
+  const [search, setSearch] = useState('')
 
   return (
     <aside className="turtle-diagnostics device-explorer" aria-label="Device explorer">
@@ -153,10 +154,30 @@ export function DeviceExplorer({
       <DevicePanelSplit
         explorer={
           <>
-            <header>
-              <strong>Explorer</strong>
-              <span className={`stream-status ${status}`}>{status}</span>
-            </header>
+            <div className="device-explorer-controls">
+              <select
+                aria-label="Explorer view"
+                defaultValue="tree"
+                title="Additional viewing methods will be added later"
+              >
+                <option value="tree">Tree view</option>
+              </select>
+              <input
+                type="search"
+                aria-label="Search devices"
+                placeholder="Search devices…"
+                title="Search by device name, ID, or type"
+                maxLength={100}
+                value={search}
+                onChange={(event) => setSearch(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setSearch('')
+                  }
+                }}
+              />
+            </div>
             {status !== 'live' && (
               <p role="status">Live connection unavailable. Positions below are last known.</p>
             )}
@@ -166,6 +187,7 @@ export function DeviceExplorer({
               selectedId={selectedId}
               onSelect={onSelect}
               onFocus={onFocus}
+              search={search}
             />
           </>
         }
