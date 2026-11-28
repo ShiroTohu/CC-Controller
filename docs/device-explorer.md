@@ -14,24 +14,59 @@ Devices
 
 ## Selection and diagnostics
 
+After sign-in, profile/skin requests run independently and the stream sends an
+early device list before the terrain snapshot. The explorer is usable for
+selection while the map is loading; control actions remain unavailable until
+the complete world snapshot is synchronized. Map completion preserves selection.
+
+The viewport's left-hand **File / Edit / View** menus provide manual JSON backups
+and imports, account settings, explorer focus, gizmo labels, and themes. See
+[World backups](world-backups.md) for ID collision warnings and restore safety.
+
 The viewport toolbar shows your sign-in username and square Minecraft face at the
 far right. Click the face for manual skin updates and the hat-layer preference;
 see [Minecraft profile](minecraft-profile.md).
 
-The palette icon beside Account/Login chooses the website theme. **Kanagawa
+After **File / Edit / View**, a vertical divider separates a single-selection
+**Viewport / Code editor** group. Viewport is selected initially, and the chosen
+button uses the theme's highlight color. **Code editor** replaces the 3D viewport
+area with `@uiw/react-codemirror`; the toolbar, sidebar, and logs stay available.
+See [Code editor](code-editor.md) for local-draft behavior and limitations.
+
+The toolbar's **View → Theme** submenu chooses the website theme. **Kanagawa
 Dragon** is the default; Wave and Lotus are also available. See [Themes](themes.md)
 for persistence and customization details.
 
-A non-resizable account panel sits at the very bottom of the sidebar, beneath
-diagnostics. It uses about **10% of the sidebar height**, with a 32 px minimum;
-opening controls never expands it. Its world selector shows a placeholder cube
-icon and the current world name. The popup lists authorized worlds with icons;
-switching worlds preserves the dimension and reloads the scoped map, devices,
-and personal folders. The right-aligned **Login** button opens the existing sign-in controls
-when signed out. After login it becomes **Account**, opening the existing access
-settings (including logout). The former floating Access settings button is replaced
-by this entry point. Signed-out visitors see only an account sidebar, not private
-devices, maps, logs, or a live world connection.
+The right side of the top toolbar contains one grouped **username and Minecraft
+face** button when signed in, with no separate Account button. Its full area,
+including the gap, opens the profile/logout menu. **File → Settings** opens
+account and controller settings. The sidebar has no account bar or theme selector.
+Its bottom **world/server strip** occupies **1/15 of the sidebar height**, with a
+28 px minimum for short mobile layouts. It shows a cube and the current world.
+Clicking it slides a chooser up over the **entire sidebar**, leaving the map and
+logs untouched. The chooser shows the connected controller server and authorised
+worlds, with search and a current-world checkmark. It does not invent connections
+to other controllers. Selecting a world closes the chooser, preserves the
+dimension, and reloads the scoped map, devices, and personal folders. Escape or
+the close button dismisses it; covered explorer controls are inert while open.
+The chooser scrolls on short screens and respects reduced-motion preferences.
+The strip is disabled when signed out. The right-aligned **Login** button opens the sign-in modal
+when signed out. After login it is replaced by the grouped username/avatar
+button. When signed out, the toolbar's account area shows only
+**Login**: no Minecraft face, username, or world selector. Signed-out visitors keep the explorer, diagnostics, logs,
+toolbar, footer, and resize handles, with an empty viewport and zero geometry
+counts. The login modal opens automatically on arrival, logout, or session
+expiry, offering password and/or single sign-on according to the server's login
+mode. The hero image sits above the Radix-based sign-in and account-recovery
+forms on every screen size, with a version badge at its top right. The footer
+also shows the version on the right. Both use `APP_VERSION` in
+`frontend/src/renderer/src/lib/appVersion.ts` (currently `1.0.0`). The bundled
+hero is an optimized WebP copy of the supplied original, now kept at
+`frontend/src/renderer/src/assets/source/hero-image.png`.
+Escape, the close button, or the backdrop dismisses the modal; the toolbar Login
+button reopens it. No private world connection or folder
+request is started until sign-in; logout/session expiry clears private contents
+while preserving the saved panel sizes.
 
 The old Explorer heading is replaced by an **icon-only view menu**, a **+ menu**
 button beside it, and a **Search devices** field on the right. Icons use Tabler;
@@ -43,23 +78,65 @@ each space-separated term must match the same device. Parent folders are retaine
 for matching entries, and live updates refresh the results. Personal folders are
 also searchable by name.
 
-The + menu offers **Folder** and **Computer / turtle**. The latter opens the
-existing Account enrollment controls; it does not create a fake device or bypass
-enrollment. Folder inserts a new row with its name selected for inline editing,
+The + menu offers **Folder**, **Add turtle**, and **GPS**. GPS opens a themed Radix
+setup dialog with the official CC:Tweaked guide, host/modem/chunk-loading
+requirements, and a copyable `gps locate` test command. It uses the current
+world/dimension as context only; it does not register hosts, issue enrollment
+keys, create devices, or change the turtle's position tracking yet.
+
+Add turtle opens a Radix modal
+and immediately generates one enrollment key for the current account, world and
+dimension using the existing authenticated `POST /api/v1/enrollment-keys` API.
+The modal also includes a read-only, copyable **Install command** field:
+`wget run <API URL>/install.lua <API URL>`. Its editable **Controller API URL**
+must point to this controller's API as reachable from Minecraft. Known Vite
+development ports 5173/5174 default to port 8000; hosted deployments default to
+their origin, and `VITE_CONTROLLER_API_URL` can provide an explicit build-time
+default. Changing the URL updates only the command, not the connected account or
+enrollment key. Credentials, query strings, fragments, spaces and quotes are
+rejected. Run the command in the turtle's shell, then `reboot`; existing
+controller configuration is preserved on reinstall. No key is embedded in the
+command or URL.
+
+The key is read-only and selectable, with a copy icon inside the right end of the
+input. The **World** selector immediately below defaults to your active world and
+offers your authorised worlds without switching the workspace. Selecting another
+world generates a fresh key bound to that world (and the current dimension),
+clearing the previous displayed key while waiting. Older issued keys retain their
+original binding until used, expired, or revoked through Account settings.
+Press **E** on the turtle, paste
+the key, then press **Enter**. Keys are single-use and expire after 30 minutes.
+Failures have an explicit Retry action; expiry clears the displayed key and
+offers a new one. Closing, changing world/dimension, or signing out removes the
+secret from the modal, and late replies are ignored. Keys are never stored in
+browser storage or placed in URLs. Closing does not revoke an already-issued
+key; existing Account controls can revoke unclaimed keys. No fake device is
+created and the turtle still has to redeem its key. No turtle protocol/backend
+change is needed for this modal.
+
+Folder inserts a new row with its name selected for inline editing,
 not a separate form. Enter or leaving the field saves; Escape cancels an unsaved
 draft or rename. Right-click a folder for **Rename** and **Delete**; **F2** also
 starts renaming. Delete is only offered for empty user folders, never the Devices
-root or enrolled devices. All current organizational folders are empty because
-device assignment and nesting have not yet been implemented.
+root or enrolled devices. Move devices out of a folder before deleting it.
 
 Folders are saved to
 your account on the server, privately scoped to the organisation, world, and
 dimension; they follow your account across browsers, even when devices are shared.
 Names are trimmed, limited to 100 characters, and deduplicated using Unicode
 normalization and case folding. Each account/view supports up to 100 folders.
-This initial version creates **flat, empty organizational folders under Devices**,
+These are **flat organizational folders under Devices**,
 not turtle filesystem directories. Creating, renaming, deleting, or selecting a
 folder preserves device diagnostics.
+Drag a device onto a folder to move it there, or onto **Devices** to move it back
+to root. Dragging a selected device moves the entire selection; dragging an
+unselected device moves only that device. Valid destinations are highlighted.
+Folders cannot themselves be dragged or nested. Clear search before dragging;
+the **Move to folder** dropdown remains available as a keyboard alternative.
+Moves persist privately per account/world/dimension, including for visible shared
+devices without control permission. They do not move turtles physically or change
+ownership, world, files, or exploration progress. Failed moves leave the tree
+unchanged and show an error; moves are disabled during folder editing/mutations.
 Folders refresh on mount, view changes, window focus, and mutations, rather than
 through WebSocket live synchronization. Failed loads offer Retry.
 
@@ -67,6 +144,10 @@ The API is `GET/POST /api/v1/explorer/folders?world_id=…&dimension=…`;
 POST accepts only `{"name":"…"}`. `PATCH /api/v1/explorer/folders/{id}` renames
 with the same body and scope query; `DELETE` removes the empty folder. Mutations
 enforce account-private scope, CSRF, name validation, rate limits, and auditing.
+Folder responses include visible member `computer_ids`. `POST /api/v1/explorer/folders/move`
+accepts `{"computer_ids":[2,11],"folder_id":3}` (or `null` for root), with the
+same scope query. It validates all devices/destination before atomically moving
+up to 250 unique devices; no partial folder moves are applied.
 Startup creates the folder table additively,
 without resetting maps or exploration progress. Reinstall frontend dependencies
 (`yarn install`) and rebuild the frontend after updating; this adds
@@ -94,8 +175,23 @@ the tree retains its own navigation behavior.
   backgrounds and highlights extend to the sidebar edges, while text/icons retain
   their padding and hierarchy indentation. Long lists are
   virtualized, so only visible rows (plus a small buffer) are mounted. The tree
-  supports folder name editing and empty-folder deletion; dragging, dropping,
-  device renaming/deletion, and multi-selection remain disabled.
+  supports folder name editing, empty-folder deletion, and device drag/drop;
+  device renaming/deletion remain disabled.
+- **Ctrl-click / Cmd-click** toggles individual devices, **Shift-click** selects a
+  contiguous visible range, and an ordinary click replaces the selection. Root
+  and folder rows are not selectable. Shift+Up/Down extends a keyboard range;
+  Ctrl/Cmd+A selects the visible devices. Filtering preserves hidden selections.
+  Ctrl/Cmd-click also works on map turtle bodies and name tags; map clicks without
+  Ctrl/Cmd select one turtle (Shift ranges apply to the explorer).
+- Multiple selected devices show a selection summary and their combined logs.
+  When every selected device is a turtle, the common **Run program** dropdown and
+  **Run all / Pause all** controls apply to the explicit selection at click time.
+  All selected turtles must be online, support remote programs, and be controllable
+  by the current account; otherwise shared controls explain why they are disabled.
+  Mixed computer/turtle selections have no shared turtle program control.
+  Teleport commands, file browsing, and individual previews/diagnostics require a
+  single selection. Removed devices are pruned without choosing another device;
+  world/dimension/account changes and logout clear the selection.
 - Select an entry to show **its diagnostics beneath the tree**: type, status,
   position, facing, and age of its last report. Turtles also show available planner
   status/reason and a **Focus** button for the map camera.
@@ -123,13 +219,14 @@ the tree retains its own navigation behavior.
   selects without moving the camera. Clicking a tag does not start a map drag.
   Turtle diagnostics also include a read-only **Teleport to turtle** text field
   beneath the preview/details, containing `/tp @s x y z` at the latest reported
-  position. Focus it to select the command for copying, then paste it in Minecraft
+  position. Use the copy icon inside the field's right edge (or focus the input to
+  select it manually), then paste it in Minecraft
   while in the turtle's dimension (with the necessary command permissions).
   Offline turtles use their last known position. This does not execute a command
   from the website or grant any new permissions.
-- No device is implicitly chosen when the panel opens. If a selected device
-  disappears from the current view, the panel says it is no longer available rather
-  than displaying stale diagnostics or silently selecting another device.
+- No device is implicitly chosen when the panel opens. Devices that disappear
+  from the current view are removed from selection rather than displaying stale
+  diagnostics or silently selecting a replacement.
 - During a live-stream outage, entries show **Unknown**, not an inferred current
   Online/Offline state; displayed positions remain last known.
 
@@ -189,6 +286,16 @@ The typed API is `POST /api/v1/computers/{id}/program?world_id=…&dimension=…
 `{"program":"explorer","action":"start"}` or `"pause"`. Additional fields/programs
 are rejected. The older arbitrary `/execute` endpoint still returns HTTP 501.
 Like live event fan-out, command delivery currently requires a single API worker.
+
+Group controls use `POST /api/v1/computers/program-batch?world_id=…&dimension=…`
+with `{"computer_ids":[1,2],"program":"explorer","action":"start"}` (or `pause`).
+Selections are bounded to 50 distinct IDs. The whole selection is authorised
+before any command is sent, then requests use the existing fenced protocol with
+at most four deliveries in flight. Rate limits and per-device audit events still
+apply. This is not an atomic operation: each turtle's acknowledgement or error is
+reported separately, including partial success and unknown timeout outcomes.
+Changing selection does not cancel already submitted commands. Rebuild/deploy the
+backend and frontend; existing remote-program-capable turtles need no Lua update.
 
 ## In-game clock
 

@@ -6,25 +6,27 @@ export function TurtleLogPanel({
   logs,
   computers,
   selectedId,
+  selectedIds,
   onSelect
 }: {
   logs: TurtleLog[]
   computers: ComputerData[]
   selectedId: number | null
+  selectedIds?: number[]
   onSelect: (id: number | null) => void
 }): React.JSX.Element {
   const viewport = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [following, setFollowing] = useState(true)
   const selected = computers.find((computer) => computer.id === selectedId)
-  const visibleLogs = logs.filter(
-    (entry) => selectedId === null || entry.computer_id === selectedId
-  )
+  const ids = selectedIds ?? (selectedId === null ? [] : [selectedId])
+  const selectionKey = ids.join(',')
+  const visibleLogs = logs.filter((entry) => !ids.length || ids.includes(entry.computer_id))
 
   useEffect(() => {
     if (follow.current && viewport.current)
       viewport.current.scrollTop = viewport.current.scrollHeight
-  }, [logs, selectedId])
+  }, [logs, selectionKey])
 
   useEffect(() => {
     const element = viewport.current
@@ -42,9 +44,11 @@ export function TurtleLogPanel({
     <section className="turtle-log-panel" aria-label="Device logs">
       <header>
         <strong>
-          {selectedId === null
-            ? 'All device logs'
-            : `Logs · #${selectedId}${selected?.label ? ` · ${selected.label}` : ''}`}
+          {ids.length > 1
+            ? `Logs · ${ids.length} selected devices`
+            : selectedId === null
+              ? 'All device logs'
+              : `Logs · #${selectedId}${selected?.label ? ` · ${selected.label}` : ''}`}
         </strong>
         <div className="turtle-log-actions">
           <button onClick={() => onSelect(null)}>All devices</button>

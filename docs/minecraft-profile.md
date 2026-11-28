@@ -5,7 +5,9 @@ followed by a **square, pixel-scaled Minecraft face**. Without a cached skin it
 uses the supplied Steve texture. The Minecraft name never replaces your website
 username.
 
-Click the face (or focus it and press Enter) to open **Minecraft appearance**:
+The face and **website username** form one continuous button, including the gap
+between them. Click anywhere on it (or focus it and press Enter) to
+open the same **Minecraft appearance** menu:
 
 1. Enter a Java Edition Minecraft username or UUID (with or without UUID hyphens).
 2. Press **Update skin** to resolve the identity, download its skin, and save the
@@ -14,7 +16,14 @@ Click the face (or focus it and press Enter) to open **Minecraft appearance**:
 3. Toggle **Show hat layer** to include/exclude the transparent head overlay.
    This preference is saved to your account without downloading another skin.
 4. **Use Steve** clears the stored Minecraft identity and skin, without changing
-   your login or the hat preference. It does not modify your real Minecraft skin.
+    your login or the hat preference. It does not modify your real Minecraft skin.
+5. The theme-red **Log out** action ends your website session and returns to Login, clearing private
+   world data and editor drafts/previews. The button prevents duplicate requests
+   while pending. A failed logout reports an error and keeps the current session
+   and draft intact so you can retry. Account settings still offer logout too.
+
+Escape returns focus to the grouped account button. Clicking outside
+closes it without moving focus back to the toolbar.
 
 The editor shows the resolved Minecraft username and UUID. Subsequent updates
 refresh a known name by its stored UUID, so a renamed/reassigned username does not
@@ -69,8 +78,10 @@ on the image URL is a browser refresh hint, not an account identifier.
 
 Rebuild **both backend and frontend** after updating. The backend adds Pillow;
 for a local development environment run `uv sync` in `backend`. No turtle update
-is required. The original provided `steve_texture.png` is left untouched; the
-frontend bundles a real PNG copy (the source file was WebP despite its extension).
+is required. The original provided texture is preserved byte-for-byte in
+`frontend/src/renderer/src/assets/source/steve_texture.webp`, using its actual
+format's extension. The frontend bundles the converted PNG at
+`frontend/src/renderer/src/assets/steve_texture.png`.
 
 `backend/tests/api/test_minecraft_profile.py` mocks all Mojang calls and checks
 private persistence, manual-only fetches, rate limits, CSRF, failed-update

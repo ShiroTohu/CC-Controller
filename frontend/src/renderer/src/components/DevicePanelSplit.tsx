@@ -10,10 +10,12 @@ import {
 
 export function DevicePanelSplit({
   explorer,
-  diagnostics
+  diagnostics,
+  inert = false
 }: {
   explorer: ReactNode
   diagnostics: ReactNode
+  inert?: boolean
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const drag = useRef<{ y: number; height: number } | null>(null)
@@ -53,6 +55,7 @@ export function DevicePanelSplit({
   return (
     <div
       className="device-panel-body"
+      inert={inert}
       ref={container}
       style={{ gridTemplateRows: `${fitted.explorer}px ${SIDEBAR_DIVIDER_SIZE}px minmax(0, 1fr)` }}
     >

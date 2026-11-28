@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Map from './components/Map'
-import { Login } from './components/Login'
-import { AccessSettings } from './components/AccessSettings'
-import { SidebarAccountBar } from './components/SidebarAccountBar'
+import { SignedOutWorkspace } from './components/SignedOutWorkspace'
+import { SettingsModal } from './components/SettingsModal'
 import { api } from './lib/api'
 import type { Account, LoginOptions } from './lib/api'
+import type { WorkspaceView } from './lib/workspace'
 
 function App(): React.JSX.Element {
   const [user, setUser] = useState<Account | null>(null)
@@ -12,36 +12,86 @@ function App(): React.JSX.Element {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [settings, setSettings] = useState(false)
-  const [loginOpen, setLoginOpen] = useState(false)
+  const [loginOpen, setLoginOpen] = useState(true)
   const [compassXYZ, setCompassXYZ] = useState(true)
   const [worldId, setWorldId] = useState(0)
   const [dimension, setDimension] = useState('minecraft:overworld')
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('viewport')
+  const [codeDraft, setCodeDraft] = useState('')
+  const workspaceOwner = useRef<number | null>(null)
+  const resetWorkspace = useCallback((): void => {
+    setWorkspaceView('viewport')
+    setCodeDraft('')
+  }, [])
   const closeSettings = useCallback(() => setSettings(false), [])
   const logout = useCallback(() => {
+    workspaceOwner.current = null
+    resetWorkspace()
     setUser(null)
     setSettings(false)
-    setLoginOpen(false)
-  }, [])
+    setLoginOpen(true)
+  }, [resetWorkspace])
   const changeView = useCallback((world: number, dimension: string) => {
     setWorldId(world)
     setDimension(dimension)
   }, [])
-  const login = useCallback((account: Account) => {
-    setUser(account)
-    setLoginOpen(false)
-    setWorldId(account.worlds[0]?.id || 0)
-  }, [])
+  const login = useCallback(
+    (account: Account) => {
+      if (workspaceOwner.current !== null && workspaceOwner.current !== account.id) resetWorkspace()
+      workspaceOwner.current = account.id
+      setUser(account)
+      setLoginOpen(false)
+      setWorldId(account.worlds[0]?.id || 0)
+    },
+    [resetWorkspace]
+  )
   const refresh = useCallback(async () => {
     const [account, choices] = await Promise.all([
       api<Account>('/auth/me'),
       api<LoginOptions>('/auth/options')
     ])
+    if (workspaceOwner.current !== null && workspaceOwner.current !== account.id) resetWorkspace()
+    workspaceOwner.current = account.id
     setUser(account)
     setOptions(choices)
     setWorldId((current) =>
       account.worlds.some((world) => world.id === current) ? current : account.worlds[0]?.id || 0
     )
-  }, [])
+  }, [resetWorkspace])
+  const restoreWorld = useCallback(
+    async (world: number, nextDimension: string): Promise<void> => {
+      await refresh()
+      setWorldId(world)
+      setDimension(nextDimension)
+    },
+    [refresh]
+  )
+
+  useEffect(() => {
+    const cycleWorkspace = (event: KeyboardEvent): void => {
+      if (
+        !event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.isComposing ||
+        event.repeat ||
+        !['PageUp', 'PageDown'].includes(event.key) ||
+        document.querySelector('[role="dialog"], [role="alertdialog"]')
+      )
+        return
+      event.preventDefault()
+      event.stopPropagation()
+      const views: WorkspaceView[] = ['viewport', 'code-editor']
+      const step = event.key === 'PageUp' ? 1 : -1
+      const next = views[(views.indexOf(workspaceView) + step + views.length) % views.length]
+      setWorkspaceView(next)
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLButtonElement>(`[data-workspace-view="${next}"]`)?.focus()
+      )
+    }
+    window.addEventListener('keydown', cycleWorkspace, true)
+    return () => window.removeEventListener('keydown', cycleWorkspace, true)
+  }, [workspaceView])
 
   useEffect(() => {
     if (window.location.protocol === 'file:') {
@@ -53,8 +103,11 @@ function App(): React.JSX.Element {
     }
     let stopped = false
     const expired = (): void => {
+      workspaceOwner.current = null
+      resetWorkspace()
       setUser(null)
       setSettings(false)
+      setLoginOpen(true)
     }
     const update = (): void => {
       void refresh().catch(() => expired())
@@ -82,7 +135,7 @@ function App(): React.JSX.Element {
       window.removeEventListener('cc-auth-expired', expired)
       window.removeEventListener('cc-auth-refresh', update)
     }
-  }, [refresh])
+  }, [refresh, resetWorkspace])
 
   if (loading) return <main className="login-page">Connecting…</main>
   if (!options)
@@ -94,16 +147,17 @@ function App(): React.JSX.Element {
     )
   if (!user)
     return (
-      <main className="signed-out-app">
-        <aside className="signed-out-sidebar" aria-label="Account sidebar">
-          {loginOpen ? <Login options={options} onLogin={login} /> : <p>Log in to view devices.</p>}
-          <SidebarAccountBar
-            signedIn={false}
-            open={loginOpen}
-            onOpen={() => setLoginOpen((open) => !open)}
-          />
-        </aside>
-      </main>
+      <SignedOutWorkspace
+        options={options}
+        loginOpen={loginOpen}
+        onToggleLogin={() => setLoginOpen((open) => !open)}
+        onLoginOpenChange={setLoginOpen}
+        onLogin={login}
+        workspaceView={workspaceView}
+        onWorkspaceViewChange={setWorkspaceView}
+        codeDraft={codeDraft}
+        onCodeDraftChange={setCodeDraft}
+      />
     )
   return (
     <div className="authenticated-app">
@@ -117,13 +171,20 @@ function App(): React.JSX.Element {
           accountOpen={settings}
           controlUserId={user.id}
           accountUsername={user.username}
+          onLogout={logout}
+          onRestoreWorld={restoreWorld}
+          onCompassXYZChange={setCompassXYZ}
           sharedControl={user.organisation.share_control}
           worlds={user.worlds}
           onWorldChange={(world) => changeView(world, dimension)}
+          workspaceView={workspaceView}
+          onWorkspaceViewChange={setWorkspaceView}
+          codeDraft={codeDraft}
+          onCodeDraftChange={setCodeDraft}
         />
       </div>
       {settings && (
-        <AccessSettings
+        <SettingsModal
           user={user}
           options={options}
           worldId={worldId}

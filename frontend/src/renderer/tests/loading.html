@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Viewport loading test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { ViewportLoading } from '../src/components/ViewportLoading'
+      import { useTheme } from '../src/hooks/useTheme'
+      import '../src/assets/app.css'
+      function Fixture() {
+        useTheme()
+        const [loading, setLoading] = React.useState(false)
+        window.setViewportLoading = setLoading
+        return React.createElement(
+          'main',
+          { className: 'world-viewport', style: { width: '360px', height: '240px' } },
+          React.createElement(ViewportLoading, { loading })
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+    </script>
+  </body>
+</html>

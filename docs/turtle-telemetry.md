@@ -176,10 +176,24 @@ New registration is marked online immediately. Heartbeat expiry or disconnect
 marks the turtle offline; an old socket cannot mark a replacement socket offline.
 Successful movement clears stale block observations in the occupied cell.
 
-`/client/ws` is a read-only event stream. It starts with `snapshot` containing
-`computers`, `blocks`, and recent `logs`, then emits `computer`, `block`, and `log`
-events. Reconnecting clients receive a fresh snapshot. Slow clients are
-disconnected to resynchronize rather than allowing unbounded queues.
+`/client/ws` is a read-only event stream. The browser requests `progressive=true`:
+it receives a small `devices` message containing `computers` and recent `logs`
+first, without waiting for terrain. A complete `snapshot` with those devices/logs
+and `blocks` follows, then `computer`, `block`, and `log` updates. Clients without
+that parameter retain the original single-snapshot protocol.
+
+The stream subscribes before preparing its snapshot. Live observations received
+during preparation are kept in the existing bounded queue and replayed after the
+complete snapshot, so a newer position/block cannot be overwritten by initial
+state. Overflow or permission/session invalidation discards queued data and
+forces resynchronization. Authorization is checked again before each send,
+including after background preparation/encoding. Reconnects repeat this sequence.
+
+Snapshot database reads and JSON encoding run in workers, not on the async server
+request loop. Thus a large map does not hold up the account-profile/skin HTTP
+requests. The browser loads its profile metadata and saved skin independently;
+the explorer can show devices while the map loading badge is still visible.
+This does not make the map itself paginated or move browser terrain meshing to a worker.
 
 The browser normalizes the GLB model to fit a block and rotates it by the reported
 cardinal direction. The model's front shows its facing, without an extra arrow. Focus moves the

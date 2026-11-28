@@ -5,6 +5,7 @@ import { useFrame } from '@react-three/fiber'
 import { Box3, Vector3 } from 'three'
 import type { Group } from 'three'
 import type { ComputerData } from '../lib/worldState'
+import type { SelectionModifiers } from '../lib/deviceSelection'
 import {
   createTurtleTurn,
   sampleTurtleTurn,
@@ -73,7 +74,7 @@ export function Turtle({
   computer: ComputerData
   live: boolean
   selected: boolean
-  onSelect: () => void
+  onSelect: (modifiers?: SelectionModifiers) => void
   onFocus: () => void
 }): React.JSX.Element {
   const online = live && computer.online
@@ -111,7 +112,7 @@ export function Turtle({
       position={[computer.x, computer.y, computer.z]}
       onClick={(event) => {
         event.stopPropagation()
-        onSelect()
+        onSelect({ ctrlKey: event.ctrlKey, metaKey: event.metaKey })
       }}
     >
       <group ref={heading} rotation={[0, initialYaw.current, 0]}>
@@ -122,11 +123,11 @@ export function Turtle({
           type="button"
           className={`turtle-label ${selected ? 'selected' : ''}`}
           aria-pressed={selected}
-          title="Click to select — Double-click to focus"
+          title="Click to select — Ctrl/Cmd-click to toggle selection — Double-click to focus"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation()
-            onSelect()
+            onSelect({ ctrlKey: event.ctrlKey, metaKey: event.metaKey })
           }}
           onDoubleClick={(event) => {
             event.stopPropagation()

@@ -62,6 +62,9 @@
   --selection: #c9cbd1;
 }
 :root {
+  --gizmo-axis-x: var(--error);
+  --gizmo-axis-y: var(--success);
+  --gizmo-axis-z: var(--accent);
   --overlay-bg: color-mix(in srgb, var(--surface-bg) 80%, transparent);
   --overlay-border: color-mix(in srgb, var(--border-strong) 60%, transparent);
 }

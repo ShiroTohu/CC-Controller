@@ -17,6 +17,8 @@
       function Fixture() {
         const compass = React.useRef(null)
         const [xyz, setXYZ] = React.useState(true)
+        const [active, setActive] = React.useState(true)
+        window.setViewportActive = setActive
         const [clock, setClock] = React.useState([
           {
             id: 1,
@@ -60,6 +62,7 @@
             )
           ),
           React.createElement(ViewportOrientation, {
+            active,
             computers: clock,
             status: 'live',
             onSelectTurtle: (computer) => {
@@ -67,8 +70,9 @@
             },
             compass,
             xyz,
-            onView: (direction) => {
+            onView: (direction, toggleOpposite) => {
               window.gizmoSelection = direction.label
+              window.gizmoToggleOpposite = toggleOpposite
             }
           }),
           React.createElement(

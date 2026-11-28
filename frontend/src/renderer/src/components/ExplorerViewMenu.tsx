@@ -1,6 +1,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { IconCheck, IconListTree } from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
+import { DropdownSurface } from './DropdownSurface'
 
 export function ExplorerViewMenu(): React.JSX.Element {
   return (
@@ -18,7 +19,7 @@ export function ExplorerViewMenu(): React.JSX.Element {
         </DropdownMenu.Trigger>
       </ExplorerTooltip>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content
+        <DropdownSurface
           className="explorer-view-menu"
           align="start"
           sideOffset={4}
@@ -29,12 +30,12 @@ export function ExplorerViewMenu(): React.JSX.Element {
             <DropdownMenu.RadioItem className="explorer-view-option" value="tree">
               <IconListTree size={18} stroke={1.5} aria-hidden="true" />
               <span>Tree view</span>
-              <DropdownMenu.ItemIndicator>
+              <DropdownMenu.ItemIndicator className="dropdown-item-indicator">
                 <IconCheck size={16} aria-hidden="true" />
               </DropdownMenu.ItemIndicator>
             </DropdownMenu.RadioItem>
           </DropdownMenu.RadioGroup>
-        </DropdownMenu.Content>
+        </DropdownSurface>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
   )

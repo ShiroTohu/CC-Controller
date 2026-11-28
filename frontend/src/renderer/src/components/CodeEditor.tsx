@@ -1,0 +1,104 @@
+import { useMemo } from 'react'
+import CodeMirror from '@uiw/react-codemirror'
+import { EditorView } from '@codemirror/view'
+import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language'
+import { lua } from '@codemirror/legacy-modes/mode/lua'
+import { tags } from '@lezer/highlight'
+import { useTheme } from '../hooks/useTheme'
+
+const extensions = [
+  StreamLanguage.define(lua),
+  EditorView.lineWrapping,
+  EditorView.contentAttributes.of({
+    'aria-label': 'Lua code editor',
+    spellcheck: 'false',
+    tabindex: '0'
+  }),
+  syntaxHighlighting(
+    HighlightStyle.define([
+      { tag: tags.keyword, color: 'var(--accent)' },
+      { tag: tags.string, color: 'var(--success)' },
+      { tag: [tags.number, tags.bool], color: 'var(--warning)' },
+      { tag: tags.comment, color: 'var(--muted)', fontStyle: 'italic' },
+      { tag: tags.invalid, color: 'var(--error)' }
+    ])
+  )
+]
+
+/** Local scratchpad or read-only turtle preview; never uploads or executes. */
+export default function CodeEditor({
+  code,
+  onChange,
+  path,
+  onCloseFile
+}: {
+  code: string
+  onChange: (code: string) => void
+  path?: string
+  onCloseFile?: () => void
+}): React.JSX.Element {
+  const { theme } = useTheme()
+  const editorTheme = useMemo(
+    () =>
+      EditorView.theme(
+        {
+          '&': { height: '100%', color: 'var(--fg)', backgroundColor: 'var(--app-bg)' },
+          '&.cm-focused': { outline: 'none' },
+          '.cm-content': { caretColor: 'var(--fg)' },
+          '.cm-content:focus-visible': { outline: 'none' },
+          '.cm-scroller': { fontFamily: 'monospace', overflow: 'auto' },
+          '.cm-gutters': {
+            color: 'var(--muted)',
+            backgroundColor: 'var(--surface-bg)',
+            borderRight: '1px solid var(--border)'
+          },
+          '.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--hover-bg)' },
+          '&.cm-focused .cm-cursor': { borderLeftColor: 'var(--fg)' },
+          '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
+            backgroundColor: 'var(--selection)'
+          },
+          '.cm-tooltip': {
+            backgroundColor: 'var(--panel-bg)',
+            color: 'var(--fg)',
+            border: '1px solid var(--border-strong)'
+          },
+          '.cm-searchMatch': {
+            backgroundColor: 'var(--selection)',
+            outline: '1px solid var(--accent)'
+          }
+        },
+        { dark: theme !== 'kanagawa-lotus' }
+      ),
+    [theme]
+  )
+  return (
+    <div className="code-editor-root">
+      <header className="code-editor-header">
+        <strong>{path || 'untitled.lua'}</strong>
+        <span>
+          {path ? 'Turtle file · read-only' : 'Local scratchpad · not saved or sent to a turtle'}
+        </span>
+        {path && (
+          <button type="button" onClick={onCloseFile}>
+            Back to scratchpad
+          </button>
+        )}
+      </header>
+      <div className="code-editor-host">
+        <CodeMirror
+          value={code}
+          readOnly={!!path}
+          editable={!path}
+          autoFocus={!!path}
+          onChange={onChange}
+          height="100%"
+          style={{ height: '100%' }}
+          theme={editorTheme}
+          extensions={extensions}
+          indentWithTab={false}
+          placeholder="-- Write ComputerCraft Lua here…"
+        />
+      </div>
+    </div>
+  )
+}

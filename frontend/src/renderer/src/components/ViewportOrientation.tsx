@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type { CompassDirection } from '../lib/compass'
 import { ViewportCompass } from './ViewportCompass'
@@ -6,6 +6,9 @@ import { ViewportIconMenu } from './ViewportIconMenu'
 import { ViewportClock } from './ViewportClock'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
+import { numpadView } from '../lib/compass'
+import type { CameraNavigationRequest } from '../lib/cameraNavigation'
+import { numpadNavigation } from '../lib/cameraNavigation'
 
 /** Keep orientation controls inside the map even when the log/sidebar panes grow. */
 export function ViewportOrientation({
@@ -14,17 +17,51 @@ export function ViewportOrientation({
   xyz,
   computers = [],
   status = 'connecting',
-  onSelectTurtle
+  onSelectTurtle,
+  active = true,
+  onNavigate,
+  orthographic = false
 }: {
   compass: RefObject<SVGSVGElement | null>
-  onView: (direction: CompassDirection) => void
+  onView: (direction: CompassDirection, toggleOpposite?: boolean) => void
   xyz: boolean
   computers?: ComputerData[]
   status?: StreamStatus
   onSelectTurtle?: (computer: ComputerData) => void
+  active?: boolean
+  onNavigate?: (request: CameraNavigationRequest) => void
+  orthographic?: boolean
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
+  useEffect(() => {
+    if (!active) return
+    const changeView = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return
+      const direction = numpadView(event)
+      const command = numpadNavigation(event)
+      if (
+        (!direction && (!command || !onNavigate)) ||
+        document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')
+      )
+        return
+      if (event.repeat && (!command || !['orbit', 'pan', 'zoom'].includes(command.type))) return
+      const editable =
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
+      if (
+        (event.target instanceof Element && event.target.closest(editable)) ||
+        document.activeElement?.closest(editable)
+      )
+        return
+      event.preventDefault()
+      if (onNavigate) {
+        onNavigate({ type: 'begin' })
+        onNavigate(direction ? { type: 'axis', direction } : command!)
+      } else if (direction) onView(direction, false)
+    }
+    window.addEventListener('keydown', changeView)
+    return () => window.removeEventListener('keydown', changeView)
+  }, [active, onView, onNavigate])
   useLayoutEffect(() => {
     const parent = container.current!.parentElement!
     const measure = (): void => {
@@ -49,10 +86,20 @@ export function ViewportOrientation({
     return () => observer.disconnect()
   }, [])
   return (
-    <div className="viewport-orientation" ref={container} style={{ transform: `scale(${scale})` }}>
-      <ViewportClock computers={computers} status={status} onSelectTurtle={onSelectTurtle} />
-      <ViewportCompass compass={compass} onView={onView} xyz={xyz} />
-      <ViewportIconMenu />
-    </div>
+    <>
+      <div
+        className="viewport-orientation"
+        ref={container}
+        style={{ transform: `scale(${scale})` }}
+      >
+        <ViewportClock computers={computers} status={status} onSelectTurtle={onSelectTurtle} />
+        <ViewportCompass compass={compass} onView={onView} xyz={xyz} />
+        <ViewportIconMenu
+          onNavigate={active ? onNavigate : undefined}
+          orthographic={orthographic}
+        />
+      </div>
+      <ViewportIconMenu placement="left" />
+    </>
   )
 }

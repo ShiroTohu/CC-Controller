@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { AXIS_COLORS, compassDirections, projectCompass, createCompassTransition } from '../../frontend/src/renderer/src/lib/compass.ts'
+import { AXIS_COLORS, compassDirections, projectCompass, createCompassTransition, numpadView } from '../../frontend/src/renderer/src/lib/compass.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { Euler, Quaternion, PerspectiveCamera, Vector3 } = require('three')
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} ≠ ${expected}`)
+
+test('Blender numpad views use Z front, X right, Y top and Ctrl for opposites', () => {
+  const event = { ctrlKey:false,altKey:false,metaKey:false,shiftKey:false }
+  for (const [code,axis] of [['Numpad1','Z'],['Numpad3','X'],['Numpad7','Y']]) {
+    assert.equal(numpadView({...event,code}).axis,`+${axis}`)
+    assert.equal(numpadView({...event,code,ctrlKey:true}).axis,`−${axis}`)
+    for (const modifier of ['altKey','metaKey','shiftKey']) assert.equal(numpadView({...event,code,[modifier]:true}),undefined)
+  }
+  for (const code of ['Digit1','Digit3','Digit7','Numpad5','End','Home','']) assert.equal(numpadView({...event,code}),undefined)
+})
 
 test('cardinal directions follow Minecraft world axes', () => {
   assert.deepEqual(compassDirections.slice(0, 4).map(({ label, vector }) => [label, vector]), [
@@ -17,8 +27,8 @@ test('Down is opposite Up', () => {
   assert.deepEqual(compassDirections.find(p => p.label === 'Down').vector, [0, -1, 0])
 })
 
-test('both ends of each axis use the grid-aligned red X, green Z, blue Y palette', () => {
-  assert.deepEqual(AXIS_COLORS, {x:'#ff0000',y:'#0000ff',z:'#00ff00'})
+test('both ends of each axis use the grid-aligned red X, green Y, blue Z palette', () => {
+  assert.deepEqual(AXIS_COLORS, {x:'#ff0000',y:'#00ff00',z:'#0000ff'})
   for (const direction of compassDirections) {
     assert.equal(direction.color, AXIS_COLORS[direction.axis.slice(-1).toLowerCase()])
   }
@@ -50,6 +60,8 @@ for (const direction of compassDirections) {
     assert.ok(camera.quaternion.toArray().every(Number.isFinite))
     const orb = projectCompass(camera.quaternion).find(p => p.label === direction.label)
     assert.ok(Math.abs(orb.x) < 0.001 && Math.abs(orb.y) < 0.001 && orb.depth > 0.999)
+    createCompassTransition(camera, controls, direction, false)(1)
+    assert.ok(camera.position.clone().sub(target).normalize().distanceTo(new Vector3(...direction.vector)) < 2e-6, 'repeating an explicit keyboard view must not flip sides')
     const flip = createCompassTransition(camera, controls, direction)
     flip(1)
     const flippedOffset = camera.position.clone().sub(target).normalize()

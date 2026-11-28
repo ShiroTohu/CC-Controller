@@ -66,7 +66,7 @@ try {
   await loaded
   await imageReady()
   assert.equal(await evaluate(`document.querySelector('.viewport-account-username').textContent`),'SignInName')
-  assert.ok(await evaluate(`(()=>{const button=document.querySelector('[data-minecraft-profile-trigger]'),face=button.querySelector('.minecraft-face'),bar=document.querySelector('.viewport-toolbar').getBoundingClientRect(),name=document.querySelector('.viewport-account-username').getBoundingClientRect(),r=button.getBoundingClientRect();return bar.right-r.right<=11 && name.right<=r.left && getComputedStyle(button).borderRadius==='0px' && getComputedStyle(face).borderRadius==='0px' && getComputedStyle(face).imageRendering==='pixelated'})()`),'Face must be square at the far right, with the sign-in name to its left')
+  assert.ok(await evaluate(`(()=>{const button=document.querySelector('[data-minecraft-profile-trigger]'),face=button.querySelector('.minecraft-face'),bar=document.querySelector('.viewport-toolbar').getBoundingClientRect(),name=button.querySelector('.viewport-account-username').getBoundingClientRect(),r=button.getBoundingClientRect(),avatar=face.getBoundingClientRect();return bar.right-r.right<=11 && name.left>=r.left && name.right<avatar.left && avatar.right<=r.right && getComputedStyle(face).borderRadius==='0px' && getComputedStyle(face).imageRendering==='pixelated'})()`),'Name and square avatar share one continuous button at the far right')
   const steve=await screenshot()
   assert.equal(await evaluate(`window.profileRequests.filter(request=>request.method==='PUT').length`),0)
   await openProfile()

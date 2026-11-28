@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Signed-out workspace test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import App from '../src/App'
+      import '../src/assets/app.css'
+      window.requests = []
+      window.sockets = []
+      window.signedIn = false
+      const options = {
+        registration_mode: new URLSearchParams(location.search).get('registration') || 'admin',
+        login_mode: new URLSearchParams(location.search).get('mode') || 'password',
+        oidc_available: true,
+        setup_required: new URLSearchParams(location.search).has('setup')
+      }
+      const account = {
+        id: 1,
+        username: 'Tester',
+        org_id: 1,
+        role: 'member',
+        is_server_admin: false,
+        organisation: {
+          id: 1,
+          name: 'Test org',
+          share_map: false,
+          share_turtles: false,
+          share_control: false
+        },
+        worlds: [{ id: 1, name: 'Private world' }]
+      }
+      window.fetch = async (url, init) => {
+        window.requests.push({
+          url: String(url),
+          method: init?.method || 'GET',
+          body: init?.body ? JSON.parse(init.body) : null
+        })
+        if (url === '/api/v1/auth/options') return Response.json(options)
+        if (url === '/api/v1/auth/login') {
+          if (window.rejectLogin)
+            return Response.json({ detail: 'Invalid username or password' }, { status: 401 })
+          window.signedIn = true
+          return Response.json(account)
+        }
+        if (url === '/api/v1/auth/oidc/start') return Response.json({ url: '#sso-fixture' })
+        if (url === '/api/v1/auth/register' || url === '/api/v1/auth/password/reset')
+          return Response.json({ ok: true })
+        if (url === '/api/v1/auth/me')
+          return window.signedIn
+            ? Response.json(account)
+            : Response.json({ detail: 'Not signed in' }, { status: 401 })
+        if (url === '/api/v1/auth/minecraft-profile')
+          return Response.json({
+            uuid: null,
+            username: null,
+            has_skin: false,
+            show_hat: true,
+            skin_version: null,
+            updated_at: null
+          })
+        if (String(url).startsWith('/api/v1/explorer/folders'))
+          return Response.json([{ id: 1, name: 'Private folder' }])
+        throw new Error('Unexpected request: ' + url)
+      }
+      window.WebSocket = class {
+        constructor(url) {
+          this.url = url
+          this.closed = false
+          window.sockets.push(this)
+          setTimeout(() => {
+            if (this.closed) return
+            this.onopen?.()
+            this.onmessage?.({
+              data: JSON.stringify({
+                message: 'snapshot',
+                data: {
+                  computers: [],
+                  blocks: [{ x: 0, y: 64, z: 0, name: 'minecraft:stone' }],
+                  logs: []
+                }
+              })
+            })
+          }, 0)
+        }
+        close() {
+          this.closed = true
+        }
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(App))
+    </script>
+  </body>
+</html>

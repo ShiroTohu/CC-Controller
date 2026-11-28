@@ -89,6 +89,7 @@ export function ViewportClock({
             setOpen(hasLink)
           }}
         >
+          <span className="viewport-clock-label">In-game time</span>
           <time>{time || '--:--'}</time>
         </button>
       </Popover.Trigger>

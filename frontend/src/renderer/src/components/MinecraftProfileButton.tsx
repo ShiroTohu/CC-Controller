@@ -1,32 +1,40 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { IconX } from '@tabler/icons-react'
 import { useMinecraftProfile } from '../hooks/useMinecraftProfile'
 import { MinecraftFace } from './MinecraftFace'
 import { ExplorerTooltip } from './ExplorerTooltip'
+import { api } from '../lib/api'
+import { useAuthRequest } from '../hooks/useAuthRequest'
 
 export function MinecraftProfileButton({
   accountId,
-  accountUsername
+  accountUsername,
+  onLogout
 }: {
   accountId?: number
   accountUsername?: string
+  onLogout?: () => void
 }): React.JSX.Element {
   const { profile, loading, busy, error, reload, update, setHat, reset } =
     useMinecraftProfile(accountId)
   const [identity, setIdentity] = useState('')
   const [message, setMessage] = useState('')
+  const [open, setOpen] = useState(false)
+  const triggers = useRef<HTMLSpanElement>(null)
+  const openedBy = useRef<HTMLButtonElement | null>(null)
+  const outsideInteraction = useRef(false)
+  const logout = useAuthRequest()
+  const rememberTrigger = (button: HTMLButtonElement): void => {
+    openedBy.current = button
+    outsideInteraction.current = false
+  }
   useEffect(() => {
     setIdentity(profile.username || profile.uuid || '')
   }, [profile.username, profile.uuid])
   return (
-    <Popover.Root>
-      <span className="viewport-avatar">
-        {accountUsername && (
-          <span className="viewport-account-username" title={accountUsername}>
-            {accountUsername}
-          </span>
-        )}
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <span className="viewport-avatar" ref={triggers}>
         <ExplorerTooltip label="Minecraft profile">
           <Popover.Trigger asChild>
             <button
@@ -34,10 +42,12 @@ export function MinecraftProfileButton({
               className="minecraft-profile-trigger"
               data-minecraft-profile-trigger
               aria-label={
-                profile.username ? `Minecraft profile: ${profile.username}` : 'Minecraft profile'
+                accountUsername ? `Account menu for ${accountUsername}` : 'Account menu'
               }
               disabled={!accountId}
+              onClick={(event) => rememberTrigger(event.currentTarget)}
             >
+              {accountUsername && <span className="viewport-account-username">{accountUsername}</span>}
               <MinecraftFace profile={profile} />
             </button>
           </Popover.Trigger>
@@ -54,6 +64,24 @@ export function MinecraftProfileButton({
           onPointerDown={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
           onWheel={(event) => event.stopPropagation()}
+          onPointerDownOutside={() => {
+            outsideInteraction.current = true
+          }}
+          onFocusOutside={() => {
+            outsideInteraction.current = true
+          }}
+          onInteractOutside={(event) => {
+            // The grouped account trigger toggles the popover even while it is open.
+            if (event.target instanceof Node && triggers.current?.contains(event.target))
+              event.preventDefault()
+          }}
+          onEscapeKeyDown={() => {
+            outsideInteraction.current = false
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            if (!outsideInteraction.current) openedBy.current?.focus()
+          }}
         >
           <header>
             <strong>Minecraft appearance</strong>
@@ -135,6 +163,24 @@ export function MinecraftProfileButton({
             Java Edition appearance only; this does not verify account ownership. Skins update only
             when you press Update skin. A failed update keeps the last saved skin.
           </p>
+          {!!accountId && onLogout && (
+            <div className="minecraft-profile-account-actions">
+              {logout.error && <p role="alert">{logout.error}</p>}
+              <button
+                type="button"
+                className="logout-action"
+                disabled={logout.pending}
+                onClick={() => {
+                  void logout.run(async () => {
+                    await api('/auth/logout', 'POST')
+                    if (logout.active()) onLogout()
+                  })
+                }}
+              >
+                {logout.pending ? 'Logging out…' : 'Log out'}
+              </button>
+            </div>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

@@ -1,5 +1,6 @@
 import type GUI from 'lil-gui'
 import type { Controller } from 'lil-gui'
+import { addCopyButton } from './copyInput'
 
 /** Keep temporary account controls native to lil-gui, including secret fields. */
 export function guiText<T extends object>(
@@ -7,7 +8,13 @@ export function guiText<T extends object>(
   model: T,
   property: keyof T,
   label: string,
-  options: { secret?: boolean; readOnly?: boolean; maxLength?: number; ariaLabel?: string } = {}
+  options: {
+    secret?: boolean
+    readOnly?: boolean
+    maxLength?: number
+    ariaLabel?: string
+    copyable?: boolean
+  } = {}
 ): Controller {
   const controller = gui.add(model, property).name(label)
   const input = controller.domElement.querySelector('input')
@@ -18,6 +25,7 @@ export function guiText<T extends object>(
     input.spellcheck = false
     if (options.maxLength) input.maxLength = options.maxLength
     input.setAttribute('aria-label', options.ariaLabel || label)
+    if (options.copyable && !options.secret) addCopyButton(input, options.ariaLabel || label)
   }
   return controller
 }
@@ -77,6 +85,7 @@ export function guiIssuedKey(gui: GUI) {
       // Initial values stay empty, so reset/save metadata does not retain a key.
       keyControl = guiText(folder, state, 'key', 'Key', {
         readOnly: true,
+        copyable: true,
         ariaLabel: 'Generated single-use key'
       })
       state.key = result.key

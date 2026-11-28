@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Viewport file menus test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { ViewportToolbar } from '../src/components/ViewportToolbar'
+      import '../src/assets/app.css'
+      window.backupRequests = []
+      window.folderRefreshes = 0
+      window.addEventListener('cc-explorer-folders-refresh', () => {
+        window.folderRefreshes++
+      })
+      let currentWorld = 1
+      const originalFetch = window.fetch
+      window.fetch = (url, init) => {
+        if (String(url) === '/api/v1/auth/minecraft-profile')
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                uuid: null,
+                username: null,
+                has_skin: false,
+                show_hat: true,
+                skin_version: null,
+                updated_at: null
+              })
+            )
+          )
+        if (!String(url).startsWith('/api/v1/world-backups/')) return originalFetch(url, init)
+        const body = init?.body ? JSON.parse(init.body) : null
+        window.backupRequests.push({ url, method: init?.method || 'GET', body })
+        if (String(url).includes('/export?'))
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                format: 'cc-controller-world-backup',
+                scope: 'account-world-dimension',
+                version: 1,
+                exported_at: '2026-11-28T00:00:00Z',
+                world: { id: currentWorld, name: 'Fixture world' },
+                dimension: 'minecraft:overworld',
+                blocks: [],
+                folders: []
+              })
+            )
+          )
+        if (String(url).endsWith('/preview')) {
+          const exists = body.backup.world.id === 1
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                exists,
+                world_id: exists ? 1 : null,
+                world_name: exists ? 'Existing world' : body.backup.world.name,
+                backup_world_id: body.backup.world.id,
+                dimension: body.backup.dimension,
+                blocks: body.backup.blocks.length,
+                folders: body.backup.folders.length,
+                existing_blocks: exists ? 5 : 0,
+                existing_folders: exists ? 2 : 0,
+                existing_folder_assignments: exists ? 3 : 0,
+                revision: exists ? 'a'.repeat(64) : null,
+                can_create_world: true
+              })
+            )
+          )
+        }
+        if (window.failBackupImport)
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                detail: 'The target changed since the preview. Reopen the backup and confirm again.'
+              }),
+              { status: 409 }
+            )
+          )
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              world_id: body.overwrite ? 1 : 20,
+              world_name: 'Restored world',
+              dimension: body.backup.dimension,
+              blocks: body.backup.blocks.length,
+              folders: body.backup.folders.length,
+              overwritten: body.overwrite
+            })
+          )
+        )
+      }
+      function Fixture() {
+        const [world, setWorld] = React.useState(1),
+          [xyz, setXYZ] = React.useState(true),
+          [settings, setSettings] = React.useState(false)
+        currentWorld = world
+        window.menuXYZ = xyz
+        window.menuSettings = settings
+        return React.createElement(
+          'main',
+          {
+            className: 'world-viewport',
+            style: { position: 'relative', width: '600px', height: '400px' },
+            onPointerDown: () => {
+              window.mapPointerDown = true
+            }
+          },
+          React.createElement(ViewportToolbar, {
+            accountId: 1,
+            accountUsername: 'Tester',
+            worldId: world,
+            dimension: 'minecraft:overworld',
+            compassXYZ: xyz,
+            onCompassXYZChange: setXYZ,
+            accountOpen: settings,
+            onAccount: () => setSettings((value) => !value),
+            onFocusExplorer: () => document.getElementById('device-explorer').focus(),
+            onRestoreWorld: async (id, dimension) => {
+              window.restoredBackup = { id, dimension }
+              setWorld(id)
+            }
+          }),
+          React.createElement(
+            'aside',
+            { id: 'device-explorer', tabIndex: -1, style: { position: 'absolute', top: '100px' } },
+            'Explorer'
+          )
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+    </script>
+  </body>
+</html>

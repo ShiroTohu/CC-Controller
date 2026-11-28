@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { countViewportGeometry } from '../lib/viewportStatistics'
 import type { ViewportStatistics } from '../lib/viewportStatistics'
+import { APP_VERSION } from '../lib/appVersion'
 
 /** Sample at 4 Hz rather than triggering a React render on every camera frame. */
 export function ViewportStatisticsSampler({
@@ -41,9 +42,15 @@ export function ViewportStatisticsFooter({
       aria-label="Viewport statistics"
       title="Blocks count mapped solid cells intersecting the camera view, including occluded cells. Vertices count geometry position entries in visible terrain chunks and turtle meshes, not unmerged cubes. Grid and GUI helpers are excluded."
     >
-      <span>Blocks: {statistics.blocks.toLocaleString()}</span>
-      <span>Turtles: {statistics.turtles.toLocaleString()}</span>
-      <span>Vertices: {statistics.vertices.toLocaleString()}</span>
+      <div className="world-footer-information">
+        <span>Blocks: {statistics.blocks.toLocaleString()}</span>
+        <span>Turtles: {statistics.turtles.toLocaleString()}</span>
+        <span>Vertices: {statistics.vertices.toLocaleString()}</span>
+      </div>
+      <span className="world-footer-divider" role="separator" aria-orientation="vertical" />
+      <span className="app-version" aria-label={`Version ${APP_VERSION}`}>
+        v{APP_VERSION}
+      </span>
     </footer>
   )
 }

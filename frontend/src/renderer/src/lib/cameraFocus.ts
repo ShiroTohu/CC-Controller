@@ -1,4 +1,4 @@
-import { Vector3 } from 'three'
+import { OrthographicCamera, Vector3 } from 'three'
 import type { Camera } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 
@@ -21,6 +21,17 @@ export function createTurtleFocus(
     controls.minDistance ?? 0,
     Math.min(distance, startRadius || distance, controls.maxDistance ?? Infinity)
   )
+  const startZoom = camera instanceof OrthographicCamera ? camera.zoom : 1
+  const endZoom =
+    camera instanceof OrthographicCamera
+      ? Math.min(
+          controls.maxZoom ?? Infinity,
+          Math.max(
+            controls.minZoom ?? 0,
+            (startZoom * (startRadius || endRadius)) / Math.max(endRadius, 0.05)
+          )
+        )
+      : startZoom
   // Drain old drag inertia, then restore the visible pose before any frame is drawn.
   const damping = controls.enableDamping
   controls.enableDamping = false
@@ -39,6 +50,10 @@ export function createTurtleFocus(
       .copy(controls.target)
       .addScaledVector(direction, startRadius + (endRadius - startRadius) * ease)
     camera.lookAt(controls.target)
+    if (camera instanceof OrthographicCamera) {
+      camera.zoom = startZoom + (endZoom - startZoom) * ease
+      camera.updateProjectionMatrix()
+    }
     controls.update()
   }
 }

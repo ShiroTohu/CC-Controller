@@ -1,16 +1,30 @@
+import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { MinecraftProfileButton } from './MinecraftProfileButton'
+import * as ToggleGroup from '@radix-ui/react-toggle-group'
+import { ViewportAccountControls } from './ViewportAccountControls'
+import { ViewportMenus } from './ViewportMenus'
+import type { ViewportMenuProps } from './ViewportMenus'
+import type { WorkspaceView } from '../lib/workspace'
+import { ExplorerTooltip } from './ExplorerTooltip'
 
-/** Fixed overlay strip; children can supply future viewport actions. */
+/** File/Edit/View on the left, optional tools, and the account face on the right. */
 export function ViewportToolbar({
   children,
   accountId,
-  accountUsername
-}: {
+  accountUsername,
+  workspaceView,
+  onWorkspaceViewChange,
+  onLogout,
+  ...menus
+}: ViewportMenuProps & {
   children?: ReactNode
   accountId?: number
   accountUsername?: string
+  workspaceView?: WorkspaceView
+  onWorkspaceViewChange?: (view: WorkspaceView) => void
+  onLogout?: () => void
 }): React.JSX.Element {
+  const [workspace, setWorkspace] = useState<WorkspaceView>('viewport')
   return (
     <div
       className="viewport-toolbar"
@@ -20,11 +34,43 @@ export function ViewportToolbar({
       onDoubleClick={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
     >
+      <ViewportMenus
+        key={`${accountId}:${menus.worldId}:${menus.dimension}`}
+        accountId={accountId}
+        {...menus}
+      />
+      <span className="viewport-toolbar-divider" role="separator" aria-orientation="vertical" />
+      <ToggleGroup.Root
+        type="single"
+        className="viewport-workspace-switch"
+        aria-label="Workspace view"
+        aria-keyshortcuts="Control+PageUp Control+PageDown"
+        value={workspaceView ?? workspace}
+        onValueChange={(value) => {
+          if (value === 'viewport' || value === 'code-editor') {
+            setWorkspace(value)
+            onWorkspaceViewChange?.(value)
+          }
+        }}
+      >
+        <ExplorerTooltip label="Show in active viewport" side="bottom">
+          <ToggleGroup.Item value="viewport" data-workspace-view="viewport">
+            Viewport
+          </ToggleGroup.Item>
+        </ExplorerTooltip>
+        <ExplorerTooltip label="Show in active viewport" side="bottom">
+          <ToggleGroup.Item value="code-editor" data-workspace-view="code-editor">
+            Code editor
+          </ToggleGroup.Item>
+        </ExplorerTooltip>
+      </ToggleGroup.Root>
       {children}
-      <MinecraftProfileButton
-        key={accountId || 0}
+      <ViewportAccountControls
         accountId={accountId}
         accountUsername={accountUsername}
+        open={menus.accountOpen || false}
+        onOpen={menus.onAccount}
+        onLogout={onLogout}
       />
     </div>
   )

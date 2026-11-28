@@ -21,23 +21,102 @@ inside the viewport, beside (not over) the turtle diagnostics panel, and does no
 intercept mouse or touch controls outside the orbs.
 
 The gizmo defaults to **86 px wide** (about 25% smaller than the 114 px version), with no surrounding
-circle/rim, center orb, or bottom legend. Axis orbs are filled: **X is red, Z is
-green, and Y is blue**. Both ends of an axis share its color, and X/Z use the same
-palette as the grid's origin axes. Labels use contrasting text; hover/keyboard
-focus adds a white outline without replacing the orb's axis color.
+circle/rim, center orb, or bottom legend. Axis strokes use theme colours:
+**X is red, Y is green, and Z is blue**, matching the grid's axis convention.
+Orbs use the theme surface and text colours; hover/keyboard focus uses the theme
+hover surface and accent outline. The clock and gizmo use the default UI font.
+The clock visibly labels its Minecraft time as **In-game time**, with the label
+and time at the same size and alignment.
+The footer groups its statistics on the right, followed by a vertical divider
+and the version at the far-right edge. Its monospace font is unchanged.
 
-A vertical strip of **three cube-icon buttons** sits 8 px beneath the gizmo,
-aligned with its **right edge**. These are explicitly labelled visual placeholders;
-they have no camera, turtle, or server actions. They show a tooltip explaining
-that no action is configured. Tab enters the strip, Up/Down moves between slots,
-and Home/End focuses the first/last slot. Interacting with the strip does not start
+A vertical strip of **Zoom / Pan / Orthographic view** buttons sits 8 px beneath the gizmo,
+aligned with its **right edge**. Buttons are 32 × 32 px with 20 px icons, inside
+the original shared background panel. Hold **Zoom** and drag up to zoom in, down
+to zoom out. Hold **Pan** and drag in any direction to move the view in screen
+space without rotating it. Pointer capture keeps both gestures working outside
+the button. Release, Escape, cancellation, window blur, or leaving the viewport
+workspace ends the gesture. The buttons do not start a canvas orbit or send
+anything to the turtles/server.
+
+Click **Orthographic view** to toggle perspective/orthographic projection. Its
+highlight reflects orthographic mode. Switching preserves the viewing side,
+orbit target, and apparent scale at the target plane, including after zoom/pan.
+Resizing preserves the orthographic vertical framing. Scroll zoom, canvas orbit,
+gizmo/numpad views, and turtle focus continue to work in both projections.
+
+Tab enters the strip, Up/Down moves between slots,
+and Home/End focuses the first/last slot. Enter on Zoom zooms in; Shift+Enter zooms
+out. Shift+Up/Down also zooms when Zoom is focused, and Shift+arrow keys pan when
+Pan is focused. Enter/Space toggles projection. Interacting with the strip does not start
 a map drag. When the map pane is too short or narrow, the gizmo and strip scale
-down together to stay inside it rather than overlapping the explorer or logs.
+together to stay inside it rather than overlapping the explorer or logs.
+
+A **separate toolbar** sits at the viewport's left edge, 10 px below the toolbar.
+Its tools are **Cursor / Chunk select / Mine / Scale / Add cube**, using pointer-2, grid-3x3,
+box-off, dimensions, and cube-plus icons. **Add cube** is a provisional label.
+Cursor is the default highlighted tool; the others remain placeholders,
+not mining commands or scaling actions. This toolbar is **1.4× larger**:
+44.8 px buttons with 28 px icons. It has no
+shared background or border; each button retains its own surface. It scales down
+independently if needed to fit a short viewport. The original right-hand group is
+not moved, resized, or restyled, and each group has independent keyboard navigation.
 
 - **N** is north (**−Z**), **S** is south (**+Z**).
 - **E** is east (**+X**), **W** is west (**−X**).
 - **Up** is **+Y**, making camera tilt visible.
 - **Down** is **−Y**.
+
+### Blender-style numpad views
+
+With the Viewport workspace active, **Numpad 1** views from **+Z** (front),
+**Numpad 3** from **+X** (right), and **Numpad 7** from **+Y** (top).
+Hold **Ctrl** for **−Z / −X / −Y** (back / left / bottom). Minecraft is Y-up,
+so these preserve Blender's front/right/top positions rather than its Z-up axes.
+These axis shortcuts switch to orthographic projection, as in Blender.
+The existing smooth camera transition preserves the orbit target and zoom.
+Repeating a shortcut keeps the requested side; gizmo clicks still toggle sides.
+Only the numpad keys are used, including with Num Lock off. Ordinary number keys,
+text fields, the code editor, open dialogs/menus, and Alt/Shift/Meta combinations
+are unaffected. Orbiting and zooming can interrupt the transition as before.
+
+### Blender-style canvas navigation
+
+The viewport follows the core bindings from the
+[Blender navigation manual](https://docs.blender.org/manual/en/latest/editors/3dview/navigate/navigation.html),
+adapted to Minecraft's Y-up coordinates:
+
+| Input | Action |
+| --- | --- |
+| Middle-button drag | Orbit around the current pivot |
+| Shift + middle drag | Screen-space pan |
+| Ctrl + middle drag | Zoom in/out |
+| Ctrl + Shift + middle drag | Dolly camera and pivot together; switches to perspective |
+| Wheel | Zoom |
+| Shift + wheel | Pan vertically/horizontally according to wheel axis |
+| Numpad 2 / 4 / 6 / 8 | Orbit in 15-degree steps |
+| Ctrl + Numpad 2 / 4 / 6 / 8 | Pan in steps |
+| Numpad 9 | Orbit 180 degrees around world Y |
+| Numpad + / − | Zoom in/out |
+| Numpad 5 | Toggle perspective/orthographic |
+| Home | Frame all loaded blocks and devices |
+| Numpad . | Frame selected devices; no selection is a no-op |
+
+Left-click/drag no longer orbits or pans: it remains reserved for device selection
+and future editing tools. Right-drag no longer pans. Right-click or Escape during
+a middle-button gesture cancels it and restores the starting pose, pivot, zoom,
+and projection. Releasing middle-button commits the gesture. Pointer capture,
+window blur, workspace changes, and unmount cleanup prevent stuck gestures.
+Touch navigation and the right-hand navigation toolbar remain available.
+
+Shortcuts are disabled in editors, form fields, dialogs/menus, and inactive
+viewport workspaces. Repeating step-orbit/pan/zoom keys is supported. Home still
+serves focused tree/toolbars that handle it themselves. Framing uses the currently
+authorized, loaded data and existing camera distance/zoom limits.
+
+This is not a complete Blender UI clone: Alt-middle-click pivot picking/axis
+snapping, roll, Shift+B region zoom, camera-view flipping, and brush-stroke
+framing are not implemented.
 
 Markers rotate as you orbit the camera. Dim markers point away from the camera;
 brighter markers point toward it. Hover highlights an orb; click/tap it to smoothly

@@ -1,16 +1,19 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useRef } from 'react'
-import { IconFolderPlus, IconPlus, IconTerminal2 } from '@tabler/icons-react'
+import { IconFolderPlus, IconPlus, IconSatellite, IconTerminal2 } from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
+import { DropdownSurface } from './DropdownSurface'
 
 export function ExplorerAddMenu({
   disabled,
   onFolder,
-  onDevice
+  onDevice,
+  onGps
 }: {
   disabled: boolean
   onFolder: () => void
   onDevice?: () => void
+  onGps?: () => void
 }): React.JSX.Element {
   const selected = useRef(false)
   return (
@@ -29,7 +32,7 @@ export function ExplorerAddMenu({
         </DropdownMenu.Trigger>
       </ExplorerTooltip>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content
+        <DropdownSurface
           className="explorer-view-menu"
           align="start"
           sideOffset={4}
@@ -61,9 +64,20 @@ export function ExplorerAddMenu({
             disabled={!onDevice}
           >
             <IconTerminal2 size={18} stroke={1.5} aria-hidden="true" />
-            <span>Computer / turtle</span>
+            <span>Add turtle</span>
           </DropdownMenu.Item>
-        </DropdownMenu.Content>
+          <DropdownMenu.Item
+            className="explorer-view-option"
+            onSelect={() => {
+              selected.current = true
+              onGps?.()
+            }}
+            disabled={!onGps}
+          >
+            <IconSatellite size={18} stroke={1.5} aria-hidden="true" />
+            <span>GPS</span>
+          </DropdownMenu.Item>
+        </DropdownSurface>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
   )

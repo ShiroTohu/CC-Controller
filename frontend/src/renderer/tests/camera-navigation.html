@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Camera toolbar test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { Canvas, useThree } from '@react-three/fiber'
+      import { WorldCamera } from '../src/components/Map'
+      import { ViewportOrientation } from '../src/components/ViewportOrientation'
+      import { CompassCamera } from '../src/components/ViewportCompass'
+      import { TerrainBlocks } from '../src/components/Block'
+      import { BlockHover } from '../src/components/BlockHover'
+      import '../src/assets/app.css'
+      const world = { ready: true, computers: [], blocks: [], logs: [] }
+      const hoverBlocks = [{ x: 0, y: 63, z: 0, name: 'minecraft:stone' }]
+      function Probe() {
+        const get = useThree((state) => state.get)
+        window.cameraRig = get
+        return null
+      }
+      function Fixture() {
+        const compass = React.useRef(null),
+          navigation = React.useRef(null)
+        const tooltip = React.useRef(null)
+        const [orthographic, setOrthographic] = React.useState(false)
+        const [view, setView] = React.useState(null)
+        const [active, setActive] = React.useState(true)
+        const [data, setData] = React.useState(world)
+        const [selectedIds, setSelectedIds] = React.useState([])
+        window.setNavigationWorld = setData
+        window.setNavigationSelection = setSelectedIds
+        const navigate = React.useCallback((request) => navigation.current?.(request), [])
+        window.navigateCamera = navigate
+        window.setNavigationActive = setActive
+        return React.createElement(
+          'main',
+          {
+            className: 'world-viewport',
+            style: { width: '800px', height: '600px' },
+            onPointerDown: () => (window.mapPointerDown = (window.mapPointerDown || 0) + 1)
+          },
+          React.createElement(
+            Canvas,
+            { camera: { position: [50, 113, 50], fov: 75, near: 0.1, far: 1536 } },
+            React.createElement(TerrainBlocks, { blocks: hoverBlocks }),
+            React.createElement(BlockHover, { blocks: hoverBlocks, computers: [], tooltip }),
+            React.createElement(WorldCamera, {
+              world: data,
+              focus: null,
+              view,
+              navigation,
+              onProjectionChange: setOrthographic,
+              active,
+              selectedIds
+            }),
+            React.createElement(CompassCamera, { compass }),
+            React.createElement(Probe)
+          ),
+          React.createElement('div', { ref: tooltip, className: 'block-tooltip', hidden: true }),
+          React.createElement(ViewportOrientation, {
+            compass,
+            xyz: true,
+            active,
+            onNavigate: navigate,
+            orthographic,
+            onView: (direction, toggleOpposite) => setView({ direction, toggleOpposite })
+          })
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+    </script>
+  </body>
+</html>

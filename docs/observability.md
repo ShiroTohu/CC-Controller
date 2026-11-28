@@ -71,7 +71,9 @@ not enabled.
   include the actual ID. Unknown paths are grouped as `unmatched`.
 - **Exploration spans**: `exploration.control` and `exploration.plan`, including
   work dispatched to the thread pool. These remain children of the incoming
-  request trace. Initial live-stream snapshots have `stream.snapshot` spans.
+  request trace. Initial live-stream snapshots have `stream.snapshot.devices`
+  and `stream.snapshot.terrain` spans; legacy combined loads also have a
+  `stream.snapshot` parent span.
 - **WebSocket handshake spans**: `/computer/ws` and `/client/ws`. They end at
   transport accept/rejection, not hours later when the socket closes. An accepted
   handshake means the ASGI transport was accepted, **not** successful authentication:

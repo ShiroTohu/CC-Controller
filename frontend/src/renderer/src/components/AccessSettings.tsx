@@ -3,6 +3,7 @@ import GUI from 'lil-gui'
 import { api } from '../lib/api'
 import type { Account, LoginOptions } from '../lib/api'
 import { guiIssuedKey, guiRequests, guiText } from '../lib/guiControls'
+import { draggablePanel } from '../lib/draggablePanel'
 
 interface Policy {
   registration_mode: string
@@ -31,7 +32,8 @@ export function AccessSettings({
   onLogout,
   onViewChange,
   compassXYZ,
-  onCompassXYZChange
+  onCompassXYZChange,
+  embedded = false
 }: {
   user: Account
   options: LoginOptions
@@ -43,12 +45,14 @@ export function AccessSettings({
   onViewChange: (worldId: number, dimension: string) => void
   compassXYZ: boolean
   onCompassXYZChange: (value: boolean) => void
+  embedded?: boolean
 }): React.JSX.Element {
   const container = useRef<HTMLElement>(null)
 
   useEffect(() => {
     if (!container.current) return
-    const gui = new GUI({ container: container.current, title: 'Access settings (temporary)' })
+    const gui = new GUI({ container: container.current, title: embedded ? 'Account settings' : 'Access settings (temporary)' })
+    const stopDragging = embedded ? () => {} : draggablePanel(container.current, gui.$title)
     const requests = guiRequests(gui)
     const issued = guiIssuedKey(gui)
     const cleanupSecrets: (() => void)[] = []
@@ -67,7 +71,7 @@ export function AccessSettings({
     guiText(account, identity, 'username', 'Username', { readOnly: true })
     guiText(account, identity, 'organisation', 'Organisation', { readOnly: true })
     guiText(account, identity, 'role', 'Role', { readOnly: true })
-    account
+    const logoutControl = account
       .add(
         {
           logout: () =>
@@ -79,6 +83,7 @@ export function AccessSettings({
         'logout'
       )
       .name('Log out')
+    logoutControl.domElement.classList.add('logout-action')
     if (options.oidc_available && options.login_mode !== 'password') {
       account
         .add(
@@ -451,6 +456,7 @@ export function AccessSettings({
     }
 
     return () => {
+      stopDragging()
       requests.dispose()
       issued.clear()
       cleanupSecrets.forEach((clear) => clear())
@@ -466,14 +472,15 @@ export function AccessSettings({
     onLogout,
     onViewChange,
     compassXYZ,
-    onCompassXYZChange
+    onCompassXYZChange,
+    embedded
   ])
 
   return (
     <section
       id="access-settings"
       ref={container}
-      className="gui-panel"
+      className={embedded ? 'settings-content' : 'gui-panel'}
       aria-label="Access settings"
     />
   )

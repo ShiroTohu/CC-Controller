@@ -1,15 +1,18 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { IconCheck, IconCube } from '@tabler/icons-react'
 import type { Account } from '../lib/api'
+import { DropdownSurface } from './DropdownSurface'
 
 export function WorldSelector({
   worlds = [],
   worldId = 0,
-  onSelect
+  onSelect,
+  contentClassName = ''
 }: {
   worlds?: Account['worlds']
   worldId?: number
   onSelect?: (id: number) => void
+  contentClassName?: string
 }): React.JSX.Element {
   const selected = worlds.find((world) => world.id === worldId)
   return (
@@ -28,10 +31,10 @@ export function WorldSelector({
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          className="explorer-view-menu"
-          side="top"
-          align="start"
+        <DropdownSurface
+          className={`explorer-view-menu viewport-menu-content ${contentClassName}`}
+          side="bottom"
+          align="end"
           sideOffset={6}
           collisionPadding={8}
           aria-label="Worlds"
@@ -51,13 +54,13 @@ export function WorldSelector({
               >
                 <IconCube size={18} stroke={1.5} aria-hidden="true" />
                 <span>{world.name}</span>
-                <DropdownMenu.ItemIndicator>
+                <DropdownMenu.ItemIndicator className="dropdown-item-indicator">
                   <IconCheck size={16} aria-hidden="true" />
                 </DropdownMenu.ItemIndicator>
               </DropdownMenu.RadioItem>
             ))}
           </DropdownMenu.RadioGroup>
-        </DropdownMenu.Content>
+        </DropdownSurface>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
   )

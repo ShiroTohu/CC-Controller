@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState } from 'react'
+import { startTransition, useEffect, useReducer, useState } from 'react'
 import { initialWorld, worldBatchReducer } from '../lib/worldState'
 import type { WorldEvent } from '../lib/worldState'
 
@@ -34,7 +34,7 @@ export function useWorldStream(worldId: number, dimension: string) {
           ? 'ws://localhost:8000/client/ws'
           : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/client/ws`
       socket = new WebSocket(
-        url + `?world_id=${worldId}&dimension=${encodeURIComponent(dimension)}`
+        url + `?world_id=${worldId}&dimension=${encodeURIComponent(dimension)}&progressive=true`
       )
       socket.onopen = () => {
         if (!stopped) setStatus('syncing')
@@ -44,6 +44,12 @@ export function useWorldStream(worldId: number, dimension: string) {
         try {
           const event = JSON.parse(message.data)
           if (!event || typeof event.data !== 'object') return
+          if (event.message === 'devices') {
+            if (!Array.isArray(event.data.computers) || !Array.isArray(event.data.logs)) return
+            clearBatch()
+            dispatch([event])
+            return
+          }
           if (event.message === 'snapshot') {
             if (
               !Array.isArray(event.data.computers) ||
@@ -53,8 +59,11 @@ export function useWorldStream(worldId: number, dimension: string) {
               return
             attempts = 0
             clearBatch() // A snapshot supersedes all older queued observations.
-            dispatch([event])
-            setStatus('live')
+            // Let account/skin and explorer updates paint ahead of terrain work.
+            startTransition(() => {
+              dispatch([event])
+              setStatus('live')
+            })
             return
           }
           if (['computer', 'block', 'log'].includes(event.message)) {

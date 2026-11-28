@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import { DevicePanelSplit } from './DevicePanelSplit'
@@ -6,12 +7,17 @@ import { TurtlePreview } from './TurtlePreview'
 import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
-import { SidebarAccountBar } from './SidebarAccountBar'
 import { ProgramControls } from './ProgramControls'
 import { ExplorerViewMenu } from './ExplorerViewMenu'
 import { ExplorerAddMenu } from './ExplorerAddMenu'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
+import { WorldPullupPanel } from './WorldPullupPanel'
 import type { Account } from '../lib/api'
+import { TurtleEnrollmentModal } from './TurtleEnrollmentModal'
+import { CopyInput } from './CopyInput'
+import { GpsSetupModal } from './GpsSetupModal'
+import { GroupProgramControls } from './GroupProgramControls'
+import { MoveToFolderMenu } from './MoveToFolderMenu'
 
 function SelectedDeviceDiagnostics({
   computer,
@@ -92,18 +98,14 @@ function SelectedDeviceDiagnostics({
         {computer.type === 'turtle' && <TurtlePreview />}
       </div>
       {computer.type === 'turtle' && (
-        <label className="turtle-teleport-command">
-          <span>Teleport to turtle</span>
-          <input
-            type="text"
-            readOnly
+        <div className="turtle-teleport-command">
+          <CopyInput
+            label="Teleport to turtle"
             value={`/tp @s ${computer.x} ${computer.y} ${computer.z}`}
-            onFocus={(event) => event.currentTarget.select()}
-            spellCheck={false}
             title="Copy and run in Minecraft in the turtle's dimension. Uses its last reported position."
           />
           <small>Last reported position. Run in the turtle&apos;s dimension.</small>
-        </label>
+        </div>
       )}
       {computer.type === 'turtle' && computer.exploration_status && (
         <p>Planner: {computer.exploration_status}</p>
@@ -129,10 +131,12 @@ export function DeviceExplorer({
   computers,
   status,
   selectedId,
+  selectedIds,
+  onSelectionChange,
   onSelect,
   onFocus,
-  onAccount,
-  accountOpen = false,
+  signedIn = true,
+  accountContent,
   canControl,
   worldId = 0,
   dimension = 'minecraft:overworld',
@@ -142,10 +146,12 @@ export function DeviceExplorer({
   computers: ComputerData[]
   status: StreamStatus
   selectedId: number | null
+  selectedIds?: number[]
+  onSelectionChange?: (ids: number[]) => void
   onSelect: (id: number | null) => void
   onFocus: (computer: ComputerData) => void
-  onAccount?: () => void
-  accountOpen?: boolean
+  signedIn?: boolean
+  accountContent?: ReactNode
   canControl?: (computer: ComputerData) => boolean
   worldId?: number
   dimension?: string
@@ -154,12 +160,30 @@ export function DeviceExplorer({
 }): React.JSX.Element {
   const devices = useMemo(() => [...computers].sort((a, b) => a.id - b.id), [computers])
   const selected = devices.find((computer) => computer.id === selectedId)
+  const selection = selectedIds ?? (selectedId === null ? [] : [selectedId])
+  const selectedDevices = devices.filter((row) => selection.includes(row.id))
   const [search, setSearch] = useState('')
+  const [worldPanelOpen, setWorldPanelOpen] = useState(false)
+  const [enrollment, setEnrollment] = useState<{ worldId: number; dimension: string } | null>(null)
+  const [gps, setGps] = useState<{ worldId: number; dimension: string } | null>(null)
+  useEffect(() => {
+    setEnrollment(null)
+    setGps(null)
+  }, [worldId, dimension, signedIn])
   const folders = useExplorerFolders(worldId, dimension)
   const [editingFolder, setEditingFolder] = useState<{ id: number; name: string } | null>(null)
   const [folderError, setFolderError] = useState('')
   const [creatingFolder, setCreatingFolder] = useState(false)
+  const [moveMessage, setMoveMessage] = useState('')
   const folderRequest = useRef(false)
+  useEffect(() => {
+    const restored = (): void => {
+      setEditingFolder(null)
+      setFolderError('')
+    }
+    window.addEventListener('cc-explorer-folders-refresh', restored)
+    return () => window.removeEventListener('cc-explorer-folders-refresh', restored)
+  }, [])
   const saveFolder = async (): Promise<void> => {
     if (folderRequest.current || !editingFolder) return
     if (!editingFolder.name.trim()) {
@@ -198,6 +222,27 @@ export function DeviceExplorer({
       setCreatingFolder(false)
     }
   }
+  const moveSelection = async (
+    folderId: number | null,
+    ids = selectedDevices.map((row) => row.id)
+  ): Promise<void> => {
+    if (folderRequest.current || editingFolder || !ids.length) return
+    folderRequest.current = true
+    setCreatingFolder(true)
+    setFolderError('')
+    setMoveMessage('')
+    try {
+      if (await folders.move(ids, folderId))
+        setMoveMessage(
+          `${ids.length} device${ids.length === 1 ? '' : 's'} moved to ${folders.folders.find((folder) => folder.id === folderId)?.name || 'Devices (root)'}.`
+        )
+    } catch (error) {
+      setFolderError(error instanceof Error ? error.message : 'Could not move selection')
+    } finally {
+      folderRequest.current = false
+      setCreatingFolder(false)
+    }
+  }
 
   return (
     <aside
@@ -207,6 +252,7 @@ export function DeviceExplorer({
       aria-label="Device explorer"
     >
       <DevicePanelSplit
+        inert={worldPanelOpen}
         explorer={
           <>
             <div className="device-explorer-controls">
@@ -225,12 +271,9 @@ export function DeviceExplorer({
                   setEditingFolder({ id: -1, name })
                 }}
                 onDevice={
-                  onAccount
-                    ? () => {
-                        if (!accountOpen) onAccount()
-                      }
-                    : undefined
+                  signedIn && worldId > 0 ? () => setEnrollment({ worldId, dimension }) : undefined
                 }
+                onGps={signedIn && worldId > 0 ? () => setGps({ worldId, dimension }) : undefined}
               />
               <input
                 type="search"
@@ -257,15 +300,28 @@ export function DeviceExplorer({
                 </button>
               </p>
             )}
-            {status !== 'live' && (
-              <p role="status">Live connection unavailable. Positions below are last known.</p>
+            {accountContent}
+            {!signedIn && !accountContent && <p>Log in to view devices.</p>}
+            {signedIn && status !== 'live' && (
+              <p role="status">
+                {status === 'reconnecting'
+                  ? 'Live connection unavailable. Positions below are last known.'
+                  : 'Loading world map…'}
+              </p>
             )}
             <DeviceTree
               computers={devices}
               status={status}
               selectedId={selectedId}
+              selectedIds={selectedIds}
+              onSelectionChange={onSelectionChange}
               onSelect={onSelect}
               onFocus={onFocus}
+              onMove={
+                folders.loading || worldId <= 0
+                  ? undefined
+                  : (ids, folderId) => moveSelection(folderId, ids)
+              }
               search={search}
               folders={[
                 ...folders.folders,
@@ -300,7 +356,54 @@ export function DeviceExplorer({
         }
         diagnostics={
           <>
-            {selected ? (
+            {!!selectedDevices.length && (
+              <MoveToFolderMenu
+                folders={folders.folders}
+                count={selectedDevices.length}
+                disabled={folders.loading || creatingFolder || !!editingFolder}
+                onMove={(id) => void moveSelection(id)}
+              />
+            )}
+            {moveMessage && <p role="status">{moveMessage}</p>}
+            {selectedDevices.length > 1 ? (
+              <section className="device-selection-summary" aria-label="Selected devices">
+                <header>
+                  <strong>
+                    {selectedDevices.length}{' '}
+                    {selectedDevices.every((row) => row.type === 'turtle') ? 'turtles' : 'devices'}{' '}
+                    selected
+                  </strong>
+                </header>
+                <p>
+                  {selectedDevices.filter((row) => status === 'live' && row.online).length} online ·{' '}
+                  {selectedDevices.length -
+                    selectedDevices.filter((row) => status === 'live' && row.online).length}{' '}
+                  offline/unavailable
+                </p>
+                <ul>
+                  {selectedDevices.map((row) => (
+                    <li key={row.id}>
+                      #{row.id} {deviceName(row)} · {connection(row, status)}
+                    </li>
+                  ))}
+                </ul>
+                <p>
+                  Select a single turtle for teleport, file browsing, and individual diagnostics.
+                </p>
+                {selectedDevices.every((row) => row.type === 'turtle') ? (
+                  <GroupProgramControls
+                    key={`${worldId}:${dimension}:${selectedDevices.map((row) => row.id).join(',')}`}
+                    computers={selectedDevices}
+                    status={status}
+                    canControl={(row) => canControl?.(row) || false}
+                    worldId={worldId}
+                    dimension={dimension}
+                  />
+                ) : (
+                  <p>No shared program controls for this mixed device selection.</p>
+                )}
+              </section>
+            ) : selected ? (
               <SelectedDeviceDiagnostics
                 computer={selected}
                 status={status}
@@ -322,14 +425,27 @@ export function DeviceExplorer({
           </>
         }
       />
-      {onAccount && (
-        <SidebarAccountBar
-          signedIn
-          open={accountOpen}
-          onOpen={onAccount}
-          worlds={worlds}
+      <WorldPullupPanel
+        signedIn={signedIn}
+        worlds={worlds}
+        worldId={worldId}
+        onWorldChange={onWorldChange}
+        onOpenChange={setWorldPanelOpen}
+      />
+      {signedIn && enrollment?.worldId === worldId && enrollment.dimension === dimension && (
+        <TurtleEnrollmentModal
           worldId={worldId}
-          onWorldChange={onWorldChange}
+          dimension={dimension}
+          worldName={worlds?.find((world) => world.id === worldId)?.name || `World ${worldId}`}
+          worlds={worlds}
+          onClose={() => setEnrollment(null)}
+        />
+      )}
+      {signedIn && gps?.worldId === worldId && gps.dimension === dimension && (
+        <GpsSetupModal
+          worldName={worlds?.find((world) => world.id === worldId)?.name || `World ${worldId}`}
+          dimension={dimension}
+          onClose={() => setGps(null)}
         />
       )}
     </aside>

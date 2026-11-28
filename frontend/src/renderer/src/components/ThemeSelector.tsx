@@ -3,6 +3,7 @@ import { IconCheck, IconPalette } from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
 import { THEMES } from '../lib/theme'
 import { useTheme } from '../hooks/useTheme'
+import { DropdownSurface } from './DropdownSurface'
 
 export function ThemeSelector(): React.JSX.Element {
   const { theme, setTheme } = useTheme()
@@ -21,7 +22,7 @@ export function ThemeSelector(): React.JSX.Element {
         </DropdownMenu.Trigger>
       </ExplorerTooltip>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content
+        <DropdownSurface
           className="explorer-view-menu"
           aria-label="Themes"
           side="top"
@@ -44,13 +45,13 @@ export function ThemeSelector(): React.JSX.Element {
               >
                 <IconPalette size={18} stroke={1.5} aria-hidden="true" />
                 <span>{item.name}</span>
-                <DropdownMenu.ItemIndicator>
+                <DropdownMenu.ItemIndicator className="dropdown-item-indicator">
                   <IconCheck size={16} aria-hidden="true" />
                 </DropdownMenu.ItemIndicator>
               </DropdownMenu.RadioItem>
             ))}
           </DropdownMenu.RadioGroup>
-        </DropdownMenu.Content>
+        </DropdownSurface>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
   )

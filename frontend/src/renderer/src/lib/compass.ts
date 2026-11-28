@@ -3,7 +3,7 @@ import type { Camera } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 
 // Shared by the gizmo and the grid's origin axes.
-export const AXIS_COLORS = { x: '#ff0000', y: '#0000ff', z: '#00ff00' } as const
+export const AXIS_COLORS = { x: '#ff0000', y: '#00ff00', z: '#0000ff' } as const
 
 export const compassDirections = [
   { label: 'N', axis: '−Z', vector: [0, 0, -1], color: AXIS_COLORS.z },
@@ -16,11 +16,25 @@ export const compassDirections = [
 
 export type CompassDirection = (typeof compassDirections)[number]
 
+/** Blender's front/right/top bindings, adapted to Minecraft's Y-up coordinates. */
+export function numpadView(
+  event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'>
+): CompassDirection | undefined {
+  if (event.altKey || event.metaKey || event.shiftKey) return undefined
+  const axes: Record<string, string> = { Numpad1: 'Z', Numpad3: 'X', Numpad7: 'Y' }
+  const axis = axes[event.code]
+  if (!axis) return undefined
+  return compassDirections.find(
+    (direction) => direction.axis === `${event.ctrlKey ? '−' : '+'}${axis}`
+  )
+}
+
 /** Build an orbit transition, preserving the target and distance throughout. */
 export function createCompassTransition(
   camera: Camera,
   controls: OrbitControls,
-  direction: CompassDirection
+  direction: CompassDirection,
+  toggleOpposite = true
 ) {
   const target = controls.target.clone()
   const initialOffset = camera.position.clone().sub(target)
@@ -35,7 +49,7 @@ export function createCompassTransition(
   // The opposite orb is hidden directly behind the current one in an axis view.
   // Selecting the current side again exposes its opposite instead of doing nothing.
   const current = initialOffset.normalize()
-  if (current.dot(offset) > 0.999999) offset.negate()
+  if (toggleOpposite && current.dot(offset) > 0.999999) offset.negate()
   // OrbitControls cannot sit exactly on a pole. Keep a tiny, stable Z offset
   // so top/bottom views remain upright and can be orbited again afterwards.
   if (Math.abs(offset.y) === 1) offset.z = 1e-6

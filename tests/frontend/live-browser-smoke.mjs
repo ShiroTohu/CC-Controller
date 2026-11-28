@@ -81,7 +81,6 @@ const loaded = new Promise((resolve) => { onLoad = resolve })
 await command('Page.navigate', { url: web })
 await loaded
 await waitForText('Log in to view devices.')
-await command('Runtime.evaluate', { expression: 'document.querySelector(".sidebar-account-action").click()' })
 await waitForText('CC-Controller')
 const signInUI = await command('Runtime.evaluate', { expression: `({
   forms: document.querySelectorAll('form').length,
@@ -89,7 +88,7 @@ const signInUI = await command('Runtime.evaluate', { expression: `({
   passwordInGUI: !!document.querySelector('input[name="password"]')?.closest('.lil-gui'),
   passwordMasked: document.querySelector('input[name="password"]')?.type === 'password'
 })`, returnByValue: true })
-assert.deepEqual(signInUI.result.value, {forms: 0, usernameInGUI: true, passwordInGUI: true, passwordMasked: true})
+assert.deepEqual(signInUI.result.value, {forms: 1, usernameInGUI: false, passwordInGUI: false, passwordMasked: true})
 const signInScreenshot = await command('Page.captureScreenshot', { format: 'png' })
 await writeFile('/tmp/opencode/cc-gui-sign-in.png', Buffer.from(signInScreenshot.data, 'base64'))
 await command('Runtime.evaluate', { expression: `(() => {
@@ -101,16 +100,16 @@ await command('Runtime.evaluate', { expression: `(() => {
   set('username', ${JSON.stringify(username)}); set('password', 'deliberately-wrong-smoke-password');
 })()` })
 await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Log in").click()' })
-await waitForValue('input[aria-label="Status"]', 'Invalid username or password')
+await waitForText('Invalid username or password')
 await waitForValue('input[name="password"]', '')
 await command('Runtime.evaluate', { expression: `(() => {
   const input = document.querySelector('input[name="password"]');
   input.value = ${JSON.stringify(password)};
   input.dispatchEvent(new Event('input', {bubbles:true}));
-  input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', bubbles:true}));
+  input.form.requestSubmit();
 })()` })
 await waitForText('Account')
-await command('Runtime.evaluate', { expression: 'document.querySelector(".sidebar-account-action").click()' })
+await command('Runtime.evaluate', { expression: 'document.querySelector(".viewport-account-action").click()' })
 await waitForText('Generate turtle key (30 min)')
 // The async policy folder is added only by the active StrictMode effect.
 await waitForText('Server policy')
@@ -397,9 +396,9 @@ try {
   assert.equal(compass.result.value.topRight, true, 'Compass must stay inside viewport, not over side panel')
   assert.equal(compass.result.value.pointerEvents, 'none', 'Compass must not block map controls')
   const { x, y, north } = compass.result.value
-  await command('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
-  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 160, y: y + 60, button: 'left', buttons: 1 })
-  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 160, y: y + 60, button: 'left', clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'middle', buttons: 4, clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 160, y: y + 60, button: 'middle', buttons: 4 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + 160, y: y + 60, button: 'middle', clickCount: 1 })
   await command('Runtime.evaluate', { expression: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))', awaitPromise: true })
   const rotated = await command('Runtime.evaluate', { expression: `document.querySelector('[data-direction="N"]').getAttribute('transform')`, returnByValue: true })
   assert.notEqual(rotated.result.value, north, 'Compass must follow camera orbit')
@@ -453,29 +452,28 @@ try {
   clearInterval(heartbeat)
   turtle.close()
   await waitForText('Offline')
-  await command('Runtime.evaluate', { expression: 'document.querySelector(".sidebar-account-action").click()' })
+  await command('Runtime.evaluate', { expression: 'document.querySelector(".viewport-account-action").click()' })
   await waitForText('Close settings')
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Log out").click()' })
   await waitForText('Log in to view devices.')
-  await command('Runtime.evaluate', { expression: 'document.querySelector(".sidebar-account-action").click()' })
   await waitForText('CC-Controller')
-  const cleared = await command('Runtime.evaluate', { expression: `!document.body.innerText.includes(${JSON.stringify(label)}) && !document.querySelector('.turtle-log-panel')`, returnByValue: true })
+  const cleared = await command('Runtime.evaluate', { expression: `!document.body.innerText.includes(${JSON.stringify(label)}) && !document.querySelector('.world-viewport canvas') && !!document.querySelector('.turtle-log-panel')`, returnByValue: true })
   assert.equal(cleared.result.value, true, 'Logout must discard private world data')
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
   await waitForText('Reset password')
   const toolsUI = await command('Runtime.evaluate', { expression: `({
-    customForms: document.querySelectorAll('.account-tools form').length,
-    keyMasked: document.querySelector('.account-tools input[aria-label="Password-reset key"]')?.type === 'password',
-    passwordMasked: document.querySelector('.account-tools input[aria-label="New password"]')?.type === 'password'
+    radixForms: document.querySelectorAll('.account-tools form').length > 0 && !document.querySelector('.account-tools .lil-gui'),
+    keyMasked: document.querySelector('.account-tools input[name="key"]')?.type === 'password',
+    passwordMasked: document.querySelector('.account-tools input[name="password"]')?.type === 'password'
   })`, returnByValue: true })
-  assert.deepEqual(toolsUI.result.value, {customForms: 0, keyMasked: true, passwordMasked: true})
+  assert.deepEqual(toolsUI.result.value, {radixForms: true, keyMasked: true, passwordMasked: true})
   await command('Runtime.evaluate', { expression: `(() => {
-    const key = document.querySelector('.account-tools input[aria-label="Password-reset key"]');
+    const key = document.querySelector('.account-tools input[name="key"]');
     key.value = 'not-submitted'; key.dispatchEvent(new Event('input', {bubbles:true}));
     [...document.querySelectorAll('button')].find(button => button.textContent === 'Close account tools').click();
   })()` })
   await command('Runtime.evaluate', { expression: '[...document.querySelectorAll("button")].find(button => button.textContent === "Account tools").click()' })
-  await waitForValue('.account-tools input[aria-label="Password-reset key"]', '')
+  await waitForValue('.account-tools input[name="key"]', '')
   assert.deepEqual(errors, [], 'Browser console errors')
   console.log('Browser smoke passed: auth/admin, paced turtle turn frames/heartbeat stability, block hover, logs, footer, responsive layout, camera gizmo and logout/data clearing')
 } finally {

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
-import GUI from 'lil-gui'
-import type { Controller } from 'lil-gui'
+import { useRef, useState } from 'react'
+import * as Form from '@radix-ui/react-form'
+import * as Collapsible from '@radix-ui/react-collapsible'
 import { api } from '../lib/api'
 import type { Account, LoginOptions } from '../lib/api'
-import { guiRequests, guiText } from '../lib/guiControls'
+import { useAuthRequest } from '../hooks/useAuthRequest'
+import { AuthField } from './AuthField'
 import { AccountTools } from './AccountTools'
 
 export function Login({
@@ -13,111 +14,115 @@ export function Login({
   options: LoginOptions
   onLogin: (user: Account) => void
 }): React.JSX.Element {
-  const container = useRef<HTMLElement>(null)
-  const toolsToggle = useRef<Controller | null>(null)
+  const request = useAuthRequest()
   const [tools, setTools] = useState(false)
-
-  useEffect(() => {
-    if (!container.current) return
-    const gui = new GUI({ container: container.current, title: 'CC-Controller · Sign in' })
-    const requests = guiRequests(gui)
-    const fields = { username: '', password: '' }
-    let password: Controller | undefined
-    const clearPassword = () => {
-      fields.password = ''
-      password?.updateDisplay()
-    }
-
-    if (options.login_mode !== 'oidc') {
-      const username = guiText(gui, fields, 'username', 'Username', { maxLength: 64 })
-      password = guiText(gui, fields, 'password', 'Password', { secret: true, maxLength: 256 })
-      const signIn = () =>
-        requests.run(async () => {
-          const data = { username: fields.username.trim().toLowerCase(), password: fields.password }
-          clearPassword()
-          if (!data.username || !data.password) throw new Error('Enter a username and password')
-          const user = await api<Account>('/auth/login', 'POST', data)
-          if (requests.active()) onLogin(user)
-        })
-      for (const [controller, name, autocomplete] of [
-        [username, 'username', 'username'],
-        [password, 'password', 'current-password']
-      ] as const) {
-        controller.disable(options.setup_required)
-        const input = controller.domElement.querySelector('input')
-        if (input) {
-          input.name = name
-          input.autocomplete = autocomplete
-          input.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' && !options.setup_required) {
-              event.preventDefault()
-              void signIn()
-            }
-          })
-        }
-      }
-      gui.add({ login: signIn }, 'login').name('Log in').disable(options.setup_required)
-    }
-
-    if (options.oidc_available && options.login_mode !== 'password') {
-      gui
-        .add(
-          {
-            oidc: () =>
-              requests.run(async () => {
-                clearPassword()
-                const result = await api<{ url: string }>('/auth/oidc/start', 'POST', {})
-                if (requests.active()) window.location.assign(result.url)
-              }, 'Redirecting to OpenID Connect…')
-          },
-          'oidc'
-        )
-        .name('Continue with OpenID Connect')
-        .disable(options.setup_required)
-    } else if (options.login_mode === 'oidc') {
-      requests.message('OIDC is not configured. Ask the server administrator.')
-    }
-
-    if (options.setup_required) {
-      requests.message('Server setup required')
-      guiText(
-        gui,
-        { command: 'python -m app.cli bootstrap --username admin' },
-        'command',
-        'Run on server',
-        { readOnly: true }
-      )
-      guiText(gui, { guide: 'docs/authentication.md' }, 'guide', 'Setup guide', { readOnly: true })
-    } else {
-      toolsToggle.current = gui
-        .add(
-          {
-            tools: () => {
-              clearPassword()
-              setTools((open) => !open)
-            }
-          },
-          'tools'
-        )
-        .name('Account tools')
-    }
-
-    return () => {
-      requests.dispose()
-      clearPassword()
-      toolsToggle.current = null
-      gui.destroy()
-    }
-  }, [options, onLogin])
-
-  useEffect(() => {
-    toolsToggle.current?.name(tools ? 'Close account tools' : 'Account tools')
-  }, [tools, options, onLogin])
-
+  const form = useRef<HTMLFormElement>(null)
+  const clearPassword = (): void => {
+    const password = form.current?.elements.namedItem('password') as HTMLInputElement | null
+    if (password) password.value = ''
+  }
+  const sso = options.oidc_available && options.login_mode !== 'password'
   return (
     <section id="login-controls" className="login-controls" aria-label="Authentication">
-      <section ref={container} aria-label="Sign in" />
-      {tools && !options.setup_required && <AccountTools options={options} />}
+      {options.setup_required && (
+        <div className="auth-notice" role="status">
+          <strong>Server setup required</strong>
+          <p>Run on the server:</p>
+          <code>python -m app.cli bootstrap --username admin</code>
+          <p>See docs/authentication.md for setup instructions.</p>
+        </div>
+      )}
+      {options.login_mode !== 'oidc' && (
+        <Form.Root
+          ref={form}
+          className="auth-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (request.pending || options.setup_required) return
+            const data = new FormData(event.currentTarget)
+            const username = String(data.get('username') || '')
+              .trim()
+              .toLowerCase()
+            const password = String(data.get('password') || '')
+            clearPassword()
+            void request.run(async () => {
+              if (!username || !password) throw new Error('Enter a username and password')
+              const account = await api<Account>('/auth/login', 'POST', { username, password })
+              if (request.active()) onLogin(account)
+            })
+          }}
+        >
+          <AuthField
+            name="username"
+            label="Username"
+            autoComplete="username"
+            maxLength={64}
+            required
+            disabled={request.pending || options.setup_required}
+          />
+          <AuthField
+            name="password"
+            label="Password"
+            type="password"
+            autoComplete="current-password"
+            maxLength={256}
+            required
+            disabled={request.pending || options.setup_required}
+          />
+          <Form.Submit asChild>
+            <button className="auth-primary" disabled={request.pending || options.setup_required}>
+              {request.pending ? 'Logging in…' : 'Log in'}
+            </button>
+          </Form.Submit>
+        </Form.Root>
+      )}
+      {sso && (
+        <>
+          {options.login_mode === 'both' && (
+            <div className="auth-divider">
+              <span>or</span>
+            </div>
+          )}
+          <button
+            type="button"
+            className="auth-sso"
+            disabled={request.pending || options.setup_required}
+            onClick={() => {
+              clearPassword()
+              void request.run(async () => {
+                const result = await api<{ url: string }>('/auth/oidc/start', 'POST', {})
+                if (request.active()) window.location.assign(result.url)
+              })
+            }}
+          >
+            Continue with SSO
+          </button>
+        </>
+      )}
+      {options.login_mode === 'oidc' && !sso && (
+        <p role="alert">SSO is not configured. Ask the server administrator.</p>
+      )}
+      {request.error && (
+        <p className="auth-error" role="alert">
+          {request.error}
+        </p>
+      )}
+      {!options.setup_required && (
+        <Collapsible.Root
+          open={tools}
+          onOpenChange={(open) => {
+            clearPassword()
+            setTools(open)
+          }}
+        >
+          <Collapsible.Trigger className="auth-tools-toggle" disabled={request.pending}>
+            {tools ? 'Close account tools' : 'Account tools'}
+          </Collapsible.Trigger>
+          <Collapsible.Content>
+            <AccountTools options={options} />
+          </Collapsible.Content>
+        </Collapsible.Root>
+      )}
     </section>
   )
 }

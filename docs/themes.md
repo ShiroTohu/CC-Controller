@@ -1,7 +1,7 @@
 # Website themes
 
-**Kanagawa Dragon** is the default theme. Open the palette-icon menu beside
-Account/Login at the bottom of the sidebar to choose:
+**Kanagawa Dragon** is the default theme. Open **View → Theme** in the top
+toolbar to choose:
 
 - **Kanagawa Dragon** — dark, warm charcoal.
 - **Kanagawa Wave** — dark, blue/violet.
@@ -13,6 +13,10 @@ world. The chosen theme is saved in this browser (`localStorage['cc-theme-v1']`)
 and updates other open tabs. It is not an account-synced preference. Unsupported
 stored values fall back to Dragon; blocked storage does not prevent switching
 themes for the current tab. OS dark/light preference does not override the default.
+
+Dropdowns use Radix Primitives with rounded panels and pointer arrows back to
+their triggers. Menu surfaces, text, highlights, and arrows all follow the
+selected Kanagawa palette, including Lotus's light colors.
 
 Themes cover panels, explorer rows and selection, form controls, login/account
 settings, portaled menus/tooltips, log colours, and the viewport background, fog,

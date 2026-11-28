@@ -49,7 +49,7 @@ export function ViewportCompass({
             y1="0"
             x2="0"
             y2="0"
-            stroke={direction.color}
+            stroke={`var(--gizmo-axis-${direction.axis.slice(-1).toLowerCase()})`}
           />
         ))}
         <g className="compass-labels">
@@ -76,12 +76,13 @@ export function ViewportCompass({
               <title>{`View from ${xyz ? `${direction.axis.startsWith('+') ? 'positive' : 'negative'} ${direction.axis.slice(1)}` : direction.label}`}</title>
               <circle
                 r={xyz || direction.label.length > 1 ? 16 : 11}
-                fill={direction.color}
-                stroke={direction.color}
+                fill="var(--surface-bg)"
+                stroke={`var(--gizmo-axis-${direction.axis.slice(-1).toLowerCase()})`}
+                strokeWidth={2}
               />
               {(!xyz || direction.axis.startsWith('+')) && (
                 <text
-                  fill={direction.axis.endsWith('Y') ? '#fff' : '#111'}
+                  fill="var(--fg)"
                   textAnchor="middle"
                   dominantBaseline="central"
                 >

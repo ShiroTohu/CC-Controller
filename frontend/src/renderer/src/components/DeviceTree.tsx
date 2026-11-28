@@ -60,7 +60,7 @@ function DeviceRow({
           {...attrs}
           style={{ ...attrs.style, minWidth: 0 }}
           ref={innerRef}
-          className={`device-tree-row ${root ? 'device-tree-root' : `device-row-${node.rowIndex !== null && node.rowIndex % 2 === 0 ? 'dark' : 'light'}`} ${node.isFocused ? 'focused' : ''}`}
+          className={`device-tree-row ${root ? 'device-tree-root' : `device-row-${node.rowIndex !== null && node.rowIndex % 2 === 0 ? 'dark' : 'light'}`} ${node.isFocused ? 'focused' : ''} ${node.willReceiveDrop ? 'device-drop-target' : ''} ${node.isDragging ? 'device-dragging' : ''}`}
           data-device-id={computer?.id}
           data-device-root={root ? true : undefined}
           data-explorer-folder-id={folder?.id}
@@ -82,7 +82,8 @@ function DeviceRow({
           onFocus={(event) => {
             event.stopPropagation()
             // Do not steal keyboard focus from the status tooltip trigger.
-            if (event.target === event.currentTarget && !node.isFocused) node.focus()
+            if (event.target === event.currentTarget && !node.isFocused && !node.isSelected)
+              node.focus()
           }}
           onClick={(event) => {
             if ((event.target as HTMLElement).closest('input')) return
@@ -91,6 +92,11 @@ function DeviceRow({
               node.focus()
               node.toggle()
             }
+          }}
+          onMouseDown={(event) => {
+            // Preserve selection for modifier-click without cancelling native drag start.
+            if (computer && (event.ctrlKey || event.metaKey || event.shiftKey))
+              event.preventDefault()
           }}
           onDoubleClick={() => {
             if (computer?.type === 'turtle') onFocus(computer)
@@ -199,7 +205,11 @@ function InlineFolderName({ actions }: { actions: FolderActions }): React.JSX.El
   )
 }
 
-function DeviceNodeContent({ node, style }: NodeRendererProps<DeviceNode>): React.JSX.Element {
+function DeviceNodeContent({
+  node,
+  style,
+  dragHandle
+}: NodeRendererProps<DeviceNode>): React.JSX.Element {
   const { status, folderActions } = useContext(DeviceTreeContext)
   const computer = node.data.computer
   // Keep content aligned with the padded sidebar while row backgrounds run edge-to-edge.
@@ -226,7 +236,7 @@ function DeviceNodeContent({ node, style }: NodeRendererProps<DeviceNode>): Reac
       </div>
     )
   return (
-    <div className="device-tree-item" style={contentStyle}>
+    <div className="device-tree-item" style={contentStyle} ref={dragHandle}>
       <ExplorerTooltip label={`${deviceType(computer)} #${computer.id}`}>
         <span className="device-icon-label">
           <IconTerminal2 className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
@@ -249,24 +259,52 @@ export function DeviceTree({
   computers,
   status,
   selectedId,
+  selectedIds,
+  onSelectionChange,
   onSelect,
   onFocus,
   search = '',
   folders = [],
-  folderActions
+  folderActions,
+  onMove
 }: {
   computers: ComputerData[]
   status: StreamStatus
   selectedId: number | null
+  selectedIds?: number[]
+  onSelectionChange?: (ids: number[]) => void
   onSelect: (id: number | null) => void
   onFocus: (computer: ComputerData) => void
   search?: string
   folders?: ExplorerFolder[]
   folderActions?: FolderActions
+  onMove?: (computerIds: number[], folderId: number | null) => Promise<void>
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const tree = useRef<TreeApi<DeviceNode>>(null)
   const [height, setHeight] = useState(28)
+  const syncing = useRef(false)
+  const ids = selectedIds ?? (selectedId === null ? [] : [selectedId])
+  const selectedKey = ids
+    .slice()
+    .sort((a, b) => a - b)
+    .join(',')
+  useLayoutEffect(() => {
+    const api = tree.current
+    if (!api) return
+    const wanted = ids.filter((id) => computers.some((computer) => computer.id === id)).map(String)
+    if (wanted.length === api.selectedIds.size && wanted.every((id) => api.selectedIds.has(id)))
+      return
+    syncing.current = true
+    api.setSelection({
+      ids: wanted,
+      anchor: wanted.at(-1) ?? null,
+      mostRecent: wanted.at(-1) ?? null
+    })
+    syncing.current = false
+    // The canonical key tracks selection independently of array identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey, computers])
   const editingFolderId = folderActions?.editing?.id
   useLayoutEffect(() => {
     if (editingFolderId !== undefined) {
@@ -282,8 +320,16 @@ export function DeviceTree({
     measure()
     return () => observer.disconnect()
   }, [])
-  const data = useMemo<DeviceNode[]>(
-    () => [
+  const data = useMemo<DeviceNode[]>(() => {
+    const assigned = new Map<number, number>()
+    for (const folder of folders)
+      for (const id of folder.computer_ids || []) if (!assigned.has(id)) assigned.set(id, folder.id)
+    const devices = computers.map((computer) => ({
+      id: String(computer.id),
+      name: deviceName(computer),
+      computer
+    }))
+    return [
       {
         id: 'devices',
         name: 'Devices',
@@ -293,18 +339,13 @@ export function DeviceTree({
             id: `folder:${folder.id}`,
             name: folder.name,
             folder,
-            children: []
+            children: devices.filter((node) => assigned.get(node.computer.id) === folder.id)
           })),
-          ...computers.map((computer) => ({
-            id: String(computer.id),
-            name: deviceName(computer),
-            computer
-          }))
+          ...devices.filter((node) => !assigned.has(node.computer.id))
         ]
       }
-    ],
-    [computers, folders]
-  )
+    ]
+  }, [computers, folders])
   const context = useMemo(
     () => ({ status, onFocus, folderActions }),
     [status, onFocus, folderActions]
@@ -341,14 +382,25 @@ export function DeviceTree({
         onKeyDownCapture={(event) => {
           if ((event.target as HTMLElement).closest('input')) return
           // Keep Enter as selection/toggle, never rename or move the map camera.
-          if (event.key !== 'Enter') return
+          if (
+            event.key !== 'Enter' &&
+            !(event.key === ' ' && (event.ctrlKey || event.metaKey || event.shiftKey))
+          )
+            return
           const row = (event.target as HTMLElement).closest<HTMLElement>(
             '[data-device-id], [data-device-root], [data-explorer-folder-id]'
           )
           if (row) {
             event.preventDefault()
             event.stopPropagation()
-            row.click()
+            row.dispatchEvent(
+              new MouseEvent('click', {
+                bubbles: true,
+                ctrlKey: event.ctrlKey,
+                metaKey: event.metaKey,
+                shiftKey: event.shiftKey
+              })
+            )
           }
         }}
       >
@@ -375,22 +427,46 @@ export function DeviceTree({
                       .every((word) => node.data.name.toLowerCase().includes(word))
                 )
           }
-          selection={
-            selectedId !== null && computers.some((c) => c.id === selectedId)
-              ? String(selectedId)
-              : undefined
-          }
           selectionFollowsFocus
-          disableMultiSelection
+          disableMultiSelection={!onSelectionChange}
           disableDeselectOnClick
           disableSelect={(node) => !node.computer}
           disableEdit
-          disableDrag
-          disableDrop
+          disableDrag={(node) =>
+            !onMove || !node.computer || !!folderActions?.busy || !!folderActions?.editing
+          }
+          disableDrop={({ parentNode, dragNodes }) =>
+            !onMove ||
+            !!folderActions?.busy ||
+            !!folderActions?.editing ||
+            !(
+              parentNode.id === 'devices' ||
+              (parentNode.data.folder && parentNode.data.folder.id > 0)
+            ) ||
+            !dragNodes.length ||
+            dragNodes.some((node) => !node.data.computer) ||
+            dragNodes.every((node) => node.parent?.id === parentNode.id)
+          }
+          onMove={async ({ dragNodes, parentNode }) => {
+            if (!onMove || !parentNode) return
+            const computerIds = dragNodes.flatMap((node) =>
+              node.data.computer ? [node.data.computer.id] : []
+            )
+            if (!computerIds.length) return
+            await onMove(computerIds, parentNode.data.folder?.id ?? null)
+          }}
           renderRow={DeviceRow}
           onSelect={(nodes) => {
-            const computer = nodes[0]?.data.computer
-            if (computer) onSelect(computer.id)
+            if (syncing.current) return
+            if (onSelectionChange) {
+              const current = [...(tree.current?.selectedIds ?? [])]
+                .map(Number)
+                .filter((id) => computers.some((computer) => computer.id === id))
+              onSelectionChange(current)
+            } else {
+              const computer = nodes[0]?.data.computer
+              if (computer) onSelect(computer.id)
+            }
           }}
         >
           {DeviceNodeContent}

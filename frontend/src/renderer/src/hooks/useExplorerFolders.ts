@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 
-export type ExplorerFolder = { id: number; name: string }
+export type ExplorerFolder = { id: number; name: string; computer_ids?: number[] }
 type FolderState = { scope: string; folders: ExplorerFolder[]; loading: boolean; error: string }
 
 type FolderControls = {
@@ -12,6 +12,7 @@ type FolderControls = {
   create: (name: string) => Promise<boolean>
   rename: (id: number, name: string) => Promise<boolean>
   remove: (id: number) => Promise<boolean>
+  move: (computerIds: number[], folderId: number | null) => Promise<boolean>
 }
 
 function sortedFolders(folders: ExplorerFolder[]): ExplorerFolder[] {
@@ -59,10 +60,12 @@ export function useExplorerFolders(worldId: number, dimension: string): FolderCo
     mounted.current = true
     reload()
     window.addEventListener('focus', reload)
+    window.addEventListener('cc-explorer-folders-refresh', reload)
     return () => {
       mounted.current = false
       requestSequence.current++
       window.removeEventListener('focus', reload)
+      window.removeEventListener('cc-explorer-folders-refresh', reload)
     }
   }, [reload])
   const create = async (name: string): Promise<boolean> => {
@@ -122,6 +125,21 @@ export function useExplorerFolders(worldId: number, dimension: string): FolderCo
     reload,
     create,
     rename: (id, name) => mutate(id, name),
-    remove: (id) => mutate(id)
+    remove: (id) => mutate(id),
+    move: async (computerIds, folderId) => {
+      if (worldId <= 0) return false
+      try {
+        const folders = await api<ExplorerFolder[]>(`/explorer/folders/move?${new URLSearchParams({world_id:String(worldId),dimension})}`,
+          'POST', {computer_ids:computerIds,folder_id:folderId})
+        if (!mounted.current || scope !== currentScope.current) return false
+        sequence.current++
+        setState({scope, folders:sortedFolders(folders), loading:false, error:''})
+        reload()
+        return true
+      } catch (error) {
+        if (!mounted.current || scope !== currentScope.current) return false
+        throw error
+      }
+    }
   }
 }

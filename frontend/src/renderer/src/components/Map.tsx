@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
+import { Box3, OrthographicCamera, Vector3 } from 'three'
+import type { PerspectiveCamera } from 'three'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls } from '@react-three/drei'
+import { OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { TerrainBlocks } from './Block'
 import { BlockHover } from './BlockHover'
@@ -19,15 +22,43 @@ import type { Account } from '../lib/api'
 import { createCompassTransition } from '../lib/compass'
 import type { CompassDirection } from '../lib/compass'
 import { createTurtleFocus, TURTLE_FOCUS_SECONDS } from '../lib/cameraFocus'
+import { WorkspaceEditor } from './WorkspaceEditor'
+import type { WorkspaceProps } from '../lib/workspace'
+import { ViewportLoading } from './ViewportLoading'
+import { TurtleFileTree } from './TurtleFileTree'
+import { useTurtleFile } from '../hooks/useTurtleFile'
+import { useDeviceSelection } from '../hooks/useDeviceSelection'
+import {
+  panCamera,
+  dollyCamera,
+  frameCamera,
+  orbitCamera,
+  restoreCameraPose,
+  stopCameraInertia,
+  toggleCameraProjection,
+  zoomCamera
+} from '../lib/cameraNavigation'
+import type { CameraNavigationRequest, NavigationCamera } from '../lib/cameraNavigation'
+import { blenderMouseNavigation } from '../lib/blenderMouseNavigation'
+
+const NO_MOUSE_ACTIONS = {}
 
 export function WorldCamera({
   world,
   focus,
-  view
+  view,
+  navigation,
+  onProjectionChange,
+  selectedIds = [],
+  active = true
 }: {
   world: WorldState
   focus: { x: number; y: number; z: number; request: number } | null
-  view: { direction: CompassDirection } | null
+  view: { direction: CompassDirection; toggleOpposite?: boolean } | null
+  navigation?: RefObject<((request: CameraNavigationRequest) => void) | null>
+  onProjectionChange?: (orthographic: boolean) => void
+  selectedIds?: number[]
+  active?: boolean
 }): React.JSX.Element {
   const controls = useRef<OrbitControlsImpl>(null)
   const transition = useRef<{
@@ -38,6 +69,91 @@ export function WorldCamera({
   const framed = useRef(false)
   const lastFocus = useRef(focus)
   const camera = useThree((state) => state.camera)
+  const perspective = useRef(camera as PerspectiveCamera)
+  const get = useThree((state) => state.get)
+  const set = useThree((state) => state.set)
+  const size = useThree((state) => state.size)
+  const lastView = useRef<typeof view>(null)
+  const canvas = useThree((state) => state.gl.domElement)
+  const execute = useRef<(request: CameraNavigationRequest) => void>(() => {})
+
+  useEffect(() => {
+    const handle = (request: CameraNavigationRequest): void => {
+      const orbit = controls.current
+      if (!orbit) return
+      let current = get().camera as NavigationCamera
+      if (['begin', 'projection', 'axis', 'frame', 'restore'].includes(request.type)) {
+        transition.current = null
+        stopCameraInertia(current, orbit)
+      }
+      if (request.type === 'zoom') zoomCamera(current, orbit, request.dy)
+      if (request.type === 'pan')
+        panCamera(current, orbit, request.dx, request.dy, get().size.height)
+      if (request.type === 'orbit') orbitCamera(current, orbit, request.yaw, request.pitch)
+      if (
+        request.type === 'projection' ||
+        (request.type === 'axis' && !(current instanceof OrthographicCamera)) ||
+        (request.type === 'dolly' && current instanceof OrthographicCamera)
+      ) {
+        const { width, height } = get().size
+        const next = toggleCameraProjection(
+          current,
+          perspective.current,
+          orbit,
+          width / Math.max(height, 1)
+        )
+        set({ camera: next })
+        current = next
+        onProjectionChange?.(next instanceof OrthographicCamera)
+      }
+      if (request.type === 'dolly') dollyCamera(current, orbit, request.dy)
+      if (request.type === 'axis') {
+        transition.current = {
+          advance: createCompassTransition(current, orbit, request.direction, false),
+          elapsed: 0,
+          duration: 0.45
+        }
+      }
+      if (request.type === 'frame') {
+        const bounds = new Box3(),
+          point = new Vector3()
+        const rows = request.selected
+          ? world.computers.filter((row) => selectedIds.includes(row.id))
+          : [...world.computers, ...world.blocks]
+        for (const row of rows) bounds.expandByPoint(point.set(row.x, row.y, row.z))
+        if (!bounds.isEmpty()) frameCamera(current, orbit, bounds.expandByScalar(0.5))
+      }
+      if (request.type === 'restore') {
+        restoreCameraPose(request.pose, orbit)
+        set({ camera: request.pose.camera })
+        onProjectionChange?.(request.pose.camera instanceof OrthographicCamera)
+      }
+      get().invalidate()
+    }
+    execute.current = handle
+    if (navigation) navigation.current = handle
+    return () => {
+      if (navigation) navigation.current = null
+    }
+  }, [navigation, get, set, onProjectionChange, world.computers, world.blocks, selectedIds])
+
+  useEffect(() => {
+    if (!active) return
+    return blenderMouseNavigation(
+      canvas,
+      () => ({ camera: get().camera as NavigationCamera, controls: controls.current }),
+      (request) => execute.current(request)
+    )
+  }, [active, canvas, get])
+
+  useEffect(() => {
+    if (camera instanceof OrthographicCamera && size.width > 0 && size.height > 0) {
+      const half = (camera.top - camera.bottom) / 2
+      camera.left = (-half * size.width) / Math.max(size.height, 1)
+      camera.right = -camera.left
+      camera.updateProjectionMatrix()
+    }
+  }, [camera, size.width, size.height])
 
   useEffect(() => {
     if (!world.ready || !controls.current || (framed.current && lastFocus.current === focus)) return
@@ -62,9 +178,15 @@ export function WorldCamera({
   }, [world.ready, world.computers, world.blocks, focus, camera])
 
   useEffect(() => {
-    if (view && controls.current) {
+    if (view && view !== lastView.current && controls.current) {
+      lastView.current = view
       transition.current = {
-        advance: createCompassTransition(camera, controls.current, view.direction),
+        advance: createCompassTransition(
+          camera,
+          controls.current,
+          view.direction,
+          view.toggleOpposite
+        ),
         elapsed: 0,
         duration: 0.45
       }
@@ -81,7 +203,10 @@ export function WorldCamera({
 
   return (
     <OrbitControls
+      makeDefault
       ref={controls}
+      camera={perspective.current}
+      mouseButtons={NO_MOUSE_ACTIONS}
       onStart={() => {
         transition.current = null
       }}
@@ -101,9 +226,16 @@ function Map({
   accountOpen,
   controlUserId,
   accountUsername,
+  onLogout,
+  onRestoreWorld,
+  onCompassXYZChange,
   sharedControl,
   worlds,
-  onWorldChange
+  onWorldChange,
+  workspaceView = 'viewport',
+  onWorkspaceViewChange,
+  codeDraft = '',
+  onCodeDraftChange
 }: {
   worldId: number
   dimension: string
@@ -112,79 +244,158 @@ function Map({
   accountOpen: boolean
   controlUserId: number
   accountUsername?: string
+  onLogout?: () => void
+  onRestoreWorld?: (worldId: number, dimension: string) => Promise<void> | void
+  onCompassXYZChange?: (value: boolean) => void
   sharedControl: boolean
   worlds: Account['worlds']
   onWorldChange: (id: number) => void
-}): React.JSX.Element {
+} & WorkspaceProps): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
   const blockTooltip = useRef<HTMLDivElement>(null)
   const [statistics, setStatistics] = useState({ blocks: 0, turtles: 0, vertices: 0 })
-  const [view, setView] = useState<{ direction: CompassDirection } | null>(null)
+  const [editorLoading, setEditorLoading] = useState(false)
+  const [orthographic, setOrthographic] = useState(false)
+  const navigation = useRef<((request: CameraNavigationRequest) => void) | null>(null)
+  const navigate = useCallback(
+    (request: CameraNavigationRequest) => navigation.current?.(request),
+    []
+  )
+  const assetsLoading = useProgress((state) => state.active)
+  const [view, setView] = useState<{
+    direction: CompassDirection
+    toggleOpposite?: boolean
+  } | null>(null)
   const world = useWorldStream(worldId, dimension)
-  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const selection = useDeviceSelection(world.computers)
+  const selectedId = selection.singleId
+  const setSelectedId = selection.selectOne
   const [focus, setFocus] = useState<{ x: number; y: number; z: number; request: number } | null>(
     null
   )
   const turtles = world.computers.filter((row) => row.type === 'turtle')
+  const fileSource = {
+    computer: world.computers.find((row) => row.id === selectedId),
+    live: world.status === 'live',
+    ownerId: controlUserId,
+    worldId,
+    dimension
+  }
+  const turtleFile = useTurtleFile(fileSource)
   const focusTurtle = (computer: ComputerData) => {
     setSelectedId(computer.id)
     setFocus({ x: computer.x, y: computer.y, z: computer.z, request: Date.now() })
   }
 
   return (
-    <ResizableWorldLayout>
+    <ResizableWorldLayout
+      filesActive={workspaceView === 'code-editor'}
+      filesPanel={
+        <TurtleFileTree
+          active={workspaceView === 'code-editor'}
+          source={fileSource}
+          onOpenFile={(path) => void turtleFile.open(path)}
+          openedPath={turtleFile.file?.path}
+          openingFile={turtleFile.loading}
+          fileError={turtleFile.error}
+        />
+      }
+    >
       <div className="world-viewport">
-        <Canvas
-          camera={{
-            position: [50, SEA_LEVEL + 50, 50],
-            fov: 75,
-            near: 0.1,
-            far: VIEW_DISTANCE * 2
-          }}
-        >
-          <WorldEnvironment />
-          <ambientLight intensity={0.7} />
-          <directionalLight position={[10, 100, 5]} intensity={1} />
-          <WorldGrid />
-          <TerrainBlocks blocks={world.blocks} />
-          <BlockHover blocks={world.blocks} computers={world.computers} tooltip={blockTooltip} />
-          {turtles.map((computer) => (
-            <Turtle
-              key={computer.id}
-              computer={computer}
-              live={world.status === 'live'}
-              selected={selectedId === computer.id}
-              onSelect={() => setSelectedId(computer.id)}
-              onFocus={() => focusTurtle(computer)}
+        <div className="viewport-scene" hidden={workspaceView !== 'viewport'}>
+          <Canvas
+            frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
+            camera={{
+              position: [50, SEA_LEVEL + 50, 50],
+              fov: 75,
+              near: 0.1,
+              far: VIEW_DISTANCE * 2
+            }}
+          >
+            <WorldEnvironment />
+            <ambientLight intensity={0.7} />
+            <directionalLight position={[10, 100, 5]} intensity={1} />
+            <WorldGrid />
+            <TerrainBlocks blocks={world.blocks} />
+            <BlockHover blocks={world.blocks} computers={world.computers} tooltip={blockTooltip} />
+            {turtles.map((computer) => (
+              <Turtle
+                key={computer.id}
+                computer={computer}
+                live={world.status === 'live'}
+                selected={selection.ids.includes(computer.id)}
+                onSelect={(modifiers) => selection.selectFromMap(computer.id, modifiers)}
+                onFocus={() => focusTurtle(computer)}
+              />
+            ))}
+            <WorldCamera
+              world={world}
+              focus={focus}
+              view={view}
+              navigation={navigation}
+              onProjectionChange={setOrthographic}
+              selectedIds={selection.ids}
+              active={workspaceView === 'viewport'}
             />
-          ))}
-          <WorldCamera world={world} focus={focus} view={view} />
-          <CompassCamera compass={compass} />
-          <ViewportStatisticsSampler onChange={setStatistics} />
-        </Canvas>
-        <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
-        <ViewportToolbar accountId={controlUserId} accountUsername={accountUsername} />
-        <ViewportOrientation
-          onSelectTurtle={(computer) => {
-            setSelectedId(computer.id)
-            focusTurtle(computer)
-            document.getElementById('device-explorer')?.focus()
-          }}
-          computers={world.computers}
-          status={world.status}
-          compass={compass}
-          xyz={compassXYZ}
-          onView={(direction) => setView({ direction })}
+            <CompassCamera compass={compass} />
+            <ViewportStatisticsSampler onChange={setStatistics} />
+          </Canvas>
+          <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
+          <ViewportOrientation
+            onNavigate={navigate}
+            orthographic={orthographic}
+            active={workspaceView === 'viewport'}
+            onSelectTurtle={(computer) => {
+              setSelectedId(computer.id)
+              focusTurtle(computer)
+              document.getElementById('device-explorer')?.focus()
+            }}
+            computers={world.computers}
+            status={world.status}
+            compass={compass}
+            xyz={compassXYZ}
+            onView={(direction, toggleOpposite) => setView({ direction, toggleOpposite })}
+          />
+        </div>
+        <ViewportToolbar
+          accountId={controlUserId}
+          accountUsername={accountUsername}
+          onLogout={onLogout}
+          worldId={worldId}
+          dimension={dimension}
+          onRestoreWorld={onRestoreWorld}
+          onAccount={onAccount}
+          accountOpen={accountOpen}
+          compassXYZ={compassXYZ}
+          onCompassXYZChange={onCompassXYZChange}
+          onFocusExplorer={() => document.getElementById('device-explorer')?.focus()}
+          workspaceView={workspaceView}
+          onWorkspaceViewChange={onWorkspaceViewChange}
+        />
+        <WorkspaceEditor
+          active={workspaceView === 'code-editor'}
+          code={codeDraft}
+          onChange={(value) => onCodeDraftChange?.(value)}
+          onLoadingChange={setEditorLoading}
+          file={turtleFile.file}
+          onCloseFile={turtleFile.close}
+        />
+        <ViewportLoading
+          loading={
+            workspaceView === 'viewport'
+              ? world.status !== 'live' || assetsLoading
+              : editorLoading || turtleFile.loading
+          }
         />
       </div>
       <DeviceExplorer
         computers={world.computers}
         status={world.status}
         selectedId={selectedId}
+        selectedIds={selection.ids}
+        onSelectionChange={selection.selectMany}
         onSelect={setSelectedId}
         onFocus={focusTurtle}
-        onAccount={onAccount}
-        accountOpen={accountOpen}
         canControl={(computer) => computer.owner_id === controlUserId || sharedControl}
         worldId={worldId}
         dimension={dimension}
@@ -195,9 +406,14 @@ function Map({
         logs={world.logs}
         computers={world.computers}
         selectedId={selectedId}
+        selectedIds={selection.ids}
         onSelect={setSelectedId}
       />
-      <ViewportStatisticsFooter statistics={statistics} />
+      <ViewportStatisticsFooter
+        statistics={
+          workspaceView === 'viewport' ? statistics : { blocks: 0, turtles: 0, vertices: 0 }
+        }
+      />
     </ResizableWorldLayout>
   )
 }

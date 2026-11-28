@@ -49,17 +49,22 @@ export function BlockHover({
       pointer.current.inside = false
       hide()
     }
+    const track = (event: PointerEvent) => {
+      if (event.target === canvas) move(event)
+      else leave()
+    }
     canvas.addEventListener('pointerenter', move)
-    canvas.addEventListener('pointermove', move)
-    canvas.addEventListener('pointerdown', move)
-    canvas.addEventListener('pointerup', move)
+    // Observe before captured navigation consumes the canvas event.
+    window.addEventListener('pointermove', track, true)
+    window.addEventListener('pointerdown', track, true)
+    window.addEventListener('pointerup', track, true)
     canvas.addEventListener('pointerleave', leave)
     canvas.addEventListener('pointercancel', leave)
     return () => {
       canvas.removeEventListener('pointerenter', move)
-      canvas.removeEventListener('pointermove', move)
-      canvas.removeEventListener('pointerdown', move)
-      canvas.removeEventListener('pointerup', move)
+      window.removeEventListener('pointermove', track, true)
+      window.removeEventListener('pointerdown', track, true)
+      window.removeEventListener('pointerup', track, true)
       canvas.removeEventListener('pointerleave', leave)
       canvas.removeEventListener('pointercancel', leave)
       hide()

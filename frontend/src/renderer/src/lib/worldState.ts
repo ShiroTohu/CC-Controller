@@ -21,6 +21,8 @@ export interface ComputerData {
   fuel?: number | 'unlimited' | null
   owner_id?: number
   program_control?: boolean
+  filesystem?: boolean
+  file_read?: boolean
   program_status?: 'idle' | 'exploring' | 'pausing' | 'busy' | null
   online: boolean
   last_online: string
@@ -46,6 +48,7 @@ export interface WorldState {
 export type WorldEvent =
   | { message: 'reset'; data: Record<string, never> }
   | { message: 'snapshot'; data: Omit<WorldState, 'ready'> }
+  | { message: 'devices'; data: Pick<WorldState, 'computers' | 'logs'> }
   | { message: 'computer'; data: ComputerData }
   | { message: 'block'; data: BlockData }
   | { message: 'log'; data: TurtleLog }
@@ -67,6 +70,10 @@ export function worldBatchReducer(state: WorldState, events: WorldEvent[]): Worl
     switch (event.message) {
       case 'reset':
         next = initialWorld
+        blocks = computers = logs = undefined
+        break
+      case 'devices':
+        next = { ...initialWorld, ...event.data, logs: event.data.logs.slice(-LOG_LIMIT) }
         blocks = computers = logs = undefined
         break
       case 'snapshot':

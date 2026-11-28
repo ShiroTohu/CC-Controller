@@ -12,16 +12,67 @@
       import { DeviceExplorer } from '../src/components/DeviceExplorer'
       import { TurtleLogPanel } from '../src/components/TurtleLogPanel'
       import { ResizableWorldLayout } from '../src/components/ResizableWorldLayout'
+      import { ViewportToolbar } from '../src/components/ViewportToolbar'
       import { Canvas, useThree } from '@react-three/fiber'
       import { WorldCamera } from '../src/components/Map'
       import { Turtle } from '../src/components/Turtle'
       import { WorldEnvironment, WorldGrid } from '../src/components/WorldGrid'
+      import { useDeviceSelection } from '../src/hooks/useDeviceSelection'
       import '../src/assets/app.css'
       window.programRequests = []
       window.folderRequests = []
+      window.enrollmentRequests = []
+      window.enrollmentReplies = []
+      window.programBatchRequests = []
+      window.programBatchReplies = []
       let folderStore = JSON.parse(sessionStorage.getItem('cc-folder-test-store') || '{}')
       const originalFetch = window.fetch
       window.fetch = (url, options) => {
+        if (String(url).includes('/computers/program-batch?')) {
+          window.programBatchRequests.push({ url, body: JSON.parse(options.body) })
+          return new Promise((resolve) =>
+            window.programBatchReplies.push((body, status = 200) =>
+              resolve(Response.json(body, { status }))
+            )
+          )
+        }
+        if (url === '/api/v1/enrollment-keys') {
+          window.enrollmentRequests.push({
+            url,
+            method: options.method,
+            body: JSON.parse(options.body)
+          })
+          return new Promise((resolve) =>
+            window.enrollmentReplies.push((body, status = 200) =>
+              resolve(Response.json(body, { status }))
+            )
+          )
+        }
+        if (url === '/api/v1/auth/minecraft-profile')
+          return Promise.resolve(
+            Response.json({
+              uuid: null,
+              username: null,
+              has_skin: false,
+              show_hat: true,
+              skin_version: null,
+              updated_at: null
+            })
+          )
+        if (String(url).includes('/explorer/folders/move?')) {
+          const parsed = new URL(url, location.origin)
+          const key = parsed.searchParams.get('world_id') + ':' + parsed.searchParams.get('dimension')
+          const body = JSON.parse(options.body)
+          window.folderRequests.push({ url, method: options.method, body })
+          if (window.failFolderMove) return Promise.resolve(Response.json({ detail: 'Test move failure' }, { status: 503 }))
+          const folders = folderStore[key] || []
+          folderStore[key] = folders.map(folder => ({ ...folder,
+            computer_ids: [...(folder.computer_ids || []).filter(id => !body.computer_ids.includes(id)),
+              ...(folder.id === body.folder_id ? body.computer_ids : [])]
+          }))
+          sessionStorage.setItem('cc-folder-test-store', JSON.stringify(folderStore))
+          return Promise.resolve(Response.json(folderStore[key]))
+        }
         if (/\/explorer\/folders\/\d+\?/.test(String(url))) {
           window.folderRequests.push({ url, method: options?.method })
           const parsed = new URL(url, location.origin),
@@ -34,6 +85,7 @@
               new Response(JSON.stringify({ detail: 'Folder not found' }), { status: 404 })
             )
           if (options.method === 'DELETE') {
+            if (folder.computer_ids?.length) return Promise.resolve(Response.json({ detail: 'Move devices out first' }, { status: 409 }))
             folderStore[key] = folders.filter((item) => item.id !== id)
             sessionStorage.setItem('cc-folder-test-store', JSON.stringify(folderStore))
             return Promise.resolve(new Response(null, { status: 204 }))
@@ -47,7 +99,7 @@
                 status: 409
               })
             )
-          const renamed = { id, name }
+          const renamed = { ...folder, name }
           folderStore[key] = folders.map((item) => (item.id === id ? renamed : item))
           sessionStorage.setItem('cc-folder-test-store', JSON.stringify(folderStore))
           return Promise.resolve(new Response(JSON.stringify(renamed), { status: 200 }))
@@ -141,14 +193,24 @@
         const [status, setStatus] = React.useState('live')
         const [accountOpen, setAccountOpen] = React.useState(false)
         const [controlAllowed, setControlAllowed] = React.useState(true)
-        const [selectedId, onSelect] = React.useState(null)
+        const selection = useDeviceSelection(computers)
+        const selectedId = selection.singleId
+        const onSelect = selection.selectOne
         const [focus, setFocus] = React.useState(null)
         const focusTurtle = (computer) => {
+          onSelect(computer.id)
           window.focusedDevice = computer.id
           window.deviceFocusPoint = { x: computer.x, y: computer.y, z: computer.z }
           setFocus({ ...window.deviceFocusPoint, request: Date.now() })
         }
-        window.deviceFixture = { setComputers, setStatus, onSelect, initial, setControlAllowed }
+        window.deviceFixture = {
+          setComputers,
+          setStatus,
+          onSelect,
+          initial,
+          setControlAllowed,
+          selectedIds: selection.ids
+        }
         return React.createElement(
           ResizableWorldLayout,
           null,
@@ -166,8 +228,8 @@
                     key: computer.id,
                     computer,
                     live: status === 'live',
-                    selected: selectedId === computer.id,
-                    onSelect: () => onSelect(computer.id),
+                    selected: selection.ids.includes(computer.id),
+                    onSelect: (modifiers) => selection.selectFromMap(computer.id, modifiers),
                     onFocus: () => focusTurtle(computer)
                   })
                 ),
@@ -180,11 +242,22 @@
               React.createElement(WorldEnvironment),
               React.createElement(WorldGrid)
             ),
+            React.createElement(ViewportToolbar, {
+              accountId: 1,
+              accountUsername: 'Tester',
+              accountOpen,
+              onAccount: () => setAccountOpen((open) => !open),
+              worldId: 1,
+              worlds: [{ id: 1, name: 'Fixture world' }],
+              onWorldChange: (id) => {
+                window.selectedWorld = id
+              }
+            }),
             React.createElement(
               'button',
               {
                 id: 'select-on-map',
-                style: { position: 'absolute', top: 10, left: 10 },
+                style: { position: 'absolute', top: 40, left: 10 },
                 onClick: () => onSelect(2)
               },
               'Select Scout on map'
@@ -194,23 +267,34 @@
             computers,
             status,
             selectedId,
+            selectedIds: selection.ids,
+            onSelectionChange: selection.selectMany,
             onSelect,
-            accountOpen,
-            onAccount: () => setAccountOpen((open) => !open),
             canControl: () => controlAllowed,
             worldId: 1,
-            worlds: [{ id: 1, name: 'Fixture world' }],
+            worlds: [
+              { id: 1, name: 'Fixture world' },
+              { id: 2, name: 'Second enrollment world' }
+            ],
             onWorldChange: (id) => {
               window.selectedWorld = id
             },
             dimension: 'minecraft:overworld',
             onFocus: focusTurtle
           }),
-          React.createElement(TurtleLogPanel, { logs, computers, selectedId, onSelect }),
+          React.createElement(TurtleLogPanel, {
+            logs,
+            computers,
+            selectedId,
+            selectedIds: selection.ids,
+            onSelect
+          }),
           React.createElement('footer', { className: 'world-footer' }, 'Statistics')
         )
       }
-      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+      createRoot(document.getElementById('root')).render(
+        React.createElement(React.StrictMode, null, React.createElement(Fixture))
+      )
     </script>
   </body>
 </html>

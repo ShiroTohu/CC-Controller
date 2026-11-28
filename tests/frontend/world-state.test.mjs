@@ -11,6 +11,19 @@ test('snapshot replaces stale state after reconnect', () => {
   assert.deepEqual(fresh, { ...initialWorld, ready: true })
 })
 
+test('early devices are visible without marking terrain ready or retaining an older map', () => {
+  const stale = {...initialWorld,blocks:[{x:10,y:63,z:0,name:'stone'}],ready:true}
+  const early = worldReducer(stale,{message:'devices',data:{computers:[computer],logs:[]}})
+  assert.deepEqual(early,{computers:[computer],blocks:[],logs:[],ready:false})
+  const complete = worldReducer(early,{message:'snapshot',data:{computers:[computer],logs:[],blocks:[{x:20,y:63,z:0,name:'stone'}]}})
+  assert.equal(complete.ready,true)
+  assert.deepEqual(complete.computers,[computer])
+  assert.equal(complete.blocks[0].x,20)
+  const updated = worldReducer(complete,{message:'computer',data:{...computer,x:20}})
+  assert.equal(updated.blocks.length,0,'Buffered movement still clears occupied terrain after the snapshot')
+  assert.deepEqual(worldReducer(updated,{message:'reset',data:{}}),initialWorld)
+})
+
 test('authorization reset discards all private data', () => {
   const stale = { ...initialWorld, computers: [computer], logs: [{ id: 1, message: 'Private' }], ready: true }
   assert.deepEqual(worldReducer(stale, { message: 'reset', data: {} }), initialWorld)

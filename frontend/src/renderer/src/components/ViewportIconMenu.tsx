@@ -1,14 +1,96 @@
-import { useState } from 'react'
-import { IconCube } from '@tabler/icons-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  IconPointer2,
+  IconGrid3x3,
+  IconBoxOff,
+  IconDimensions,
+  IconCubePlus,
+  IconZoomIn,
+  IconArrowsMove,
+  IconPerspective
+} from '@tabler/icons-react'
+import type { CameraNavigationRequest } from '../lib/cameraNavigation'
 
-/** Visual slots only: no camera, turtle, or server actions are assigned yet. */
-export function ViewportIconMenu(): React.JSX.Element {
+/** Camera navigation on the right; reserved editing tools on the left. */
+export function ViewportIconMenu({
+  placement = 'gizmo',
+  onNavigate,
+  orthographic = false
+}: {
+  placement?: 'gizmo' | 'left'
+  onNavigate?: (request: CameraNavigationRequest) => void
+  orthographic?: boolean
+}): React.JSX.Element {
   const [focused, setFocused] = useState(0)
+  const root = useRef<HTMLDivElement>(null)
+  const [scale, setScale] = useState(1)
+  const drag = useRef<{
+    pointerId: number
+    index: number
+    x: number
+    y: number
+    button: HTMLButtonElement
+  } | null>(null)
+  const finishDrag = useCallback(() => {
+    const current = drag.current
+    drag.current = null
+    if (current?.button.hasPointerCapture(current.pointerId))
+      current.button.releasePointerCapture(current.pointerId)
+  }, [])
+  const enabled = placement === 'gizmo' && !!onNavigate
+  useEffect(() => {
+    if (!enabled) finishDrag()
+    window.addEventListener('blur', finishDrag)
+    return () => {
+      finishDrag()
+      window.removeEventListener('blur', finishDrag)
+    }
+  }, [enabled, finishDrag])
+  const tools =
+    placement === 'left'
+      ? [
+          { label: 'Cursor', icon: IconPointer2 },
+          { label: 'Chunk select', icon: IconGrid3x3 },
+          { label: 'Mine', icon: IconBoxOff },
+          { label: 'Scale', icon: IconDimensions },
+          { label: 'Add cube', icon: IconCubePlus }
+        ]
+      : [
+          { label: 'Zoom', icon: IconZoomIn },
+          { label: 'Pan', icon: IconArrowsMove },
+          { label: 'Orthographic view', icon: IconPerspective }
+        ]
+  useLayoutEffect(() => {
+    if (placement !== 'left') return
+    const element = root.current!
+    const parent = element.parentElement!
+    const measure = (): void => {
+      const footer =
+        parseFloat(getComputedStyle(parent).getPropertyValue('--world-footer-height')) || 26
+      setScale(
+        Math.max(
+          0,
+          Math.min(
+            1,
+            (parent.clientHeight - footer - 20) / element.offsetHeight,
+            (parent.clientWidth - 20) / element.offsetWidth
+          )
+        )
+      )
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(parent)
+    observer.observe(element)
+    measure()
+    return () => observer.disconnect()
+  }, [placement])
   return (
     <div
-      className="viewport-icon-menu"
+      className={`viewport-icon-menu${placement === 'left' ? ' viewport-icon-menu-left' : ''}`}
+      ref={root}
+      style={placement === 'left' ? { transform: `scale(${scale})` } : undefined}
       role="toolbar"
-      aria-label="Viewport placeholder tools"
+      aria-label={placement === 'left' ? 'Viewport tools' : 'Camera navigation'}
       aria-orientation="vertical"
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
@@ -33,17 +115,87 @@ export function ViewportIconMenu(): React.JSX.Element {
         buttons[next].focus()
       }}
     >
-      {[0, 1, 2].map((index) => (
+      {tools.map(({ label, icon: Icon }, index) => (
         <button
           key={index}
           type="button"
-          aria-label={`Cube tool ${index + 1} (placeholder)`}
-          aria-disabled="true"
-          title="Placeholder — no action configured"
+          aria-label={label}
+          aria-disabled={
+            placement === 'left' ? (index === 0 ? undefined : true) : !enabled || undefined
+          }
+          aria-pressed={placement === 'left' ? index === 0 : index === 2 ? orthographic : undefined}
+          data-navigation-tool={
+            placement === 'gizmo' ? ['zoom', 'pan', 'projection'][index] : undefined
+          }
+          title={
+            placement === 'gizmo'
+              ? [
+                  'Drag up/down to zoom; Enter zooms in, Shift+Enter zooms out',
+                  'Drag to pan; Shift+arrow keys pan',
+                  orthographic ? 'Switch to perspective view' : 'Switch to orthographic view'
+                ][index]
+              : index === 0
+                ? 'Cursor — default tool'
+                : `${label} — not implemented yet`
+          }
           tabIndex={focused === index ? 0 : -1}
           onFocus={() => setFocused(index)}
+          onBlur={finishDrag}
+          onPointerDown={(event) => {
+            event.stopPropagation()
+            if (!enabled || index === 2 || event.button !== 0) return
+            event.preventDefault()
+            event.currentTarget.focus({ preventScroll: true })
+            finishDrag()
+            drag.current = {
+              pointerId: event.pointerId,
+              index,
+              x: event.clientX,
+              y: event.clientY,
+              button: event.currentTarget
+            }
+            event.currentTarget.setPointerCapture(event.pointerId)
+            onNavigate?.({ type: 'begin' })
+          }}
+          onPointerMove={(event) => {
+            const current = drag.current
+            if (!current || current.pointerId !== event.pointerId) return
+            event.preventDefault()
+            event.stopPropagation()
+            const dx = event.clientX - current.x,
+              dy = event.clientY - current.y
+            current.x = event.clientX
+            current.y = event.clientY
+            onNavigate?.(current.index === 0 ? { type: 'zoom', dy } : { type: 'pan', dx, dy })
+          }}
+          onPointerUp={finishDrag}
+          onPointerCancel={finishDrag}
+          onLostPointerCapture={finishDrag}
+          onClick={(event) => {
+            if (!enabled) return
+            if (index === 2) onNavigate?.({ type: 'projection' })
+            else if (index === 0 && event.detail === 0) {
+              onNavigate?.({ type: 'begin' })
+              onNavigate?.({ type: 'zoom', dy: event.shiftKey ? 30 : -30 })
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && drag.current) {
+              event.preventDefault()
+              event.stopPropagation()
+              finishDrag()
+              return
+            }
+            if (!enabled || index === 2 || !event.shiftKey || !event.key.startsWith('Arrow')) return
+            event.preventDefault()
+            event.stopPropagation()
+            onNavigate?.({ type: 'begin' })
+            const dx = event.key === 'ArrowLeft' ? -20 : event.key === 'ArrowRight' ? 20 : 0
+            const dy = event.key === 'ArrowUp' ? -20 : event.key === 'ArrowDown' ? 20 : 0
+            onNavigate?.(index === 0 ? { type: 'zoom', dy } : { type: 'pan', dx, dy })
+          }}
         >
-          <IconCube size={20} stroke={1.5} aria-hidden="true" focusable="false" />
+          <Icon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
         </button>
       ))}
     </div>
