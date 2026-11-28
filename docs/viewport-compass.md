@@ -1,11 +1,19 @@
 # Viewport orientation
 
 The default orb labels are **+X/−X, +Y/−Y, +Z/−Z**. To use cardinal labels,
-open **Access settings → World / dimension** and turn off **XYZ gizmo labels**.
+open **Account → World / dimension** and turn off **XYZ gizmo labels**.
 This is a local display option; it does not change world coordinates or camera
 behavior. It resets to XYZ on page reload.
 
-The top-right of the 3D viewport has a camera-linked orientation gizmo. It stays
+The top of the 3D viewport has a full-viewport-width **toolbar banner**, with the
+same measured height as the footer. Its dark background is 80% opaque so the map
+shows through slightly. It overlays the canvas, has no resize/collapse control,
+and remains the same height when space is tight. It is intentionally empty for now;
+`ViewportToolbar` accepts children for future buttons/actions without adding
+placeholder commands. Toolbar pointer interactions do not begin a map drag.
+
+The top-right of the 3D viewport, below the toolbar with a 10 px gap, has a
+camera-linked orientation gizmo. It stays
 inside the viewport, beside (not over) the turtle diagnostics panel, and does not
 intercept mouse or touch controls outside the orbs.
 
@@ -46,6 +54,8 @@ passthrough, label switching, rotation during an actual camera drag, click-to-vi
 keyboard views, hover without movement, and repeated-axis inversion.
 
 `tests/frontend/compass-style-smoke.mjs` provides a frontend-only browser check of
-the compact size, filled colors, removed rings/hub/legend, and orb interactions.
+the compact size, filled colors, removed rings/hub/legend, and orb interactions,
+plus the translucent toolbar and its button slot. The device-explorer smoke test
+also checks footer-matched toolbar height and gizmo separation on desktop/mobile.
 It uses Vite on port 15173 and Chromium remote debugging on port 19222; no backend
 or Minecraft connection is needed.
