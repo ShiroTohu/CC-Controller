@@ -24,6 +24,12 @@ def png(size=(64, 64)):
     return output.getvalue()
 
 
+def corrupt_png():
+    data = bytearray(png())
+    data[data.index(b"IDAT") + 4] ^= 1
+    return bytes(data)
+
+
 @pytest.fixture
 def mojang(monkeypatch):
     state = {
@@ -41,9 +47,11 @@ def mojang(monkeypatch):
             raise httpx.ConnectError("Test offline", request=request)
         if state["status"] != 200:
             return httpx.Response(state["status"])
-        if request.url.host == "api.mojang.com":
+        if request.url.host == "api.minecraftservices.com":
             return httpx.Response(200, json={"id": UUID, "name": state["name"]})
         if request.url.host == "sessionserver.mojang.com":
+            if "profile_response" in state:
+                return httpx.Response(200, content=state["profile_response"])
             value = {"profileId": state.get("profile_id", UUID), "textures": {}}
             if state["texture"] is not None:
                 value["textures"]["SKIN"] = {"url": state["texture"]}
@@ -135,7 +143,7 @@ def test_refresh_uses_uuid_even_when_old_username_changes(client, mojang):
     assert second.json()["username"] == "NewPlayerName"
     assert second.json()["uuid"] == first["uuid"]
     assert second.json()["skin_version"] != first["skin_version"]
-    assert sum("api.mojang.com/" in url for url in mojang["calls"]) == 1
+    assert sum("api.minecraftservices.com/" in url for url in mojang["calls"]) == 1
 
 
 def test_uuid_input_skips_username_lookup_and_legacy_png_is_normalized(client, mojang):
@@ -248,7 +256,8 @@ def test_texture_url_cannot_be_used_for_ssrf(client, mojang, url):
 
 
 @pytest.mark.parametrize(
-    "content", [b"not png", png((16, 16)), png()[:30], b"x" * (256 * 1024 + 1)]
+    "content",
+    [b"not png", png((16, 16)), png()[:30], corrupt_png(), b"x" * (256 * 1024 + 1)],
 )
 def test_invalid_or_oversized_png_is_never_cached(client, session, mojang, content):
     mojang["png"] = content
@@ -287,3 +296,33 @@ def test_manual_update_rate_limit(client, mojang):
     count = len(mojang["calls"])
     assert client.put(URL, json={"identity": UUID}).status_code == 429
     assert len(mojang["calls"]) == count
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"not json",
+        b"x" * (64 * 1024 + 1),
+        b"{}",
+        json.dumps({"id": UUID, "name": "TestPlayer", "properties": []}).encode(),
+        json.dumps(
+            {
+                "id": UUID,
+                "name": "TestPlayer",
+                "properties": [{"name": "textures", "value": "not-base64!"}],
+            }
+        ).encode(),
+    ],
+)
+def test_malformed_profile_response_never_replaces_cache(
+    client, session, mojang, payload
+):
+    mojang["profile_response"] = payload
+    assert client.put(URL, json={"identity": UUID}).status_code == 502
+    assert session.get(MinecraftProfile, 1) is None
+
+
+def test_hat_settings_are_strict_and_reject_identity_changes(client, mojang):
+    assert client.patch(URL, json={"show_hat": "false"}).status_code == 422
+    assert client.patch(URL, json={"show_hat": False, "uuid": UUID}).status_code == 422
+    assert mojang["calls"] == []

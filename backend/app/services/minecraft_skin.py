@@ -85,7 +85,8 @@ async def fetch_minecraft_skin(identity):
                 lookup = json.loads(
                     await bounded_get(
                         client,
-                        "https://api.mojang.com/users/profiles/minecraft/" + identity,
+                        "https://api.minecraftservices.com/minecraft/profile/lookup/name/"
+                        + identity,
                         JSON_LIMIT,
                         missing_profile=True,
                     )
@@ -106,7 +107,7 @@ async def fetch_minecraft_skin(identity):
                 r"[A-Za-z0-9_]{1,16}", profile["name"]
             ):
                 raise ValueError("Invalid Mojang profile")
-            properties = profile.get("properties", [])
+            properties = profile["properties"]
             encoded = next(
                 (
                     item["value"]
@@ -115,6 +116,8 @@ async def fetch_minecraft_skin(identity):
                 ),
                 None,
             )
+            if encoded is None:
+                raise ValueError("Missing texture property")
             png = None
             if encoded is not None:
                 textures = json.loads(base64.b64decode(encoded, validate=True))
@@ -137,6 +140,8 @@ async def fetch_minecraft_skin(identity):
         )
     except (
         ValueError,
+        SyntaxError,
+        RecursionError,
         KeyError,
         TypeError,
         AttributeError,
