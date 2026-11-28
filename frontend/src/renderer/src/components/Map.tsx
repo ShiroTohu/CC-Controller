@@ -15,6 +15,7 @@ import { ViewportToolbar } from './ViewportToolbar'
 import { ViewportOrientation } from './ViewportOrientation'
 import { useWorldStream } from '../hooks/useWorldStream'
 import type { ComputerData, WorldState } from '../lib/worldState'
+import type { Account } from '../lib/api'
 import { createCompassTransition } from '../lib/compass'
 import type { CompassDirection } from '../lib/compass'
 import { createTurtleFocus, TURTLE_FOCUS_SECONDS } from '../lib/cameraFocus'
@@ -99,7 +100,9 @@ function Map({
   onAccount,
   accountOpen,
   controlUserId,
-  sharedControl
+  sharedControl,
+  worlds,
+  onWorldChange
 }: {
   worldId: number
   dimension: string
@@ -108,6 +111,8 @@ function Map({
   accountOpen: boolean
   controlUserId: number
   sharedControl: boolean
+  worlds: Account['worlds']
+  onWorldChange: (id: number) => void
 }): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
   const blockTooltip = useRef<HTMLDivElement>(null)
@@ -175,6 +180,8 @@ function Map({
         canControl={(computer) => computer.owner_id === controlUserId || sharedControl}
         worldId={worldId}
         dimension={dimension}
+        worlds={worlds}
+        onWorldChange={onWorldChange}
       />
       <TurtleLogPanel
         logs={world.logs}

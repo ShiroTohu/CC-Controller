@@ -3,6 +3,8 @@ import { Tree } from 'react-arborist'
 import type { NodeRendererProps, RowRendererProps, TreeApi } from 'react-arborist'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
+import type { ExplorerFolder } from '../hooks/useExplorerFolders'
+import { IconFolder } from '@tabler/icons-react'
 
 import { deviceName, deviceType, connection, deviceMatchesSearch } from '../lib/devicePresentation'
 
@@ -10,6 +12,8 @@ type DeviceNode = {
   id: string
   name: string
   computer?: ComputerData
+  folder?: ExplorerFolder
+  deviceCount?: number
   children?: DeviceNode[]
 }
 const DeviceTreeContext = createContext<{
@@ -25,24 +29,31 @@ function DeviceRow({
 }: RowRendererProps<DeviceNode>): React.JSX.Element {
   const { status, onFocus } = useContext(DeviceTreeContext)
   const computer = node.data.computer
+  const folder = node.data.folder
+  const root = !computer && !folder
   return (
     <div
       {...attrs}
       style={{ ...attrs.style, minWidth: 0 }}
       ref={innerRef}
-      className={`device-tree-row ${computer ? `device-row-${node.rowIndex !== null && node.rowIndex % 2 === 0 ? 'dark' : 'light'}` : 'device-tree-root'} ${node.isFocused ? 'focused' : ''}`}
+      className={`device-tree-row ${root ? 'device-tree-root' : `device-row-${node.rowIndex !== null && node.rowIndex % 2 === 0 ? 'dark' : 'light'}`} ${node.isFocused ? 'focused' : ''}`}
       data-device-id={computer?.id}
-      data-device-root={computer ? undefined : true}
+      data-device-root={root ? true : undefined}
+      data-explorer-folder-id={folder?.id}
       aria-label={
         computer
           ? `${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connection(computer, status)}`
-          : 'Devices'
+          : folder
+            ? `Folder ${folder.name}`
+            : 'Devices'
       }
       aria-expanded={node.isInternal ? node.isOpen : undefined}
       title={
         computer
           ? `${deviceName(computer)}${computer.type === 'turtle' ? ' — Double-click to focus' : ''}`
-          : 'Expand or collapse devices'
+          : folder
+            ? `${folder.name} — Folder`
+            : 'Expand or collapse devices'
       }
       onFocus={(event) => {
         event.stopPropagation()
@@ -77,18 +88,9 @@ function DeviceNodeContent({ node, style }: NodeRendererProps<DeviceNode>): Reac
         <span aria-hidden="true" className="device-tree-chevron">
           {node.isOpen ? '▾' : '▸'}
         </span>
-        <svg
-          className="device-icon"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        >
-          <path d="M3 6h7l2 2h9v12H3zM3 6V4h7l2 2" />
-        </svg>
-        <span>Devices</span>
-        <span className="device-count">{node.children?.length || 0}</span>
+        <IconFolder className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+        <span className="device-tree-name">{node.data.name}</span>
+        {!node.data.folder && <span className="device-count">{node.data.deviceCount || 0}</span>}
       </div>
     )
   return (
@@ -132,7 +134,8 @@ export function DeviceTree({
   selectedId,
   onSelect,
   onFocus,
-  search = ''
+  search = '',
+  folders = []
 }: {
   computers: ComputerData[]
   status: StreamStatus
@@ -140,6 +143,7 @@ export function DeviceTree({
   onSelect: (id: number | null) => void
   onFocus: (computer: ComputerData) => void
   search?: string
+  folders?: ExplorerFolder[]
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const tree = useRef<TreeApi<DeviceNode>>(null)
@@ -157,20 +161,37 @@ export function DeviceTree({
       {
         id: 'devices',
         name: 'Devices',
-        children: computers.map((computer) => ({
-          id: String(computer.id),
-          name: deviceName(computer),
-          computer
-        }))
+        deviceCount: computers.length,
+        children: [
+          ...folders.map((folder) => ({
+            id: `folder:${folder.id}`,
+            name: folder.name,
+            folder,
+            children: []
+          })),
+          ...computers.map((computer) => ({
+            id: String(computer.id),
+            name: deviceName(computer),
+            computer
+          }))
+        ]
       }
     ],
-    [computers]
+    [computers, folders]
   )
   const context = useMemo(() => ({ status, onFocus }), [status, onFocus])
-  const hasMatches = computers.some((computer) => deviceMatchesSearch(computer, search))
+  const hasMatches =
+    computers.some((computer) => deviceMatchesSearch(computer, search)) ||
+    folders.some((folder) =>
+      search
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .every((term) => folder.name.toLowerCase().includes(term))
+    )
   return (
     <DeviceTreeContext.Provider value={context}>
-      {computers.length > 0 && !hasMatches && (
+      {(computers.length > 0 || folders.length > 0) && !hasMatches && (
         <p className="device-tree-empty" role="status">
           No devices match your search.
         </p>
@@ -192,7 +213,7 @@ export function DeviceTree({
           // Keep Enter as selection/toggle, never rename or move the map camera.
           if (event.key !== 'Enter') return
           const row = (event.target as HTMLElement).closest<HTMLElement>(
-            '[data-device-id], [data-device-root]'
+            '[data-device-id], [data-device-root], [data-explorer-folder-id]'
           )
           if (row) {
             event.preventDefault()
@@ -213,7 +234,16 @@ export function DeviceTree({
           aria-label="Enrolled devices"
           searchTerm={search.trim()}
           searchMatch={(node, term) =>
-            Boolean(node.data.computer && deviceMatchesSearch(node.data.computer, term))
+            node.data.computer
+              ? deviceMatchesSearch(node.data.computer, term)
+              : Boolean(
+                  node.data.folder &&
+                    term
+                      .trim()
+                      .toLowerCase()
+                      .split(/\s+/)
+                      .every((word) => node.data.name.toLowerCase().includes(word))
+                )
           }
           selection={
             selectedId !== null && computers.some((c) => c.id === selectedId)
@@ -236,7 +266,7 @@ export function DeviceTree({
           {DeviceNodeContent}
         </Tree>
       </div>
-      {!computers.length && (
+      {!computers.length && !folders.length && (
         <p className="device-tree-empty">No devices registered in this view.</p>
       )}
     </DeviceTreeContext.Provider>

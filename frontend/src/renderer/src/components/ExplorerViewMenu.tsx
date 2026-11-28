@@ -1,0 +1,39 @@
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { IconCheck, IconListTree } from '@tabler/icons-react'
+
+export function ExplorerViewMenu(): React.JSX.Element {
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          className="explorer-icon-button"
+          data-explorer-view-trigger
+          aria-label="Explorer view"
+          title="Tree view"
+        >
+          <IconListTree size={18} stroke={1.5} aria-hidden="true" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          className="explorer-view-menu"
+          align="start"
+          sideOffset={4}
+          collisionPadding={8}
+          aria-label="Explorer views"
+        >
+          <DropdownMenu.RadioGroup value="tree">
+            <DropdownMenu.RadioItem className="explorer-view-option" value="tree">
+              <IconListTree size={18} stroke={1.5} aria-hidden="true" />
+              <span>Tree view</span>
+              <DropdownMenu.ItemIndicator>
+                <IconCheck size={16} aria-hidden="true" />
+              </DropdownMenu.ItemIndicator>
+            </DropdownMenu.RadioItem>
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}

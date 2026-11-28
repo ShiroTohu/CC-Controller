@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { IconCube } from '@tabler/icons-react'
 
 /** Visual slots only: no camera, turtle, or server actions are assigned yet. */
 export function ViewportIconMenu(): React.JSX.Element {
@@ -42,18 +43,7 @@ export function ViewportIconMenu(): React.JSX.Element {
           tabIndex={focused === index ? 0 : -1}
           onFocus={() => setFocused(index)}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="m12 3 9 5v8l-9 5-9-5V8l9-5Z" />
-            <path d="m3 8 9 5 9-5M12 13v8" />
-          </svg>
+          <IconCube size={20} stroke={1.5} aria-hidden="true" focusable="false" />
         </button>
       ))}
     </div>

@@ -96,12 +96,12 @@ function App(): React.JSX.Element {
     return (
       <main className="signed-out-app">
         <aside className="signed-out-sidebar" aria-label="Account sidebar">
+          {loginOpen ? <Login options={options} onLogin={login} /> : <p>Log in to view devices.</p>}
           <SidebarAccountBar
             signedIn={false}
             open={loginOpen}
             onOpen={() => setLoginOpen((open) => !open)}
           />
-          {loginOpen ? <Login options={options} onLogin={login} /> : <p>Log in to view devices.</p>}
         </aside>
       </main>
     )
@@ -117,6 +117,8 @@ function App(): React.JSX.Element {
           accountOpen={settings}
           controlUserId={user.id}
           sharedControl={user.organisation.share_control}
+          worlds={user.worlds}
+          onWorldChange={(world) => changeView(world, dimension)}
         />
       </div>
       {settings && (

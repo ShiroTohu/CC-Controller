@@ -24,7 +24,10 @@
           share_turtles: false,
           share_control: false
         },
-        worlds: [{ id: 1, name: 'Test world' }]
+        worlds: [
+          { id: 1, name: 'Test world' },
+          { id: 2, name: 'Second world' }
+        ]
       }
       const options = {
         registration_mode: 'admin',
@@ -50,7 +53,13 @@
           status = signedIn ? 200 : 401
           body = signedIn ? account : { detail: 'Not logged in' }
         } else if (url.startsWith('/api/v1/computers/')) body = []
-        else throw new Error('Unexpected fixture request: ' + url)
+        else if (url.startsWith('/api/v1/explorer/folders?')) {
+          const world = new URL(url, location.origin).searchParams.get('world_id')
+          body =
+            world === '2'
+              ? [{ id: 902, name: 'World two folder' }]
+              : [{ id: 901, name: 'World one folder' }]
+        } else throw new Error('Unexpected fixture request: ' + url)
         return new Response(status === 204 ? null : JSON.stringify(body), {
           status,
           headers: { 'Content-Type': 'application/json' }

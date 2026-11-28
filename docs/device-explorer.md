@@ -14,21 +14,43 @@ Devices
 
 ## Selection and diagnostics
 
-A non-resizable account strip sits directly above Explorer, spanning only the
-sidebar. Its height follows the footer's height; opening controls never expands
-the strip. The right-aligned **Login** button opens the existing sign-in controls
+A non-resizable account panel sits at the very bottom of the sidebar, beneath
+diagnostics. It uses about **10% of the sidebar height**, with a 32 px minimum;
+opening controls never expands it. Its world selector shows a placeholder cube
+icon and the current world name. The popup lists authorized worlds with icons;
+switching worlds preserves the dimension and reloads the scoped map, devices,
+and personal folders. The right-aligned **Login** button opens the existing sign-in controls
 when signed out. After login it becomes **Account**, opening the existing access
 settings (including logout). The former floating Access settings button is replaced
 by this entry point. Signed-out visitors see only an account sidebar, not private
 devices, maps, logs, or a live world connection.
 
-The old Explorer heading is replaced by a **view dropdown on the left** and a
-**Search devices** field on the right. The dropdown currently contains only
-**Tree view**; additional viewing methods are reserved for later work, not
+The old Explorer heading is replaced by an **icon-only view menu**, a **folder-plus**
+button beside it, and a **Search devices** field on the right. Icons use Tabler;
+the accessible view popup shows both the icon and **Tree view**, currently its only
+option. Additional viewing methods are reserved for later work, not
 implemented alternatives. Search filters the local, authorized device tree by
 name, ID (with or without `#`), and type. Matching ignores case and extra whitespace;
 each space-separated term must match the same device. Parent folders are retained
-for matching entries, and live updates refresh the results.
+for matching entries, and live updates refresh the results. Personal folders are
+also searchable by name.
+
+The folder-plus button opens a name form (Escape cancels). Folders are saved to
+your account on the server, privately scoped to the organisation, world, and
+dimension; they follow your account across browsers, even when devices are shared.
+Names are trimmed, limited to 100 characters, and deduplicated using Unicode
+normalization and case folding. Each account/view supports up to 100 folders.
+This initial version creates **flat, empty organizational folders under Devices**,
+not turtle filesystem directories. Device assignment, nesting, rename, and deletion
+are not implemented. Creating or selecting a folder preserves device diagnostics.
+Folders refresh on mount, view changes, window focus, and creation, rather than
+through WebSocket live synchronization. Failed loads offer Retry.
+
+The API is `GET/POST /api/v1/explorer/folders?world_id=…&dimension=…`;
+POST accepts only `{"name":"…"}`. Startup creates the folder table additively,
+without resetting maps or exploration progress. Reinstall frontend dependencies
+(`yarn install`) and rebuild the frontend after updating; this adds
+`@tabler/icons-react` and `@radix-ui/react-dropdown-menu`.
 
 Filtering does not change the selected device, its diagnostics, or its log filter,
 even if the selected row is hidden. An empty result shows **No devices match your

@@ -17,8 +17,44 @@
       import { Turtle } from '../src/components/Turtle'
       import '../src/assets/app.css'
       window.programRequests = []
+      window.folderRequests = []
+      let folderStore = JSON.parse(sessionStorage.getItem('cc-folder-test-store') || '{}')
       const originalFetch = window.fetch
       window.fetch = (url, options) => {
+        if (String(url).includes('/explorer/folders?')) {
+          window.folderRequests.push({ url, method: options?.method || 'GET' })
+          const query = new URL(url, location.origin).searchParams,
+            key = query.get('world_id') + ':' + query.get('dimension')
+          const folders = folderStore[key] || []
+          if (options?.method === 'POST') {
+            const name = JSON.parse(options.body).name.trim()
+            if (folders.some((folder) => folder.name.toLowerCase() === name.toLowerCase()))
+              return Promise.resolve(
+                new Response(JSON.stringify({ detail: 'A folder with this name already exists' }), {
+                  status: 409
+                })
+              )
+            const folder = {
+              id:
+                Math.max(
+                  0,
+                  ...Object.values(folderStore)
+                    .flat()
+                    .map((folder) => folder.id)
+                ) + 1,
+              name
+            }
+            folderStore[key] = [...folders, folder]
+            sessionStorage.setItem('cc-folder-test-store', JSON.stringify(folderStore))
+            return Promise.resolve(new Response(JSON.stringify(folder), { status: 201 }))
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify(window.failFolderLoad ? { detail: 'Test folder outage' } : folders),
+              { status: window.failFolderLoad ? 503 : 200 }
+            )
+          )
+        }
         if (!String(url).includes('/program?')) return originalFetch(url, options)
         window.programRequests.push({ url, body: JSON.parse(options.body) })
         return new Promise((resolve) => {
@@ -129,6 +165,10 @@
             onAccount: () => setAccountOpen((open) => !open),
             canControl: () => controlAllowed,
             worldId: 1,
+            worlds: [{ id: 1, name: 'Fixture world' }],
+            onWorldChange: (id) => {
+              window.selectedWorld = id
+            },
             dimension: 'minecraft:overworld',
             onFocus: focusTurtle
           }),
