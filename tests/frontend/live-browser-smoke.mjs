@@ -387,7 +387,7 @@ try {
     const bounds = compass.getBoundingClientRect();
     return {
       labels: [...compass.querySelectorAll('[data-direction]')].map(el => el.dataset.direction).sort(),
-      topRight: Math.abs(viewport.right - bounds.right - 10) < 1 && Math.abs(bounds.top - viewport.top - 10) < 1,
+      topRight: Math.abs(viewport.right - bounds.right - 10) < 1 && Math.abs(bounds.top - viewport.top - document.querySelector('.viewport-toolbar').getBoundingClientRect().height - 10) < 1,
       pointerEvents: getComputedStyle(compass).pointerEvents,
       north: compass.querySelector('[data-direction="N"]').getAttribute('transform'),
       x: viewport.left + viewport.width / 2, y: viewport.top + viewport.height / 2

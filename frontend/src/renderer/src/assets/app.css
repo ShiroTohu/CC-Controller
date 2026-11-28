@@ -13,6 +13,7 @@ body {
 }
 
 :root {
+  --viewport-gizmo-size: 86px;
   color-scheme: dark;
   font-family: system-ui, sans-serif;
   color: #ddd;
@@ -210,12 +211,20 @@ button:focus-visible,
   box-sizing: border-box;
   font-size: 12px;
 }
-.viewport-compass {
+.viewport-orientation {
   position: absolute;
   top: calc(var(--world-footer-height, 26px) + 10px);
   right: 10px;
   z-index: 2;
-  width: 86px;
+  width: var(--viewport-gizmo-size);
+  transform-origin: top right;
+  pointer-events: none;
+}
+.viewport-compass {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: var(--viewport-gizmo-size);
   pointer-events: none;
   user-select: none;
   text-align: center;
@@ -253,6 +262,43 @@ button:focus-visible,
 }
 .viewport-toolbar button:hover {
   background: #383838;
+}
+.viewport-icon-menu {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--viewport-gizmo-size) + 8px);
+  right: 0;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 42px;
+  box-sizing: border-box;
+  padding: 4px;
+  background: #181818cc;
+  border: 1px solid #48484899;
+  border-radius: 6px;
+}
+.viewport-icon-menu button {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: #c4d1cb;
+  background: #292929;
+  border: 1px solid #484848;
+  border-radius: 4px;
+  cursor: default;
+}
+.viewport-icon-menu button:hover {
+  background: #383838;
+}
+.viewport-icon-menu svg {
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
 }
 .viewport-compass svg {
   display: block;

@@ -10,7 +10,7 @@
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { Euler, Quaternion } from 'three'
-      import { ViewportCompass } from '../src/components/ViewportCompass'
+      import { ViewportOrientation } from '../src/components/ViewportOrientation'
       import { ViewportToolbar } from '../src/components/ViewportToolbar'
       import { projectCompass } from '../src/lib/compass'
       import '../src/assets/app.css'
@@ -48,7 +48,7 @@
               'Test action'
             )
           ),
-          React.createElement(ViewportCompass, {
+          React.createElement(ViewportOrientation, {
             compass,
             xyz,
             onView: (direction) => {
