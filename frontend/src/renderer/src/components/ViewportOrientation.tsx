@@ -3,16 +3,23 @@ import type { RefObject } from 'react'
 import type { CompassDirection } from '../lib/compass'
 import { ViewportCompass } from './ViewportCompass'
 import { ViewportIconMenu } from './ViewportIconMenu'
+import { ViewportClock } from './ViewportClock'
+import type { ComputerData } from '../lib/worldState'
+import type { StreamStatus } from '../hooks/useWorldStream'
 
 /** Keep orientation controls inside the map even when the log/sidebar panes grow. */
 export function ViewportOrientation({
   compass,
   onView,
-  xyz
+  xyz,
+  computers = [],
+  status = 'connecting'
 }: {
   compass: RefObject<SVGSVGElement | null>
   onView: (direction: CompassDirection) => void
   xyz: boolean
+  computers?: ComputerData[]
+  status?: StreamStatus
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
@@ -29,7 +36,7 @@ export function ViewportOrientation({
           Math.min(
             1,
             (parent.clientHeight - footer - 20) / (gizmo + 8 + 114),
-            (parent.clientWidth - 20) / gizmo
+            (parent.clientWidth - 20) / (gizmo + 88)
           )
         )
       )
@@ -41,6 +48,7 @@ export function ViewportOrientation({
   }, [])
   return (
     <div className="viewport-orientation" ref={container} style={{ transform: `scale(${scale})` }}>
+      <ViewportClock computers={computers} status={status} />
       <ViewportCompass compass={compass} onView={onView} xyz={xyz} />
       <ViewportIconMenu />
     </div>

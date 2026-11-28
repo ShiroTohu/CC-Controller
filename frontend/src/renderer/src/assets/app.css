@@ -250,6 +250,18 @@ button:focus-visible,
   font: 11px monospace;
   color: #aaa;
 }
+.viewport-clock {
+  position: absolute;
+  top: 0;
+  right: calc(var(--viewport-gizmo-size) + 10px);
+  width: 78px;
+  text-align: right;
+  white-space: nowrap;
+  color: #ddd;
+  font: 13px/1.4 monospace;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
 .viewport-toolbar {
   position: absolute;
   z-index: 4;

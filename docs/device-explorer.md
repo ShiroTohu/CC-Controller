@@ -169,6 +169,22 @@ The typed API is `POST /api/v1/computers/{id}/program?world_id=…&dimension=…
 are rejected. The older arbitrary `/execute` endpoint still returns HTTP 501.
 Like live event fan-out, command delivery currently requires a single API worker.
 
+## In-game clock
+
+A text clock sits immediately left of the viewport gyroscope, aligned with its
+top, displaying lowercase 12-hour time such as **12:00 pm**. It uses the newest
+fresh time report from an online device in the current authorized world/dimension.
+Reports come from ComputerCraft `os.time("ingame")` during registration, position
+updates, and heartbeats. Update a device with **Q → `update.lua` → `reboot`** to
+enable this telemetry.
+
+The display uses actual reported game time, not the browser's local time or an
+assumed Minecraft tick rate (so paused servers, time commands, and altered daylight
+cycles are not extrapolated). It refreshes with telemetry, normally every five
+seconds. Without a report in the last 30 seconds, an online source, or a live world
+stream, it shows **--:--**. Reports are connection-local and cleared on disconnect
+or replacement; no database migration or map/exploration reset is required.
+
 ## Turtle fuel
 
 Turtle diagnostics include **Fuel** (last reported level, **Unlimited**, or

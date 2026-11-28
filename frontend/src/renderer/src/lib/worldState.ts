@@ -24,6 +24,8 @@ export interface ComputerData {
   program_status?: 'idle' | 'exploring' | 'pausing' | 'busy' | null
   online: boolean
   last_online: string
+  game_time?: number
+  game_time_observed_at?: number
 }
 
 export interface TurtleLog {

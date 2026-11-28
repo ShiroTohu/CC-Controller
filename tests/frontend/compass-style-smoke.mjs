@@ -42,6 +42,10 @@ try {
       colors:Object.fromEntries([...svg.querySelectorAll('[data-direction]')].map(el => [el.dataset.direction,el.querySelector('circle').getAttribute('fill')]))};
   })()`)
   assert.equal(style.width,86);assert.equal(style.height,86)
+  assert.equal(await evaluate(`document.querySelector('.viewport-clock').textContent`),'12:00 pm')
+  assert.ok(await evaluate(`(() => {const clock=document.querySelector('.viewport-clock').getBoundingClientRect(),gizmo=document.querySelector('.viewport-compass').getBoundingClientRect();return Math.abs(clock.top-gizmo.top)<1 && clock.right<=gizmo.left-9 && clock.left>=0})()`),'Clock must sit to the left of the gizmo aligned with its top')
+  await evaluate(`window.setClockFixture([]);new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`)
+  assert.equal(await evaluate(`document.querySelector('.viewport-clock').textContent`),'--:--')
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.compass-labels text')].map(el=>el.textContent).sort()`),['X','Y','Z'])
   assert.ok(await evaluate(`['N','W','Down'].every(direction=>!document.querySelector('[data-direction="'+direction+'"] text'))`),'Negative-axis orbs should have no visible labels')
   assert.equal(await evaluate(`document.querySelector('[data-direction="W"]').getAttribute('aria-label')`),'View from negative X')

@@ -164,6 +164,8 @@ function Map({
         <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
         <ViewportToolbar />
         <ViewportOrientation
+          computers={world.computers}
+          status={world.status}
           compass={compass}
           xyz={compassXYZ}
           onView={(direction) => setView({ direction })}
