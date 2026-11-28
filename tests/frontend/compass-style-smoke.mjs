@@ -86,7 +86,7 @@ try {
   assert.equal(await evaluate(`document.querySelector('[data-direction="W"]').getAttribute('aria-label')`),'View from negative X')
   const banner=await evaluate(`(() => {const element=document.querySelector('.viewport-toolbar'),r=element.getBoundingClientRect(),gizmo=document.querySelector('.viewport-compass').getBoundingClientRect(),style=getComputedStyle(element);return {width:r.width,height:r.height,below:gizmo.top>=r.bottom+9,background:style.backgroundColor}})()`)
   assert.equal(banner.width,400);assert.equal(banner.height,26);assert.equal(banner.below,true)
-  assert.equal(banner.background,'rgba(24, 24, 24, 0.8)')
+  assert.equal(banner.background,await evaluate(`getComputedStyle(document.querySelector('.viewport-clock')).backgroundColor`))
   const tool=await evaluate(`(() => {const r=document.querySelector('#toolbar-test-action').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   await command('Input.dispatchMouseEvent',{type:'mousePressed',...tool,button:'left',clickCount:1})
   await command('Input.dispatchMouseEvent',{type:'mouseReleased',...tool,button:'left',clickCount:1})

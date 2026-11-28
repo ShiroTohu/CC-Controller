@@ -1,3 +1,5 @@
+@import './themes.css';
+
 html,
 body {
   margin: 0;
@@ -14,9 +16,8 @@ body {
 
 :root {
   --viewport-gizmo-size: 86px;
-  color-scheme: dark;
   font-family: system-ui, sans-serif;
-  color: #ddd;
+  color: var(--fg);
 }
 
 .authenticated-app {
@@ -34,7 +35,7 @@ body {
   height: 100%;
   display: flex;
   justify-content: flex-end;
-  background: #1a1a1a;
+  background: var(--app-bg);
 }
 .signed-out-sidebar {
   display: flex;
@@ -44,8 +45,8 @@ body {
   min-width: 0;
   padding: 12px;
   box-sizing: border-box;
-  background: #202020;
-  border-left: 1px solid #383838;
+  background: var(--panel-bg);
+  border-left: 1px solid var(--border);
   font-size: 12px;
 }
 .signed-out-sidebar .login-controls {
@@ -64,8 +65,8 @@ body {
   box-sizing: border-box;
   margin: auto -12px -12px;
   padding: 0 8px;
-  border-top: 1px solid #383838;
-  background: #181818;
+  border-top: 1px solid var(--border);
+  background: var(--surface-bg);
 }
 .sidebar-account-bar button,
 .turtle-diagnostics .sidebar-account-bar button {
@@ -73,14 +74,31 @@ body {
     11px/1.2 system-ui,
     sans-serif;
   padding: 2px 7px;
-  color: #ddd;
-  border: 1px solid #484848;
+  color: var(--fg);
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: #292929;
+  background: var(--button-bg);
   cursor: pointer;
 }
 .sidebar-account-bar button:hover {
-  background: #383838;
+  background: var(--hover-bg);
+}
+.sidebar-account-bar .theme-selector-trigger {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  flex-shrink: 0;
+}
+body {
+  background: var(--app-bg);
+}
+input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+::selection {
+  background: var(--selection);
+  color: var(--fg);
 }
 .sidebar-account-bar .world-selector-trigger {
   display: flex;
@@ -108,7 +126,7 @@ body {
   align-items: center;
   justify-content: center;
   flex-direction: column;
-  background: #1a1a1a;
+  background: var(--app-bg);
 }
 .login-controls {
   position: absolute;
@@ -137,8 +155,8 @@ body {
 .login-page > button {
   font: inherit;
   color: inherit;
-  background: #292929;
-  border: 1px solid #484848;
+  background: var(--button-bg);
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 4px 7px;
   cursor: pointer;
@@ -146,11 +164,11 @@ body {
 .turtle-diagnostics button:hover,
 .turtle-log-panel button:hover,
 .login-page > button:hover {
-  background: #383838;
+  background: var(--hover-bg);
 }
 button:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid #65e5b2;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .world-layout {
@@ -160,19 +178,19 @@ button:focus-visible,
   grid-template-rows: minmax(0, 1fr) 6px var(--logs-size, 220px) auto;
   width: 100%;
   height: 100%;
-  background: #1a1a1a;
+  background: var(--app-bg);
 }
 .panel-resizer {
-  background: #292929;
+  background: var(--button-bg);
   touch-action: none;
   user-select: none;
   z-index: 4;
 }
 .panel-resizer:hover {
-  background: #65e5b2;
+  background: var(--accent);
 }
 .panel-resizer:focus-visible {
-  outline: 2px solid #aaa;
+  outline: 2px solid var(--muted);
   outline-offset: -2px;
 }
 .diagnostics-resizer {
@@ -196,9 +214,9 @@ button:focus-visible,
   flex-wrap: wrap;
   gap: 4px 18px;
   padding: 4px 12px;
-  border-top: 1px solid #383838;
-  background: #181818;
-  color: #aaa;
+  border-top: 1px solid var(--border);
+  background: var(--surface-bg);
+  color: var(--muted);
   font: 11px/1.5 monospace;
 }
 .block-tooltip {
@@ -210,10 +228,10 @@ button:focus-visible,
   max-width: calc(100% - 16px);
   box-sizing: border-box;
   padding: 5px 8px;
-  border: 1px solid #666;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #181818ef;
-  color: #eee;
+  background: var(--overlay-bg);
+  color: var(--fg);
   font: 12px monospace;
   overflow-wrap: anywhere;
 }
@@ -223,8 +241,8 @@ button:focus-visible,
   min-width: 0;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid #383838;
-  background: #202020;
+  border-left: 1px solid var(--border);
+  background: var(--panel-bg);
   padding: 12px;
   gap: 10px;
   box-sizing: border-box;
@@ -248,7 +266,7 @@ button:focus-visible,
   user-select: none;
   text-align: center;
   font: 11px monospace;
-  color: #aaa;
+  color: var(--muted);
 }
 .viewport-clock {
   position: absolute;
@@ -261,12 +279,12 @@ button:focus-visible,
   display: grid;
   place-items: center;
   text-align: center;
-  background: #181818cc;
-  border: 1px solid #48484899;
+  background: var(--overlay-bg);
+  border: 1px solid var(--overlay-border);
   border-radius: 6px;
   cursor: help;
   white-space: nowrap;
-  color: #ddd;
+  color: var(--fg);
   font: 13px/1 monospace;
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
@@ -283,10 +301,10 @@ button:focus-visible,
   z-index: 80;
   max-width: min(280px, calc(100vw - 16px));
   padding: 9px 11px;
-  border: 1px solid #64776c;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: #181e1b;
-  color: #eee;
+  background: var(--input-bg);
+  color: var(--fg);
   font:
     12px/1.5 system-ui,
     sans-serif;
@@ -295,10 +313,10 @@ button:focus-visible,
 }
 .clock-source-tooltip small {
   display: block;
-  color: #aaa;
+  color: var(--muted);
 }
 .clock-source-tooltip a {
-  color: #65e5b2;
+  color: var(--accent);
   text-decoration: underline;
 }
 .viewport-toolbar {
@@ -315,23 +333,23 @@ button:focus-visible,
   padding: 0 10px;
   overflow-x: auto;
   overflow-y: hidden;
-  border-bottom: 1px solid #48484899;
-  background: #181818cc;
+  border-bottom: 1px solid var(--overlay-border);
+  background: var(--overlay-bg);
 }
 .viewport-toolbar button {
   flex-shrink: 0;
   font:
     11px/1.2 system-ui,
     sans-serif;
-  color: #ddd;
-  background: #292929;
-  border: 1px solid #484848;
+  color: var(--fg);
+  background: var(--button-bg);
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 2px 7px;
   cursor: pointer;
 }
 .viewport-toolbar button:hover {
-  background: #383838;
+  background: var(--hover-bg);
 }
 .viewport-icon-menu {
   position: absolute;
@@ -345,8 +363,8 @@ button:focus-visible,
   width: 42px;
   box-sizing: border-box;
   padding: 4px;
-  background: #181818cc;
-  border: 1px solid #48484899;
+  background: var(--overlay-bg);
+  border: 1px solid var(--overlay-border);
   border-radius: 6px;
 }
 .viewport-icon-menu button {
@@ -356,14 +374,14 @@ button:focus-visible,
   width: 32px;
   height: 32px;
   padding: 0;
-  color: #c4d1cb;
-  background: #292929;
-  border: 1px solid #484848;
+  color: var(--fg);
+  background: var(--button-bg);
+  border: 1px solid var(--border);
   border-radius: 4px;
   cursor: default;
 }
 .viewport-icon-menu button:hover {
-  background: #383838;
+  background: var(--hover-bg);
 }
 .viewport-icon-menu svg {
   width: 20px;
@@ -386,7 +404,7 @@ button:focus-visible,
 .compass-labels [role='button']:hover circle,
 .compass-labels [role='button']:focus-visible circle {
   stroke-width: 2;
-  stroke: #fff;
+  stroke: var(--accent);
 }
 .turtle-diagnostics header {
   display: flex;
@@ -403,8 +421,8 @@ button:focus-visible,
   gap: 8px;
   padding: 10px 12px;
   box-sizing: border-box;
-  border-top: 1px solid #383838;
-  background: #202020;
+  border-top: 1px solid var(--border);
+  background: var(--panel-bg);
   font-size: 12px;
 }
 .turtle-log-panel header {
@@ -425,7 +443,7 @@ button:focus-visible,
 }
 .turtle-diagnostics p,
 .turtle-diagnostics small {
-  color: #aaa;
+  color: var(--muted);
 }
 .device-panel-body {
   display: grid;
@@ -454,8 +472,8 @@ button:focus-visible,
   box-sizing: border-box;
   padding: 6px;
   color: inherit;
-  background: #181e1b;
-  border: 1px solid #48584f;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font: inherit;
 }
@@ -479,7 +497,7 @@ button:focus-visible,
   height: 24px;
   padding: 2px 4px;
   font: inherit;
-  border-color: #65e5b2;
+  border-color: var(--accent);
 }
 .explorer-view-option[data-disabled] {
   opacity: 0.5;
@@ -491,9 +509,9 @@ button:focus-visible,
   max-height: min(300px, var(--radix-dropdown-menu-content-available-height));
   overflow: auto;
   padding: 4px;
-  color: #ddd;
-  background: #202623;
-  border: 1px solid #48584f;
+  color: var(--fg);
+  background: var(--row-bg);
+  border: 1px solid var(--border);
   border-radius: 6px;
   box-shadow: 0 6px 20px #0008;
   font:
@@ -514,8 +532,8 @@ button:focus-visible,
   overflow-wrap: anywhere;
 }
 .explorer-view-option[data-highlighted] {
-  background: #39473f;
-  box-shadow: inset 0 0 0 1px #65e5b2;
+  background: var(--hover-bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .device-explorer-pane > p {
   margin: 0 12px;
@@ -532,30 +550,30 @@ button:focus-visible,
   overflow: auto;
 }
 .device-tree-shell [role='tree']:focus-visible {
-  outline: 1px solid #65e5b2;
+  outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
 .device-tree-row {
   box-sizing: border-box;
   cursor: pointer;
   border-left: 2px solid transparent;
-  border-bottom: 1px solid #151918;
+  border-bottom: 1px solid var(--border);
 }
 .device-tree-row.device-row-light {
-  background: #2c3330;
+  background: var(--row-alt);
 }
 .device-tree-row.device-row-dark {
-  background: #202623;
+  background: var(--row-bg);
 }
 .device-tree-row:hover {
-  background: #39473f;
+  background: var(--hover-bg);
 }
 .device-tree-row[aria-selected='true'] {
-  background: #284b3d;
-  border-left-color: #65e5b2;
+  background: var(--selection);
+  border-left-color: var(--accent);
 }
 .device-tree-row.focused:focus {
-  outline: 2px solid #65e5b2;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .device-tree-empty {
@@ -571,7 +589,7 @@ button:focus-visible,
   border-radius: 4px;
 }
 .device-tree-root {
-  background: #181e1b;
+  background: var(--input-bg);
 }
 .device-tree-chevron {
   width: 10px;
@@ -580,11 +598,11 @@ button:focus-visible,
   width: 18px;
   height: 18px;
   flex-shrink: 0;
-  color: #b9c9c3;
+  color: var(--fg);
 }
 .device-count {
   margin-left: auto;
-  color: #aaa;
+  color: var(--muted);
 }
 .turtle-diagnostics .device-tree-item {
   display: flex;
@@ -621,27 +639,27 @@ button:focus-visible,
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #e5b85c;
-  box-shadow: 0 0 0 1px #101512;
+  background: var(--warning);
+  box-shadow: 0 0 0 1px var(--surface-bg);
 }
 .device-connection.online::before {
-  background: #65e5b2;
+  background: var(--success);
 }
 .device-connection.offline::before {
-  background: #aaa;
+  background: var(--muted);
 }
 .device-connection:focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
 .explorer-tooltip {
   z-index: 80;
   max-width: min(280px, calc(100vw - 16px));
   padding: 7px 9px;
-  border: 1px solid #64776c;
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
-  background: #181e1b;
-  color: #eee;
+  background: var(--input-bg);
+  color: var(--fg);
   font:
     12px/1.4 system-ui,
     sans-serif;
@@ -649,7 +667,7 @@ button:focus-visible,
   box-shadow: 0 3px 12px #0008;
 }
 .explorer-tooltip svg {
-  fill: #64776c;
+  fill: var(--border-strong);
 }
 .selected-device-diagnostics {
   min-height: 0;
@@ -689,11 +707,11 @@ button:focus-visible,
   height: 100%;
 }
 .turtle-preview span {
-  color: #aaa;
+  color: var(--muted);
   font-size: 10px;
 }
 .device-details dt {
-  color: #aaa;
+  color: var(--muted);
 }
 .turtle-teleport-command {
   display: grid;
@@ -702,7 +720,7 @@ button:focus-visible,
   font-size: 11px;
 }
 .turtle-program-controls {
-  border-top: 1px solid #48584f;
+  border-top: 1px solid var(--border);
   padding-top: 10px;
   margin-top: 10px;
 }
@@ -715,8 +733,8 @@ button:focus-visible,
   width: 100%;
   padding: 6px;
   color: inherit;
-  background: #181e1b;
-  border: 1px solid #48584f;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
   border-radius: 4px;
 }
 .program-actions {
@@ -739,16 +757,16 @@ button:focus-visible,
   width: 100%;
   min-width: 0;
   padding: 8px;
-  color: #e1eee7;
-  background: #141a17;
-  border: 1px solid #48584f;
+  color: var(--fg);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
   border-radius: 4px;
   font: 12px monospace;
   cursor: text;
   user-select: text;
 }
 .turtle-teleport-command input:focus-visible {
-  outline: 2px solid #65e5b2;
+  outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 .device-details dd {
@@ -770,16 +788,16 @@ button:focus-visible,
   padding-right: 12px;
 }
 .log-debug {
-  color: #999;
+  color: var(--muted);
 }
 .log-info {
-  color: #ddd;
+  color: var(--fg);
 }
 .log-warning {
-  color: #edc46c;
+  color: var(--warning);
 }
 .log-error {
-  color: #ff8585;
+  color: var(--error);
 }
 .turtle-logs time {
   opacity: 0.7;
@@ -787,12 +805,12 @@ button:focus-visible,
 .log-scrollbar {
   display: flex;
   width: 7px;
-  background: #181818;
+  background: var(--surface-bg);
   border-radius: 4px;
 }
 .log-scroll-thumb {
   flex: 1;
-  background: #666;
+  background: var(--border-strong);
   border-radius: 4px;
 }
 .turtle-label {
@@ -802,20 +820,20 @@ button:focus-visible,
   color: inherit;
   font-family: inherit;
   white-space: nowrap;
-  background: #181818df;
-  border: 1px solid #666;
+  background: var(--overlay-bg);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   padding: 3px 6px;
   font-size: 11px;
   transform: translateY(-14px);
 }
 .turtle-label.selected {
-  border-color: #65e5b2;
+  border-color: var(--accent);
 }
 .turtle-label:hover,
 .turtle-label:focus-visible {
-  border-color: #65e5b2;
-  outline: 1px solid #65e5b2;
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
 }
 @media (max-width: 640px) {
   .world-layout {
@@ -830,6 +848,6 @@ button:focus-visible,
   }
   .turtle-diagnostics {
     border-left: none;
-    border-top: 1px solid #383838;
+    border-top: 1px solid var(--border);
   }
 }

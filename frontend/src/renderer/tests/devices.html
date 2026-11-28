@@ -15,6 +15,7 @@
       import { Canvas, useThree } from '@react-three/fiber'
       import { WorldCamera } from '../src/components/Map'
       import { Turtle } from '../src/components/Turtle'
+      import { WorldEnvironment, WorldGrid } from '../src/components/WorldGrid'
       import '../src/assets/app.css'
       window.programRequests = []
       window.folderRequests = []
@@ -132,6 +133,7 @@
       ]
       function CameraProbe() {
         window.deviceCamera = useThree((state) => state.camera)
+        window.deviceScene = useThree((state) => state.scene)
         return null
       }
       function Fixture() {
@@ -174,7 +176,9 @@
                 focus,
                 view: null
               }),
-              React.createElement(CameraProbe)
+              React.createElement(CameraProbe),
+              React.createElement(WorldEnvironment),
+              React.createElement(WorldGrid)
             ),
             React.createElement(
               'button',

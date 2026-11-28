@@ -4,7 +4,7 @@ import { OrbitControls } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { TerrainBlocks } from './Block'
 import { BlockHover } from './BlockHover'
-import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE, SCENE_BACKGROUND } from './WorldGrid'
+import { WorldEnvironment, WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { Turtle } from './Turtle'
 import { DeviceExplorer } from './DeviceExplorer'
 import { TurtleLogPanel } from './TurtleLogPanel'
@@ -140,8 +140,7 @@ function Map({
             far: VIEW_DISTANCE * 2
           }}
         >
-          <color attach="background" args={[SCENE_BACKGROUND]} />
-          <fog attach="fog" args={[SCENE_BACKGROUND, VIEW_DISTANCE / 3, VIEW_DISTANCE]} />
+          <WorldEnvironment />
           <ambientLight intensity={0.7} />
           <directionalLight position={[10, 100, 5]} intensity={1} />
           <WorldGrid />

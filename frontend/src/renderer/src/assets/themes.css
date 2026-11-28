@@ -1,0 +1,80 @@
+/* Official Kanagawa palette: https://github.com/rebelot/kanagawa.nvim
+ * Copyright (c) 2021 Tommaso Laurenzi. MIT; see /THIRD_PARTY_NOTICES.txt. */
+:root,
+:root[data-theme='kanagawa-dragon'] {
+  color-scheme: dark;
+  --app-bg: #181616;
+  --panel-bg: #1d1c19;
+  --surface-bg: #12120f;
+  --input-bg: #1d1c19;
+  --button-bg: #282727;
+  --hover-bg: #393836;
+  --border: #393836;
+  --border-strong: #625e5a;
+  --fg: #c5c9c5;
+  --muted: #a6a69c;
+  --accent: #8ba4b0;
+  --success: #87a987;
+  --warning: #c4b28a;
+  --error: #c4746e;
+  --row-bg: #1d1c19;
+  --row-alt: #282727;
+  --selection: #223249;
+}
+:root[data-theme='kanagawa-wave'] {
+  color-scheme: dark;
+  --app-bg: #1f1f28;
+  --panel-bg: #2a2a37;
+  --surface-bg: #181820;
+  --input-bg: #1a1a22;
+  --button-bg: #2a2a37;
+  --hover-bg: #363646;
+  --border: #363646;
+  --border-strong: #54546d;
+  --fg: #dcd7ba;
+  --muted: #c8c093;
+  --accent: #7e9cd8;
+  --success: #98bb6c;
+  --warning: #e6c384;
+  --error: #e46876;
+  --row-bg: #1f1f28;
+  --row-alt: #2a2a37;
+  --selection: #223249;
+}
+:root[data-theme='kanagawa-lotus'] {
+  color-scheme: light;
+  --app-bg: #f2ecbc;
+  --panel-bg: #e5ddb0;
+  --surface-bg: #dcd5ac;
+  --input-bg: #f2ecbc;
+  --button-bg: #e7dba0;
+  --hover-bg: #e4d794;
+  --border: #c9cbd1;
+  --border-strong: #8a8980;
+  --fg: #545464;
+  --muted: #43436c;
+  --accent: #4d699b;
+  --success: #6f894e;
+  --warning: #836f4a;
+  --error: #c84053;
+  --row-bg: #f2ecbc;
+  --row-alt: #e5ddb0;
+  --selection: #c9cbd1;
+}
+:root {
+  --overlay-bg: color-mix(in srgb, var(--surface-bg) 80%, transparent);
+  --overlay-border: color-mix(in srgb, var(--border-strong) 60%, transparent);
+}
+
+/* lil-gui inserts its stylesheet at runtime; scoped variables override its defaults. */
+:root .lil-gui {
+  --background-color: var(--panel-bg);
+  --text-color: var(--fg);
+  --title-background-color: var(--surface-bg);
+  --title-text-color: var(--fg);
+  --widget-color: var(--button-bg);
+  --hover-color: var(--hover-bg);
+  --focus-color: var(--selection);
+  --number-color: var(--accent);
+  --string-color: var(--success);
+}

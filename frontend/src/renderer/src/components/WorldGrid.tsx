@@ -1,11 +1,20 @@
 import { useMemo } from 'react'
 import { Color, DoubleSide } from 'three'
 import { AXIS_COLORS } from '../lib/compass'
+import { useThemeColors } from '../hooks/useTheme'
 
 export const SEA_LEVEL = 63
 export const CHUNK_SIZE = 16
 export const VIEW_DISTANCE = CHUNK_SIZE * 48
-export const SCENE_BACKGROUND = '#1a1a1a'
+export function WorldEnvironment(): React.JSX.Element {
+  const { background } = useThemeColors()
+  return (
+    <>
+      <color attach="background" args={[background]} />
+      <fog attach="fog" args={[background, VIEW_DISTANCE / 3, VIEW_DISTANCE]} />
+    </>
+  )
+}
 
 const vertexShader = /* glsl */ `
   uniform float fadeDistance;
@@ -66,18 +75,19 @@ const fragmentShader = /* glsl */ `
 `
 
 export function WorldGrid(): React.JSX.Element {
+  const { grid, gridSection } = useThemeColors()
   const uniforms = useMemo(
     () => ({
       cellSize: { value: CHUNK_SIZE },
       sectionSize: { value: CHUNK_SIZE * 4 },
       fadeDistance: { value: VIEW_DISTANCE },
       axisWidth: { value: 1 },
-      cellColor: { value: new Color('#666666') },
-      sectionColor: { value: new Color('#999999') },
+      cellColor: { value: new Color(grid) },
+      sectionColor: { value: new Color(gridSection) },
       xAxisColor: { value: new Color(AXIS_COLORS.x) },
       zAxisColor: { value: new Color(AXIS_COLORS.z) }
     }),
-    []
+    [grid, gridSection]
   )
 
   return (

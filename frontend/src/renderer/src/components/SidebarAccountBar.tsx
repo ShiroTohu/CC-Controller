@@ -1,5 +1,6 @@
 import type { Account } from '../lib/api'
 import { WorldSelector } from './WorldSelector'
+import { ThemeSelector } from './ThemeSelector'
 
 export function SidebarAccountBar({
   signedIn,
@@ -19,6 +20,7 @@ export function SidebarAccountBar({
   return (
     <div className="sidebar-account-bar" role="region" aria-label="Account">
       <WorldSelector worlds={worlds} worldId={worldId} onSelect={onWorldChange} />
+      <ThemeSelector />
       <button
         type="button"
         className="sidebar-account-action"
