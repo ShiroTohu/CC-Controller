@@ -1,7 +1,8 @@
 -- Interactive CC:Tweaked GPS host setup/test. Never overwrites existing files.
-local function ask(prompt)
+local server_argument = ...
+local function ask(prompt, mask)
     write(prompt)
-    local value = read()
+    local value = read(mask)
     if not value then return nil end
     value = value:match("^%s*(.-)%s*$")
     if value:lower() == "q" then return nil end
@@ -69,6 +70,33 @@ print("Host command: " .. command)
 print("Check these are the coordinates of THIS computer block, not the player or modem.")
 if not yes("Save this host configuration?") then print("Cancelled; nothing changed."); return end
 local code = string.format('shell.run("gps", "host", "%d", "%d", "%d")\n',x,y,z)
+if yes("Link this GPS computer to the CC-Controller explorer? (one key per host)") then
+    for _,path in ipairs({'/gps-host.lua','/gps-host.json','/gps-agent.lua'})do
+        if fs.exists(path) then print('Existing '..path..' preserved. Review the existing GPS installation before enrolling again.');return end
+    end
+    local base = server_argument or ask('Controller API URL: ')
+    if not base or not base:match('^https?://[^%s]+$') then print('Invalid controller API URL; nothing changed.');return end
+    base=base:gsub('/+$','')
+    local downloaded,response=pcall(http.get,{url=base..'/gps-agent.lua',timeout=15})
+    if not downloaded or not response then print('Cannot download GPS presence agent; nothing changed.');return end
+    local status,agent=response.getResponseCode(),response.readAll();response.close()
+    if status~=200 or #agent>65536 or not load(agent,'@gps-agent','t',_ENV) then print('Invalid GPS agent download; nothing changed.');return end
+    local key=ask('Paste a new GPS enrollment key from the website (hidden): ','*')
+    if not key or key=='' then print('Cancelled; nothing changed.');return end
+    local body={key=key,minecraft_id=os.getComputerID(),x=x,y=y,z=z,direction='north',device_type='gps'}
+    local enrolled,reply=pcall(http.post,base..'/api/v1/auth/device/enroll',textutils.serializeJSON(body),{['Content-Type']='application/json'})
+    key,body.key=nil,nil
+    if not enrolled or not reply then print('Enrollment failed; check the key, API address and HTTP permissions.');return end
+    local code_status,raw=reply.getResponseCode(),reply.readAll();reply.close()
+    local decoded,identity=pcall(textutils.unserializeJSON,raw)
+    if code_status~=200 or not decoded or type(identity)~='table' or type(identity.credential)~='string' then print('Enrollment rejected; use a fresh key for this host.');return end
+    local config={credential=identity.credential,device_id=identity.device_id,server_url=base,x=x,y=y,z=z}
+    if not save_new('/gps-host.json',textutils.serializeJSON(config)) or not save_new('/gps-agent.lua',agent) then
+        print('Enrollment succeeded but local saving failed; fix storage before re-enrolling.');return
+    end
+    code='local run=assert(loadfile("/gps-agent.lua",nil,_ENV));run()\n'
+    print('GPS host enrolled. It appears in the GPS explorer group when started.')
+end
 if not save_new("/gps-host.lua", code) then
     print("Existing files were preserved. Review /gps-host.lua before changing it manually.")
     return

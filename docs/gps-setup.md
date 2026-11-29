@@ -10,14 +10,14 @@ On each host's CraftOS shell, using the controller API address reachable by
 Minecraft (not the Minecraft multiplayer address), run:
 
 ```text
-wget run http://YOUR_API_HOST:8000/gps-setup.lua
+wget run http://YOUR_API_HOST:8000/gps-setup.lua http://YOUR_API_HOST:8000
 ```
 
 Or download it first:
 
 ```text
 wget http://YOUR_API_HOST:8000/gps-setup.lua gps-setup.lua
-gps-setup
+gps-setup http://YOUR_API_HOST:8000
 ```
 
 Choose **1**. Look directly at that computer with F3 open and enter its **Targeted
@@ -44,8 +44,18 @@ return to the controller.
 
 If there is no fix, check running programs, loaded chunks, exact coordinates,
 non-flat host placement, same dimension and modem range. GPS returns position,
-not facing. This helper does not enroll the hosts or automatically calibrate the
-controller; use **Edit position** separately if needed.
+not facing. Enrollment does not automatically calibrate the turtle controller;
+use **Edit position** separately if needed.
 
-The wizard is public at `/gps-setup.lua` and lives in `computers/installer`, so it
-is not installed as part of turtle controller updates. No enrollment key required.
+To show GPS hosts in the explorer, generate a separate key for each host in the GPS
+setup dialog and choose **y** when asked to link the computer. Paste the key only
+at the hidden prompt. The key assigns the owner, world and dimension; it is
+single-use. The host saves its credential in `/gps-host.json` and runs the GPS
+broadcaster alongside an authenticated presence agent. Hosts appear once under
+the built-in **GPS** group in both explorer views, with online/offline status.
+This special group cannot be renamed, deleted or used as a normal drag/drop folder.
+
+The wizard is public at `/gps-setup.lua`; its presence agent is at `/gps-agent.lua`.
+Both live in `computers/installer` and are excluded from turtle installation.
+Unlinked GPS broadcasting remains available without a key; explorer listing
+requires enrollment. Connectivity loss does not stop the GPS broadcaster.
