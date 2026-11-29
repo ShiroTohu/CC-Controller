@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lockRoutePoint, routeActions } from '../../frontend/src/renderer/src/lib/routes.ts'
+import { lockRoutePoint, routeActions, routeLines } from '../../frontend/src/renderer/src/lib/routes.ts'
+
+test('known route sections are solid and unknown gaps dashed, with contiguous runs batched', () => {
+  const path = [0,1,2,3,4].map(x=>({x,y:63,z:0}))
+  const lines=routeLines(path,[false,false,true,false,false])
+  assert.deepEqual(lines.map(l=>l.dashed),[false,true,false])
+  assert.deepEqual(lines.map(l=>l.points.length),[2,3,2])
+  assert.deepEqual(routeLines([],[]),[])
+})
 
 test('axis locking fixes the other two coordinates to the anchor', () => {
   const anchor = { x: -50, y: 70, z: 20 }, point = { x: -42, y: 90, z: 30 }

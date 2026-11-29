@@ -9,3 +9,4 @@ class RoutePoint(BaseModel):
 
 class RouteRequest(BaseModel):
     waypoints: list[RoutePoint] = Field(min_length=1, max_length=64)
+    blocked: list[RoutePoint] = Field(default_factory=list, max_length=128)

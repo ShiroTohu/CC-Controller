@@ -1,5 +1,23 @@
 export type RoutePoint = { x: number; y: number; z: number }
 export type RouteAxis = 'x' | 'y' | 'z'
+export function routeLines(
+  path: RoutePoint[],
+  unknown: boolean[]
+): { points: [number, number, number][]; dashed: boolean }[] {
+  const runs: { points: [number, number, number][]; dashed: boolean }[] = []
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1],
+      b = path[i],
+      dashed = !!unknown[i - 1] || !!unknown[i]
+    let run = runs.at(-1)
+    if (!run || run.dashed !== dashed) {
+      run = { points: [[a.x, a.y, a.z]], dashed }
+      runs.push(run)
+    }
+    run.points.push([b.x, b.y, b.z])
+  }
+  return runs
+}
 export const routeKey = (p: RoutePoint): string => `${p.x},${p.y},${p.z}`
 export function lockRoutePoint(
   p: RoutePoint,
