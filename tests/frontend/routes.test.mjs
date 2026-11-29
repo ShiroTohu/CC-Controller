@@ -1,6 +1,40 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { lockRoutePoint, routeActions, routeLines } from '../../frontend/src/renderer/src/lib/routes.ts'
+import { lockRoutePoint, routeActions, routeLines, routeGuides, toggleRouteConstraint } from '../../frontend/src/renderer/src/lib/routes.ts'
+
+test('plane locks hold only the excluded axis fixed', () => {
+  const anchor={x:-50,y:70,z:20}, p={x:-42,y:90,z:30}
+  assert.deepEqual(lockRoutePoint(p,anchor,'x',true),{x:-50,y:90,z:30})
+  assert.deepEqual(lockRoutePoint(p,anchor,'y',true),{x:-42,y:70,z:30})
+  assert.deepEqual(lockRoutePoint(p,anchor,'z',true),{x:-42,y:90,z:20})
+})
+
+test('axis/plane constraint shortcuts toggle independently', () => {
+  const x=toggleRouteConstraint(null,'x',false)
+  assert.deepEqual(x,{axis:'x',plane:false})
+  assert.equal(toggleRouteConstraint(x,'x',false),null)
+  const yz=toggleRouteConstraint(x,'x',true)
+  assert.deepEqual(yz,{axis:'x',plane:true})
+  assert.equal(toggleRouteConstraint(yz,'x',true),null)
+  assert.deepEqual(toggleRouteConstraint(yz,'y',true),{axis:'y',plane:true})
+})
+
+test('guides extend both ways through the placement cube along free axes only', () => {
+  const p={x:-50,y:70,z:20}
+  for (const axis of ['x','y','z']) {
+    const guides=routeGuides(p,{axis,plane:false})
+    assert.equal(guides.length,1)
+    assert.equal(guides[0].axis,axis)
+    const index=['x','y','z'].indexOf(axis)
+    for(let i=0;i<3;i++) {
+      const middle=[p.x,p.y,p.z][i]
+      assert.equal(guides[0].points[0][i],middle-(i===index?256:0))
+      assert.equal(guides[0].points[1][i],middle+(i===index?256:0))
+    }
+    assert.deepEqual(routeGuides(p,{axis,plane:true}).map(g=>g.axis),['x','y','z'].filter(a=>a!==axis))
+  }
+  assert.deepEqual(routeGuides(p,null),[])
+})
 
 test('known route sections are solid and unknown gaps dashed, with contiguous runs batched', () => {
   const path = [0,1,2,3,4].map(x=>({x,y:63,z:0}))
