@@ -13,11 +13,31 @@ local function valid(value)
         and integer(value.z) and integer(value.direction) and directions[value.direction] ~= nil
 end
 
-local function save()
+local function save(value)
     local file, reason = fs.open("position.json", "w")
     if not file then error("Cannot save position: " .. tostring(reason), 0) end
-    file.write(textutils.serializeJSON(position))
+    file.write(textutils.serializeJSON(value or position))
     file.close()
+end
+
+local function gps_position()
+    if not peripheral or not peripheral.find or not gps or type(gps.locate) ~= 'function' then return nil end
+    local ok, modem = pcall(peripheral.find, 'modem', function(_, candidate)
+        return candidate.isWireless and candidate.isWireless()
+    end)
+    if not ok or not modem then return nil end
+    print('Wireless modem found. Finding GPS position (up to 5 seconds)...')
+    local located, x, y, z = pcall(gps.locate, 5, false)
+    if not located then return nil end
+    local value = {}
+    for axis, number in pairs({x=x or false, y=y or false, z=z or false}) do
+        local limit = axis == 'y' and 2048 or 30000000
+        if type(number) ~= 'number' or number ~= number or math.abs(number) > limit then return nil end
+        local rounded = math.floor(number + 0.5)
+        if math.abs(number - rounded) > 0.05 then return nil end
+        value[axis] = rounded
+    end
+    return value
 end
 
 function positioning.setup()
@@ -30,13 +50,20 @@ function positioning.setup()
         end
     end
     if position then return end
-    print("Set the turtle's current Minecraft coordinates.")
-    local value = {}
-    for _, axis in ipairs({ "x", "y", "z" }) do
-        repeat
-            write(axis:upper() .. ": ")
-            value[axis] = tonumber(read())
-        until integer(value[axis])
+    local value = gps_position()
+    if value then
+        print(string.format('GPS position: %d, %d, %d', value.x, value.y, value.z))
+        print('Confirm facing below; GPS cannot determine direction.')
+    else
+        print("GPS unavailable. Set the turtle's current Minecraft coordinates.")
+        value = {}
+        for _, axis in ipairs({ "x", "y", "z" }) do
+            local limit = axis == 'y' and 2048 or 30000000
+            repeat
+                write(axis:upper() .. ": ")
+                value[axis] = tonumber(read())
+            until integer(value[axis]) and math.abs(value[axis]) <= limit
+        end
     end
     repeat
         write("Facing (north/east/south/west): ")
@@ -52,6 +79,20 @@ end
 function positioning.get()
     return { x = position.x, y = position.y, z = position.z,
         direction = directions[position.direction], facing = directions[position.direction] }
+end
+
+function positioning.correct(value)
+    if type(value) ~= "table" or not integer(value.x) or not integer(value.y) or not integer(value.z)
+        or math.abs(value.x) > 30000000 or math.abs(value.z) > 30000000 or math.abs(value.y) > 2048 then
+        return false, "Invalid corrected coordinates"
+    end
+    local facing
+    for index, direction in ipairs(directions) do if value.direction == direction then facing = index end end
+    if not facing then return false, "Invalid corrected facing" end
+    local corrected = { x=value.x, y=value.y, z=value.z, direction=facing }
+    save(corrected)
+    position = corrected
+    return true
 end
 
 function positioning.move(action)
