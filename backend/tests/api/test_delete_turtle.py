@@ -35,3 +35,22 @@ def test_delete_cannot_cross_world_scope(client, session):
     assert client.delete('/api/v1/computers/71?world_id=1&dimension=minecraft:the_nether').status_code == 404
     session.expire_all()
     assert session.get(ComputerModel,71) is not None
+
+
+def test_delete_gps_removes_only_that_host_and_its_layout(client, session):
+    from app.models.gps_host import GPSHost
+    session.add(Computer(id=71,type='gps',x=5,y=63,z=8))
+    session.add(Computer(id=72,type='gps',x=13,y=63,z=8))
+    session.add(Block(x=5,y=62,z=8,name='minecraft:stone'))
+    session.commit()
+    session.add(GPSHost(computer_id=71,center_x=5,center_y=63,center_z=8,role='center'))
+    session.add(GPSHost(computer_id=72,center_x=5,center_y=63,center_z=8,role='east'))
+    session.commit()
+    result=client.delete('/api/v1/computers/71?world_id=1&dimension=minecraft:overworld')
+    assert result.status_code==204,result.text
+    session.expire_all()
+    assert session.get(ComputerModel,71) is None
+    assert session.get(GPSHost,71) is None
+    assert session.get(ComputerModel,72) is not None
+    assert session.get(GPSHost,72) is not None
+    assert len(session.exec(select(BlockModel)).all())==1

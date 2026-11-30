@@ -18,6 +18,7 @@ export function DeleteTurtleDialog({
   onDeleted: () => void
 }): React.JSX.Element {
   const request = useAuthRequest()
+  const deviceKind = computer.type === 'gps' ? 'GPS host' : 'turtle'
   return (
     <AlertDialog.Root
       open
@@ -31,11 +32,14 @@ export function DeleteTurtleDialog({
           className="enrollment-modal settings-confirm"
           onPointerDown={(event) => event.stopPropagation()}
         >
-          <AlertDialog.Title>Delete turtle?</AlertDialog.Title>
+          <AlertDialog.Title>Delete {deviceKind}?</AlertDialog.Title>
           <AlertDialog.Description>
             Remove {deviceName(computer)} (#{computer.id}) from the controller and revoke its
-            connection? Saved map blocks and the physical Minecraft turtle will not be deleted.
-            Re-enroll it to connect again.
+            connection? Saved map blocks and the physical Minecraft{' '}
+            {computer.type === 'gps' ? 'computer' : 'turtle'} will not be deleted. Re-enroll it to
+            connect again.
+            {computer.type === 'gps' &&
+              ' GPS broadcasting may continue locally; stop the host program on the computer to turn it off.'}
           </AlertDialog.Description>
           {request.error && <p role="alert">{request.error}</p>}
           <div className="enrollment-modal-actions">
@@ -59,7 +63,7 @@ export function DeleteTurtleDialog({
                 })
               }}
             >
-              {request.pending ? 'Deleting…' : 'Delete turtle'}
+              {request.pending ? 'Deleting…' : `Delete ${deviceKind}`}
             </button>
           </div>
         </AlertDialog.Content>
