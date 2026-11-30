@@ -1,4 +1,5 @@
 import type { RefObject } from 'react'
+import { useEffect } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { compassDirections, projectCompass } from '../lib/compass'
 import type { CompassDirection } from '../lib/compass'
@@ -21,9 +22,13 @@ export function CompassCamera({ compass }: { compass: CompassRef }): null {
       line?.setAttribute('y2', String(point.y))
     }
     // Far labels first, near labels last, including when looking along an axis.
-    for (const point of points.sort((a, b) => a.depth - b.depth)) {
-      const group = svg.querySelector(`[data-direction="${point.label}"]`)
-      if (group) svg.querySelector('.compass-labels')?.appendChild(group)
+    const labels = svg.querySelector('.compass-labels')
+    if (labels && !svg.hasAttribute('data-compass-pressed')) {
+      for (const [index, point] of points.sort((a, b) => a.depth - b.depth).entries()) {
+        const group = svg.querySelector(`[data-direction="${point.label}"]`)
+        const atIndex = labels.children[index]
+        if (group && group !== atIndex) labels.insertBefore(group, atIndex || null)
+      }
     }
   })
   return null
@@ -38,6 +43,22 @@ export function ViewportCompass({
   onView: (direction: CompassDirection) => void
   xyz: boolean
 }): React.JSX.Element {
+  useEffect(() => {
+    let releaseFrame = 0
+    const release = (): void => {
+      cancelAnimationFrame(releaseFrame)
+      releaseFrame = requestAnimationFrame(() =>
+        compass.current?.removeAttribute('data-compass-pressed')
+      )
+    }
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+    return () => {
+      cancelAnimationFrame(releaseFrame)
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+    }
+  }, [compass])
   return (
     <div className="viewport-compass" role="group" aria-label="Camera orientation controls">
       <svg ref={compass} viewBox="-76 -76 152 152">
@@ -60,9 +81,13 @@ export function ViewportCompass({
               role="button"
               tabIndex={0}
               aria-label={`View from ${xyz ? `${direction.axis.startsWith('+') ? 'positive' : 'negative'} ${direction.axis.slice(1)}` : direction.label}`}
-              onPointerDown={(event) => event.stopPropagation()}
+              onPointerDown={(event) => {
+                event.stopPropagation()
+                compass.current?.setAttribute('data-compass-pressed', '')
+              }}
               onClick={(event) => {
                 event.stopPropagation()
+                compass.current?.removeAttribute('data-compass-pressed')
                 onView(direction)
               }}
               onKeyDown={(event) => {
@@ -81,11 +106,7 @@ export function ViewportCompass({
                 strokeWidth={2}
               />
               {(!xyz || direction.axis.startsWith('+')) && (
-                <text
-                  fill="var(--fg)"
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                >
+                <text fill="var(--fg)" textAnchor="middle" dominantBaseline="central">
                   {xyz ? direction.axis.slice(1) : direction.label}
                 </text>
               )}
