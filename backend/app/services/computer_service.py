@@ -5,7 +5,7 @@ from sqlalchemy import delete, func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 from app.core.security import policy
-from app.models.auth import DeviceCredential
+from app.models.auth import DeviceCredential, OneTimeToken
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.models.turtle_logs import TurtleLog
@@ -101,6 +101,12 @@ class ComputerService:
     def delete_computer(self, computer_id: int):
         row = self.get_computer_by_id(computer_id)
         can_manage_device(self.scope.user, row)
+        from app.models.gps_host import GPSHost
+        from app.models.exploration import ExplorationJob, ExplorationVisit
+        self.session.exec(delete(ExplorationVisit).where(ExplorationVisit.computer_id == computer_id))
+        self.session.exec(delete(ExplorationJob).where(ExplorationJob.computer_id == computer_id))
+        self.session.exec(delete(OneTimeToken).where(OneTimeToken.computer_id == computer_id))
+        self.session.exec(delete(GPSHost).where(GPSHost.computer_id == computer_id))
         self.session.exec(
             delete(DeviceCredential).where(DeviceCredential.computer_id == computer_id)
         )
