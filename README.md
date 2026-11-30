@@ -3,7 +3,8 @@
 > [!IMPORTANT]  
 > **AI disclosure:** This project is developed with substantial AI assistance alongside manual contributions. The original codebase was largely created with Claude Sonnet 4.5; ongoing recovery, planning, and implementation also use OpenAI models through OpenCode. AI-generated code may contain errors and should be reviewed and tested before use.
 
-<img width="1613" height="819" alt="render" src="https://github.com/user-attachments/assets/35adb783-fd7e-42b1-b147-75f2b7ff39ec" />
+<img width="2556" height="1308" alt="screenshot" src="https://github.com/user-attachments/assets/cf4d4995-94a0-4b78-ae33-6a3c098fb9b7" />
+
 
 **CC-Controller** is a frontend that allows for users to control a [turtle](https://tweaked.cc/module/turtle.html) from the [CC:Tweaked](https://tweaked.cc/) mod. It provides the user a view of the minecraft world from their browser and allows them to interact with it.
 
