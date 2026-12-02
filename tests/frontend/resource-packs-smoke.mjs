@@ -98,6 +98,13 @@ const upload = (name, data) =>
     input.dispatchEvent(new Event('change',{bubbles:true}))
   })()`)
 
+function assertPixel(actual, expected, description) {
+  assert.ok(
+    actual.every((channel, i) => Math.abs(channel - expected[i]) <= 5),
+    `${description}: expected ${expected}, got ${actual}`
+  )
+}
+
 try {
   await command('Runtime.enable')
   await command('Page.enable')
@@ -135,7 +142,8 @@ try {
         stone:png(Array(4).fill('#ff0000')),
         glass:png(['transparent','#0000ff80','#0000ff','#0000ff']),
         oak_leaves:png(['transparent','transparent','#00ff00','#00ff00']),
-        water_still:png(Array(4).fill('#0000ff80'),'#ffff00'),
+        spruce_leaves:png(['transparent','transparent','#ffffff','#808080']),
+        water_still:png(Array(4).fill('#ffffff80'),'#ffff00'),
         lava_still:png(Array(4).fill('#ff6600'),'#00ffff')
       }
     })()`)
@@ -166,13 +174,16 @@ try {
     assert.ok(translucent[0] > 25 && translucent[2] > 25, `Glass should blend over red stone: ${translucent}`)
     assert.ok(opaque[0] < 20 && opaque[2] > 100, `Opaque glass texels should be solid blue: ${opaque}`)
     assert.deepEqual(cutout, clear, 'Cutout leaves also reveal red stone')
-    assert.ok(leaves[0] < 20 && leaves[1] > 100, `Opaque leaf texels should be solid green: ${leaves}`)
+    assertPixel(leaves, [0, 255, 0], 'Pre-colored oak leaves keep their original green')
     const [water, bubbles, lava] = await evaluate(
       '[2, 3, 4].map(x=>terrainAlpha.sample(x, -0.375))'
     )
-    assert.ok(water[0] < 20 && water[2] > 60 && water[2] < 200, `Water should use the translucent blue first frame: ${water}`)
+    assertPixel(water, [32, 59, 114], 'The translucent first water frame uses plains blue')
     assert.deepEqual(bubbles, water, 'Bubble columns use the same texture and transparency as water')
     assert.ok(lava[0] > 100 && lava[1] > 40 && lava[2] < 20, `Lava should use the orange first frame: ${lava}`)
+    const [spruce, shadedSpruce] = await evaluate('[5.125, 5.375].map(x=>terrainAlpha.sample(x))')
+    assertPixel(spruce, [97, 153, 97], 'Spruce leaves use the vanilla evergreen tint')
+    assertPixel(shadedSpruce, [49, 77, 49], 'The tint preserves spruce texture shading')
   }
   await navigate()
   await openSettings()
@@ -181,7 +192,7 @@ try {
   await wait(`!${section}.textContent.includes(${JSON.stringify(name)})`)
   assert.deepEqual(errors, [])
   console.log(
-    `Resource packs passed: import, activate, invalid ZIP recovery, persistence, removal${source ? '' : ', PNG transparency, and fluid textures'}`
+    `Resource packs passed: import, activate, invalid ZIP recovery, persistence, removal${source ? '' : ', PNG transparency, fluid textures, and default tints'}`
   )
 } finally {
   socket.close()

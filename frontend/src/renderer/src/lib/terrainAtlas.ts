@@ -8,6 +8,37 @@ const TILE_STRIDE = TILE_SIZE + 2
 const fluidBlocks = new Set(['minecraft:water', 'minecraft:lava'])
 const fluidTextures = new Set([...fluidBlocks].flatMap((id) => [id, `${id}_still`, `${id}_flow`]))
 
+type Rgb = readonly [red: number, green: number, blue: number]
+const plainsWater: Rgb = [0x3f, 0x76, 0xe4]
+const plainsFoliage: Rgb = [0x77, 0xab, 0x2f]
+const textureTints = new Map<string, Rgb>([
+  ['minecraft:water', plainsWater],
+  ['minecraft:water_still', plainsWater],
+  ['minecraft:water_flow', plainsWater],
+  ['minecraft:grass_block_top', [0x91, 0xbd, 0x59]],
+  ['minecraft:oak_leaves', plainsFoliage],
+  ['minecraft:jungle_leaves', plainsFoliage],
+  ['minecraft:acacia_leaves', plainsFoliage],
+  ['minecraft:dark_oak_leaves', plainsFoliage],
+  ['minecraft:vine', plainsFoliage],
+  ['minecraft:spruce_leaves', [0x61, 0x99, 0x61]],
+  ['minecraft:birch_leaves', [0x80, 0xa7, 0x55]],
+  ['minecraft:mangrove_leaves', [0x92, 0xc6, 0x48]]
+])
+
+function tintGrayscale(data: Uint8ClampedArray, [red, green, blue]: Rgb): boolean {
+  // Leave packs that supply their own color as authored.
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] && (data[i] !== data[i + 1] || data[i] !== data[i + 2])) return false
+  }
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = (data[i] * red) / 255
+    data[i + 1] = (data[i + 1] * green) / 255
+    data[i + 2] = (data[i + 2] * blue) / 255
+  }
+  return true
+}
+
 export interface TerrainAtlas {
   texture: CanvasTexture
   tiles: ReadonlyMap<string, number>
@@ -40,7 +71,10 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
       context.drawImage(image, x, y, TILE_SIZE, TILE_SIZE)
       image.close()
       tiles.set(name, tile)
-      const { data } = context.getImageData(x, y, TILE_SIZE, TILE_SIZE)
+      const pixels = context.getImageData(x, y, TILE_SIZE, TILE_SIZE)
+      const tint = textureTints.get(name)
+      if (tint && tintGrayscale(pixels.data, tint)) context.putImageData(pixels, x, y)
+      const { data } = pixels
       for (let i = 3; i < data.length; i += 4) {
         if (data[i] === 255) continue
         transparentTiles.add(tile)
