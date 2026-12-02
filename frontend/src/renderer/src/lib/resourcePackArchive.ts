@@ -6,6 +6,7 @@ const MAX_ENTRIES = 20_000
 const MAX_TEXTURES = 2_048
 const MAX_TEXTURE_BYTES = 4 * 1024 * 1024
 const MAX_TEXTURE_DIMENSION = 1_024
+const MAX_STRIP_PIXELS = 4 * 1024 * 1024
 const TEXTURE_PATH =
   /^assets\/([a-z0-9_.-]+)\/textures\/block\/([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*)\.png$/
 
@@ -30,8 +31,8 @@ async function boundedEntry(file: FileEntry, limit: number): Promise<Uint8Array<
   return data
 }
 
-function isStaticPng(data: Uint8Array): boolean {
-  if (data.length < 33) return false
+function pngFrameSize(data: Uint8Array, allowStrip: boolean): number {
+  if (data.length < 33) return 0
   const header = new DataView(data.buffer, data.byteOffset, data.byteLength)
   if (
     header.getUint32(0) !== 0x89504e47 ||
@@ -39,10 +40,15 @@ function isStaticPng(data: Uint8Array): boolean {
     header.getUint32(8) !== 13 ||
     header.getUint32(12) !== 0x49484452
   ) {
-    return false
+    return 0
   }
   const width = header.getUint32(16)
-  return width > 0 && width <= MAX_TEXTURE_DIMENSION && width === header.getUint32(20)
+  const height = header.getUint32(20)
+  if (!width || width > MAX_TEXTURE_DIMENSION) return 0
+  if (height === width) return width
+  if (allowStrip && height > width && height % width === 0 && width * height <= MAX_STRIP_PIXELS)
+    return width
+  return 0
 }
 
 /** Keep the archive in memory; entry names are texture IDs, never filesystem paths. */
@@ -95,8 +101,14 @@ export async function scanResourcePack(
   }
 }
 
-export async function readStaticBlockTexture(entry: FileEntry): Promise<ImageBitmap | null> {
+export async function readStaticBlockTexture(
+  entry: FileEntry,
+  allowStrip = false
+): Promise<ImageBitmap | null> {
   const data = await boundedEntry(entry, MAX_TEXTURE_BYTES)
-  if (!isStaticPng(data)) return null
-  return createImageBitmap(new Blob([data], { type: 'image/png' })).catch(() => null)
+  const frame = pngFrameSize(data, allowStrip)
+  if (!frame) return null
+  return createImageBitmap(new Blob([data], { type: 'image/png' }), 0, 0, frame, frame).catch(
+    () => null
+  )
 }

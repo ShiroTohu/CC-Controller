@@ -4,6 +4,8 @@ import type { BlockData } from '../components/BlockData'
 
 const TILE_SIZE = 32
 const TILE_STRIDE = TILE_SIZE + 2
+const fluidBlocks = new Set(['minecraft:water', 'minecraft:lava'])
+const fluidTextures = new Set([...fluidBlocks].flatMap((id) => [id, `${id}_still`, `${id}_flow`]))
 
 export interface TerrainAtlas {
   texture: CanvasTexture
@@ -28,7 +30,8 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
     if (!context) throw new Error('Could not build the resource pack texture atlas.')
     context.imageSmoothingEnabled = false
     for (const [name, entry] of textures) {
-      const image = await readStaticBlockTexture(entry)
+      // Java fluid textures are often vertical strips. Use the top frame as a static tile.
+      const image = await readStaticBlockTexture(entry, fluidTextures.has(name))
       if (!image) continue
       const tile = tiles.size + 1
       const x = (tile % columns) * TILE_STRIDE + 1
@@ -71,6 +74,7 @@ export function terrainFaceTile(
   const id = name.includes(':') ? name : `minecraft:${name}`
   const tiles = atlas.tiles
   const tile = (suffix: string): number | undefined => tiles.get(id + suffix)
+  if (fluidBlocks.has(id)) return tile('') ?? tile('_still') ?? tile('_flow') ?? 0
   const face = (sign > 0 ? positiveSide : negativeSide)[axis]
   const front = direction === face ? tile('_front') : undefined
   if (front) return front

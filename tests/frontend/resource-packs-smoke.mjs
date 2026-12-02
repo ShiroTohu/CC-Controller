@@ -117,20 +117,26 @@ try {
   } else {
     const pngs = await evaluate(`(()=>{
       const canvas=document.createElement('canvas')
-      canvas.width=canvas.height=4
+      canvas.width=4
       const ctx=canvas.getContext('2d')
-      const png=(columns)=>{
-        ctx.clearRect(0,0,4,4)
+      const png=(columns,nextFrame)=>{
+        canvas.height=nextFrame?8:4
         columns.forEach((color,x)=>{
           ctx.fillStyle=color
           ctx.fillRect(x,0,1,4)
         })
+        if(nextFrame){
+          ctx.fillStyle=nextFrame
+          ctx.fillRect(0,4,4,4)
+        }
         return canvas.toDataURL().split(',')[1]
       }
       return {
         stone:png(Array(4).fill('#ff0000')),
         glass:png(['transparent','#0000ff80','#0000ff','#0000ff']),
-        oak_leaves:png(['transparent','transparent','#00ff00','#00ff00'])
+        oak_leaves:png(['transparent','transparent','#00ff00','#00ff00']),
+        water_still:png(Array(4).fill('#0000ff80'),'#ffff00'),
+        lava_still:png(Array(4).fill('#ff6600'),'#00ffff')
       }
     })()`)
     const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false })
@@ -161,6 +167,9 @@ try {
     assert.ok(opaque[0] < 20 && opaque[2] > 100, `Opaque glass texels should be solid blue: ${opaque}`)
     assert.deepEqual(cutout, clear, 'Cutout leaves also reveal red stone')
     assert.ok(leaves[0] < 20 && leaves[1] > 100, `Opaque leaf texels should be solid green: ${leaves}`)
+    const [water, lava] = await evaluate('[terrainAlpha.sample(2, -0.375), terrainAlpha.sample(3, -0.375)]')
+    assert.ok(water[0] < 20 && water[2] > 60 && water[2] < 200, `Water should use the translucent blue first frame: ${water}`)
+    assert.ok(lava[0] > 100 && lava[1] > 40 && lava[2] < 20, `Lava should use the orange first frame: ${lava}`)
   }
   await navigate()
   await openSettings()
@@ -169,7 +178,7 @@ try {
   await wait(`!${section}.textContent.includes(${JSON.stringify(name)})`)
   assert.deepEqual(errors, [])
   console.log(
-    `Resource packs passed: import, activate, invalid ZIP recovery, persistence, removal${source ? '' : ', and PNG transparency'}`
+    `Resource packs passed: import, activate, invalid ZIP recovery, persistence, removal${source ? '' : ', PNG transparency, and fluid textures'}`
   )
 } finally {
   socket.close()
