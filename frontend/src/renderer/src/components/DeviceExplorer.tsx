@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { IconWorld } from '@tabler/icons-react'
+import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
+import { WorldSettings } from './WorldSettings'
 import type { ReactNode } from 'react'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
@@ -164,6 +167,8 @@ export function DeviceExplorer({
   const selectedDevices = devices.filter((row) => selection.includes(row.id))
   const [search, setSearch] = useState('')
   const [worldPanelOpen, setWorldPanelOpen] = useState(false)
+  const [showWorldSettings, setShowWorldSettings] = useState(false)
+  const hasViewport = useContext(ViewportAppearanceContext) !== null
   const [enrollment, setEnrollment] = useState<{ worldId: number; dimension: string } | null>(null)
   const [gps, setGps] = useState<{ worldId: number; dimension: string } | null>(null)
   useEffect(() => {
@@ -256,6 +261,17 @@ export function DeviceExplorer({
         explorer={
           <>
             <div className="device-explorer-controls">
+              {hasViewport && (
+                <button
+                  type="button"
+                  aria-label="World settings"
+                  aria-pressed={showWorldSettings}
+                  title="World settings"
+                  onClick={() => setShowWorldSettings((open) => !open)}
+                >
+                  <IconWorld size={18} aria-hidden="true" />
+                </button>
+              )}
               <ExplorerViewMenu />
               <ExplorerAddMenu
                 disabled={worldId <= 0 || folders.loading || creatingFolder || !!editingFolder}
@@ -354,7 +370,7 @@ export function DeviceExplorer({
             />
           </>
         }
-        diagnostics={
+        diagnostics={showWorldSettings ? <WorldSettings /> : (
           <>
             {!!selectedDevices.length && (
               <MoveToFolderMenu
@@ -423,7 +439,7 @@ export function DeviceExplorer({
               </>
             )}
           </>
-        }
+        )}
       />
       <WorldPullupPanel
         signedIn={signedIn}

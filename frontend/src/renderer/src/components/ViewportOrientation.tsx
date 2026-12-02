@@ -4,6 +4,7 @@ import type { CompassDirection } from '../lib/compass'
 import { ViewportCompass } from './ViewportCompass'
 import { ViewportIconMenu } from './ViewportIconMenu'
 import { ViewportClock } from './ViewportClock'
+import { ViewportAppearanceMenu } from './ViewportAppearanceMenu'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import { numpadView } from '../lib/compass'
@@ -18,6 +19,7 @@ export function ViewportOrientation({
   computers = [],
   status = 'connecting',
   onSelectTurtle,
+  onGameTimeChange,
   active = true,
   onNavigate,
   orthographic = false
@@ -28,11 +30,13 @@ export function ViewportOrientation({
   computers?: ComputerData[]
   status?: StreamStatus
   onSelectTurtle?: (computer: ComputerData) => void
+  onGameTimeChange?: (hours: number | null) => void
   active?: boolean
   onNavigate?: (request: CameraNavigationRequest) => void
   orthographic?: boolean
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
+  const clockRow = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
   useEffect(() => {
     if (!active) return
@@ -68,6 +72,7 @@ export function ViewportOrientation({
       const style = getComputedStyle(parent)
       const footer = parseFloat(style.getPropertyValue('--world-footer-height')) || 26
       const gizmo = parseFloat(style.getPropertyValue('--viewport-gizmo-size')) || 86
+      const clockWidth = clockRow.current?.offsetWidth ?? 84
       // Three 32px buttons, gaps, padding and border make a 114px strip.
       setScale(
         Math.max(
@@ -75,13 +80,14 @@ export function ViewportOrientation({
           Math.min(
             1,
             (parent.clientHeight - footer - 20) / (gizmo + 8 + 114),
-            (parent.clientWidth - 20) / (gizmo + 94)
+            (parent.clientWidth - 20) / (gizmo + 10 + clockWidth)
           )
         )
       )
     }
     const observer = new ResizeObserver(measure)
     observer.observe(parent)
+    if (clockRow.current) observer.observe(clockRow.current)
     measure()
     return () => observer.disconnect()
   }, [])
@@ -92,7 +98,15 @@ export function ViewportOrientation({
         ref={container}
         style={{ transform: `scale(${scale})` }}
       >
-        <ViewportClock computers={computers} status={status} onSelectTurtle={onSelectTurtle} />
+        <div className="viewport-clock-row" ref={clockRow}>
+          <ViewportAppearanceMenu />
+          <ViewportClock
+            computers={computers}
+            status={status}
+            onSelectTurtle={onSelectTurtle}
+            onGameTimeChange={onGameTimeChange}
+          />
+        </div>
         <ViewportCompass compass={compass} onView={onView} xyz={xyz} />
         <ViewportIconMenu
           onNavigate={active ? onNavigate : undefined}

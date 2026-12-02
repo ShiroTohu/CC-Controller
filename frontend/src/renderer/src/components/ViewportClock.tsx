@@ -8,11 +8,13 @@ import { deviceName } from '../lib/devicePresentation'
 export function ViewportClock({
   computers,
   status,
-  onSelectTurtle
+  onSelectTurtle,
+  onGameTimeChange
 }: {
   computers: ComputerData[]
   status: StreamStatus
   onSelectTurtle?: (computer: ComputerData) => void
+  onGameTimeChange?: (hours: number | null) => void
 }): React.JSX.Element {
   const [now, setNow] = useState(Date.now())
   const [sourceId, setSourceId] = useState<number | null>(null)
@@ -50,7 +52,9 @@ export function ViewportClock({
             chooseClockSource([computer], sourceId, now)?.id === sourceId
         )
       : undefined
-  const time = source ? formatGameTime(source.game_time!) : null
+  const hours = source?.game_time ?? null
+  const time = hours === null ? null : formatGameTime(hours)
+  useEffect(() => onGameTimeChange?.(hours), [hours, onGameTimeChange])
   const hasLink = !!source && !!onSelectTurtle
   useEffect(() => {
     if (!hasLink) setOpen(false)

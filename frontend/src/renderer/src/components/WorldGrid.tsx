@@ -6,8 +6,13 @@ import { useThemeColors } from '../hooks/useTheme'
 export const SEA_LEVEL = 63
 export const CHUNK_SIZE = 16
 export const VIEW_DISTANCE = CHUNK_SIZE * 48
-export function WorldEnvironment(): React.JSX.Element {
-  const { background } = useThemeColors()
+export function WorldEnvironment({
+  backgroundColor
+}: {
+  backgroundColor?: string | null
+}): React.JSX.Element {
+  const theme = useThemeColors()
+  const background = backgroundColor ?? theme.background
   return (
     <>
       <color attach="background" args={[background]} />

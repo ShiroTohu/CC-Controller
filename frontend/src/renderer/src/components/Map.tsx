@@ -7,7 +7,10 @@ import { OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { TerrainBlocks } from './Block'
 import { BlockHover } from './BlockHover'
-import { WorldEnvironment, WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
+import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
+import { ViewportLighting } from './ViewportLighting'
+import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
+import { viewportLightTime } from '../lib/viewportAppearance'
 import { Turtle } from './Turtle'
 import { DeviceExplorer } from './DeviceExplorer'
 import { TurtleLogPanel } from './TurtleLogPanel'
@@ -267,6 +270,12 @@ function Map({
     toggleOpposite?: boolean
   } | null>(null)
   const world = useWorldStream(worldId, dimension)
+  const appearance = useViewportAppearance(window.location.origin, controlUserId, worldId)
+  const [liveGameTime, setLiveGameTime] = useState<number | null>(null)
+  const lightingTime = viewportLightTime(
+    appearance.settings,
+    world.status === 'live' ? liveGameTime : null
+  )
   const selection = useDeviceSelection(world.computers)
   const selectedId = selection.singleId
   const setSelectedId = selection.selectOne
@@ -287,7 +296,7 @@ function Map({
     setFocus({ x: computer.x, y: computer.y, z: computer.z, request: Date.now() })
   }
 
-  return (
+  const content = (
     <ResizableWorldLayout
       filesActive={workspaceView === 'code-editor'}
       filesPanel={
@@ -312,11 +321,9 @@ function Map({
               far: VIEW_DISTANCE * 2
             }}
           >
-            <WorldEnvironment />
-            <ambientLight intensity={0.7} />
-            <directionalLight position={[10, 100, 5]} intensity={1} />
+            <ViewportLighting mode={appearance.settings.mode} hours={lightingTime} />
             <WorldGrid />
-            <TerrainBlocks blocks={world.blocks} />
+            <TerrainBlocks blocks={world.blocks} textured={appearance.settings.mode !== 'colors'} />
             <BlockHover blocks={world.blocks} computers={world.computers} tooltip={blockTooltip} />
             {turtles.map((computer) => (
               <Turtle
@@ -352,6 +359,7 @@ function Map({
             }}
             computers={world.computers}
             status={world.status}
+            onGameTimeChange={setLiveGameTime}
             compass={compass}
             xyz={compassXYZ}
             onView={(direction, toggleOpposite) => setView({ direction, toggleOpposite })}
@@ -415,6 +423,11 @@ function Map({
         }
       />
     </ResizableWorldLayout>
+  )
+  return (
+    <ViewportAppearanceContext.Provider value={appearance}>
+      {content}
+    </ViewportAppearanceContext.Provider>
   )
 }
 

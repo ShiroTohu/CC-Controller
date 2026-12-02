@@ -43,9 +43,16 @@ const Block = memo(function Block({ name, x, y, z }: BlockData): React.JSX.Eleme
   )
 })
 
-export const TerrainBlocks = memo(function TerrainBlocks({ blocks }: { blocks: BlockData[] }) {
+export const TerrainBlocks = memo(function TerrainBlocks({
+  blocks,
+  textured = true
+}: {
+  blocks: BlockData[]
+  textured?: boolean
+}) {
   const previous = useRef(new Map<string, TerrainChunk>())
-  const atlas = useResourcePackAtlas()
+  const activeAtlas = useResourcePackAtlas()
+  const atlas = textured ? activeAtlas : null
   const materials = useMemo(() => {
     const solid = new MeshStandardMaterial({ vertexColors: true })
     if (!atlas) return [solid]
