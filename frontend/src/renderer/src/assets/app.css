@@ -343,13 +343,20 @@ button:focus-visible,
   outline-offset: 2px;
 }
 .world-layout {
+  --logs-rows: 6px var(--logs-size, 220px);
   display: grid;
   grid-template-areas: 'viewport diagnostics-resizer diagnostics' 'logs-resizer diagnostics-resizer diagnostics' 'logs diagnostics-resizer diagnostics' 'footer footer footer';
   grid-template-columns: minmax(0, 1fr) 6px var(--diagnostics-size, 310px);
-  grid-template-rows: minmax(0, 1fr) 6px var(--logs-size, 220px) auto;
+  grid-template-rows: minmax(0, 1fr) var(--logs-rows) auto;
   width: 100%;
   height: 100%;
   background: var(--app-bg);
+}
+.world-layout:has(> .world-viewport > .log-manager-workspace) {
+  --logs-rows: 0px 0px;
+}
+.world-layout:has(> .world-viewport > .log-manager-workspace) > :is(.turtle-log-panel, .logs-resizer) {
+  display: none;
 }
 .panel-resizer {
   background: var(--button-bg);
@@ -2185,11 +2192,10 @@ button.turtle-file-row {
 }
 @media (max-width: 640px) {
   .world-layout {
+    --logs-rows: 6px var(--logs-size, 200px);
     grid-template-areas: 'viewport' 'diagnostics-resizer' 'diagnostics' 'logs-resizer' 'logs' 'footer';
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows:
-      minmax(0, 1fr) 6px var(--diagnostics-size, 160px) 6px var(--logs-size, 200px)
-      auto;
+    grid-template-rows: minmax(0, 1fr) 6px var(--diagnostics-size, 160px) var(--logs-rows) auto;
   }
   .world-layout[data-files-open] {
     grid-template-columns: var(--files-size) 6px minmax(0, 1fr);
