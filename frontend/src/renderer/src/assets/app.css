@@ -1453,7 +1453,7 @@ button.turtle-file-row {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.turtle-inventory [data-peripheral] li {
+.turtle-inventory [data-upgrade] li {
   border-left-color: var(--warning);
   background: color-mix(in srgb, var(--warning) 15%, var(--row-bg));
   color: var(--warning);

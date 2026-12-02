@@ -1,15 +1,36 @@
 import { useState } from 'react'
-import { IconCube, IconPlug } from '@tabler/icons-react'
+import { IconCube, IconPick, IconPlug } from '@tabler/icons-react'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import { deviceName, EXPLORER_ROW_HEIGHT } from '../lib/devicePresentation'
 import type { ComputerData } from '../lib/worldState'
 
 // CC: Tweaked doesn't expose the server's turtle upgrade registry to Lua.
-const builtInPeripherals = new Set([
+const diamondTools = new Set([
+  'minecraft:diamond_axe',
+  'minecraft:diamond_hoe',
+  'minecraft:diamond_pickaxe',
+  'minecraft:diamond_shovel',
+  'minecraft:diamond_sword'
+])
+
+const peripheralUpgrades = new Set([
   'computercraft:wireless_modem_normal',
   'computercraft:wireless_modem_advanced',
   'computercraft:speaker',
-  'minecraft:crafting_table'
+  'minecraft:crafting_table',
+  // Advanced Peripherals 0.7 and 0.8 items registered as turtle upgrades.
+  'advancedperipherals:block_reader',
+  'advancedperipherals:chat_box',
+  'advancedperipherals:chunk_controller',
+  'advancedperipherals:end_automata_core',
+  'advancedperipherals:environment_detector',
+  'advancedperipherals:geo_scanner',
+  'advancedperipherals:husbandry_automata_core',
+  'advancedperipherals:overpowered_end_automata_core',
+  'advancedperipherals:overpowered_husbandry_automata_core',
+  'advancedperipherals:overpowered_weak_automata_core',
+  'advancedperipherals:player_detector',
+  'advancedperipherals:weak_automata_core'
 ])
 
 export function TurtleInventory({
@@ -24,19 +45,23 @@ export function TurtleInventory({
   const inventory = online ? computer.inventory : undefined
   const slots = Object.entries(inventory ?? {})
   const query = search.trim().toLowerCase()
-  const matches = slots.filter(([, item]) => item.name.includes(query))
+  const matches = slots
+    .filter(([, item]) => item.name.includes(query))
+    .map(([slot, item]) => {
+      const tool = diamondTools.has(item.name)
+      const upgrade = tool || peripheralUpgrades.has(item.name)
+      return { slot, item, upgrade, Icon: tool ? IconPick : upgrade ? IconPlug : IconCube }
+    })
   const groups = [
     {
-      label: 'Equippable peripherals',
-      entries: matches.filter(([, item]) => builtInPeripherals.has(item.name)),
-      Icon: IconPlug,
-      peripheral: true
+      label: 'Equippable upgrades',
+      entries: matches.filter((row) => row.upgrade),
+      upgrade: true
     },
     {
       label: 'Inventory items',
-      entries: matches.filter(([, item]) => !builtInPeripherals.has(item.name)),
-      Icon: IconCube,
-      peripheral: false
+      entries: matches.filter((row) => !row.upgrade),
+      upgrade: false
     }
   ]
 
@@ -60,11 +85,11 @@ export function TurtleInventory({
           {matches.length > 0 ? (
             groups
               .filter((group) => group.entries.length > 0)
-              .map(({ label, entries, Icon, peripheral }) => (
+              .map(({ label, entries, upgrade }) => (
                 <div className="turtle-inventory-group" key={label}>
                   <h3>{label}</h3>
-                  <ul aria-label={label} data-peripheral={peripheral || undefined}>
-                    {entries.map(([slot, item]) => (
+                  <ul aria-label={label} data-upgrade={upgrade || undefined}>
+                    {entries.map(({ slot, item, Icon }) => (
                       <li key={slot} style={{ height: EXPLORER_ROW_HEIGHT }}>
                         <small>Slot {slot}</small>
                         <Icon size={18} stroke={1.5} aria-hidden="true" />
