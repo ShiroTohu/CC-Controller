@@ -8,6 +8,8 @@ const TILE_STRIDE = TILE_SIZE + 2
 export interface TerrainAtlas {
   texture: CanvasTexture
   tiles: ReadonlyMap<string, number>
+  transparentTiles: ReadonlySet<number>
+  blendedTiles: ReadonlySet<number>
   columns: number
 }
 
@@ -15,12 +17,14 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
   const { readStaticBlockTexture, scanResourcePack } = await import('./resourcePackArchive')
   const canvas = document.createElement('canvas')
   const tiles = new Map<string, number>()
+  const transparentTiles = new Set<number>()
+  const blendedTiles = new Set<number>()
   let columns = 1
   await scanResourcePack(zip, async (textures) => {
-    // Tile zero is left transparent so the original block color remains visible.
+    // Tile zero is reserved for blocks that use the original map colors.
     columns = Math.ceil(Math.sqrt(textures.size + 1))
     canvas.width = canvas.height = columns * TILE_STRIDE
-    const context = canvas.getContext('2d')
+    const context = canvas.getContext('2d', { willReadFrequently: true })
     if (!context) throw new Error('Could not build the resource pack texture atlas.')
     context.imageSmoothingEnabled = false
     for (const [name, entry] of textures) {
@@ -32,6 +36,15 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
       context.drawImage(image, x, y, TILE_SIZE, TILE_SIZE)
       image.close()
       tiles.set(name, tile)
+      const { data } = context.getImageData(x, y, TILE_SIZE, TILE_SIZE)
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] === 255) continue
+        transparentTiles.add(tile)
+        if (data[i] > 0) {
+          blendedTiles.add(tile)
+          break
+        }
+      }
     }
   })
   if (!tiles.size)
@@ -42,7 +55,7 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
   texture.magFilter = NearestFilter
   texture.minFilter = NearestFilter
   texture.generateMipmaps = false
-  return { texture, tiles, columns }
+  return { texture, tiles, transparentTiles, blendedTiles, columns }
 }
 
 const bottomDirt = new Set(['minecraft:grass_block', 'minecraft:mycelium', 'minecraft:podzol'])
@@ -70,6 +83,8 @@ export function terrainFaceTile(
 }
 
 export function applyTerrainAtlas(material: MeshStandardMaterial, atlas: TerrainAtlas): void {
+  // Discard clear pixels before the depth write, including in the faded terrain layer.
+  material.alphaTest = 0.0001
   material.onBeforeCompile = (shader) => {
     shader.uniforms.terrainAtlas = { value: atlas.texture }
     shader.uniforms.terrainColumns = { value: atlas.columns }
@@ -101,10 +116,12 @@ export function applyTerrainAtlas(material: MeshStandardMaterial, atlas: Terrain
         '#include <color_fragment>',
         `#include <color_fragment>
          float tile = floor(vBlockTile + 0.5);
-         vec2 cell = vec2(mod(tile, terrainColumns), floor(tile / terrainColumns));
-         vec2 pixel = cell * ${TILE_STRIDE}.0 + 1.0 + fract(vBlockUV) * ${TILE_SIZE}.0;
-         vec4 texel = texture2D(terrainAtlas, pixel / (terrainColumns * ${TILE_STRIDE}.0));
-         diffuseColor.rgb = mix(diffuseColor.rgb, texel.rgb, texel.a);`
+         if (tile > 0.0) {
+           vec2 cell = vec2(mod(tile, terrainColumns), floor(tile / terrainColumns));
+           vec2 pixel = cell * ${TILE_STRIDE}.0 + 1.0 + fract(vBlockUV) * ${TILE_SIZE}.0;
+           vec4 texel = texture2D(terrainAtlas, pixel / (terrainColumns * ${TILE_STRIDE}.0));
+           diffuseColor = vec4(texel.rgb, diffuseColor.a * texel.a);
+         }`
       )
   }
 }

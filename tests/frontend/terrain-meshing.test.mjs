@@ -46,6 +46,20 @@ test('faces across chunk boundaries are removed, including negative coordinates'
   assert.equal(meshAll(box(32,16,16)).reduce((sum,data) => sum+data.materials.length,0), 10)
 })
 
+test('transparent textures keep terrain faces visible behind them across chunk boundaries', () => {
+  const chunks = terrainChunks([block(15, 0, 0), block(16, 0, 0, 'glass')])
+  const options = {
+    tileForFace: ({ name }) => name === 'glass' ? 2 : 1,
+    transparentTiles: new Set([2]),
+    blendedTiles: new Set([2])
+  }
+  const stone = meshTerrain(chunks.get('0,0,0'), options)
+  const glass = meshTerrain(chunks.get('1,0,0'), options)
+  assert.equal(stone.blendedIndexStart, 36, 'Keep the stone face behind the glass')
+  assert.equal(glass.indices.length, 30, 'Glass touching opaque stone needs no shared face')
+  assert.equal(glass.blendedIndexStart, 0, 'Glass is drawn in the blended pass')
+})
+
 test('cavities and unknown neighbors remain exposed', () => {
   const cells = box(3,3,3).filter(b => !(b.x===1 && b.y===1 && b.z===1))
   assert.equal(meshAll(cells)[0].materials.length, 12)

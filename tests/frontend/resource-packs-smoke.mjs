@@ -47,7 +47,7 @@ function wait(condition) {
     check()
   })`)
 }
-async function navigate() {
+async function navigate(path = '/tests/account.html') {
   const loaded = new Promise((resolve) => {
     function onEvent(raw) {
       if (JSON.parse(raw).method !== 'Page.loadEventFired') return
@@ -56,7 +56,7 @@ async function navigate() {
     }
     socket.on('message', onEvent)
   })
-  await command('Page.navigate', { url: `${web}/tests/account.html` })
+  await command('Page.navigate', { url: `${web}${path}` })
   await loaded
 }
 async function openSettings() {
@@ -115,17 +115,29 @@ try {
     })
     await command('DOM.setFileInputFiles', { nodeId, files: [resolve(source)] })
   } else {
-    const png = await evaluate(`(()=>{
+    const pngs = await evaluate(`(()=>{
       const canvas=document.createElement('canvas')
-      canvas.width=canvas.height=2
+      canvas.width=canvas.height=4
       const ctx=canvas.getContext('2d')
-      ctx.fillStyle='#ff00ff'
-      ctx.fillRect(0,0,2,2)
-      return canvas.toDataURL().split(',')[1]
+      const png=(columns)=>{
+        ctx.clearRect(0,0,4,4)
+        columns.forEach((color,x)=>{
+          ctx.fillStyle=color
+          ctx.fillRect(x,0,1,4)
+        })
+        return canvas.toDataURL().split(',')[1]
+      }
+      return {
+        stone:png(Array(4).fill('#ff0000')),
+        glass:png(['transparent','#0000ff80','#0000ff','#0000ff']),
+        oak_leaves:png(['transparent','transparent','#00ff00','#00ff00'])
+      }
     })()`)
     const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false })
     await zip.add('pack.mcmeta', new TextReader('{"pack":{"description":"Synthetic fixture","pack_format":46}}'))
-    await zip.add('assets/minecraft/textures/block/stone.png', new Uint8ArrayReader(Buffer.from(png, 'base64')))
+    for (const [block, png] of Object.entries(pngs)) {
+      await zip.add(`assets/minecraft/textures/block/${block}.png`, new Uint8ArrayReader(Buffer.from(png, 'base64')))
+    }
     await upload(name, Buffer.from(await zip.close()).toString('base64'))
   }
   const namedActive = `${hasActivePack} && ${section}.textContent.includes(${JSON.stringify(`${name} · Active`)})`
@@ -138,13 +150,27 @@ try {
   await wait(`!${section}.textContent.includes('· Active') && !${section}.querySelector('[role="status"]')`)
   await click(`Use ${name}`)
   await wait(hasActivePack)
+  if (!source) {
+    await navigate('/tests/resource-pack-alpha.html')
+    await wait('window.terrainAlpha?.ready()')
+    const [clear, translucent, opaque, cutout, leaves] = await evaluate(
+      '[-0.375, -0.125, 0.125, 0.625, 1.125].map(x=>terrainAlpha.sample(x))'
+    )
+    assert.ok(clear[0] > 100 && clear[2] < 20, `Clear glass should reveal red stone: ${clear}`)
+    assert.ok(translucent[0] > 25 && translucent[2] > 25, `Glass should blend over red stone: ${translucent}`)
+    assert.ok(opaque[0] < 20 && opaque[2] > 100, `Opaque glass texels should be solid blue: ${opaque}`)
+    assert.deepEqual(cutout, clear, 'Cutout leaves also reveal red stone')
+    assert.ok(leaves[0] < 20 && leaves[1] > 100, `Opaque leaf texels should be solid green: ${leaves}`)
+  }
   await navigate()
   await openSettings()
   await wait(namedActive)
   await click(`Remove ${name}`)
   await wait(`!${section}.textContent.includes(${JSON.stringify(name)})`)
   assert.deepEqual(errors, [])
-  console.log('Resource packs passed: import, activate, invalid ZIP recovery, persistence, and removal')
+  console.log(
+    `Resource packs passed: import, activate, invalid ZIP recovery, persistence, removal${source ? '' : ', and PNG transparency'}`
+  )
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

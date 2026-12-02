@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Terrain texture transparency</title>
+  </head>
+  <body>
+    <div id="root" style="width: 360px; height: 200px"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { Canvas } from '@react-three/fiber'
+      import { Vector3 } from 'three'
+      import { TerrainBlocks } from '../src/components/Block'
+
+      const blocks = [
+        { name: 'minecraft:stone', x: 0, y: 0, z: 0, direction: null },
+        { name: 'minecraft:glass', x: 0, y: 0, z: 1, direction: null },
+        { name: 'minecraft:stone', x: 1, y: 0, z: 0, direction: null },
+        { name: 'minecraft:oak_leaves', x: 1, y: 0, z: 1, direction: null }
+      ]
+
+      function inspectTerrain({ gl, camera, scene }) {
+        camera.lookAt(0.5, 0, 0)
+        window.terrainAlpha = {
+          ready: () => scene.children.some((object) => object.geometry?.getAttribute('blockTile')),
+          sample(x) {
+            gl.render(scene, camera)
+            const point = new Vector3(x, 0, 1.5).project(camera)
+            const context = gl.getContext()
+            const { drawingBufferWidth: width, drawingBufferHeight: height } = context
+            const pixel = new Uint8Array(4)
+            context.readPixels(
+              Math.floor(((point.x + 1) * width) / 2),
+              Math.floor(((point.y + 1) * height) / 2),
+              1,
+              1,
+              context.RGBA,
+              context.UNSIGNED_BYTE,
+              pixel
+            )
+            return [...pixel.slice(0, 3)]
+          }
+        }
+      }
+
+      createRoot(document.getElementById('root')).render(
+        React.createElement(
+          Canvas,
+          {
+            orthographic: true,
+            flat: true,
+            dpr: 1,
+            camera: { position: [0.5, 0, 5], zoom: 100, near: 0.1, far: 50 },
+            onCreated: inspectTerrain
+          },
+          React.createElement('ambientLight', { intensity: Math.PI }),
+          React.createElement(TerrainBlocks, { blocks })
+        )
+      )
+    </script>
+  </body>
+</html>

@@ -46,12 +46,18 @@ const Block = memo(function Block({ name, x, y, z }: BlockData): React.JSX.Eleme
 export const TerrainBlocks = memo(function TerrainBlocks({ blocks }: { blocks: BlockData[] }) {
   const previous = useRef(new Map<string, TerrainChunk>())
   const atlas = useResourcePackAtlas()
-  const material = useMemo(() => {
-    const next = new MeshStandardMaterial({ vertexColors: true })
-    if (atlas) applyTerrainAtlas(next, atlas)
-    return next
+  const materials = useMemo(() => {
+    const solid = new MeshStandardMaterial({ vertexColors: true })
+    if (!atlas) return [solid]
+    applyTerrainAtlas(solid, atlas)
+    if (!atlas.blendedTiles.size) return [solid]
+    const blended = solid.clone()
+    blended.transparent = true
+    blended.depthWrite = false
+    applyTerrainAtlas(blended, atlas)
+    return [solid, blended]
   }, [atlas])
-  useEffect(() => () => material.dispose(), [material])
+  useEffect(() => () => materials.forEach((material) => material.dispose()), [materials])
   const blockGroups = useMemo(() => {
     const groups = terrainChunks(blocks, previous.current)
     previous.current = groups
@@ -62,7 +68,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({ blocks }: { blocks: B
   return (
     <>
       {Array.from(blockGroups.entries()).map(([key, chunk]) => (
-        <TerrainChunkMesh key={key} chunk={chunk} material={material} atlas={atlas} />
+        <TerrainChunkMesh key={key} chunk={chunk} materials={materials} atlas={atlas} />
       ))}
     </>
   )
@@ -70,18 +76,22 @@ export const TerrainBlocks = memo(function TerrainBlocks({ blocks }: { blocks: B
 
 const TerrainChunkMesh = memo(function TerrainChunkMesh({
   chunk,
-  material,
+  materials,
   atlas
 }: {
   chunk: TerrainChunk
-  material: MeshStandardMaterial
+  materials: MeshStandardMaterial[]
   atlas: TerrainAtlas | null
 }) {
   const geometry = useMemo(() => {
     const data = meshTerrain(
       chunk,
       atlas
-        ? { tileForFace: (block, axis, sign) => terrainFaceTile(atlas, block, axis, sign) }
+        ? {
+            tileForFace: (block, axis, sign) => terrainFaceTile(atlas, block, axis, sign),
+            transparentTiles: atlas.transparentTiles,
+            blendedTiles: atlas.blendedTiles
+          }
         : undefined
     )
     const result = new BufferGeometry()
@@ -91,6 +101,10 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
     if (atlas) {
       result.setAttribute('blockUV', new BufferAttribute(data.blockUV, 2))
       result.setAttribute('blockTile', new BufferAttribute(data.blockTile, 1))
+      if (data.blendedIndexStart) result.addGroup(0, data.blendedIndexStart, 0)
+      if (data.indices.length > data.blendedIndexStart) {
+        result.addGroup(data.blendedIndexStart, data.indices.length - data.blendedIndexStart, 1)
+      }
     }
     const colors = new Float32Array(data.positions.length)
     const color = new Color()
@@ -122,7 +136,14 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
       blockLookup: new Map(chunk.blocks.map((block) => [`${block.x},${block.y},${block.z}`, block]))
     }
   }, [chunk])
-  return <mesh geometry={geometry} material={material} userData={userData} dispose={null} />
+  return (
+    <mesh
+      geometry={geometry}
+      material={materials.length > 1 ? materials : materials[0]}
+      userData={userData}
+      dispose={null}
+    />
+  )
 })
 
 export default Block

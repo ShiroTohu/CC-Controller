@@ -84,16 +84,28 @@ export function terrainChunks(blocks: BlockData[], previous = new Map<string, Te
 /** Mesh exposed full-voxel faces, merging neighbors that share the same display material. */
 export function meshTerrain(
   chunk: TerrainChunk,
-  options?: { tileForFace: (block: BlockData, axis: number, sign: number) => number }
+  options?: {
+    tileForFace: (block: BlockData, axis: number, sign: number) => number
+    transparentTiles?: ReadonlySet<number>
+    blendedTiles?: ReadonlySet<number>
+  }
 ) {
   const tileForFace = options?.tileForFace
-  const occupied = new Set<string>()
+  const transparentTiles = options?.transparentTiles
+  const blendedTiles = options?.blendedTiles
+  const occupied = new Map<string, BlockData>()
   for (const group of [chunk.blocks, ...chunk.neighbors])
-    for (const block of group) occupied.add(key(block.x, block.y, block.z))
+    for (const block of group) occupied.set(key(block.x, block.y, block.z), block)
   const origin = chunk.key.split(',').map((value) => Number(value) * size)
   const planes = new Map<
     string,
-    { axis: number; sign: number; layer: number; cells: (string | undefined)[]; tiles?: Uint16Array }
+    {
+      axis: number
+      sign: number
+      layer: number
+      cells: (string | undefined)[]
+      tiles?: Uint16Array
+    }
   >()
   for (const block of chunk.blocks) {
     const xyz = axes.map((axis) => block[axis])
@@ -101,7 +113,16 @@ export function meshTerrain(
       for (const sign of [-1, 1]) {
         const neighbor = [...xyz]
         neighbor[axis] += sign
-        if (occupied.has(key(neighbor[0], neighbor[1], neighbor[2]))) continue
+        const adjacent = occupied.get(key(neighbor[0], neighbor[1], neighbor[2]))
+        let adjacentTile: number | undefined
+        if (adjacent) {
+          if (!transparentTiles?.size) continue
+          adjacentTile = tileForFace?.(adjacent, axis, -sign) ?? 0
+          if (!transparentTiles.has(adjacentTile)) continue
+        }
+        // Identical transparent faces share no seam.
+        const tile = tileForFace?.(block, axis, sign) ?? 0
+        if (tile === adjacentTile) continue
         const layer = xyz[axis] - origin[axis]
         const id = `${axis}:${sign}:${layer}`
         let plane = planes.get(id)
@@ -119,12 +140,13 @@ export function meshTerrain(
           v = (axis + 2) % 3
         const index = (xyz[v] - origin[v]) * size + xyz[u] - origin[u]
         plane.cells[index] = block.name
-        if (plane.tiles && tileForFace) plane.tiles[index] = tileForFace(block, axis, sign)
+        if (plane.tiles) plane.tiles[index] = tile
       }
   }
   const positions: number[] = [],
     normals: number[] = [],
-    indices: number[] = [],
+    opaqueIndices: number[] = [],
+    blendedIndices: number[] = [],
     materials: string[] = [],
     blockUV: number[] = [],
     blockTile: number[] = []
@@ -141,8 +163,7 @@ export function meshTerrain(
           height = 1
         while (x + width < size && matches(y * size + x + width)) width++
         rows: while (y + height < size) {
-          for (let dx = 0; dx < width; dx++)
-            if (!matches((y + height) * size + x + dx)) break rows
+          for (let dx = 0; dx < width; dx++) if (!matches((y + height) * size + x + dx)) break rows
           height++
         }
         for (let dy = 0; dy < height; dy++)
@@ -179,14 +200,20 @@ export function meshTerrain(
             blockTile.push(tile)
           }
         }
+        const indices =
+          tile !== undefined && blendedTiles?.has(tile) ? blendedIndices : opaqueIndices
         indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
         materials.push(name)
       }
   }
+  const indices = new Uint32Array(opaqueIndices.length + blendedIndices.length)
+  indices.set(opaqueIndices)
+  indices.set(blendedIndices, opaqueIndices.length)
   return {
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
-    indices: new Uint32Array(indices),
+    indices,
+    blendedIndexStart: opaqueIndices.length,
     materials,
     blockUV: new Float32Array(blockUV),
     blockTile: new Float32Array(blockTile)
