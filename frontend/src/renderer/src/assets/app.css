@@ -699,6 +699,12 @@ button:focus-visible,
   color: var(--fg);
   font: inherit;
 }
+.turtle-files-panel .turtle-file-row[data-system-file] {
+  color: var(--error);
+}
+.turtle-files-panel .turtle-file-row[data-system-file]:not([aria-current='page'], :hover) {
+  background: color-mix(in srgb, var(--error) 10%, var(--panel-bg));
+}
 .turtle-files-device button,
 .turtle-files-message button,
 .turtle-files-more {

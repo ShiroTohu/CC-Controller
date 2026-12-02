@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { IconFolder, IconFolderOpen } from '@tabler/icons-react'
+import * as ContextMenu from '@radix-ui/react-context-menu'
+import { IconCheck, IconEyeOff, IconFolder, IconFolderOpen } from '@tabler/icons-react'
 import { api } from '../lib/api'
 import type { ComputerData } from '../lib/worldState'
 import { CodeFileIcon } from './CodeFileIcon'
@@ -14,11 +15,30 @@ type FileActions = {
   fileError?: string
 }
 
+const hideSystemFilesKey = 'cc-file-explorer-hide-system-files-v1'
+const controllerRootFiles = new Set([
+  '/startup.lua',
+  '/main.lua',
+  '/update.lua',
+  '/.controller-version.json',
+  '/.controller-installer.lua',
+  '/credentials.json',
+  '/position.json',
+  '/exploration.json',
+  '/exploration.json.bak',
+  '/exploration.json.tmp'
+])
+
+function isControllerPath(path: string): boolean {
+  return path === '/controller' || path.startsWith('/controller/') || controllerRootFiles.has(path)
+}
+
 function DirectoryTree({
   active,
   computer,
   worldId,
   dimension,
+  hideSystemFiles,
   onOpenFile,
   openedPath,
   openingFile,
@@ -28,6 +48,7 @@ function DirectoryTree({
   computer: ComputerData
   worldId: number
   dimension: string
+  hideSystemFiles: boolean
 } & FileActions): React.JSX.Element {
   const [folders, setFolders] = useState<Record<string, Folder>>({})
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['/']))
@@ -88,6 +109,12 @@ function DirectoryTree({
 
   const renderFolder = (path: string, depth: number): React.JSX.Element => {
     const folder = folders[path]
+    const entries =
+      folder?.entries.flatMap((entry) => {
+        const child = `${path === '/' ? '' : path}/${entry.name}`
+        const system = isControllerPath(child)
+        return hideSystemFiles && system ? [] : [{ entry, child, system }]
+      }) ?? []
     return (
       <>
         {pending === path && (
@@ -103,20 +130,27 @@ function DirectoryTree({
             </button>
           </div>
         )}
-        {folder && !folder.error && folder.entries.length === 0 && pending !== path && (
-          <p className="turtle-files-message">Empty folder</p>
-        )}
+        {folder &&
+          !folder.error &&
+          !entries.length &&
+          folder.next_offset === null &&
+          pending !== path && (
+            <p className="turtle-files-message">
+              {folder.entries.length ? 'Only system files in this folder.' : 'Empty folder'}
+            </p>
+          )}
         <ul>
-          {folder?.entries.map((entry) => {
-            const child = `${path === '/' ? '' : path}/${entry.name}`
+          {entries.map(({ entry, child, system }) => {
             const open = expanded.has(child)
             const FolderIcon = open ? IconFolderOpen : IconFolder
+            const credentials = entry.name.toLowerCase() === 'credentials.json'
             return (
               <li key={child}>
                 {entry.directory ? (
                   <button
                     type="button"
                     className="turtle-file-row"
+                    data-system-file={system || undefined}
                     style={{ paddingLeft: 10 + depth * 14 }}
                     aria-expanded={open}
                     title={child}
@@ -138,10 +172,11 @@ function DirectoryTree({
                   <button
                     type="button"
                     className="turtle-file-row"
+                    data-system-file={system || undefined}
                     style={{ paddingLeft: 10 + depth * 14 }}
                     title={child}
                     aria-current={openedPath === child ? 'page' : undefined}
-                    disabled={!onOpenFile || openingFile}
+                    disabled={credentials || !onOpenFile || openingFile}
                     onClick={() => onOpenFile?.(child)}
                   >
                     <CodeFileIcon path={entry.name} />
@@ -220,6 +255,13 @@ export function TurtleFileTree({
   active: boolean
   source?: TurtleFileSource
 } & FileActions): React.JSX.Element {
+  const [hideSystemFiles, setHideSystemFiles] = useState(() => {
+    try {
+      return localStorage.getItem(hideSystemFilesKey) !== 'false'
+    } catch {
+      return true
+    }
+  })
   const computer = source?.computer
   const unavailable = !source
     ? 'Log in and select a turtle to browse its files.'
@@ -235,25 +277,52 @@ export function TurtleFileTree({
               ? 'Update the turtle controller to browse its files.'
               : null
   return (
-    <aside className="turtle-files-panel" aria-label="Turtle file explorer">
-      <header>
-        <strong>Files</strong>
-        <span>Read-only</span>
-      </header>
-      {unavailable ? (
-        <p className="turtle-files-message" role="status">
-          {unavailable}
-        </p>
-      ) : (
-        <DirectoryTree
-          key={`${source!.ownerId}:${source!.worldId}:${source!.dimension}:${computer!.id}`}
-          active={active}
-          computer={computer!}
-          worldId={source!.worldId}
-          dimension={source!.dimension}
-          {...fileActions}
-        />
-      )}
-    </aside>
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>
+        <aside className="turtle-files-panel" aria-label="Turtle file explorer" tabIndex={0}>
+          <header>
+            <strong>Files</strong>
+            <span>Read-only</span>
+          </header>
+          {unavailable ? (
+            <p className="turtle-files-message" role="status">
+              {unavailable}
+            </p>
+          ) : (
+            <DirectoryTree
+              key={`${source!.ownerId}:${source!.worldId}:${source!.dimension}:${computer!.id}`}
+              active={active}
+              computer={computer!}
+              worldId={source!.worldId}
+              dimension={source!.dimension}
+              hideSystemFiles={hideSystemFiles}
+              {...fileActions}
+            />
+          )}
+        </aside>
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content className="explorer-view-menu" aria-label="File explorer options">
+          <ContextMenu.CheckboxItem
+            className="explorer-view-option"
+            checked={hideSystemFiles}
+            onCheckedChange={(hidden) => {
+              setHideSystemFiles(hidden)
+              try {
+                localStorage.setItem(hideSystemFilesKey, String(hidden))
+              } catch {
+                // The current view still works without storage.
+              }
+            }}
+          >
+            <IconEyeOff size={18} aria-hidden="true" />
+            <span>Hide system files</span>
+            <ContextMenu.ItemIndicator className="dropdown-item-indicator">
+              <IconCheck size={16} aria-hidden="true" />
+            </ContextMenu.ItemIndicator>
+          </ContextMenu.CheckboxItem>
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
   )
 }

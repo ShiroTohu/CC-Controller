@@ -47,7 +47,11 @@
                   { name: 'settings.JSON', directory: false },
                   { name: 'README.md', directory: false },
                   { name: 'startup', directory: false },
-                  ...Array.from({ length: 9 }, (_, i) => ({
+                  { name: 'startup.lua', directory: false },
+                  { name: 'position.json', directory: false },
+                  { name: 'credentials.json', directory: false },
+                  { name: '.controller-version.json', directory: false },
+                  ...Array.from({ length: 5 }, (_, i) => ({
                     name: `file-${i}.lua`,
                     directory: false
                   }))
