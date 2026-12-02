@@ -37,7 +37,10 @@ logger = get_logger(__name__)
 
 
 def take_turtle_items(data: dict) -> dict:
-    items = {key: data.pop(key) for key in ("inventory", "equipped", "equipment_locks")}
+    items = {
+        key: data.pop(key, None)
+        for key in ("inventory", "equipped", "equipment_locks", "equipment_equip")
+    }
     return {key: value for key, value in items.items() if value is not None}
 
 

@@ -351,6 +351,43 @@ class ComputerConnectionManager:
                 409, "Turtle did not apply the equipment lock; refresh and try again"
             )
 
+    async def request_equipment_equip(self, computer_id, data):
+        websocket = self.get_connection(computer_id)
+        if websocket is None:
+            raise HTTPException(409, "Turtle is offline; commands are not queued")
+        items = self.turtle_items(computer_id)
+        if not items.get("equipment_equip"):
+            raise HTTPException(409, "Update the turtle controller to equip upgrades")
+        if items.get("equipment_locks", {}).get(data.side):
+            raise HTTPException(409, "Unlock this side before changing its upgrade")
+        equipped = items.get("equipped")
+        slot = items.get("inventory", {}).get(str(data.slot), {})
+        if (
+            equipped is None
+            or equipped.get(data.side) != data.expected_equipped
+            or slot.get("name") != data.item
+        ):
+            raise HTTPException(409, "The inventory or equipment changed; try again")
+        if self.program_info(computer_id)["program_status"] != "idle":
+            raise HTTPException(409, "Stop turtle activity before changing equipment")
+        _, status = await self._send_program_request(
+            computer_id,
+            websocket,
+            "equipment",
+            {"action": "equip", **data.model_dump(exclude_none=True)},
+        )
+        if status != "accepted":
+            detail = {
+                "locked": "Unlock this side before changing its upgrade",
+                "stale_items": "The inventory or equipment changed; try again",
+                "no_space": "Make room in the inventory for the old upgrade",
+                "invalid_upgrade": "This item cannot be equipped on the turtle",
+                "busy": "Stop turtle activity before changing equipment",
+            }
+            raise HTTPException(
+                409, detail.get(status, "Turtle did not equip the upgrade")
+            )
+
     async def _send_program_request(self, computer_id, websocket, program, arguments):
         if computer_id in self._program_pending:
             raise HTTPException(

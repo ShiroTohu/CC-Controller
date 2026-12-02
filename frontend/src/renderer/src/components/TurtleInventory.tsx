@@ -36,6 +36,7 @@ const peripheralUpgrades = new Set([
 ])
 
 const equipmentSides = ['left', 'right'] as const
+const upgradeDragType = 'application/x-cc-turtle-upgrade'
 
 function upgradeIcon(name: string): typeof IconCube | undefined {
   if (diamondTools.has(name)) return IconPick
@@ -57,7 +58,8 @@ export function TurtleInventory({
   dimension: string
 }): React.JSX.Element {
   const [search, setSearch] = useState('')
-  const lockRequest = useAuthRequest()
+  const [dragged, setDragged] = useState<{ slot: number; item: string } | null>(null)
+  const equipmentRequest = useAuthRequest()
   const online = status === 'live' && computer.online
   const equipped = online ? computer.equipped : undefined
   const inventory = online ? computer.inventory : undefined
@@ -82,10 +84,17 @@ export function TurtleInventory({
     }
   ]
   const locks = computer.equipment_locks
-  const setLock = (side: (typeof equipmentSides)[number], locked: boolean, item?: string): void => {
+  const canEquip =
+    canLock &&
+    online &&
+    computer.equipment_equip === true &&
+    computer.program_status === 'idle' &&
+    !equipmentRequest.pending
+  const canDrag = canEquip && equipmentSides.some((side) => !locks?.[side])
+  const requestEquipment = (action: 'lock' | 'equip', body: object): void => {
     const scope = new URLSearchParams({ world_id: String(worldId), dimension })
-    void lockRequest.run(async () => {
-      await api(`/computers/${computer.id}/equipment-lock?${scope}`, 'POST', { side, locked, item })
+    void equipmentRequest.run(async () => {
+      await api(`/computers/${computer.id}/equipment-${action}?${scope}`, 'POST', body)
     })
   }
 
@@ -103,10 +112,41 @@ export function TurtleInventory({
                 const name = equipped[side]
                 const Icon = upgradeIcon(name ?? '') ?? IconCube
                 const locked = locks?.[side] === true
+                const dropTarget = canEquip && !locked && dragged !== null
                 const lockLabel = `${locked ? 'Unlock' : 'Lock'} ${side} equipment`
                 const LockIcon = locked ? IconLock : IconLockOpen
                 return (
-                  <li key={side} style={{ height: EXPLORER_ROW_HEIGHT }}>
+                  <li
+                    key={side}
+                    style={{ height: EXPLORER_ROW_HEIGHT }}
+                    data-equipment-side={side}
+                    data-drop-target={dropTarget || undefined}
+                    onDragOver={(event) => {
+                      if (!event.dataTransfer.types.includes(upgradeDragType)) return
+                      // The device tree's drag backend also listens at window level.
+                      event.stopPropagation()
+                      if (!dropTarget) return
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'move'
+                    }}
+                    onDrop={(event) => {
+                      if (!event.dataTransfer.types.includes(upgradeDragType)) return
+                      event.stopPropagation()
+                      if (
+                        !dropTarget ||
+                        !dragged ||
+                        event.dataTransfer.getData(upgradeDragType) !== String(dragged.slot)
+                      )
+                        return
+                      event.preventDefault()
+                      setDragged(null)
+                      requestEquipment('equip', {
+                        side,
+                        ...dragged,
+                        expected_equipped: name ?? null
+                      })
+                    }}
+                  >
                     <small>{side === 'left' ? 'Left' : 'Right'}</small>
                     <Icon size={18} stroke={1.5} aria-hidden="true" />
                     <span title={name}>{name ?? 'Empty'}</span>
@@ -115,7 +155,7 @@ export function TurtleInventory({
                         type="button"
                         aria-label={lockLabel}
                         aria-pressed={locked}
-                        disabled={!canLock || !locks || lockRequest.pending}
+                        disabled={!canLock || !locks || equipmentRequest.pending}
                         title={
                           !locks
                             ? 'Update the turtle controller to enable equipment locks'
@@ -123,7 +163,9 @@ export function TurtleInventory({
                               ? lockLabel
                               : 'Only the turtle owner can change equipment locks'
                         }
-                        onClick={() => setLock(side, !locked, name)}
+                        onClick={() =>
+                          requestEquipment('lock', { side, locked: !locked, item: name })
+                        }
                       >
                         <LockIcon size={16} aria-hidden="true" />
                       </button>
@@ -135,7 +177,10 @@ export function TurtleInventory({
           ) : (
             <p>Equipment reports require CC: Tweaked 1.116.0 or newer and an updated controller.</p>
           )}
-          {lockRequest.error && <p role="alert">{lockRequest.error}</p>}
+          {canLock && equipped && computer.equipment_equip === true && (
+            <small>Drag an upgrade onto an unlocked side while the turtle is idle.</small>
+          )}
+          {equipmentRequest.error && <p role="alert">{equipmentRequest.error}</p>}
         </div>
       )}
       <input
@@ -158,7 +203,18 @@ export function TurtleInventory({
                   <h3>{label}</h3>
                   <ul aria-label={label} data-upgrade={upgrade || undefined}>
                     {entries.map(({ slot, item, Icon }) => (
-                      <li key={slot} style={{ height: EXPLORER_ROW_HEIGHT }}>
+                      <li
+                        key={slot}
+                        style={{ height: EXPLORER_ROW_HEIGHT }}
+                        draggable={upgrade && canDrag}
+                        onDragStart={(event) => {
+                          if (!upgrade || !canDrag) return
+                          event.dataTransfer.setData(upgradeDragType, slot)
+                          event.dataTransfer.effectAllowed = 'move'
+                          setDragged({ slot: Number(slot), item: item.name })
+                        }}
+                        onDragEnd={() => setDragged(null)}
+                      >
                         <small>Slot {slot}</small>
                         <Icon size={18} stroke={1.5} aria-hidden="true" />
                         <span title={item.name}>{item.name}</span>

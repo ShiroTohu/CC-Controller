@@ -11,13 +11,13 @@ local turn_duration_ms
 local blocks = {}
 local observations, observation_count = {}, 0
 local server_exploration = false
-local program_handler, program_status
+local program_handler, program_status, equip_handler
 local program_results, program_order = {}, {}
 local connection_generation = 0
 function network.connection_token() return registered and connection_generation or nil end
 
-function network.set_program_handler(handler, status)
-    program_handler, program_status = handler, status
+function network.set_program_handler(handler, status, equip)
+    program_handler, program_status, equip_handler = handler, status, equip
 end
 
 function network.connected() return registered and not network.enrollment_required end
@@ -205,10 +205,20 @@ function network.run()
                 local block_tokens, log_tokens = 0, 0
                 local last_refill = os.epoch("utc")
                 local blocked = {}
+                local equip_revision, equipping = 0, false
+                local function report_items(data)
+                    if equipping then return end
+                    local revision = equip_revision
+                    local equipped = equipped_snapshot()
+                    -- Reading the equipped sides yields to the action worker.
+                    if revision ~= equip_revision then return end
+                    data.inventory, data.equipped = inventory_snapshot(), equipped
+                    data.equipment_locks = equipment.locks()
+                end
                 local success = pcall(function()
                     local data = telemetry_position()
-                    data.inventory, data.equipped = inventory_snapshot(), equipped_snapshot()
-                    data.equipment_locks = equipment.locks()
+                    report_items(data)
+                    data.equipment_equip = equip_handler and equipment.can_equip() or nil
                     data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
                     data.type = "turtle"
                     data.program_control = program_handler and 1 or nil
@@ -258,14 +268,22 @@ function network.run()
                                                 or command.expires_at_ms > os.epoch("utc") + 30000 then
                                                 status = "expired"
                                             elseif registered and command.program == "equipment" then
-                                                local handled, result = pcall(equipment.set_lock,
-                                                    command.side, command.locked, command.item)
-                                                status = handled and result or "error"
+                                                if command.action == "equip" then
+                                                    if equip_handler then
+                                                        equip_revision, equipping = equip_revision + 1, true
+                                                        local handled, result = pcall(equip_handler, command)
+                                                        equipping = false
+                                                        status = handled and result or "error"
+                                                    end
+                                                else
+                                                    local handled, result = pcall(equipment.set_lock,
+                                                        command.side, command.locked, command.item)
+                                                    status = handled and result or "error"
+                                                end
                                                 local now = os.epoch("utc")
                                                 if status == "accepted" and now >= (blocked.position or 0) then
                                                     local position = telemetry_position()
-                                                    position.equipment_locks = equipment.locks()
-                                                    position.equipped = equipped_snapshot()
+                                                    report_items(position)
                                                     send("position", position)
                                                 end
                                             elseif registered and program_handler and command.program == "explorer"
@@ -312,8 +330,7 @@ function network.run()
                                 local position = telemetry_position()
                                 -- Heartbeats are independent of upload backoff.
                                 if now - last_heartbeat >= config.heartbeat_interval * 1000 then
-                                    position.inventory, position.equipped = inventory_snapshot(), equipped_snapshot()
-                                    position.equipment_locks = equipment.locks()
+                                    report_items(position)
                                     send("heartbeat", position)
                                     position.inventory, position.equipped = nil, nil
                                     position.equipment_locks = nil

@@ -2,9 +2,11 @@
 local controller = require("controller/turtle")
 local logger, network = controller.logger, controller.network
 local updater = require("controller/update")
+local equipment = require("controller/equipment")
 local busy, stopping, quitting = false, false, false
 local program = "Idle"
 local active_action, active_connection
+local active_equipment
 
 local function launch(action, connection)
     if busy or quitting then return false end
@@ -27,6 +29,13 @@ end, function()
     if not busy then return "idle" end
     if active_action == "scan" then return stopping and "pausing" or "exploring" end
     return "busy"
+end, function(command)
+    if not launch("equip", network.connection_token()) then return "busy" end
+    active_equipment = command
+    while true do
+        local _, request_id, status = os.pullEvent("controller_equipment_done")
+        if request_id == command.request_id then return status end
+    end
 end)
 
 local movements = {
@@ -74,12 +83,21 @@ local function worker()
                     return stopping or (active_connection ~= nil and network.connection_token() ~= active_connection)
                 end)
                 logger.info("World explorer paused/finished (R resumes)")
+            elseif action == "equip" then
+                if active_connection ~= network.connection_token()
+                    or active_equipment.expires_at_ms <= os.epoch("utc") then return "expired" end
+                return equipment.equip(active_equipment)
             else
                 turtle[action]()
             end
         end)
         if not ok then logger.error(failure) end
+        local completed_equipment = active_equipment
         busy, program, active_action, active_connection = false, "Idle", nil, nil
+        active_equipment = nil
+        if completed_equipment then
+            os.queueEvent("controller_equipment_done", completed_equipment.request_id, ok and failure or "error")
+        end
     end
 end
 

@@ -44,6 +44,14 @@ class EquipmentLockRequest(BaseModel):
     item: ItemName | None = None
 
 
+class EquipmentEquipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    side: EquipmentSide
+    slot: int = Field(strict=True, ge=1, le=16)
+    item: ItemName
+    expected_equipped: ItemName | None
+
+
 class TurtleTelemetry(PositionMessage):
     inventory: dict[InventorySlot, InventoryItem] | None = None
     equipped: dict[EquipmentSide, ItemName] | None = None
@@ -53,6 +61,7 @@ class TurtleTelemetry(PositionMessage):
 
 
 class RegisterMessage(TurtleTelemetry):
+    equipment_equip: bool | None = Field(default=None, strict=True)
     filesystem: int | None = Field(default=None, strict=True, ge=1, le=1)
     file_read: int | None = Field(default=None, strict=True, ge=1, le=1)
     program_control: int | None = Field(default=None, strict=True, ge=1, le=1)

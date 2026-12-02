@@ -1,8 +1,10 @@
 -- lua tests/lua/startup_exploration_test.lua
 -- Regression: CC:Tweaked loadfile chunks do not inherit program-level require.
 local logs, started, cancelled = {}, 0, false
-local remote, state
+package.path = "computers/main/?.lua;" .. package.path
+local remote, state, equip
 local connection = 1
+local equipped = 0
 local logger = { draw = function() end, scroll = function() end, offset = 0 }
 for _, level in ipairs({ "info", "warning", "error" }) do
     logger[level] = function(message) logs[#logs + 1] = { level, message } end
@@ -12,7 +14,9 @@ package.loaded["controller/turtle"] = {
     network = { has_credentials = function() return true end, close = function() end,
         connected = function() return true end,
         connection_token = function() return connection end,
-        set_program_handler = function(handler, status) remote, state = handler, status end,
+        set_program_handler = function(handler, status, equip_handler)
+            remote, state, equip = handler, status, equip_handler
+        end,
         run = function() while true do coroutine.yield() end end },
 }
 package.loaded["controller/server_exploration"] = { run = function(stop)
@@ -22,10 +26,16 @@ package.loaded["controller/server_exploration"] = { run = function(stop)
     cancelled = true
 end }
 package.loaded["controller/update"] = { run = function() while true do coroutine.yield() end end }
+package.loaded["controller/equipment"] = { equip = function()
+    os.pullEvent("equip_complete")
+    equipped = equipped + 1
+    return "accepted"
+end }
 keys = { w = 1, s = 2, a = 3, d = 4, space = 5, leftShift = 6, pageUp = 7,
     pageDown = 8, ["end"] = 9, x = 10, q = 11, r = 12, e = 13 }
 local queued = {}
 os.startTimer = function() return 1 end
+os.epoch = function() return 1000 end
 os.queueEvent = function(...) queued[#queued + 1] = { ... } end
 os.pullEvent = function(filter)
     while true do
@@ -41,7 +51,9 @@ parallel = { waitForAny = function(...)
         tasks[#tasks + 1] = task
         assert(coroutine.resume(task))
     end
-    for _, key in ipairs({ keys.r, keys.x, "start", "duplicate", "pause", "start_disconnect", "lose_connection", "stale_start", keys.q }) do
+    local equip_waiter, equip_result
+    for _, key in ipairs({ keys.r, keys.x, "start", "duplicate", "pause", "start_disconnect",
+        "lose_connection", "stale_start", "equip", "finish_equip", "stale_equip", keys.q }) do
         if key == "start" then
             assert(state() == "idle" and remote("start") == "accepted")
             assert(state() == "exploring")
@@ -58,6 +70,17 @@ parallel = { waitForAny = function(...)
         elseif key == "lose_connection" then
             connection = connection + 1
             queued[#queued + 1] = { "timer", 1 }
+        elseif key == "equip" or key == "stale_equip" then
+            assert(state() == "idle")
+            equip_waiter = coroutine.create(function()
+                equip_result = equip({ request_id = "request", expires_at_ms = 2000 })
+            end)
+            assert(coroutine.resume(equip_waiter) and state() == "busy")
+            if key == "stale_equip" then connection = connection + 1 end
+        elseif key == "finish_equip" then
+            assert(state() == "busy")
+            connection = connection + 1
+            queued[#queued + 1] = { "equip_complete" }
         else queued[#queued + 1] = { "key", key } end
         while #queued > 0 do
             local event = table.remove(queued, 1)
@@ -66,7 +89,12 @@ parallel = { waitForAny = function(...)
                 assert(ok, reason)
                 if coroutine.status(task) == "dead" then return end
             end
+            if equip_waiter and coroutine.status(equip_waiter) ~= "dead" then
+                assert(coroutine.resume(equip_waiter, table.unpack(event)))
+            end
         end
+        if key == "finish_equip" then assert(equip_result == "accepted" and equipped == 1) end
+        if key == "stale_equip" then assert(equip_result == "expired" and equipped == 1) end
     end
     error("Dashboard failed to quit")
 end }

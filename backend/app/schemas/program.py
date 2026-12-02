@@ -13,6 +13,10 @@ ProgramResult = Literal[
     "expired",
     "unsupported",
     "error",
+    "locked",
+    "stale_items",
+    "no_space",
+    "invalid_upgrade",
 ]
 
 

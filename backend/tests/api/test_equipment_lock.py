@@ -5,6 +5,7 @@ from tests.auth_helpers import device_connect
 POSE = {"x": 77, "y": 63, "z": 0, "direction": "north"}
 URL = "/api/v1/computers/77/equipment-lock?world_id=1"
 ITEM = "minecraft:diamond_pickaxe"
+EQUIP_URL = "/api/v1/computers/77/equipment-equip?world_id=1"
 
 
 def test_equipment_lock_requires_the_current_item_and_an_acknowledgement(client):
@@ -60,3 +61,63 @@ def test_equipment_lock_requires_the_current_item_and_an_acknowledgement(client)
                 turtle = viewer.receive_json()["data"]["computers"][0]
                 assert turtle["equipment_locks"]["left"] is locked
                 assert turtle["equipped"] == {"left": ITEM}
+
+
+def test_equipping_checks_lock_state_and_uses_the_expected_inventory_slot(client):
+    upgrade = "computercraft:speaker"
+    command_body = {
+        "side": "left",
+        "slot": 3,
+        "item": upgrade,
+        "expected_equipped": ITEM,
+    }
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        socket.send_json(
+            {
+                "message": "register",
+                "data": {
+                    **POSE,
+                    "equipped": {"left": ITEM},
+                    "equipment_equip": True,
+                    "program_status": "idle",
+                    "equipment_locks": {"left": False, "right": True},
+                    "inventory": {"3": {"name": upgrade, "count": 1}},
+                },
+            }
+        )
+        assert socket.receive_json()["data"]["equipment_equip"] is True
+        locked = client.post(
+            EQUIP_URL, json={**command_body, "side": "right", "expected_equipped": None}
+        )
+        assert locked.status_code == 409 and "Unlock" in locked.text
+        assert (
+            client.post(EQUIP_URL, json={**command_body, "slot": 4}).status_code == 409
+        )
+        request = executor.submit(client.post, EQUIP_URL, json=command_body)
+        control = socket.receive_json()
+        assert control["message"] == "program_control"
+        command = control["data"]
+        assert command["program"] == "equipment" and command["action"] == "equip"
+        assert {key: command[key] for key in command_body} == command_body
+        assert not request.done()
+        socket.send_json(
+            {
+                "message": "position",
+                "data": {
+                    **POSE,
+                    "equipped": {"left": upgrade},
+                    "inventory": {"3": {"name": ITEM, "count": 1}},
+                },
+            }
+        )
+        socket.send_json(
+            {
+                "message": "program_result",
+                "data": {"request_id": command["request_id"], "status": "accepted"},
+            }
+        )
+        assert request.result(timeout=3).json() == {"side": "left", "item": upgrade}
+        with client.websocket_connect("/client/ws?world_id=1") as viewer:
+            turtle = viewer.receive_json()["data"]["computers"][0]
+            assert turtle["equipped"] == {"left": upgrade}
+            assert turtle["inventory"]["3"]["name"] == ITEM
