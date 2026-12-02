@@ -1,8 +1,16 @@
-import { contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
+import { resourcePackChannels } from '../shared/resourcePacks'
+import type { ResourcePackStorage } from '../shared/resourcePacks'
 
-// Custom APIs for renderer
-const api = {}
+const resourcePacks: ResourcePackStorage = {
+  list: () => ipcRenderer.invoke(resourcePackChannels.list),
+  read: (id) => ipcRenderer.invoke(resourcePackChannels.read, id),
+  install: (pack, zip) => ipcRenderer.invoke(resourcePackChannels.install, pack, zip),
+  activate: (id) => ipcRenderer.invoke(resourcePackChannels.activate, id),
+  remove: (id) => ipcRenderer.invoke(resourcePackChannels.remove, id)
+}
+const api = { resourcePacks }
 
 // Use `contextBridge` APIs to expose Electron APIs to
 // renderer only if context isolation is enabled, otherwise

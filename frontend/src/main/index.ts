@@ -1,7 +1,9 @@
 import { app, shell, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
+import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { allowResourcePackStorage, registerResourcePackStorage } from './resourcePacks'
 
 function createWindow(): void {
   const hostedURL = process.env['CC_CONTROLLER_URL']
@@ -43,9 +45,13 @@ function createWindow(): void {
   if (hostedURL) {
     mainWindow.loadURL(hostedURL)
   } else if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    const rendererURL = new URL(process.env['ELECTRON_RENDERER_URL']).href
+    allowResourcePackStorage(mainWindow.webContents, rendererURL)
+    mainWindow.loadURL(rendererURL)
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    const rendererPath = join(__dirname, '../renderer/index.html')
+    allowResourcePackStorage(mainWindow.webContents, pathToFileURL(rendererPath).href)
+    mainWindow.loadFile(rendererPath)
   }
 }
 
@@ -66,6 +72,7 @@ app.whenReady().then(() => {
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))
 
+  registerResourcePackStorage(join(app.getPath('userData'), 'resource-packs'))
   createWindow()
 
   app.on('activate', function () {
