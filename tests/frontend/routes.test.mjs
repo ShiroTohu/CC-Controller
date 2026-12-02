@@ -36,12 +36,15 @@ test('guides extend both ways through the placement cube along free axes only', 
   assert.deepEqual(routeGuides(p,null),[])
 })
 
-test('known route sections are solid and unknown gaps dashed, with contiguous runs batched', () => {
-  const path = [0,1,2,3,4].map(x=>({x,y:63,z:0}))
-  const lines=routeLines(path,[false,false,true,false,false])
-  assert.deepEqual(lines.map(l=>l.dashed),[false,true,false])
-  assert.deepEqual(lines.map(l=>l.points.length),[2,3,2])
-  assert.deepEqual(routeLines([],[]),[])
+test('route previews and draft extensions are dashed; confirmed paths are solid', () => {
+  const path = [{ x: 0, y: 63, z: 0 }, { x: 1, y: 63, z: 0 }]
+  const placement = [path[1], { x: 2, y: 63, z: 0 }]
+  assert.deepEqual(routeLines(path, false, placement), [
+    { points: [[0, 63, 0], [1, 63, 0]], dashed: true },
+    { points: [[1, 63, 0], [2, 63, 0]], dashed: true }
+  ])
+  assert.deepEqual(routeLines(path, true, placement).map(({ dashed }) => dashed), [false, true])
+  assert.deepEqual(routeLines([], false, path.slice(0, 1)), [])
 })
 
 test('axis locking fixes the other two coordinates to the anchor', () => {

@@ -96,6 +96,30 @@ test('merged-face picking identifies the exact voxel, including parent transform
   assert.equal(terrainHitCell({x:-.5,y:0,z:0},{x:-1,y:0,z:0}),'0,0,0')
 })
 
+test('picking returns the outward normal of each terrain face', () => {
+  const cells = box(4, 1, 1)
+  const scene = new Scene()
+  scene.add(terrainMesh(cells))
+  const camera = new PerspectiveCamera(75, 1, 0.1, 100)
+  const pointer = new Vector2()
+  const normal = new Vector3()
+  const pick = createBlockPicker()
+  const views = [
+    [[-10, 0, 0], 0, [-1, 0, 0]],
+    [[10, 0, 0], 3, [1, 0, 0]],
+    [[2, -10, 0], 2, [0, -1, 0]],
+    [[2, 10, 0], 2, [0, 1, 0]],
+    [[2, 0, -10], 2, [0, 0, -1]],
+    [[2, 0, 10], 2, [0, 0, 1]]
+  ]
+  for (const [eye, x, expected] of views) {
+    camera.position.fromArray(eye)
+    camera.lookAt(x, 0, 0)
+    assert.equal(pick(scene, camera, pointer, normal), cells[x])
+    assert.ok(normal.equals(new Vector3().fromArray(expected)), `normal for view from ${eye}`)
+  }
+})
+
 test('footer counts actual merged geometry, not the old full-cube vertex estimate', () => {
   const scene = new Scene(), cells = box(2,2,2)
   scene.add(terrainMesh(cells))

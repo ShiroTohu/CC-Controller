@@ -1,4 +1,4 @@
-import { Matrix4, Raycaster, Vector3 } from 'three'
+import { Matrix3, Matrix4, Raycaster, Vector3 } from 'three'
 import type { Camera, InstancedMesh, Mesh, Object3D, Vector2 } from 'three'
 import type { BlockData } from '../components/BlockData'
 
@@ -16,14 +16,21 @@ export function easeBlockOutline(current: Vector3, target: Vector3, delta: numbe
   current.lerp(target, 1 - Math.exp(-20 * Math.max(0, delta)))
 }
 
-/** Pick actual instances, with turtle bodies acting as occluders. Helpers never intercept rays. */
+/** Pick the nearest visible terrain block and optionally write the hit face's world-space normal. */
 export function createBlockPicker(maxDistance = Infinity) {
   const raycaster = new Raycaster()
   raycaster.far = maxDistance
   const targets: Object3D[] = []
   const inverse = new Matrix4()
+  const instanceMatrix = new Matrix4()
+  const normalMatrix = new Matrix3()
   const localPoint = new Vector3()
-  return (scene: Object3D, camera: Camera, pointer: Vector2): BlockData | null => {
+  return (
+    scene: Object3D,
+    camera: Camera,
+    pointer: Vector2,
+    faceNormal?: Vector3
+  ): BlockData | null => {
     scene.updateMatrixWorld()
     camera.updateMatrixWorld()
     targets.length = 0
@@ -43,15 +50,23 @@ export function createBlockPicker(maxDistance = Infinity) {
     raycaster.setFromCamera(pointer, camera)
     const hit = raycaster.intersectObjects(targets, false)[0]
     if (!hit || hit.object.userData.viewportKind !== 'blocks') return null
+    let block: BlockData | undefined
+    let matrix = hit.object.matrixWorld
     if (hit.object.userData.terrainChunk && hit.face) {
-      localPoint.copy(hit.point).applyMatrix4(inverse.copy(hit.object.matrixWorld).invert())
-      return (
-        hit.object.userData.blockLookup?.get(terrainHitCell(localPoint, hit.face.normal)) || null
-      )
+      localPoint.copy(hit.point).applyMatrix4(inverse.copy(matrix).invert())
+      block = hit.object.userData.blockLookup?.get(terrainHitCell(localPoint, hit.face.normal))
+    } else if (hit.instanceId !== undefined) {
+      const mesh = hit.object as InstancedMesh
+      const blocks = mesh.userData.blocks as BlockData[] | undefined
+      block = blocks?.[hit.instanceId]
+      if (block && faceNormal && hit.face) {
+        mesh.getMatrixAt(hit.instanceId, instanceMatrix)
+        matrix = instanceMatrix.premultiply(matrix)
+      }
     }
-    if (hit.instanceId === undefined) return null
-    const mesh = hit.object as InstancedMesh
-    const blocks = mesh.userData.blocks as BlockData[] | undefined
-    return blocks?.[hit.instanceId] || null
+    if (block && faceNormal && hit.face) {
+      faceNormal.copy(hit.face.normal).applyNormalMatrix(normalMatrix.getNormalMatrix(matrix))
+    }
+    return block ?? null
   }
 }
