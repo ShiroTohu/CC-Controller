@@ -167,8 +167,11 @@ try {
     assert.ok(opaque[0] < 20 && opaque[2] > 100, `Opaque glass texels should be solid blue: ${opaque}`)
     assert.deepEqual(cutout, clear, 'Cutout leaves also reveal red stone')
     assert.ok(leaves[0] < 20 && leaves[1] > 100, `Opaque leaf texels should be solid green: ${leaves}`)
-    const [water, lava] = await evaluate('[terrainAlpha.sample(2, -0.375), terrainAlpha.sample(3, -0.375)]')
+    const [water, bubbles, lava] = await evaluate(
+      '[2, 3, 4].map(x=>terrainAlpha.sample(x, -0.375))'
+    )
     assert.ok(water[0] < 20 && water[2] > 60 && water[2] < 200, `Water should use the translucent blue first frame: ${water}`)
+    assert.deepEqual(bubbles, water, 'Bubble columns use the same texture and transparency as water')
     assert.ok(lava[0] > 100 && lava[1] > 40 && lava[2] < 20, `Lava should use the orange first frame: ${lava}`)
   }
   await navigate()

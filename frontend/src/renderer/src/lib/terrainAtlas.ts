@@ -1,6 +1,7 @@
 import { CanvasTexture, NearestFilter, SRGBColorSpace } from 'three'
 import type { MeshStandardMaterial } from 'three'
 import type { BlockData } from '../components/BlockData'
+import { terrainMaterialName } from './terrainMeshing'
 
 const TILE_SIZE = 32
 const TILE_STRIDE = TILE_SIZE + 2
@@ -71,7 +72,7 @@ export function terrainFaceTile(
   axis: number,
   sign: number
 ): number {
-  const id = name.includes(':') ? name : `minecraft:${name}`
+  const id = terrainMaterialName(name.includes(':') ? name : `minecraft:${name}`)
   const tiles = atlas.tiles
   const tile = (suffix: string): number | undefined => tiles.get(id + suffix)
   if (fluidBlocks.has(id)) return tile('') ?? tile('_still') ?? tile('_flow') ?? 0

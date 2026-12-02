@@ -24,6 +24,11 @@ test('adjacent blocks hide shared faces but different materials do not merge', (
   assert.equal(mixed.materials.filter(name => name === 'dirt').length, 5)
 })
 
+test('water and bubble columns share the same default material and merge', () => {
+  const [data] = meshAll([block(0, 0, 0, 'minecraft:water'), block(1, 0, 0, 'minecraft:bubble_column')])
+  assert.deepEqual(data.materials, Array(6).fill('minecraft:water'))
+})
+
 test('texture coordinates repeat across merged faces and differing tiles split a face', () => {
   const chunk = terrainChunks([block(0, 0, 0), block(1, 0, 0)]).get('0,0,0')
   const merged = meshTerrain(chunk, { tileForFace: (_, axis) => axis + 1 })

@@ -12,6 +12,11 @@ export interface TerrainChunk {
   neighbors: BlockData[][]
 }
 
+export function terrainMaterialName(name: string): string {
+  if (name === 'minecraft:bubble_column') return 'minecraft:water'
+  return name === 'bubble_column' ? 'water' : name
+}
+
 const renderIndexes = new WeakMap<Map<string, TerrainChunk>, BlockIndex>()
 function neighborKeys(id: string) {
   const [x, y, z] = id.split(',').map(Number)
@@ -109,6 +114,7 @@ export function meshTerrain(
   >()
   for (const block of chunk.blocks) {
     const xyz = axes.map((axis) => block[axis])
+    const material = terrainMaterialName(block.name)
     for (let axis = 0; axis < 3; axis++)
       for (const sign of [-1, 1]) {
         const neighbor = [...xyz]
@@ -139,7 +145,7 @@ export function meshTerrain(
         const u = (axis + 1) % 3,
           v = (axis + 2) % 3
         const index = (xyz[v] - origin[v]) * size + xyz[u] - origin[u]
-        plane.cells[index] = block.name
+        plane.cells[index] = material
         if (plane.tiles) plane.tiles[index] = tile
       }
   }
