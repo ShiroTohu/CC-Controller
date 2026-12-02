@@ -730,10 +730,6 @@ button:focus-visible,
   background: transparent;
   text-align: left;
 }
-.turtle-file-row > span:first-child {
-  flex: 0 0 16px;
-  color: var(--muted);
-}
 .turtle-file-row > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;

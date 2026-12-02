@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { IconFolder, IconFolderOpen } from '@tabler/icons-react'
 import { api } from '../lib/api'
 import type { ComputerData } from '../lib/worldState'
 import { CodeFileIcon } from './CodeFileIcon'
@@ -109,6 +110,7 @@ function DirectoryTree({
           {folder?.entries.map((entry) => {
             const child = `${path === '/' ? '' : path}/${entry.name}`
             const open = expanded.has(child)
+            const FolderIcon = open ? IconFolderOpen : IconFolder
             return (
               <li key={child}>
                 {entry.directory ? (
@@ -129,7 +131,7 @@ function DirectoryTree({
                     }}
                     disabled={!open && !folders[child] && pending !== null}
                   >
-                    <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+                    <FolderIcon className="code-file-icon" aria-hidden="true" />
                     <span>{entry.name}</span>
                   </button>
                 ) : (
