@@ -641,7 +641,17 @@ button:focus-visible,
   display: none;
 }
 .code-editor-header strong {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
   overflow-wrap: anywhere;
+}
+.code-file-icon {
+  display: block;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
 }
 .code-editor-header button {
   color: var(--fg);
@@ -721,7 +731,7 @@ button:focus-visible,
   text-align: left;
 }
 .turtle-file-row > span:first-child {
-  flex: 0 0 10px;
+  flex: 0 0 16px;
   color: var(--muted);
 }
 .turtle-file-row > span:last-child {

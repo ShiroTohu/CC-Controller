@@ -44,7 +44,10 @@
                   { name: 'empty', directory: true },
                   { name: '<img onerror=alert(1)>', directory: false },
                   { name: `turtle-${device}.lua`, directory: false },
-                  ...Array.from({ length: 12 }, (_, i) => ({
+                  { name: 'settings.JSON', directory: false },
+                  { name: 'README.md', directory: false },
+                  { name: 'startup', directory: false },
+                  ...Array.from({ length: 9 }, (_, i) => ({
                     name: `file-${i}.lua`,
                     directory: false
                   }))

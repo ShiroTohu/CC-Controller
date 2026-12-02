@@ -5,6 +5,7 @@ import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/
 import { lua } from '@codemirror/legacy-modes/mode/lua'
 import { tags } from '@lezer/highlight'
 import { useTheme } from '../hooks/useTheme'
+import { CodeFileIcon } from './CodeFileIcon'
 
 const extensions = [
   StreamLanguage.define(lua),
@@ -71,10 +72,14 @@ export default function CodeEditor({
       ),
     [theme]
   )
+  const filename = path || 'untitled.lua'
   return (
     <div className="code-editor-root">
       <header className="code-editor-header">
-        <strong>{path || 'untitled.lua'}</strong>
+        <strong>
+          <CodeFileIcon path={filename} />
+          {filename}
+        </strong>
         <span>
           {path ? 'Turtle file · read-only' : 'Local scratchpad · not saved or sent to a turtle'}
         </span>

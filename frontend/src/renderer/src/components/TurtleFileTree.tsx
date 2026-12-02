@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import type { ComputerData } from '../lib/worldState'
+import { CodeFileIcon } from './CodeFileIcon'
 
 type Entry = { name: string; directory: boolean }
 type Listing = { entries: Entry[]; next_offset: number | null }
@@ -141,7 +142,7 @@ function DirectoryTree({
                     disabled={!onOpenFile || openingFile}
                     onClick={() => onOpenFile?.(child)}
                   >
-                    <span aria-hidden="true">·</span>
+                    <CodeFileIcon path={entry.name} />
                     <span>{entry.name}</span>
                   </button>
                 )}
