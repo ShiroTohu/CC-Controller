@@ -37,7 +37,7 @@ logger = get_logger(__name__)
 
 
 def take_turtle_items(data: dict) -> dict:
-    items = {key: data.pop(key) for key in ("inventory", "equipped")}
+    items = {key: data.pop(key) for key in ("inventory", "equipped", "equipment_locks")}
     return {key: value for key, value in items.items() if value is not None}
 
 
@@ -220,7 +220,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                 elif kind in ("position", "heartbeat"):
                     position = TurtleTelemetry.model_validate(data).model_dump()
                     items = take_turtle_items(position)
-                    if kind == "heartbeat" and device.type == "turtle":
+                    if device.type == "turtle":
                         computer_manager.set_turtle_items(id, websocket, items)
                     computer_manager.set_game_time(
                         id, websocket, position.get("game_time")

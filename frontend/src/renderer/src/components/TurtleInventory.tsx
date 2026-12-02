@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { IconCube, IconPick, IconPlug } from '@tabler/icons-react'
+import { IconCube, IconLock, IconLockOpen, IconPick, IconPlug } from '@tabler/icons-react'
+import { useAuthRequest } from '../hooks/useAuthRequest'
 import type { StreamStatus } from '../hooks/useWorldStream'
+import { api } from '../lib/api'
 import { deviceName, EXPLORER_ROW_HEIGHT } from '../lib/devicePresentation'
 import type { ComputerData } from '../lib/worldState'
 
@@ -43,12 +45,19 @@ function upgradeIcon(name: string): typeof IconCube | undefined {
 
 export function TurtleInventory({
   computer,
-  status
+  status,
+  canLock,
+  worldId,
+  dimension
 }: {
   computer: ComputerData
   status: StreamStatus
+  canLock: boolean
+  worldId: number
+  dimension: string
 }): React.JSX.Element {
   const [search, setSearch] = useState('')
+  const lockRequest = useAuthRequest()
   const online = status === 'live' && computer.online
   const equipped = online ? computer.equipped : undefined
   const inventory = online ? computer.inventory : undefined
@@ -72,6 +81,13 @@ export function TurtleInventory({
       upgrade: false
     }
   ]
+  const locks = computer.equipment_locks
+  const setLock = (side: (typeof equipmentSides)[number], locked: boolean, item?: string): void => {
+    const scope = new URLSearchParams({ world_id: String(worldId), dimension })
+    void lockRequest.run(async () => {
+      await api(`/computers/${computer.id}/equipment-lock?${scope}`, 'POST', { side, locked, item })
+    })
+  }
 
   return (
     <section className="turtle-inventory" aria-label="Turtle inventory">
@@ -86,11 +102,32 @@ export function TurtleInventory({
               {equipmentSides.map((side) => {
                 const name = equipped[side]
                 const Icon = upgradeIcon(name ?? '') ?? IconCube
+                const locked = locks?.[side] === true
+                const lockLabel = `${locked ? 'Unlock' : 'Lock'} ${side} equipment`
+                const LockIcon = locked ? IconLock : IconLockOpen
                 return (
                   <li key={side} style={{ height: EXPLORER_ROW_HEIGHT }}>
                     <small>{side === 'left' ? 'Left' : 'Right'}</small>
                     <Icon size={18} stroke={1.5} aria-hidden="true" />
                     <span title={name}>{name ?? 'Empty'}</span>
+                    {(name || locked) && (
+                      <button
+                        type="button"
+                        aria-label={lockLabel}
+                        aria-pressed={locked}
+                        disabled={!canLock || !locks || lockRequest.pending}
+                        title={
+                          !locks
+                            ? 'Update the turtle controller to enable equipment locks'
+                            : canLock
+                              ? lockLabel
+                              : 'Only the turtle owner can change equipment locks'
+                        }
+                        onClick={() => setLock(side, !locked, name)}
+                      >
+                        <LockIcon size={16} aria-hidden="true" />
+                      </button>
+                    )}
                   </li>
                 )
               })}
@@ -98,6 +135,7 @@ export function TurtleInventory({
           ) : (
             <p>Equipment reports require CC: Tweaked 1.116.0 or newer and an updated controller.</p>
           )}
+          {lockRequest.error && <p role="alert">{lockRequest.error}</p>}
         </div>
       )}
       <input

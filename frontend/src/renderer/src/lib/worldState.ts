@@ -21,6 +21,7 @@ export interface ComputerData {
   fuel?: number | 'unlimited' | null
   inventory?: Record<string, { name: string; count: number }>
   equipped?: { left?: string; right?: string }
+  equipment_locks?: { left?: boolean; right?: boolean }
   owner_id?: number
   program_control?: boolean
   filesystem?: boolean

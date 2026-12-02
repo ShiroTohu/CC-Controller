@@ -1,7 +1,7 @@
 """Wire protocol for turtle telemetry. Identity comes from the connection."""
 
 from typing import Annotated, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.program import ProgramState
 
 FuelValue = (
@@ -34,11 +34,22 @@ class InventoryItem(BaseModel):
 
 
 InventorySlot = Annotated[str, Field(pattern=r"^(?:[1-9]|1[0-6])$")]
+EquipmentSide = Literal["left", "right"]
+
+
+class EquipmentLockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    side: EquipmentSide
+    locked: bool = Field(strict=True)
+    item: ItemName | None = None
 
 
 class TurtleTelemetry(PositionMessage):
     inventory: dict[InventorySlot, InventoryItem] | None = None
-    equipped: dict[Literal["left", "right"], ItemName] | None = None
+    equipped: dict[EquipmentSide, ItemName] | None = None
+    equipment_locks: dict[EquipmentSide, Annotated[bool, Field(strict=True)]] | None = (
+        None
+    )
 
 
 class RegisterMessage(TurtleTelemetry):

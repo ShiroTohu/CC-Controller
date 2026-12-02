@@ -296,6 +296,66 @@ class ComputerConnectionManager:
             raise HTTPException(
                 409, "A program request is already awaiting acknowledgement"
             )
+        program = "explorer"
+        request_id, status = await self._send_program_request(
+            computer_id, websocket, program, {"action": action}
+        )
+        expected = (
+            {"accepted", "already_running"}
+            if action == "start"
+            else {"pausing", "idle"}
+        )
+        if (
+            status in {"accepted", "already_running", "pausing", "idle"}
+            and status not in expected
+        ):
+            raise HTTPException(
+                502, "Turtle returned an inconsistent program acknowledgement"
+            )
+        if status not in expected:
+            detail = {
+                "busy": "Turtle is busy or still stopping",
+                "expired": "Request expired before execution",
+                "unsupported": "Update the turtle controller to enable remote programs",
+                "error": "Turtle rejected the program request",
+            }
+            raise HTTPException(
+                409, detail.get(status, "Turtle rejected the program request")
+            )
+        return {
+            "request_id": request_id,
+            "computer_id": computer_id,
+            "program": program,
+            "action": action,
+            "status": status,
+        }
+
+    async def request_equipment_lock(self, computer_id, data):
+        websocket = self.get_connection(computer_id)
+        if websocket is None:
+            raise HTTPException(409, "Turtle is offline; commands are not queued")
+        items = self.turtle_items(computer_id)
+        if "equipment_locks" not in items:
+            raise HTTPException(
+                409, "Update the turtle controller to enable equipment locks"
+            )
+        if data.locked and (
+            data.item is None or items.get("equipped", {}).get(data.side) != data.item
+        ):
+            raise HTTPException(409, "The equipped item changed; refresh and try again")
+        _, status = await self._send_program_request(
+            computer_id, websocket, "equipment", data.model_dump()
+        )
+        if status != "accepted":
+            raise HTTPException(
+                409, "Turtle did not apply the equipment lock; refresh and try again"
+            )
+
+    async def _send_program_request(self, computer_id, websocket, program, arguments):
+        if computer_id in self._program_pending:
+            raise HTTPException(
+                409, "A program request is already awaiting acknowledgement"
+            )
         request_id = uuid4().hex
         future = asyncio.get_running_loop().create_future()
         pending = (websocket, request_id, future)
@@ -307,8 +367,8 @@ class ComputerConnectionManager:
                         "message": "program_control",
                         "data": {
                             "request_id": request_id,
-                            "program": "explorer",
-                            "action": action,
+                            "program": program,
+                            **arguments,
                             "expires_at_ms": int((time() + PROGRAM_ACK_SECONDS) * 1000),
                         },
                     }
@@ -320,35 +380,7 @@ class ComputerConnectionManager:
                 raise HTTPException(
                     503, "Connection changed before acknowledgement; outcome unknown"
                 )
-            expected = (
-                {"accepted", "already_running"}
-                if action == "start"
-                else {"pausing", "idle"}
-            )
-            if (
-                status in {"accepted", "already_running", "pausing", "idle"}
-                and status not in expected
-            ):
-                raise HTTPException(
-                    502, "Turtle returned an inconsistent program acknowledgement"
-                )
-            if status not in expected:
-                detail = {
-                    "busy": "Turtle is busy or still stopping",
-                    "expired": "Request expired before execution",
-                    "unsupported": "Update the turtle controller to enable remote programs",
-                    "error": "Turtle rejected the program request",
-                }
-                raise HTTPException(
-                    409, detail.get(status, "Turtle rejected the program request")
-                )
-            return {
-                "request_id": request_id,
-                "computer_id": computer_id,
-                "program": "explorer",
-                "action": action,
-                "status": status,
-            }
+            return request_id, status
         except TimeoutError:
             raise HTTPException(
                 504,

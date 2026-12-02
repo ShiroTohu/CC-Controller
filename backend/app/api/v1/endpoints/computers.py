@@ -26,9 +26,27 @@ from app.schemas.filesystem import (
     FileQuery,
     FileResponse,
 )
+from app.schemas.telemetry import EquipmentLockRequest
 from app.websockets.manager import computer_manager
 
 router = APIRouter(prefix="/computers", tags=["computers"])
+
+
+@router.post("/{computer_id}/equipment-lock")
+async def set_equipment_lock(
+    computer_id: int,
+    data: EquipmentLockRequest,
+    session: SessionDep,
+    scope: RequestScope,
+):
+    turtle = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if turtle is None or turtle.type != "turtle":
+        raise HTTPException(404, "Turtle not found")
+    if turtle.owner_id != scope.user.id:
+        raise HTTPException(403, "Only the turtle owner can change equipment locks")
+    rate_limits.consume(("equipment-lock-user", scope.user.id), 30, burst=4)
+    await computer_manager.request_equipment_lock(turtle.id, data)
+    return {"side": data.side, "locked": data.locked}
 
 
 @router.post("/program-batch", response_model=BatchProgramResponse)

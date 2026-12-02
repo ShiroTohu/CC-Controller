@@ -2,6 +2,7 @@ local config = require("controller/config")
 local logger = require("controller/logger")
 local positioning = require("controller/positioning")
 local filesystem = require("controller/filesystem")
+local equipment = require("controller/equipment")
 local network = { enrollment_required = false }
 local socket, credentials
 local loaded = false
@@ -207,6 +208,7 @@ function network.run()
                 local success = pcall(function()
                     local data = telemetry_position()
                     data.inventory, data.equipped = inventory_snapshot(), equipped_snapshot()
+                    data.equipment_locks = equipment.locks()
                     data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
                     data.type = "turtle"
                     data.program_control = program_handler and 1 or nil
@@ -255,6 +257,17 @@ function network.run()
                                             if type(command.expires_at_ms) ~= "number" or command.expires_at_ms <= os.epoch("utc")
                                                 or command.expires_at_ms > os.epoch("utc") + 30000 then
                                                 status = "expired"
+                                            elseif registered and command.program == "equipment" then
+                                                local handled, result = pcall(equipment.set_lock,
+                                                    command.side, command.locked, command.item)
+                                                status = handled and result or "error"
+                                                local now = os.epoch("utc")
+                                                if status == "accepted" and now >= (blocked.position or 0) then
+                                                    local position = telemetry_position()
+                                                    position.equipment_locks = equipment.locks()
+                                                    position.equipped = equipped_snapshot()
+                                                    send("position", position)
+                                                end
                                             elseif registered and program_handler and command.program == "explorer"
                                                 and (command.action == "start" or command.action == "pause") then
                                                 local handled, result = pcall(program_handler, command.action)
@@ -300,8 +313,10 @@ function network.run()
                                 -- Heartbeats are independent of upload backoff.
                                 if now - last_heartbeat >= config.heartbeat_interval * 1000 then
                                     position.inventory, position.equipped = inventory_snapshot(), equipped_snapshot()
+                                    position.equipment_locks = equipment.locks()
                                     send("heartbeat", position)
                                     position.inventory, position.equipped = nil, nil
+                                    position.equipment_locks = nil
                                     last_heartbeat = now
                                 end
                                 if dirty and now >= (blocked.position or 0) then send("position", position); dirty = false end
