@@ -1406,6 +1406,58 @@ button.turtle-file-row {
   position: relative;
   overflow: hidden;
 }
+.turtle-inventory {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+.turtle-inventory > input {
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--fg);
+  background: var(--input-bg);
+  font: inherit;
+}
+.turtle-inventory ul {
+  list-style: none;
+  padding: 0;
+  margin: 0 -12px;
+}
+.turtle-inventory li {
+  box-sizing: border-box;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid var(--border);
+}
+.turtle-inventory li:nth-child(odd) {
+  background: var(--row-alt);
+}
+.turtle-inventory li:nth-child(even) {
+  background: var(--row-bg);
+}
+.turtle-inventory-group h3 {
+  margin: 0 0 4px;
+  font-size: inherit;
+}
+.turtle-inventory li {
+  display: grid;
+  grid-template-columns: max-content 18px minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 10px;
+}
+.turtle-inventory li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turtle-inventory [data-peripheral] li {
+  border-left-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 15%, var(--row-bg));
+  color: var(--warning);
+}
 .world-pullup-bar {
   box-sizing: border-box;
   flex: 0 0 calc((100% + 24px) / 15);

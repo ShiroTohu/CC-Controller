@@ -1,6 +1,8 @@
 import type { ComputerData } from './worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 
+export const EXPLORER_ROW_HEIGHT = 28
+
 export const deviceName = (computer: ComputerData): string =>
   computer.label || `${computer.type === 'turtle' ? 'Turtle' : 'Computer'} #${computer.id}`
 export const deviceType = (computer: ComputerData): string =>

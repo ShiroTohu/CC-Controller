@@ -9,6 +9,7 @@ import { IconFolder, IconTerminal2, IconPencil, IconTrash } from '@tabler/icons-
 import { ExplorerTooltip } from './ExplorerTooltip'
 
 import {
+  EXPLORER_ROW_HEIGHT,
   deviceName,
   deviceType,
   connectionDescription,
@@ -282,7 +283,7 @@ export function DeviceTree({
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const tree = useRef<TreeApi<DeviceNode>>(null)
-  const [height, setHeight] = useState(28)
+  const [height, setHeight] = useState(EXPLORER_ROW_HEIGHT)
   const syncing = useRef(false)
   const ids = selectedIds ?? (selectedId === null ? [] : [selectedId])
   const selectedKey = ids
@@ -314,7 +315,7 @@ export function DeviceTree({
   }, [editingFolderId])
   useLayoutEffect(() => {
     const element = container.current!
-    const measure = (): void => setHeight(Math.max(28, element.clientHeight))
+    const measure = (): void => setHeight(Math.max(EXPLORER_ROW_HEIGHT, element.clientHeight))
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     measure()
@@ -409,7 +410,7 @@ export function DeviceTree({
           data={data}
           width="100%"
           height={height}
-          rowHeight={28}
+          rowHeight={EXPLORER_ROW_HEIGHT}
           indent={18}
           overscanCount={4}
           className="device-tree"
