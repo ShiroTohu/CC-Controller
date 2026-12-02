@@ -5,7 +5,7 @@
     <title>Terrain texture transparency</title>
   </head>
   <body>
-    <div id="root" style="width: 700px; height: 200px"></div>
+    <div id="root" style="width: 800px; height: 200px"></div>
     <script type="module">
       import React from 'react'
       import { createRoot } from 'react-dom/client'
@@ -21,11 +21,12 @@
         { name: 'minecraft:water', x: 2, y: 0, z: 1, direction: null },
         { name: 'minecraft:bubble_column', x: 3, y: 0, z: 1, direction: null },
         { name: 'minecraft:lava', x: 4, y: 0, z: 1, direction: null },
-        { name: 'minecraft:spruce_leaves', x: 5, y: 0, z: 1, direction: null }
+        { name: 'minecraft:spruce_leaves', x: 5, y: 0, z: 1, direction: null },
+        { name: 'minecraft:magma_block', x: 6, y: 0, z: 1, direction: null }
       ]
 
       function inspectTerrain({ gl, camera, scene }) {
-        camera.lookAt(2, 0, 0)
+        camera.lookAt(2.5, 0, 0)
         window.terrainAlpha = {
           ready: () => scene.children.some((object) => object.geometry?.getAttribute('blockTile')),
           sample(x, y = 0) {
@@ -55,7 +56,7 @@
             orthographic: true,
             flat: true,
             dpr: 1,
-            camera: { position: [2, 0, 5], zoom: 100, near: 0.1, far: 50 },
+            camera: { position: [2.5, 0, 5], zoom: 100, near: 0.1, far: 50 },
             onCreated: inspectTerrain
           },
           React.createElement('ambientLight', { intensity: Math.PI }),

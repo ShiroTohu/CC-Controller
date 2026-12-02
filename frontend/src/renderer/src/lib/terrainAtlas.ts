@@ -6,7 +6,11 @@ import { terrainMaterialName } from './terrainMeshing'
 const TILE_SIZE = 32
 const TILE_STRIDE = TILE_SIZE + 2
 const fluidBlocks = new Set(['minecraft:water', 'minecraft:lava'])
-const fluidTextures = new Set([...fluidBlocks].flatMap((id) => [id, `${id}_still`, `${id}_flow`]))
+const stripTextures = new Set([
+  'minecraft:magma',
+  'minecraft:magma_block',
+  ...[...fluidBlocks].flatMap((id) => [id, `${id}_still`, `${id}_flow`])
+])
 
 type Rgb = readonly [red: number, green: number, blue: number]
 const plainsWater: Rgb = [0x3f, 0x76, 0xe4]
@@ -62,8 +66,8 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
     if (!context) throw new Error('Could not build the resource pack texture atlas.')
     context.imageSmoothingEnabled = false
     for (const [name, entry] of textures) {
-      // Java fluid textures are often vertical strips. Use the top frame as a static tile.
-      const image = await readStaticBlockTexture(entry, fluidTextures.has(name))
+      // Some Java textures are vertical strips. Use the top frame as a static tile.
+      const image = await readStaticBlockTexture(entry, stripTextures.has(name))
       if (!image) continue
       const tile = tiles.size + 1
       const x = (tile % columns) * TILE_STRIDE + 1
@@ -118,7 +122,8 @@ export function terrainFaceTile(
     const vertical = tile(sign > 0 ? '_top' : '_bottom') ?? tile('_end') ?? tile('_top')
     if (vertical) return vertical
   }
-  return tile('_side') ?? tile('') ?? 0
+  const alias = id === 'minecraft:magma_block' ? tiles.get('minecraft:magma') : undefined
+  return tile('_side') ?? tile('') ?? alias ?? 0
 }
 
 export function applyTerrainAtlas(material: MeshStandardMaterial, atlas: TerrainAtlas): void {

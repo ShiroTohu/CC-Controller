@@ -144,7 +144,8 @@ try {
         oak_leaves:png(['transparent','transparent','#00ff00','#00ff00']),
         spruce_leaves:png(['transparent','transparent','#ffffff','#808080']),
         water_still:png(Array(4).fill('#ffffff80'),'#ffff00'),
-        lava_still:png(Array(4).fill('#ff6600'),'#00ffff')
+        lava_still:png(Array(4).fill('#ff6600'),'#00ffff'),
+        magma:png(Array(4).fill('#ff3300'),'#00ff00')
       }
     })()`)
     const zip = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false })
@@ -184,6 +185,8 @@ try {
     const [spruce, shadedSpruce] = await evaluate('[5.125, 5.375].map(x=>terrainAlpha.sample(x))')
     assertPixel(spruce, [97, 153, 97], 'Spruce leaves use the vanilla evergreen tint')
     assertPixel(shadedSpruce, [49, 77, 49], 'The tint preserves spruce texture shading')
+    const magma = await evaluate('terrainAlpha.sample(6, -0.375)')
+    assertPixel(magma, [255, 51, 0], 'Magma blocks use the first frame of magma.png')
   }
   await navigate()
   await openSettings()
