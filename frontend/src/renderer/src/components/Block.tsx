@@ -3,6 +3,9 @@ import { Box3, BufferAttribute, BufferGeometry, Color, MeshStandardMaterial } fr
 import { BlockData } from './BlockData'
 import { meshTerrain, terrainChunks } from '../lib/terrainMeshing'
 import type { TerrainChunk } from '../lib/terrainMeshing'
+import { useResourcePackAtlas } from '../hooks/useResourcePacks'
+import { applyTerrainAtlas, terrainFaceTile } from '../lib/terrainAtlas'
+import type { TerrainAtlas } from '../lib/terrainAtlas'
 
 // Generate a consistent color based on a string (name)
 // Cache colors to avoid recalculating for same block names
@@ -42,7 +45,12 @@ const Block = memo(function Block({ name, x, y, z }: BlockData): React.JSX.Eleme
 
 export const TerrainBlocks = memo(function TerrainBlocks({ blocks }: { blocks: BlockData[] }) {
   const previous = useRef(new Map<string, TerrainChunk>())
-  const material = useMemo(() => new MeshStandardMaterial({ vertexColors: true }), [])
+  const atlas = useResourcePackAtlas()
+  const material = useMemo(() => {
+    const next = new MeshStandardMaterial({ vertexColors: true })
+    if (atlas) applyTerrainAtlas(next, atlas)
+    return next
+  }, [atlas])
   useEffect(() => () => material.dispose(), [material])
   const blockGroups = useMemo(() => {
     const groups = terrainChunks(blocks, previous.current)
@@ -54,7 +62,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({ blocks }: { blocks: B
   return (
     <>
       {Array.from(blockGroups.entries()).map(([key, chunk]) => (
-        <TerrainChunkMesh key={key} chunk={chunk} material={material} />
+        <TerrainChunkMesh key={key} chunk={chunk} material={material} atlas={atlas} />
       ))}
     </>
   )
@@ -62,17 +70,28 @@ export const TerrainBlocks = memo(function TerrainBlocks({ blocks }: { blocks: B
 
 const TerrainChunkMesh = memo(function TerrainChunkMesh({
   chunk,
-  material
+  material,
+  atlas
 }: {
   chunk: TerrainChunk
   material: MeshStandardMaterial
+  atlas: TerrainAtlas | null
 }) {
   const geometry = useMemo(() => {
-    const data = meshTerrain(chunk)
+    const data = meshTerrain(
+      chunk,
+      atlas
+        ? { tileForFace: (block, axis, sign) => terrainFaceTile(atlas, block, axis, sign) }
+        : undefined
+    )
     const result = new BufferGeometry()
     result.setAttribute('position', new BufferAttribute(data.positions, 3))
     result.setAttribute('normal', new BufferAttribute(data.normals, 3))
     result.setIndex(new BufferAttribute(data.indices, 1))
+    if (atlas) {
+      result.setAttribute('blockUV', new BufferAttribute(data.blockUV, 2))
+      result.setAttribute('blockTile', new BufferAttribute(data.blockTile, 1))
+    }
     const colors = new Float32Array(data.positions.length)
     const color = new Color()
     data.materials.forEach((name, quad) => {
@@ -83,7 +102,7 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
     result.computeBoundingBox()
     result.computeBoundingSphere()
     return result
-  }, [chunk])
+  }, [chunk, atlas])
   useEffect(() => () => geometry.dispose(), [geometry])
   const userData = useMemo(() => {
     const cellBounds = new Box3()

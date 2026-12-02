@@ -3,7 +3,11 @@ import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { MAX_RESOURCE_PACK_BYTES, resourcePackChannels } from '../shared/resourcePacks'
-import type { ResourcePackCatalog, ResourcePackInfo, ResourcePackStorage } from '../shared/resourcePacks'
+import type {
+  ResourcePackCatalog,
+  ResourcePackInfo,
+  ResourcePackStorage
+} from '../shared/resourcePacks'
 
 const allowedRenderers = new WeakMap<WebContents, string>()
 
@@ -12,7 +16,8 @@ export function allowResourcePackStorage(contents: WebContents, url: string): vo
 }
 
 function packFile(directory: string, id: string): string {
-  if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id)) throw new Error('Invalid resource pack ID.')
+  if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id))
+    throw new Error('Invalid resource pack ID.')
   return join(directory, `${id}.zip`)
 }
 
@@ -50,14 +55,21 @@ export function createResourcePackStorage(directory: string): ResourcePackStorag
       if (typeof pack.name !== 'string' || !pack.name.trim() || pack.name.length > 180) {
         throw new Error('Invalid resource pack name.')
       }
-      if (!(zip instanceof ArrayBuffer) || !zip.byteLength || zip.byteLength > MAX_RESOURCE_PACK_BYTES) {
+      if (
+        !(zip instanceof ArrayBuffer) ||
+        !zip.byteLength ||
+        zip.byteLength > MAX_RESOURCE_PACK_BYTES
+      ) {
         throw new Error('Resource packs must be ZIP files up to 64 MB.')
       }
       const catalog = await list()
       await mkdir(directory, { recursive: true })
       await writeFile(path, new Uint8Array(zip), { flag: 'wx' })
       try {
-        await save({ packs: [...catalog.packs, { id: pack.id, name: pack.name }], activeId: pack.id })
+        await save({
+          packs: [...catalog.packs, { id: pack.id, name: pack.name }],
+          activeId: pack.id
+        })
       } catch (error) {
         await rm(path, { force: true })
         throw error
@@ -73,24 +85,12 @@ export function createResourcePackStorage(directory: string): ResourcePackStorag
     async remove(id) {
       const path = packFile(directory, id)
       const catalog = await list()
-      const removed = `${path}.removed`
-      let moved = false
-      try {
-        await rename(path, removed)
-        moved = true
-      } catch (error) {
-        if (!isMissing(error)) throw error
-      }
-      try {
-        await save({
-          packs: catalog.packs.filter((pack) => pack.id !== id),
-          activeId: catalog.activeId === id ? null : catalog.activeId
-        })
-      } catch (error) {
-        if (moved) await rename(removed, path)
-        throw error
-      }
-      if (moved) await rm(removed, { force: true }).catch(() => {})
+      await save({
+        packs: catalog.packs.filter((pack) => pack.id !== id),
+        activeId: catalog.activeId === id ? null : catalog.activeId
+      })
+      // A failed cleanup can leave an orphaned ZIP, but never an active entry without data.
+      await rm(path, { force: true }).catch(() => {})
     }
   }
 }

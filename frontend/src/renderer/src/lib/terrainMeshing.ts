@@ -81,15 +81,19 @@ export function terrainChunks(blocks: BlockData[], previous = new Map<string, Te
   return result
 }
 
-/** All currently rendered block types are opaque, color-only full voxels. */
-export function meshTerrain(chunk: TerrainChunk) {
+/** Mesh exposed full-voxel faces, merging neighbors that share the same display material. */
+export function meshTerrain(
+  chunk: TerrainChunk,
+  options?: { tileForFace: (block: BlockData, axis: number, sign: number) => number }
+) {
+  const tileForFace = options?.tileForFace
   const occupied = new Set<string>()
   for (const group of [chunk.blocks, ...chunk.neighbors])
     for (const block of group) occupied.add(key(block.x, block.y, block.z))
   const origin = chunk.key.split(',').map((value) => Number(value) * size)
   const planes = new Map<
     string,
-    { axis: number; sign: number; layer: number; cells: (string | undefined)[] }
+    { axis: number; sign: number; layer: number; cells: (string | undefined)[]; tiles?: Uint16Array }
   >()
   for (const block of chunk.blocks) {
     const xyz = axes.map((axis) => block[axis])
@@ -102,31 +106,43 @@ export function meshTerrain(chunk: TerrainChunk) {
         const id = `${axis}:${sign}:${layer}`
         let plane = planes.get(id)
         if (!plane) {
-          plane = { axis, sign, layer, cells: new Array(size * size) }
+          plane = {
+            axis,
+            sign,
+            layer,
+            cells: new Array(size * size),
+            tiles: tileForFace && new Uint16Array(size * size)
+          }
           planes.set(id, plane)
         }
         const u = (axis + 1) % 3,
           v = (axis + 2) % 3
-        plane.cells[(xyz[v] - origin[v]) * size + xyz[u] - origin[u]] = block.name
+        const index = (xyz[v] - origin[v]) * size + xyz[u] - origin[u]
+        plane.cells[index] = block.name
+        if (plane.tiles && tileForFace) plane.tiles[index] = tileForFace(block, axis, sign)
       }
   }
   const positions: number[] = [],
     normals: number[] = [],
     indices: number[] = [],
-    materials: string[] = []
-  for (const { axis, sign, layer, cells } of planes.values()) {
+    materials: string[] = [],
+    blockUV: number[] = [],
+    blockTile: number[] = []
+  for (const { axis, sign, layer, cells, tiles } of planes.values()) {
     const u = (axis + 1) % 3,
       v = (axis + 2) % 3
     for (let y = 0; y < size; y++)
       for (let x = 0; x < size; x++) {
         const name = cells[y * size + x]
         if (name === undefined) continue
+        const tile = tiles?.[y * size + x]
+        const matches = (index: number): boolean => cells[index] === name && tiles?.[index] === tile
         let width = 1,
           height = 1
-        while (x + width < size && cells[y * size + x + width] === name) width++
+        while (x + width < size && matches(y * size + x + width)) width++
         rows: while (y + height < size) {
           for (let dx = 0; dx < width; dx++)
-            if (cells[(y + height) * size + x + dx] !== name) break rows
+            if (!matches((y + height) * size + x + dx)) break rows
           height++
         }
         for (let dy = 0; dy < height; dy++)
@@ -155,6 +171,13 @@ export function meshTerrain(chunk: TerrainChunk) {
           const normal = [0, 0, 0]
           normal[axis] = sign
           normals.push(...normal)
+          if (tile !== undefined) {
+            // Use block units so the shader repeats the texture over the merged quad.
+            if (axis === 0) blockUV.push(sign > 0 ? height - dv : dv, width - du)
+            else if (axis === 1) blockUV.push(dv, du)
+            else blockUV.push(sign > 0 ? du : width - du, height - dv)
+            blockTile.push(tile)
+          }
         }
         indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
         materials.push(name)
@@ -164,6 +187,8 @@ export function meshTerrain(chunk: TerrainChunk) {
     positions: new Float32Array(positions),
     normals: new Float32Array(normals),
     indices: new Uint32Array(indices),
-    materials
+    materials,
+    blockUV: new Float32Array(blockUV),
+    blockTile: new Float32Array(blockTile)
   }
 }

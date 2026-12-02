@@ -24,6 +24,21 @@ test('adjacent blocks hide shared faces but different materials do not merge', (
   assert.equal(mixed.materials.filter(name => name === 'dirt').length, 5)
 })
 
+test('texture coordinates repeat across merged faces and differing tiles split a face', () => {
+  const chunk = terrainChunks([block(0, 0, 0), block(1, 0, 0)]).get('0,0,0')
+  const merged = meshTerrain(chunk, { tileForFace: (_, axis) => axis + 1 })
+  assert.equal(merged.materials.length, 6)
+  assert.equal(merged.blockTile.length, 24)
+  for (let quad = 0; quad < merged.materials.length; quad++) {
+    const tile = merged.blockTile[quad * 4]
+    assert.deepEqual([...merged.blockTile.slice(quad * 4, quad * 4 + 4)], [tile, tile, tile, tile])
+    if (tile === 2 || tile === 3) {
+      assert.equal(Math.max(...merged.blockUV.slice(quad * 8, quad * 8 + 8)), 2)
+    }
+  }
+  assert.equal(meshTerrain(chunk, { tileForFace: ({ x }) => x + 1 }).materials.length, 10)
+})
+
 test('faces across chunk boundaries are removed, including negative coordinates', () => {
   const parts = meshAll([block(-1,0,0),block(0,0,0)])
   assert.equal(parts.length, 2)

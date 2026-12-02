@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { IconX } from '@tabler/icons-react'
 import { AccessSettings } from './AccessSettings'
+import { ResourcePackSettings } from './ResourcePackSettings'
 
 /** Larger settings shell; existing working account/admin controls remain intact. */
 export function SettingsModal(props: ComponentProps<typeof AccessSettings>): React.JSX.Element {
@@ -23,7 +24,10 @@ export function SettingsModal(props: ComponentProps<typeof AccessSettings>): Rea
           <Dialog.Close aria-label="Close settings"><IconX size={18} aria-hidden="true" /></Dialog.Close>
         </header>
         <Dialog.Description>Account, organisation, device and controller settings.</Dialog.Description>
-        <div className="settings-modal-body"><AccessSettings {...props} embedded /></div>
+        <div className="settings-modal-body">
+          <ResourcePackSettings />
+          <AccessSettings {...props} embedded />
+        </div>
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>
