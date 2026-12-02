@@ -155,6 +155,12 @@ local function inventory_snapshot()
     return inventory
 end
 
+local function equipped_snapshot()
+    if not turtle or not turtle.getEquippedLeft or not turtle.getEquippedRight then return nil end
+    local left, right = turtle.getEquippedLeft(), turtle.getEquippedRight()
+    return { left = left and left.name, right = right and right.name }
+end
+
 function network.block(name, x, y, z, direction)
     if server_exploration then return end -- The planner report carries the six observations durably.
     if y < -64 or y > 320 then return end
@@ -200,7 +206,7 @@ function network.run()
                 local blocked = {}
                 local success = pcall(function()
                     local data = telemetry_position()
-                    data.inventory = inventory_snapshot()
+                    data.inventory, data.equipped = inventory_snapshot(), equipped_snapshot()
                     data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
                     data.type = "turtle"
                     data.program_control = program_handler and 1 or nil
@@ -293,9 +299,9 @@ function network.run()
                                 local position = telemetry_position()
                                 -- Heartbeats are independent of upload backoff.
                                 if now - last_heartbeat >= config.heartbeat_interval * 1000 then
-                                    position.inventory = inventory_snapshot()
+                                    position.inventory, position.equipped = inventory_snapshot(), equipped_snapshot()
                                     send("heartbeat", position)
-                                    position.inventory = nil
+                                    position.inventory, position.equipped = nil, nil
                                     last_heartbeat = now
                                 end
                                 if dirty and now >= (blocked.position or 0) then send("position", position); dirty = false end

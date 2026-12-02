@@ -33,6 +33,14 @@ const peripheralUpgrades = new Set([
   'advancedperipherals:weak_automata_core'
 ])
 
+const equipmentSides = ['left', 'right'] as const
+
+function upgradeIcon(name: string): typeof IconCube | undefined {
+  if (diamondTools.has(name)) return IconPick
+  if (peripheralUpgrades.has(name)) return IconPlug
+  return undefined
+}
+
 export function TurtleInventory({
   computer,
   status
@@ -42,15 +50,15 @@ export function TurtleInventory({
 }): React.JSX.Element {
   const [search, setSearch] = useState('')
   const online = status === 'live' && computer.online
+  const equipped = online ? computer.equipped : undefined
   const inventory = online ? computer.inventory : undefined
   const slots = Object.entries(inventory ?? {})
   const query = search.trim().toLowerCase()
   const matches = slots
     .filter(([, item]) => item.name.includes(query))
     .map(([slot, item]) => {
-      const tool = diamondTools.has(item.name)
-      const upgrade = tool || peripheralUpgrades.has(item.name)
-      return { slot, item, upgrade, Icon: tool ? IconPick : upgrade ? IconPlug : IconCube }
+      const icon = upgradeIcon(item.name)
+      return { slot, item, upgrade: Boolean(icon), Icon: icon ?? IconCube }
     })
   const groups = [
     {
@@ -70,6 +78,28 @@ export function TurtleInventory({
       <header>
         <strong>Turtle inventory</strong>
       </header>
+      {online && (
+        <div className="turtle-inventory-group" data-equipped>
+          <h3>Equipped items</h3>
+          {equipped ? (
+            <ul aria-label="Equipped items">
+              {equipmentSides.map((side) => {
+                const name = equipped[side]
+                const Icon = upgradeIcon(name ?? '') ?? IconCube
+                return (
+                  <li key={side} style={{ height: EXPLORER_ROW_HEIGHT }}>
+                    <small>{side === 'left' ? 'Left' : 'Right'}</small>
+                    <Icon size={18} stroke={1.5} aria-hidden="true" />
+                    <span title={name}>{name ?? 'Empty'}</span>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <p>Equipment reports require CC: Tweaked 1.116.0 or newer and an updated controller.</p>
+          )}
+        </div>
+      )}
       <input
         type="search"
         aria-label="Search inventory"

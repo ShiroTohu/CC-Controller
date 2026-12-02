@@ -1458,6 +1458,14 @@ button.turtle-file-row {
   background: color-mix(in srgb, var(--warning) 15%, var(--row-bg));
   color: var(--warning);
 }
+.turtle-inventory [data-equipped] h3,
+.turtle-inventory [data-equipped] li {
+  color: var(--accent);
+}
+.turtle-inventory [data-equipped] li {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 15%, var(--row-bg));
+}
 .world-pullup-bar {
   box-sizing: border-box;
   flex: 0 0 calc((100% + 24px) / 15);

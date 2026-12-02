@@ -22,7 +22,7 @@ class ComputerConnectionManager:
         self._program_info = {}
         self._program_pending = {}
         self._game_times = {}
-        self._inventories = {}
+        self._turtle_items = {}
         self._filesystem = set()
         self._directory_pending = {}
         self._file_read = set()
@@ -243,16 +243,15 @@ class ComputerConnectionManager:
     def game_time_info(self, computer_id):
         return dict(self._game_times.get(computer_id, {}))
 
-    def set_inventory(self, computer_id, websocket, inventory):
+    def set_turtle_items(self, computer_id, websocket, items, *, replace=False):
         if self.get_connection(computer_id) is not websocket:
             return
-        if inventory is None:
-            self._inventories.pop(computer_id, None)
-        else:
-            self._inventories[computer_id] = inventory
+        if replace or items:
+            previous = {} if replace else self.turtle_items(computer_id)
+            self._turtle_items[computer_id] = {**previous, **items}
 
-    def inventory(self, computer_id):
-        return self._inventories.get(computer_id)
+    def turtle_items(self, computer_id):
+        return self._turtle_items.get(computer_id, {})
 
     def _cancel_program(self, computer_id):
         pending = self._program_pending.pop(computer_id, None)
@@ -377,7 +376,7 @@ class ComputerConnectionManager:
             self._cancel_directory(computer_id)
             self._program_info.pop(computer_id, None)
             self._game_times.pop(computer_id, None)
-            self._inventories.pop(computer_id, None)
+            self._turtle_items.pop(computer_id, None)
             self._active_connections[computer_id] = websocket
         logger.info(
             f"Computer {computer_id} connected. Total active: {len(self._active_connections)}"
@@ -400,7 +399,7 @@ class ComputerConnectionManager:
                 del self._active_connections[computer_id]
                 self._program_info.pop(computer_id, None)
                 self._game_times.pop(computer_id, None)
-                self._inventories.pop(computer_id, None)
+                self._turtle_items.pop(computer_id, None)
                 self._cancel_program(computer_id)
                 self._cancel_directory(computer_id)
                 logger.info(

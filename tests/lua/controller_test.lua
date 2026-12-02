@@ -66,6 +66,8 @@ turtle.getFuelLevel = function() return 1234 end
 turtle.getItemDetail = function(slot)
     if slot == 16 then return { name = "minecraft:coal", count = 32, nbt = "private" } end
 end
+turtle.getEquippedLeft = function() return { name = "minecraft:diamond_pickaxe", nbt = "private" } end
+turtle.getEquippedRight = function() return { name = "computercraft:wireless_modem_normal" } end
 for _, action in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight" }) do
     turtle[action] = function()
         if fail_next then fail_next = false; return false, "Movement obstructed" end
@@ -201,8 +203,12 @@ for _, packet in ipairs(sent) do
         heartbeat_count = heartbeat_count + 1
         equal(packet.data.fuel, 1234)
         equal(packet.data.inventory["16"].count, 32)
+        equal(packet.data.equipped.right, "computercraft:wireless_modem_normal")
     end
-    if packet.message == "position" then equal(packet.data.inventory, nil) end
+    if packet.message == "position" then
+        equal(packet.data.inventory, nil)
+        equal(packet.data.equipped, nil)
+    end
 end
 equal(block_count, config.block_queue_limit)
 assert(heartbeat_count > 0)
@@ -221,6 +227,8 @@ equal(sent[1].data.fuel, 1234)
 equal(sent[1].data.inventory["16"].name, "minecraft:coal")
 equal(sent[1].data.inventory["16"].nbt, nil)
 equal(sent[1].data.inventory["1"], nil)
+equal(sent[1].data.equipped.left, "minecraft:diamond_pickaxe")
+equal(sent[1].data.equipped.nbt, nil)
 equal(sent[1].data.program_control, 1)
 equal(sent[1].data.filesystem, 1)
 equal(sent[1].data.file_read, 1)
@@ -288,6 +296,7 @@ equal(sent[1].data.turn_duration_ms, 400)
 local first_connection_token = controller.network.connection_token()
 drop = true
 turtle.getFuelLevel = function() return "unlimited" end
+turtle.getEquippedRight = function() end
 turtle.up()
 for _ = 1, 200 do
     local ok, failure = coroutine.resume(task)
@@ -301,6 +310,8 @@ for _, packet in ipairs(sent) do
 end
 equal(latest.y, 64)
 equal(latest.fuel, "unlimited")
+equal(latest.equipped.left, "minecraft:diamond_pickaxe")
+equal(latest.equipped.right, nil)
 equal(logger.status, "Connected")
 equal(credential_writes, 0)
 -- The measured action time follows live server speed, without waiting a minute

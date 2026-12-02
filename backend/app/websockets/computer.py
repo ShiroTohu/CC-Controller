@@ -36,6 +36,11 @@ router = APIRouter()
 logger = get_logger(__name__)
 
 
+def take_turtle_items(data: dict) -> dict:
+    items = {key: data.pop(key) for key in ("inventory", "equipped")}
+    return {key: value for key, value in items.items() if value is not None}
+
+
 @observed("telemetry.computer.update", trace_span=False)
 def update_computer(computer_id: int, data: dict | None = None, *, online=True):
     # Timing is transient live telemetry, not a new database column. Old clients
@@ -190,11 +195,12 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         status=registration.program_status,
                     )
                     data = registration.model_dump()
-                    inventory = data.pop("inventory")
-                    computer_manager.set_inventory(
+                    items = take_turtle_items(data)
+                    computer_manager.set_turtle_items(
                         id,
                         websocket,
-                        inventory if registration.type == "turtle" else None,
+                        items if registration.type == "turtle" else {},
+                        replace=True,
                     )
                     computer = update_computer(id, data)
                     deadline = monotonic() + get_settings().heartbeat_timeout
@@ -213,13 +219,9 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     await client_events.publish("computer", computer)
                 elif kind in ("position", "heartbeat"):
                     position = TurtleTelemetry.model_validate(data).model_dump()
-                    inventory = position.pop("inventory")
-                    if (
-                        kind == "heartbeat"
-                        and device.type == "turtle"
-                        and inventory is not None
-                    ):
-                        computer_manager.set_inventory(id, websocket, inventory)
+                    items = take_turtle_items(position)
+                    if kind == "heartbeat" and device.type == "turtle":
+                        computer_manager.set_turtle_items(id, websocket, items)
                     computer_manager.set_game_time(
                         id, websocket, position.get("game_time")
                     )
