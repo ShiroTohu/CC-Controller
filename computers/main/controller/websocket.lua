@@ -145,6 +145,16 @@ local function telemetry_position()
     return position
 end
 
+local function inventory_snapshot()
+    if not turtle or not turtle.getItemDetail then return nil end
+    local inventory = {}
+    for slot = 1, 16 do
+        local item = turtle.getItemDetail(slot)
+        if item then inventory[tostring(slot)] = { name = item.name, count = item.count } end
+    end
+    return inventory
+end
+
 function network.block(name, x, y, z, direction)
     if server_exploration then return end -- The planner report carries the six observations durably.
     if y < -64 or y > 320 then return end
@@ -190,6 +200,7 @@ function network.run()
                 local blocked = {}
                 local success = pcall(function()
                     local data = telemetry_position()
+                    data.inventory = inventory_snapshot()
                     data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
                     data.type = "turtle"
                     data.program_control = program_handler and 1 or nil
@@ -282,7 +293,9 @@ function network.run()
                                 local position = telemetry_position()
                                 -- Heartbeats are independent of upload backoff.
                                 if now - last_heartbeat >= config.heartbeat_interval * 1000 then
+                                    position.inventory = inventory_snapshot()
                                     send("heartbeat", position)
+                                    position.inventory = nil
                                     last_heartbeat = now
                                 end
                                 if dirty and now >= (blocked.position or 0) then send("position", position); dirty = false end

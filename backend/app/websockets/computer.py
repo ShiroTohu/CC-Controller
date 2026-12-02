@@ -21,7 +21,7 @@ from app.schemas.filesystem import DirectoryResult, FileChunk
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.services.observations import store_observation
-from app.schemas.telemetry import LogMessage, PositionMessage, RegisterMessage
+from app.schemas.telemetry import LogMessage, RegisterMessage, TurtleTelemetry
 from app.services.telemetry_service import append_log, serialize, serialize_computer
 from app.websockets.events import client_events
 from app.websockets.manager import computer_manager
@@ -189,7 +189,14 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         supported=registration.program_control == 1,
                         status=registration.program_status,
                     )
-                    computer = update_computer(id, registration.model_dump())
+                    data = registration.model_dump()
+                    inventory = data.pop("inventory")
+                    computer_manager.set_inventory(
+                        id,
+                        websocket,
+                        inventory if registration.type == "turtle" else None,
+                    )
+                    computer = update_computer(id, data)
                     deadline = monotonic() + get_settings().heartbeat_timeout
                     with Session(get_engine()) as session:
                         block_limit = policy(session).blocks_per_minute
@@ -205,7 +212,14 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     )
                     await client_events.publish("computer", computer)
                 elif kind in ("position", "heartbeat"):
-                    position = PositionMessage.model_validate(data).model_dump()
+                    position = TurtleTelemetry.model_validate(data).model_dump()
+                    inventory = position.pop("inventory")
+                    if (
+                        kind == "heartbeat"
+                        and device.type == "turtle"
+                        and inventory is not None
+                    ):
+                        computer_manager.set_inventory(id, websocket, inventory)
                     computer_manager.set_game_time(
                         id, websocket, position.get("game_time")
                     )

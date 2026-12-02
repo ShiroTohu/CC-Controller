@@ -63,6 +63,9 @@ local fail_next = false
 local action_duration = 400
 turtle = {}
 turtle.getFuelLevel = function() return 1234 end
+turtle.getItemDetail = function(slot)
+    if slot == 16 then return { name = "minecraft:coal", count = 32, nbt = "private" } end
+end
 for _, action in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight" }) do
     turtle[action] = function()
         if fail_next then fail_next = false; return false, "Movement obstructed" end
@@ -197,7 +200,9 @@ for _, packet in ipairs(sent) do
     if packet.message == "heartbeat" then
         heartbeat_count = heartbeat_count + 1
         equal(packet.data.fuel, 1234)
+        equal(packet.data.inventory["16"].count, 32)
     end
+    if packet.message == "position" then equal(packet.data.inventory, nil) end
 end
 equal(block_count, config.block_queue_limit)
 assert(heartbeat_count > 0)
@@ -213,6 +218,9 @@ assert(heartbeat_during_backoff)
 equal(sent[1].data.label, "Scout")
 equal(sent[1].data.type, "turtle")
 equal(sent[1].data.fuel, 1234)
+equal(sent[1].data.inventory["16"].name, "minecraft:coal")
+equal(sent[1].data.inventory["16"].nbt, nil)
+equal(sent[1].data.inventory["1"], nil)
 equal(sent[1].data.program_control, 1)
 equal(sent[1].data.filesystem, 1)
 equal(sent[1].data.file_read, 1)

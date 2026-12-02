@@ -23,7 +23,21 @@ class PositionMessage(BaseModel):
     )
 
 
-class RegisterMessage(PositionMessage):
+class InventoryItem(BaseModel):
+    name: str = Field(
+        strict=True, max_length=256, pattern=r"^[a-z0-9_.-]+:[a-z0-9_/.-]+$"
+    )
+    count: int = Field(strict=True, ge=1, le=2147483647)
+
+
+InventorySlot = Annotated[str, Field(pattern=r"^(?:[1-9]|1[0-6])$")]
+
+
+class TurtleTelemetry(PositionMessage):
+    inventory: dict[InventorySlot, InventoryItem] | None = None
+
+
+class RegisterMessage(TurtleTelemetry):
     filesystem: int | None = Field(default=None, strict=True, ge=1, le=1)
     file_read: int | None = Field(default=None, strict=True, ge=1, le=1)
     program_control: int | None = Field(default=None, strict=True, ge=1, le=1)

@@ -28,6 +28,10 @@ def serialize_computer(session, computer):
     result.update(computer_manager.program_info(computer.id))
     result.update(computer_manager.filesystem_info(computer.id))
     result.update(computer_manager.game_time_info(computer.id))
+    if computer.type == "turtle":
+        inventory = computer_manager.inventory(computer.id)
+        if inventory is not None:
+            result["inventory"] = inventory
     job = session.get(ExplorationJob, computer.id)
     if job:
         result["exploration_status"] = job.status

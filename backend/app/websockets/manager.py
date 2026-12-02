@@ -22,6 +22,7 @@ class ComputerConnectionManager:
         self._program_info = {}
         self._program_pending = {}
         self._game_times = {}
+        self._inventories = {}
         self._filesystem = set()
         self._directory_pending = {}
         self._file_read = set()
@@ -242,6 +243,17 @@ class ComputerConnectionManager:
     def game_time_info(self, computer_id):
         return dict(self._game_times.get(computer_id, {}))
 
+    def set_inventory(self, computer_id, websocket, inventory):
+        if self.get_connection(computer_id) is not websocket:
+            return
+        if inventory is None:
+            self._inventories.pop(computer_id, None)
+        else:
+            self._inventories[computer_id] = inventory
+
+    def inventory(self, computer_id):
+        return self._inventories.get(computer_id)
+
     def _cancel_program(self, computer_id):
         pending = self._program_pending.pop(computer_id, None)
         if pending and not pending[2].done():
@@ -365,6 +377,7 @@ class ComputerConnectionManager:
             self._cancel_directory(computer_id)
             self._program_info.pop(computer_id, None)
             self._game_times.pop(computer_id, None)
+            self._inventories.pop(computer_id, None)
             self._active_connections[computer_id] = websocket
         logger.info(
             f"Computer {computer_id} connected. Total active: {len(self._active_connections)}"
@@ -387,6 +400,7 @@ class ComputerConnectionManager:
                 del self._active_connections[computer_id]
                 self._program_info.pop(computer_id, None)
                 self._game_times.pop(computer_id, None)
+                self._inventories.pop(computer_id, None)
                 self._cancel_program(computer_id)
                 self._cancel_directory(computer_id)
                 logger.info(
