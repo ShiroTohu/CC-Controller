@@ -7,7 +7,13 @@ from app.core.migrations import (
     migrate_mine_job_kind,
     migrate_mine_protocol_identity,
 )
-from app.schemas.mining_quarry import MAX_QUARRY_CELLS, MiningChunk, QuarryPlan
+from app.schemas.mining_quarry import (
+    MAX_QUARRY_CELLS,
+    MiningChunk,
+    QuarryPlan,
+    QuarryProgress,
+)
+from app.schemas.mining_region import MiningRun
 from app.services.mine_planner import key, routes
 from app.services.mining_quarry import (
     QUARRY_SURVEY_CELLS,
@@ -49,6 +55,59 @@ def test_quarry_checks_volume_before_connectivity_or_cell_traversal():
     # These chunks are disconnected, but the oversized volume is rejected first.
     with pytest.raises(ValidationError, match="exceeds 65536 cells"):
         quarry([(0, 0), (2, 0), (4, 0), (6, 0)], min_y=-64, max_y=0)
+
+
+def test_exact_quarry_cursor_rotates_only_actual_top_layer_and_survives_reload():
+    runs = (
+        MiningRun(y=-64, z=-2, min_x=-5, max_x=-5),
+        MiningRun(y=-2, z=-3, min_x=-3, max_x=-1),
+        MiningRun(y=-2, z=-3, min_x=10, max_x=10),
+        MiningRun(y=-2, z=-2, min_x=-5, max_x=-4),
+    )
+    exact = QuarryPlan.model_validate_json(QuarryPlan(runs=runs).model_dump_json())
+    canonical = [
+        (-3, -2, -3),
+        (-2, -2, -3),
+        (-1, -2, -3),
+        (10, -2, -3),
+        (-5, -2, -2),
+        (-4, -2, -2),
+        (-5, -64, -2),
+    ]
+    assert list(exact.cells()) == canonical
+    assert [exact.cell_at(index) for index in range(len(canonical))] == canonical
+    entry = exact.top_offset((-5, -2, -2))
+    assert entry == 4
+    assert exact.top_offset((-5, -64, -2)) is None
+    assert exact.top_offset((-4, -2, -3)) is None
+    assert [
+        QuarryProgress(clear=index, start_offset=entry).next_cell(exact)
+        for index in range(len(canonical) + 1)
+    ] == canonical[4:6] + canonical[:4] + canonical[6:] + [None]
+    legacy = QuarryPlan.model_validate_json(
+        '{"chunks":[{"x":-1,"z":-1}],"min_y":-2,"max_y":-1}'
+    )
+    assert QuarryProgress(clear=257, start_offset=4).next_cell(legacy) == (-16, -2, -11)
+
+
+def test_exact_quarry_intersection_handles_negative_chunks_and_gaps():
+    exact = QuarryPlan(
+        runs=(
+            MiningRun(y=-2, z=-16, min_x=-18, max_x=-17),
+            MiningRun(y=-2, z=-16, min_x=0, max_x=0),
+        )
+    )
+    gap = quarry([(-1, -1)])
+    overlapping = quarry([(-2, -1)])
+    assert not exact.overlaps(gap) and not gap.overlaps(exact)
+    assert exact.overlaps(overlapping) and overlapping.overlaps(exact)
+    assert not exact.overlaps(quarry([(-2, -1)], min_y=-3, max_y=-3))
+    assert not exact.overlaps(
+        QuarryPlan(runs=(MiningRun(y=-2, z=-16, min_x=-16, max_x=-1),))
+    )
+    assert exact.overlaps(
+        QuarryPlan(runs=(MiningRun(y=-2, z=-16, min_x=-17, max_x=-1),))
+    )
 
 
 @pytest.mark.parametrize(

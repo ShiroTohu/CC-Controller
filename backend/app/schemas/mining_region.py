@@ -65,20 +65,6 @@ def merge_intervals(streams: Iterable[Iterable[Interval]]) -> Iterator[Interval]
         yield pending
 
 
-def intervals_intersect(first: Iterable[Interval], second: Iterable[Interval]) -> bool:
-    """Test two canonical streams without materializing their cells."""
-    left, right = iter(first), iter(second)
-    a, b = next(left, None), next(right, None)
-    while a is not None and b is not None:
-        if (a[0], a[1], a[3]) < b[:3]:
-            a = next(left, None)
-        elif (b[0], b[1], b[3]) < a[:3]:
-            b = next(right, None)
-        else:
-            return True
-    return False
-
-
 class MiningRunRegion(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -125,6 +111,19 @@ class MiningRunRegion(BaseModel):
     def intervals(self) -> Iterator[Interval]:
         for run in self.runs:
             yield run.y, run.z, run.min_x, run.max_x
+
+    def intersects(self, other: "MiningRunRegion") -> bool:
+        """Test two canonical regions without materializing their cells."""
+        left, right = iter(self.runs), iter(other.runs)
+        a, b = next(left, None), next(right, None)
+        while a is not None and b is not None:
+            if (a.y, a.z, a.max_x) < b.key():
+                a = next(left, None)
+            elif (b.y, b.z, b.max_x) < a.key():
+                b = next(right, None)
+            else:
+                return True
+        return False
 
     def clipped_runs(self, lower: Cell, upper: Cell) -> Iterator[MiningRun]:
         """Yield the exact intersection with an inclusive box, without expanding."""
