@@ -164,6 +164,9 @@ export function MiningDraftPanel({
               Undo last geometry edit
             </button>
           </div>
+          {!previewOpen && activeDraft.previousShapes && !draft.canUndoGeometry && (
+            <small role="status">Undo would broaden a split shape’s newer block filter.</small>
+          )}
           <small>
             {brush === 'eyedropper'
               ? 'Click a visible mapped block to sample its type.'
