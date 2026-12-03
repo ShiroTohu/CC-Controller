@@ -12,7 +12,9 @@ import { ChunkSelection } from './ChunkSelection'
 import { ManualCamera } from './ManualCamera'
 import { MiningViewport } from './MiningViewport'
 import { MiningDraftPanel } from './MiningDraftPanel'
+import { MiningJobsPanel } from './MiningJobsPanel'
 import { useMiningDraft } from '../hooks/useMiningDraft'
+import { useMiningJobs } from '../hooks/useMiningJobs'
 import { MINE_LIMITS } from '../lib/mineSelection'
 import type { MinePoint } from '../lib/mineSelection'
 import { applyChunkBrush, MAX_SELECTED_CHUNKS } from '../lib/chunkSelection'
@@ -366,17 +368,19 @@ function Map({
       manualTurtle.program_control &&
       (manualTurtle.owner_id === controlUserId || sharedControl)
   )
+  const scope = new URLSearchParams({ world_id: String(worldId), dimension }).toString()
   const manual = useManualControl({
     computer: manualTurtle,
     available: manualAvailable,
     enabled: workspaceView === 'viewport',
     contextKey: `${controlUserId}:${worldId}:${dimension}`,
-    scope: new URLSearchParams({ world_id: String(worldId), dimension }).toString()
+    scope
   })
   const manualMode = manual.phase !== 'off'
   const chunkActive = !manualMode && tool === 'chunk-select' && workspaceView === 'viewport'
   const miningOpen = !manualMode && tool === 'mine'
   const miningActive = miningOpen && workspaceView === 'viewport'
+  const mining = useMiningJobs(scope, miningOpen)
   const addCubePreview = (): void => {
     draft.openCube(cubeAnchor.current?.() ?? { x: 0, y: SEA_LEVEL, z: 0 })
   }
@@ -633,13 +637,26 @@ function Map({
           setTool(open ? 'mine' : 'cursor')
         }}
         miningPanel={
-          <MiningDraftPanel
-            draft={draft}
-            blocks={world.blocks}
-            viewportTypes={selectedBlockTypes}
-            viewportActive={miningActive}
-            onAddCube={addCubePreview}
-          />
+          <>
+            <MiningDraftPanel
+              draft={draft}
+              blocks={world.blocks}
+              viewportTypes={selectedBlockTypes}
+              viewportActive={miningActive}
+              onAddCube={addCubePreview}
+            />
+            <MiningJobsPanel
+              service={mining}
+              selection={draft.selection}
+              previewOpen={!!draft.editor}
+              blocks={world.blocks}
+              turtles={turtles}
+              live={world.status === 'live'}
+              selectedId={selectedId}
+              world={worlds.find((entry) => entry.id === worldId)?.name ?? `World #${worldId}`}
+              dimension={dimension}
+            />
+          </>
         }
         ownerId={controlUserId}
         blocks={world.blocks}
