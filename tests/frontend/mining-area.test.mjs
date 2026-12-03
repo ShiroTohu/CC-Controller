@@ -3,8 +3,10 @@ import test from 'node:test'
 import {
   areaCellCount,
   areaVolumeError,
+  assessMiningJobSelection,
   footprintError,
   mergeExactTargets,
+  pinMiningArea,
   snapshotArea
 } from '../../frontend/src/renderer/src/lib/miningArea.ts'
 
@@ -23,6 +25,61 @@ test('selection snapshots preserve negative chunks and holes without tracking la
   assert.equal(areaCellCount(footprint), 65_536)
   assert.equal(areaVolumeError(footprint), '')
   assert.match(areaVolumeError({ ...footprint, max_y: footprint.max_y + 1 }), /65,536/)
+})
+
+test('pinned exact region preserves Keep holes and the original draft version', () => {
+  const run = (min_x, max_x) => ({ y: -5, z: -2, min_x, max_x })
+  const original = {
+    draft: { id: 'drift', revision: 4 },
+    region: { runs: [run(-4, -3), run(-1, 1)] },
+    name: 'Drift'
+  }
+  const pinned = pinMiningArea(original)
+  assert.equal(areaVolumeError(pinned.region), '')
+  assert.equal(areaCellCount(pinned.region), 5)
+  original.draft.revision++
+  original.region.runs[0].max_x++
+  assert.equal(pinned.draft.revision, 4)
+  assert.deepEqual(pinned.region.runs, [run(-4, -3), run(-1, 1)])
+  for (const runs of [
+    [run(0, 3), run(4, 4)],
+    [run(0, 3), run(2, 4)],
+    [run(0, 3), run(-5, -3)]
+  ]) assert.match(areaVolumeError({ runs }), /sorted, disjoint/)
+  assert.match(areaVolumeError({ runs: [run(2, 1)] }), /invalid/)
+  assert.match(areaVolumeError({ runs: [run(-30_000_000, 30_000_000)] }), /65,536/)
+  assert.match(areaVolumeError({ runs: [] }), /at least one/)
+})
+
+test('Mine reviews combined cuboids and policy-bearing runs without filling gaps or overriding Keep', () => {
+  const point = (x) => ({ x, y: -5, z: -2 })
+  const legacy = {
+    cuboids: [{ lower: point(-3), upper: point(-3), block_types: ['minecraft:stone'] }],
+    painted: [{ ...point(2), block_type: 'minecraft:iron_ore' }],
+    keep: [point(-1), point(2)],
+    include_unmapped: true
+  }
+  const selection = {
+    ...legacy,
+    run_shapes: [
+      {
+        runs: [{ y: -5, z: -2, min_x: -4, max_x: -1 }, { y: -5, z: -2, min_x: 1, max_x: 1 }],
+        block_types: ['minecraft:iron_ore']
+      }
+    ]
+  }
+  const blocks = [-4, -3, -1, 0, 2].map((x) => ({ ...point(x), name: 'minecraft:iron_ore' }))
+  assert.deepEqual(assessMiningJobSelection(selection, blocks), {
+    error: '',
+    volume: 5,
+    mapped: 2,
+    unmapped: 2
+  })
+  assert.match(
+    assessMiningJobSelection({ ...selection, run_shapes: [{ ...selection.run_shapes[0], block_types: [] }] }, blocks).error,
+    /type/
+  )
+  assert.equal(assessMiningJobSelection(legacy, blocks).volume, 1)
 })
 
 test('Quarry needs shared edges; Search allows disconnected footprints', () => {

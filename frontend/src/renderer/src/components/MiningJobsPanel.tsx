@@ -1,26 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { BlockData } from './BlockData'
 import { MiningFootprint } from './MiningAreaFields'
 import { MiningAccessReview } from './MiningAccessReview'
 import { MiningRecoveryControls } from './MiningRecoveryControls'
 import type {
   MiningConfirmation,
+  MiningConfirmed,
   MiningDraftForReview,
   QuarryEntry,
   useMiningJobs
 } from '../hooks/useMiningJobs'
 import { deviceName } from '../lib/devicePresentation'
-import { areaVolumeError } from '../lib/miningArea'
-import type { QuarryPlan } from '../lib/miningArea'
+import { areaCellCount, areaVolumeError, assessMiningJobSelection } from '../lib/miningArea'
+import type { MiningDraftRevision, MiningJobSelection, QuarryPlan } from '../lib/miningArea'
 import {
-  assessMineSelection,
   formatMinePoint,
   MINE_LIMITS,
   minePointKey,
   validBlockId,
   validMinePoint
 } from '../lib/mineSelection'
-import type { MinePoint, MineSelection } from '../lib/mineSelection'
+import type { MinePoint } from '../lib/mineSelection'
 import type { ComputerData } from '../lib/worldState'
 
 const turtleName = (computer: ComputerData | undefined, id: number): string =>
@@ -64,7 +64,8 @@ export function MiningJobsPanel({
   selectedId,
   world,
   dimension,
-  scope
+  scope,
+  onConfirmed
 }: {
   service: ReturnType<typeof useMiningJobs>
   draft?: MiningDraftForReview
@@ -75,35 +76,42 @@ export function MiningJobsPanel({
   world: string
   dimension: string
   scope: string
+  onConfirmed?: (result: MiningConfirmed) => void
 }): React.JSX.Element {
   const [chosenId, setChosenId] = useState<number | null | undefined>(undefined)
   const [reviewSnapshot, setReview] = useState<{
     request: MiningConfirmation
     scope: string
     id: number
+    draft?: MiningDraftRevision
+    name?: string
+    source: MiningJobSelection | QuarryPlan
   } | null>(null)
   const nextReviewId = useRef(0)
+  const activeReview = useRef<object | null>(null)
   const review = reviewSnapshot?.request
   const reviewElement = useRef<HTMLElement>(null)
   const selection = draft?.kind === 'mine' ? draft.selection : undefined
   const mineError = useMemo(
-    () => (selection ? assessMineSelection(selection, blocks).error : ''),
+    () => (selection ? assessMiningJobSelection(selection, blocks).error : ''),
     [selection, blocks]
   )
   const quarry = draft?.kind === 'quarry' ? draft.plan : undefined
-  const metadata = quarry ? 'Quarry' : 'Mine'
+  const metadata = (review?.kind ?? draft?.kind) === 'quarry' ? 'Quarry' : 'Mine'
   const policyInvalid =
     quarry &&
     Object.values(quarry.block_policy).some(
       (types) => types.length > MINE_LIMITS.points || types.some((type) => !validBlockId(type))
     )
-  const draftError = quarry
-    ? areaVolumeError(quarry) ||
-      (policyInvalid
-        ? `Each Quarry type list allows up to ${MINE_LIMITS.points} valid block IDs.`
-        : '')
-    : mineError
-  const previewOpen = draft?.kind === 'mine' && draft.previewOpen
+  const draftError =
+    draft?.geometryError ||
+    (quarry
+      ? areaVolumeError(quarry) ||
+        (policyInvalid
+          ? `Each Quarry type list allows up to ${MINE_LIMITS.points} valid block IDs.`
+          : '')
+      : mineError)
+  const previewOpen = !!draft?.previewOpen
   const {
     jobs,
     candidates,
@@ -126,15 +134,35 @@ export function MiningJobsPanel({
   const haveLivePose = live && turtle?.online && home && validMinePoint(home)
   const available = !!(candidate?.ready && !candidateError && haveLivePose)
   const reviewChanged =
-    review &&
+    reviewSnapshot &&
     (previewOpen ||
+      !!draft?.geometryError ||
       reviewSnapshot.scope !== scope ||
-      review.kind !== draft?.kind ||
-      review.computer_id !== assignedId ||
-      (review.kind === 'mine' ? review.selection !== selection : review.plan !== quarry))
+      reviewSnapshot.request.kind !== draft?.kind ||
+      reviewSnapshot.request.computer_id !== assignedId ||
+      reviewSnapshot.draft?.id !== draft?.draft?.id ||
+      reviewSnapshot.draft?.revision !== draft?.draft?.revision ||
+      reviewSnapshot.source !== (reviewSnapshot.request.kind === 'mine' ? selection : quarry))
   const homeChanged = review && (!home || minePointKey(review.expected_home) !== minePointKey(home))
+  useLayoutEffect(() => {
+    const lease = reviewSnapshot && !reviewChanged && !homeChanged && available ? {} : null
+    activeReview.current = lease
+    return () => {
+      activeReview.current = null
+    }
+  }, [reviewSnapshot, reviewChanged, homeChanged, available])
+  useLayoutEffect(() => {
+    if (previewOpen) setReview(null)
+  }, [previewOpen])
   const confirm = async (request: MiningConfirmation, id: number): Promise<void> => {
-    if (await start(request)) setReview((current) => (current?.id === id ? null : current))
+    const lease = activeReview.current
+    if (!lease || reviewSnapshot?.id !== id) return
+    const isCurrent = (): boolean => activeReview.current === lease
+    const result = await start(request, { draft: reviewSnapshot.draft, isCurrent })
+    if (result && isCurrent()) {
+      setReview((current) => (current?.id === id ? null : current))
+      onConfirmed?.(result)
+    }
   }
   const sortedJobs = useMemo(() => (jobs ?? []).slice().sort((a, b) => b.id - a.id), [jobs])
   useEffect(() => {
@@ -192,7 +220,7 @@ export function MiningJobsPanel({
               <TurtleReadiness computer={turtle} live={live && !!turtle?.online} />
             </>
           )}
-          {previewOpen && <small>Save or discard the open cube preview before review.</small>}
+          {previewOpen && <small>Finish or discard the open geometry preview before review.</small>}
           {draftError && <small>{draftError}</small>}
           <button
             type="button"
@@ -203,8 +231,11 @@ export function MiningJobsPanel({
                 setReview({
                   request:
                     draft.kind === 'quarry'
-                      ? { ...assigned, kind: 'quarry', plan: draft.plan }
-                      : { ...assigned, kind: 'mine', selection: draft.selection },
+                      ? { ...assigned, kind: 'quarry', plan: structuredClone(draft.plan) }
+                      : { ...assigned, kind: 'mine', selection: structuredClone(draft.selection) },
+                  source: draft.kind === 'quarry' ? draft.plan : draft.selection,
+                  draft: draft.draft && { ...draft.draft },
+                  name: draft.name,
                   scope,
                   id: ++nextReviewId.current
                 })
@@ -221,6 +252,7 @@ export function MiningJobsPanel({
               aria-label={`Review ${metadata} job`}
             >
               <strong>Confirm {metadata} job</strong>
+              {reviewSnapshot.name && <p>Draft: {reviewSnapshot.name}</p>}
               <p>
                 {turtleName(
                   turtles.find((item) => item.id === review.computer_id),
@@ -365,10 +397,14 @@ function QuarryReview({ plan }: { plan: QuarryPlan }): React.JSX.Element {
   return (
     <>
       <MiningFootprint volume={plan} />
-      <p>
-        Y {plan.min_y} through {plan.max_y}, inclusive. Sweep top-down within the selected chunks
-        only.
-      </p>
+      {'runs' in plan ? (
+        <p>Sweep top-down within the exact reviewed region only. Keep blocks are excluded.</p>
+      ) : (
+        <p>
+          Y {plan.min_y} through {plan.max_y}, inclusive. Sweep top-down within the selected chunks
+          only.
+        </p>
+      )}
       <p>The turtle pauses if live checks cannot verify safe entry or return.</p>
       <p>Access tunnels are off for Quarry.</p>
       <p>
@@ -395,7 +431,7 @@ function QuarryEntryPreview({
   const [preview, setPreview] = useState<QuarryEntry>()
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
-  useEffect(() => {
+  useLayoutEffect(() => {
     let active = true
     void loadPreview(review, () => active)
       .then((result) => {
@@ -451,27 +487,38 @@ function MineReviewSelection({
   selection,
   blocks
 }: {
-  selection: MineSelection
+  selection: MiningJobSelection
   blocks: BlockData[]
 }): React.JSX.Element {
-  const coverage = useMemo(() => assessMineSelection(selection, blocks), [selection, blocks])
+  const coverage = useMemo(() => assessMiningJobSelection(selection, blocks), [selection, blocks])
+  const geometry = selection.run_shapes?.length ? 'shape' : 'cube'
   return (
     <>
       <p>
-        {coverage.volume.toLocaleString()} cells in the cube union ·{' '}
+        {coverage.volume.toLocaleString()} cells in the {geometry} union ·{' '}
         {coverage.mapped.toLocaleString()} matching targets in the loaded map, subject to
         protection.
       </p>
       {selection.include_unmapped ? (
         <p>
-          {coverage.unmapped.toLocaleString()} cube cells have no observation in the loaded map.
-          Their contents are conditional on live type and protection checks.
+          {coverage.unmapped.toLocaleString()} {geometry} cells have no observation in the loaded
+          map. Their contents are conditional on live type and protection checks.
         </p>
       ) : (
         <p>
-          Unmapped cube cells are excluded. Only the server’s map observations at confirmation can
-          admit cube cells.
+          Unmapped {geometry} cells are excluded. Only the server’s map observations at confirmation
+          can admit {geometry} cells.
         </p>
+      )}
+      {!!selection.run_shapes?.length && (
+        <ol className="mining-items" aria-label="Confirmed exact shapes and policies">
+          {selection.run_shapes.map((shape, index) => (
+            <li key={index}>
+              Shape {index + 1} · {areaCellCount(shape).toLocaleString()} cells ·{' '}
+              {shape.block_types?.join(', ') ?? 'All permitted blocks'}
+            </li>
+          ))}
+        </ol>
       )}
       {!!selection.cuboids.length && (
         <ol className="mining-items" aria-label="Confirmed cube bounds and policies">

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { BlockTypeFilter } from './BlockTypeFilter'
 import type { BlockData } from './BlockData'
 import { areaCellCount, areaVolumeError } from '../lib/miningArea'
-import type { MiningAreaVolume } from '../lib/miningArea'
+import type { MiningArea, MiningAreaVolume, PinnedMiningArea } from '../lib/miningArea'
 import { chunkKey } from '../lib/chunkSelection'
 import { MINE_BOUNDS, validBlockId } from '../lib/mineSelection'
 
@@ -50,7 +50,25 @@ export function MiningAreaBounds({
   )
 }
 
-export function MiningFootprint({ volume }: { volume: MiningAreaVolume }): React.JSX.Element {
+export function MiningExactArea({ area }: { area: PinnedMiningArea }): React.JSX.Element {
+  return (
+    <>
+      {area.name && <p>Draft: {area.name}</p>}
+      <MiningFootprint volume={area.region} />
+      <small>This region stays fixed to the reviewed draft version and excludes Keep blocks.</small>
+    </>
+  )
+}
+
+export function MiningFootprint({ volume }: { volume: MiningArea }): React.JSX.Element {
+  if ('runs' in volume) {
+    const error = areaVolumeError(volume)
+    return (
+      <p role={error ? 'status' : undefined}>
+        {error || `Exact region · ${areaCellCount(volume).toLocaleString()} selected cells`}
+      </p>
+    )
+  }
   return (
     <details>
       <summary>

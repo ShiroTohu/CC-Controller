@@ -1,11 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { MiningAreaTypes } from './MiningAreaFields'
+import { MiningAreaTypes, MiningExactArea } from './MiningAreaFields'
 import type { BlockData } from './BlockData'
 import { api, APIError } from '../lib/api'
 import { deviceName } from '../lib/devicePresentation'
 import { areaVolumeError, mergeExactTargets } from '../lib/miningArea'
 import type {
   MiningAreaVolume,
+  MiningDraftRevision,
+  PinnedMiningArea,
   ScoutReport,
   SearchPage,
   SearchSelection,
@@ -17,23 +19,26 @@ import type { ComputerData } from '../lib/worldState'
 
 const scanner = 'advancedperipherals:geo_scanner'
 
-export function MiningSearchPanel({
-  volume,
-  scope,
-  blocks,
-  turtles,
-  live,
-  draftTargets,
-  onTransfer
-}: {
-  volume: MiningAreaVolume
+type SearchPanelProps = {
   scope: string
   blocks: BlockData[]
   turtles: ComputerData[]
   live: boolean
   draftTargets: PaintedBlock[]
-  onTransfer: (targets: PaintedBlock[]) => void
-}): React.JSX.Element {
+} & (
+  | { volume: MiningAreaVolume; area?: never; onTransfer: (targets: PaintedBlock[]) => void }
+  | {
+      area: PinnedMiningArea
+      volume?: never
+      previewOpen: boolean
+      onTransfer: (targets: PaintedBlock[], draft: MiningDraftRevision) => void
+    }
+)
+
+export function MiningSearchPanel(props: SearchPanelProps): React.JSX.Element {
+  const { scope, blocks, turtles, live, draftTargets, area } = props
+  const volume = area ? area.region : props.volume
+  const previewOpen = 'previewOpen' in props && props.previewOpen
   const [oreTypes, setOreTypes] = useState<string[]>([])
   const [scoutId, setScoutId] = useState<number>()
   const [search, setSearch] = useState<{
@@ -54,19 +59,30 @@ export function MiningSearchPanel({
   const [targetError, setTargetError] = useState('')
   const [stale, setStale] = useState(false)
   const request = useRef<object | null>(null)
-  const selection = useMemo(() => ({ ...volume, ore_types: oreTypes }), [volume, oreTypes])
+  const selection = useMemo(
+    (): SearchSelection =>
+      'runs' in volume
+        ? { runs: volume.runs, ore_types: oreTypes }
+        : { chunks: volume.chunks, min_y: volume.min_y, max_y: volume.max_y, ore_types: oreTypes },
+    [volume, oreTypes]
+  )
   useLayoutEffect(() => {
     setBusy('')
     setError('')
     setStale(false)
+    setPicked([])
+    setTargetError('')
+    setSearch(undefined)
+    setReport(undefined)
+    setPageIndex(0)
     return () => {
       request.current = null
     }
-  }, [scope, selection])
+  }, [scope, selection, area?.draft, previewOpen])
   const errorInRange = areaVolumeError(volume)
   const typesValid =
     oreTypes.length > 0 && oreTypes.length <= MINE_LIMITS.points && oreTypes.every(validBlockId)
-  const canSearch = !busy && !errorInRange && typesValid
+  const canSearch = !previewOpen && !busy && !errorInRange && typesValid
   const scoutOptions = live
     ? turtles.filter(
         (row) =>
@@ -77,7 +93,7 @@ export function MiningSearchPanel({
     : []
   const scout = scoutOptions.find((row) => row.id === scoutId)
   const currentSearch =
-    search?.selection === selection && search.scope === scope ? search : undefined
+    !previewOpen && search?.selection === selection && search.scope === scope ? search : undefined
   const page = currentSearch?.pages[pageIndex]
   const latest = pageIndex === (currentSearch?.pages.length ?? 0) - 1
   const selectedByPoint = useMemo(
@@ -169,6 +185,8 @@ export function MiningSearchPanel({
 
   return (
     <>
+      {area && <MiningExactArea area={area} />}
+      {previewOpen && <p>Finish or discard the open geometry preview before searching.</p>}
       <MiningAreaTypes
         label="Ore types"
         blocks={availableBlockTypes}
@@ -212,14 +230,13 @@ export function MiningSearchPanel({
       </details>
       {busy && <p role="status">{busy}</p>}
       {error && <p role="alert">{error}</p>}
-      {report?.selection === selection && report.scope === scope && (
+      {!previewOpen && report?.selection === selection && report.scope === scope && (
         <p role="status">
           Geo Scanner at {formatMinePoint(report.scan.center)} · radius {report.scan.radius} ·{' '}
           {report.scan.surveyed_cells.toLocaleString()} surveyed cells ·{' '}
           {report.scan.observed_ore.toLocaleString()} ore observations.
         </p>
       )}
-      {search && !currentSearch && <p>Search again to review the new Y range or ore types.</p>}
       {page && currentSearch && (
         <section className="mining-search-results" aria-label="Search results">
           <strong>
@@ -326,7 +343,10 @@ export function MiningSearchPanel({
           <button
             type="button"
             disabled={!picked.length || !!importTargets.error || !!busy}
-            onClick={() => onTransfer(importTargets.targets)}
+            onClick={() => {
+              if (props.area) props.onTransfer(importTargets.targets, props.area.draft)
+              else props.onTransfer(importTargets.targets)
+            }}
           >
             Add selected targets to Mine draft
           </button>
