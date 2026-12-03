@@ -1,17 +1,18 @@
 """Build Mine records from trusted scope and evaluate confirmed target policies."""
 
-from collections.abc import Iterable, Iterator, Set
-from itertools import batched
+from collections.abc import Iterable, Set
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, tuple_
+from sqlalchemy import JSON, Integer, and_, bindparam, column, func
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import aliased
 from sqlmodel import Session, select
 
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.models.mining import MineJob
 from app.schemas.mining import Cell, MineBlock, MinePlan, MinePoint, MineSelection
-from app.schemas.mining_region import MiningRun
+from app.schemas.mining_region import Interval, merge_intervals
 from app.services.access import Scope, can_manage_device
 from app.services.terrain import AIR
 
@@ -45,19 +46,26 @@ def _permitted(block_type: str, permitted_types: Set[str]) -> bool:
     return block_type not in NEVER_DIG and block_type in permitted_types
 
 
-def run_predicates(runs: Iterable[MiningRun]) -> Iterator:
-    """Bound SQL expression depth and bind parameters for sparse geometry."""
-    for batch in batched(runs, 96):
-        yield or_(
-            *(
-                and_(
-                    Block.y == run.y,
-                    Block.z == run.z,
-                    Block.x.between(run.min_x, run.max_x),
-                )
-                for run in batch
-            )
+def _run_rows(session: Session, intervals: Iterable[Interval]):
+    fields = ("y", "z", "min_x", "max_x")
+    payload = [dict(zip(fields, interval)) for interval in intervals]
+    # Bind the whole validated region as one value. Both databases work from
+    # one statement snapshot regardless of how many intervals are selected.
+    if session.get_bind().dialect.name == "postgresql":
+        return (
+            func.jsonb_to_recordset(bindparam("mining_runs", payload, type_=JSONB))
+            .table_valued(*(column(field, Integer) for field in fields))
+            .render_derived(name="mining_region", with_types=True)
         )
+    rows = func.json_each(bindparam("mining_runs", payload, type_=JSON)).table_valued(
+        "value"
+    )
+    return select(
+        *(
+            func.json_extract(rows.c.value, f"$.{field}").label(field)
+            for field in fields
+        )
+    ).subquery("mining_region")
 
 
 def latest_mining_observations(scoped_blocks, block=Block):
@@ -70,43 +78,42 @@ def latest_mining_observations(scoped_blocks, block=Block):
     return select(*axes, Block.name).where(Block.id.in_(latest_ids))
 
 
+def latest_mining_interval_observations(
+    session: Session, scoped_blocks, intervals: Iterable[Interval]
+):
+    runs = _run_rows(session, intervals)
+    visible = aliased(Block, scoped_blocks.subquery())
+    # Drive indexed block lookups from each interval. A run with no match
+    # contributes only NULL, which cannot match an ID.
+    matches = select(visible).outerjoin_from(
+        runs,
+        visible,
+        and_(
+            visible.y == runs.c.y,
+            visible.z == runs.c.z,
+            visible.x.between(runs.c.min_x, runs.c.max_x),
+        ),
+    )
+    return latest_mining_observations(matches, visible)
+
+
 def _map_observations(
     session: Session, scope: Scope, selection: MineSelection
 ) -> dict[Cell, str]:
-    scoped_blocks = scope.query(Block, kind="map")
-    matches = []
-    if selection.painted_types:
-        matches.append(
-            tuple_(Block.x, Block.y, Block.z).in_(list(selection.painted_types))
+    shape_intervals = () if selection.include_unmapped else selection.shape_intervals
+    painted = sorted((y, z, x, x) for x, y, z in selection.painted_types)
+    if not (shape_intervals or painted):
+        return {}
+
+    # Union geometry only; the same matching shape still controls type
+    # admission below. Paint validation and frozen types see one DB snapshot.
+    intervals = merge_intervals((shape_intervals, painted))
+    rows = session.exec(
+        latest_mining_interval_observations(
+            session, scope.query(Block, kind="map"), intervals
         )
-    if not selection.include_unmapped:
-        for cube in selection.cuboids:
-            matches.append(
-                and_(
-                    Block.x.between(cube.lower.x, cube.upper.x),
-                    Block.y.between(cube.lower.y, cube.upper.y),
-                    Block.z.between(cube.lower.z, cube.upper.z),
-                )
-            )
-    observed = {}
-    if matches:
-        observed.update(
-            ((x, y, z), name)
-            for x, y, z, name in session.exec(
-                latest_mining_observations(scoped_blocks.where(or_(*matches)))
-            )
-        )
-    if not selection.include_unmapped:
-        for predicate in run_predicates(
-            run for shape in selection.run_shapes for run in shape.runs
-        ):
-            observed.update(
-                ((x, y, z), name)
-                for x, y, z, name in session.exec(
-                    latest_mining_observations(scoped_blocks.where(predicate))
-                )
-            )
-    return observed
+    )
+    return {(x, y, z): name for x, y, z, name in rows}
 
 
 def prepare_mine_job(
