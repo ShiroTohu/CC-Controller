@@ -1,0 +1,127 @@
+package.path = "computers/main/?.lua;" .. package.path
+local mining = require("controller/mining")
+local files = {}
+local function copy(value)
+    if type(value) ~= "table" then return value end
+    local clone = {}
+    for key, child in pairs(value) do clone[key] = copy(child) end
+    return clone
+end
+fs = {
+    exists = function(path) return files[path] ~= nil end,
+    delete = function(path) files[path] = nil end,
+    open = function(path, mode)
+        return {
+            close = function() end,
+            readAll = function() return copy(files[path]) end,
+            write = function(value) assert(mode == "w"); files[path] = copy(value) end,
+        }
+    end,
+}
+textutils = { serializeJSON = copy, unserializeJSON = copy }
+
+local pose = { x = -4, y = 63, z = 0, direction = "north" }
+local world, lock, loader, connection = "minecraft:stone", true, "test:loader", 1
+local digs, moves, reserved, crash = 0, 0, nil, false
+local bot = {
+    getEquippedLeft = function() return { name = "minecraft:diamond_pickaxe" } end,
+    getEquippedRight = function() return { name = loader } end,
+    getItemCount = function() return 0 end,
+    getFuelLevel = function() return 100 end,
+    inspect = function()
+        if not world then return false, "No block to inspect" end
+        return true, { name = world, state = { waterlogged = world == "minecraft:tuff" } }
+    end,
+    forward = function() moves = moves + 1; pose.z = pose.z - 1; return true end,
+    dig = function(side)
+        assert(side == "left")
+        assert(files["/.controller-mine-action.json"] ~= nil, "Native dig requires a durable receipt")
+        digs, world = digs + 1, nil
+        if crash then error("Lost native result") end
+        return true
+    end,
+}
+local executor, queued
+local function start()
+    executor = mining.new({
+        bot = bot,
+        position = { get = function() return copy(pose) end },
+        equipment = {
+            locks = function() return { right = lock } end,
+            reserve_mining = function(side) reserved = side end,
+        },
+        now = function() return 1000 end,
+        connected = function() return connection end,
+        available = function() return true end,
+        dispatch = function(command) queued = command end,
+    })
+end
+local run = string.rep("d", 32)
+local function state(extra)
+    local data = { job_id = 3, run_id = run, loader_side = "right", loader_item = "test:loader", active = true }
+    for key, value in pairs(extra or {}) do data[key] = value end
+    executor.on_state(data)
+end
+local function command(sequence, kind, block)
+    return {
+        job_id = 3, sequence = sequence, run_id = run, kind = kind, block_type = block,
+        expected = copy(pose), target = { x = pose.x, y = pose.y, z = pose.z - 1 }, expires_at_ms = 2000,
+    }
+end
+start()
+local first = command(1, "dig", "minecraft:stone")
+state({ action = first })
+assert(queued == first and reserved == "right" and executor.tick().bound_job == 3)
+executor.execute(queued, connection, true)
+local acknowledged = executor.tick().result
+assert(digs == 1 and acknowledged.status == "ok" and acknowledged.observed == "minecraft:air")
+start() -- lost socket acknowledgement; recovered from disk without replay
+state({ action = first })
+executor.execute(first, connection, true)
+assert(digs == 1 and executor.tick().result.sequence == 1)
+state({ ack = acknowledged })
+assert(executor.tick().result == nil)
+
+world = "minecraft:chest"
+executor.execute(command(2, "dig", world), connection, true)
+assert(digs == 1 and executor.tick().result.status == "blocked")
+world = "minecraft:tuff"
+executor.execute(command(3, "dig", world), connection, true)
+assert(digs == 1 and executor.tick().result.hazard)
+world = "minecraft:water"
+executor.execute(command(4, "move"), connection, true)
+assert(moves == 0 and executor.tick().result.status == "blocked")
+
+world, lock = "minecraft:stone", false
+executor.execute(command(5, "dig", world), connection, true)
+assert(digs == 1 and executor.tick().result.status == "stopped")
+lock = true
+executor.stop()
+state({ active = false })
+state()
+executor.execute(command(6, "dig", world), connection, true)
+assert(digs == 1 and executor.tick().stop_run == run, "A stale state cannot undo local X")
+
+run = string.rep("e", 32)
+state()
+executor.execute(command(7, "dig", world), connection - 1, true)
+assert(digs == 1, "A command from a replaced socket cannot execute")
+local other = command(8, "dig", world)
+other.target.x = other.target.x + 1
+executor.execute(other, connection, true)
+assert(digs == 1, "A checked action must be adjacent and faceable")
+
+crash = true
+local uncertain = command(9, "dig", world)
+executor.execute(uncertain, connection, true)
+assert(digs == 2 and executor.tick().result.status == "uncertain")
+files["/.controller-mine-result.json"] = nil -- failure before result could be saved
+start()
+state({ action = uncertain })
+executor.execute(uncertain, connection, true)
+local recheck = executor.tick().result
+assert(digs == 2 and recheck.status == "uncertain" and recheck.observed == "minecraft:air")
+
+executor.on_state({ active = false })
+assert(reserved == nil and not executor.reserved())
+print("Mine Lua: durable result retry, uncertain reinspection, exact native checks, and local stop passed")

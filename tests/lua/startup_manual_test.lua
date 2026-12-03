@@ -10,12 +10,14 @@ local network = {
     connection_token=function() return connection end, close=function() connection=nil end,
     set_program_handler=function(handler,status) program_handler,program_state=handler,status end,
     set_manual_handler=function(handler) manual_handler=handler end,
+    set_mining_handlers=function() end,
     run=function() while true do local _,command=os.pullEvent("remote_manual"); results[#results+1]=manual_handler(command) end end,
 }
 package.loaded["controller/turtle"]={logger=logger,network=network,position={get=function()return{x=0,y=63,z=0}end}}
 package.loaded["controller/update"]={run=function()while true do os.pullEvent("update")end end}
 package.loaded["controller/server_exploration"]={run=function(stop)while not stop()do os.pullEvent("scan_step")end end}
 turtle={forward=function()calls=calls+1;os.pullEvent("move_completed");recorded=recorded+1;return true end}
+fs={exists=function() return false end}
 keys={w=1,s=2,a=3,d=4,space=5,leftShift=6,pageUp=7,pageDown=8,["end"]=9,x=10,q=11,r=12,e=13}
 os.epoch=function()return now end
 os.startTimer=function()return 1 end

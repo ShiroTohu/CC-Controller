@@ -15,7 +15,7 @@ end
 settings = { get=function(key) return locked and key:match("right$") ~= nil end }
 rs = { getSides=function() return {"bottom","top","back","front","right","left"} end }
 fs = {
-    exists=function() return true end,
+    exists=function(path) return path == "position.json" end,
     open=function() return {
         readAll=function() return position end,
         write=function(value) position = value end,
@@ -80,4 +80,8 @@ assert(sides.right.name == normal and slots[2].name == advanced and swaps == 6)
 locked = true
 for _ = 1, 64 do assert(turtle.forward()) end
 assert(modem_checks == 3 and swaps == 6, "A locked first wireless side cannot be swapped")
+locked = false
+require("controller/equipment").reserve_mining("right")
+for _ = 1, 64 do assert(turtle.forward()) end
+assert(modem_checks == 3 and swaps == 6, "GPS must not borrow the reserved equipment side")
 print("Ender GPS checks startup and each 64 moves, corrects XYZ, retains facing, and restores equipment")

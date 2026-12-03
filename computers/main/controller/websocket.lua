@@ -15,6 +15,7 @@ local geo_retry_at = 0
 local server_exploration = false
 local program_handler, program_status, equip_handler
 local manual_handler
+local mine_tick, mine_state
 local program_results, program_order = {}, {}
 local connection_generation = 0
 function network.connection_token() return registered and connection_generation or nil end
@@ -23,6 +24,7 @@ function network.set_program_handler(handler, status, equip)
     program_handler, program_status, equip_handler = handler, status, equip
 end
 function network.set_manual_handler(handler) manual_handler = handler end
+function network.set_mining_handlers(tick, state) mine_tick, mine_state = tick, state end
 
 function network.connected() return registered and not network.enrollment_required end
 function network.set_server_exploration(active)
@@ -270,6 +272,7 @@ function network.run()
                 local blocked = {}
                 local equip_revision, equipping = 0, false
                 local waiting_for_manual = false
+                local mine_enabled, last_mine_tick, mine_active = false, 0, false
                 local function observe_throttle(info)
                     local kind = info.kind or "frame"
                     local wait = math.max(1, math.min(3600, tonumber(info.retry_after) or 60))
@@ -302,6 +305,7 @@ function network.run()
                     data.type = "turtle"
                     data.program_control = program_handler and 1 or nil
                     data.manual_control = manual_handler and 1 or nil
+                    data.mining_control = mine_tick and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1
                     data.file_edit = filesystem.editor and 1 or nil
@@ -342,6 +346,7 @@ function network.run()
                                     if type(message.limits) == "table" then
                                         block_rate = tonumber(message.limits.blocks_per_minute) or 300
                                         log_rate = tonumber(message.limits.logs_per_minute) or 120
+                                        mine_enabled = message.limits.mining == 1
                                     end
                                 elseif message.message == "file_read" then
                                     if registered then
@@ -376,6 +381,19 @@ function network.run()
                                                 dirty = false
                                             else dirty = true end
                                             send("manual_result", result)
+                                        end
+                                    end
+                                elseif message.message == "mine_state" then
+                                    if registered and mine_state and type(message.data) == "table" then
+                                        mine_active = message.data.active == true
+                                        mine_state(message.data)
+                                    end
+                                elseif message.message == "mine_probe" then
+                                    if registered and mine_enabled and mine_tick and type(message.data) == "table" then
+                                        local snapshot = mine_tick()
+                                        if snapshot then
+                                            snapshot.probe = message.data.id
+                                            send("mine_tick", snapshot)
                                         end
                                     end
                                 elseif message.message == "program_control" then
@@ -454,6 +472,12 @@ function network.run()
                                     last_heartbeat = now
                                 end
                                 if dirty and now >= (blocked.position or 0) then send("position", position); dirty = false end
+                                if mine_enabled and mine_tick and now >= (blocked.mine_tick or 0)
+                                    and now - last_mine_tick >= (mine_active and 500 or 1500) then
+                                    local mine = mine_tick()
+                                    if mine then send("mine_tick", mine) end
+                                    last_mine_tick = now
+                                end
                                 for _ = 1, 5 do
                                     if log_tokens < 1 or not logger.pending[1] or now < (blocked.log or 0) then break end
                                     local entry = logger.pending[1]

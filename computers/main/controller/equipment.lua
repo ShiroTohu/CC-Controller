@@ -3,8 +3,31 @@ local equip_methods = { left = "equipLeft", right = "equipRight" }
 local ender_modem = "computercraft:wireless_modem_advanced"
 local wireless_modem = "computercraft:wireless_modem_normal"
 local temporary_side
+local mining_side
 local supported = settings and turtle and turtle.getEquippedLeft and turtle.getEquippedRight
     and turtle.equipLeft and turtle.equipRight
+local reservation_path = "/.controller-mine-reservation.json"
+
+if fs and fs.exists then
+    local ok, exists = pcall(fs.exists, reservation_path)
+    if ok and exists then
+        mining_side = "both" -- a damaged reservation must fail closed
+        local file = fs.open(reservation_path, "r")
+        if file then
+            local decoded, value = pcall(textutils.unserializeJSON, file.readAll())
+            file.close()
+            if decoded and type(value) == "table" and (value.side == "left" or value.side == "right") then
+                mining_side = value.side
+            end
+        end
+    end
+end
+
+local function reserved(side)
+    return mining_side == side or mining_side == "both"
+end
+
+function equipment.reserve_mining(side) mining_side = side end
 
 local function key(side)
     return "cc_controller.equipment_lock." .. side
@@ -22,7 +45,7 @@ end
 if supported then
     local function guard(original, side)
         return function(...)
-            if locked(side) then return false, "The " .. side .. " equipment is locked" end
+            if reserved(side) or locked(side) then return false, "The " .. side .. " equipment is locked" end
             return original(...)
         end
     end
@@ -41,7 +64,7 @@ end
 function equipment.set_lock(side, value, expected_item)
     if not supported then return "unsupported" end
     if (side ~= "left" and side ~= "right") or type(value) ~= "boolean" then return "error" end
-    if side == temporary_side then return "busy" end
+    if side == temporary_side or reserved(side) then return "busy" end
     if value then
         local item = equipped(side)
         if not item or item.name ~= expected_item then return "error" end
@@ -88,7 +111,7 @@ function equipment.equip(command)
     if not method or type(slot) ~= "number" or slot % 1 ~= 0 or slot < 1 or slot > 16 then
         return "error"
     end
-    if locked(side) or side == temporary_side then return "locked" end
+    if locked(side) or side == temporary_side or reserved(side) then return "locked" end
     local old = equipped(side)
     local source = turtle.getItemDetail(slot)
     if not source or source.name ~= command.item or (old and old.name) ~= command.expected_equipped then
@@ -114,7 +137,7 @@ function equipment.with_ender_modem(locate)
             local item = equipped(side)
             old[side] = item
             if item and item.name == ender_modem then return locate(), true end
-            if not locked(side) then candidates[#candidates + 1] = side end
+            if not locked(side) and not reserved(side) then candidates[#candidates + 1] = side end
             if item and item.name == wireless_modem then
                 if candidates[#candidates] == side then
                     table.remove(candidates)
