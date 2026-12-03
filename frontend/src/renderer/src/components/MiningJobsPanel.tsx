@@ -8,6 +8,7 @@ import type {
   useMiningJobs
 } from '../hooks/useMiningJobs'
 import { deviceName } from '../lib/devicePresentation'
+import { api } from '../lib/api'
 import { areaVolumeError } from '../lib/miningArea'
 import type { QuarryPlan } from '../lib/miningArea'
 import {
@@ -228,8 +229,18 @@ export function MiningJobsPanel({
               </p>
               <p>Fluids, turtles, other devices, containers and protected blocks may not be dug.</p>
               <p>The server rechecks live blocks and gear before work.</p>
+              <p>
+                Minecraft cannot make inspection and digging atomic. A change between inspection and
+                the native dig can cause a different block type to be dug. Avoid concurrent world
+                edits in the work area.
+              </p>
               {review.kind === 'quarry' ? (
-                <QuarryReview plan={review.plan} />
+                <>
+                  <QuarryReview plan={review.plan} />
+                  {available && !reviewChanged && !homeChanged && (
+                    <QuarryEntryPreview key={reviewSnapshot.id} review={review} scope={scope} />
+                  )}
+                </>
               ) : (
                 <MineReviewSelection selection={review.selection} blocks={blocks} />
               )}
@@ -287,8 +298,8 @@ export function MiningJobsPanel({
       {sortedJobs.map((job) => {
         const device = turtles.find((row) => row.id === job.computer_id)
         const state = job.status.toLowerCase()
-        const running = state === 'running' || state === 'servicing'
-        const paused = state === 'paused'
+        const running = state === 'running'
+        const canResume = state === 'paused' || state === 'servicing'
         return (
           <article
             key={job.id}
@@ -312,7 +323,7 @@ export function MiningJobsPanel({
               <summary>Fuel, inventory and gear</summary>
               <TurtleReadiness computer={device} live={live && !!device?.online} />
             </details>
-            {(running || paused) && (
+            {(running || canResume) && (
               <div className="mining-actions">
                 <button
                   type="button"
@@ -345,10 +356,7 @@ function QuarryReview({ plan }: { plan: QuarryPlan }): React.JSX.Element {
         Y {plan.min_y} through {plan.max_y}, inclusive. Sweep top-down within the selected chunks
         only.
       </p>
-      <p>
-        The server verifies reachable entry and return through safe space. No entry estimate is
-        available in this preview; the turtle will pause if safe access or return is blocked.
-      </p>
+      <p>The turtle pauses if live checks cannot verify safe entry or return.</p>
       <p>Access tunnels are off for Quarry.</p>
       <p>
         Quarry uses block types. Natural and player-placed blocks of the same type are
@@ -357,6 +365,73 @@ function QuarryReview({ plan }: { plan: QuarryPlan }): React.JSX.Element {
       <p>Include in addition to default types: {plan.block_policy.include.join(', ') || 'None'}</p>
       <p>Exclude (overrides inclusions): {plan.block_policy.exclude.join(', ') || 'None'}</p>
     </>
+  )
+}
+
+function QuarryEntryPreview({
+  review,
+  scope
+}: {
+  review: Extract<MiningConfirmation, { kind: 'quarry' }>
+  scope: string
+}): React.JSX.Element {
+  const [preview, setPreview] = useState<{ entry: MinePoint | null; reason: string | null }>()
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    let active = true
+    const { computer_id, expected_home, plan } = review
+    // Skip previews cancelled before dispatch, including the development remount.
+    queueMicrotask(() => {
+      if (!active) return
+      void api<{ entry: MinePoint | null; reason: string | null }>(
+        `/mining/quarry/entry?${scope}`,
+        'POST',
+        { computer_id, expected_home, plan }
+      )
+        .then((result) => {
+          if (active) setPreview(result)
+        })
+        .catch((failure: unknown) => {
+          if (active) setError(failure instanceof Error ? failure.message : 'Request failed.')
+        })
+    })
+    return () => {
+      active = false
+    }
+  }, [review, retry, scope])
+  return (
+    <section aria-label="Quarry entry preview">
+      <p role="status">
+        {preview?.entry
+          ? `Mapped Quarry entry: ${formatMinePoint(preview.entry)}.`
+          : preview
+            ? 'No known mapped Quarry approach.'
+            : error
+              ? 'No mapped Quarry approach preview is available.'
+              : 'Checking for a mapped Quarry approach…'}
+      </p>
+      {preview?.reason && <p>{preview.reason}</p>}
+      {error && <p role="alert">Could not preview Quarry entry: {error}</p>}
+      <small>
+        This is a bounded map preview, not a live verification. The runtime rechecks the approach
+        and can choose a different top-layer entry.
+      </small>
+      {(preview || error) && (
+        <div className="mining-actions">
+          <button
+            type="button"
+            onClick={() => {
+              setPreview(undefined)
+              setError('')
+              setRetry((attempt) => attempt + 1)
+            }}
+          >
+            Refresh mapped approach
+          </button>
+        </div>
+      )}
+    </section>
   )
 }
 

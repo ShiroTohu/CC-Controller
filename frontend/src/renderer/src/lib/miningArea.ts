@@ -32,9 +32,11 @@ export interface SearchVein {
   anchor: MinePoint
   block_type: string
   blocks: PaintedBlock[]
+  fragment?: { vein_anchor: MinePoint; index: number; count: number }
 }
 
 export interface SearchPage {
+  revision: string
   volume: number
   observed_cells: number
   unobserved_cells: number

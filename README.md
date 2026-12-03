@@ -47,22 +47,28 @@ hidden internal faces and merge matching exposed faces, while keeping per-block 
 
 ## Set up Mine
 
-Mine is available as an opt-in feature. It stays unavailable until the server has
-a configured chunk loader. Verify that your Minecraft and CC:Tweaked setup keeps
-the turtle's chunks loaded with players away, then set `MINING_CHUNK_LOADERS` in
-the root `.env` to a JSON array of the exact equipped item IDs you verified. The
-default `[]` disables Mine. Apply the Compose configuration with
+Mining jobs are opt-in and require a configured chunk loader. Verify that your
+Minecraft and CC:Tweaked setup keeps the turtle's chunks loaded with players
+away, then set `MINING_CHUNK_LOADERS` in the root `.env` to a JSON array of the
+exact equipped item IDs you verified. The default `[]` disables Mine. Apply
+the Compose configuration with
 `docker compose up -d backend`.
 
 Install or update the controller on the enrolled turtle. Equip a vanilla diamond
 pickaxe and a configured chunk loader on opposite sides, then lock the loader
 side in the turtle's equipment controls. Park the turtle at the intended home.
-Open **Mine** in the viewport, add cubes or paint mapped blocks, select the turtle,
-and review and confirm the job. Click **Resume** to start; the turtle returns
-home for manual unloading and refuelling.
+Open **Mine** to draw cubes or paint mapped blocks, or open **Search** or
+**Quarry** from the **Chunk select** menu. Search sends exact ore targets to the
+Mine draft. Optional access corridors require a separate approval before job
+confirmation. Review the named turtle and choose **Confirm and start**. The
+turtle returns home for manual unloading and refuelling; choose **Resume**
+after servicing.
 
-See the [mining plan](docs/mining-plan.md) for scope and recovery details.
-Access tunnels, Search, and Quarry are separate milestones.
+Mine, Search, Quarry, and access corridors are implemented; real in-game
+verification is still pending. Shulker packing and temporary tool swaps are
+not implemented. Avoid concurrent world edits in the work area: Minecraft
+cannot make block inspection and the subsequent dig atomic. See the
+[mining plan](docs/mining-plan.md) for scope and recovery details.
 
 ## Accounts and turtle enrollment
 

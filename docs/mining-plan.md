@@ -1,23 +1,17 @@
 # Turtle mining plan
 
-Status: **Mine is implemented and opt-in**, with manual unload and refuel at a
-verified home. See [Mine setup](../README.md#set-up-mine) for loader configuration
-and in-game verification. Access tunnels, **Search**, and **Quarry** are separate
-milestones. Shulker packing and temporary tool swaps are optional follow-ups.
+Status: **Mine, Search, Quarry, and separately approved access corridors are
+implemented. Real in-game verification is still pending.** Mining jobs are
+opt-in; see [Mine setup](../README.md#set-up-mine) for loader configuration.
+Shulker packing and temporary tool swaps are not implemented.
 
 ## First release: Mine
 
-Open Mine from the viewport and use a **Mining** panel below **Filter blocks**
-in the right-side [Device Explorer](device-explorer.md). Proposed layout: put
-the next button after **Filter blocks** on the same lower-pane rail and show
-Mining in that pane. Whether to use that button or stack the content under the
-filter is open. The panel shows the draft, assignment and confirmation, and
-persisted job progress and controls.
-
-The viewport toolbar currently has **Mine**, **Scale**, and **Add cube**
-placeholders. Use **Mine** to enter the workflow and **Add cube** to open
-the preview. Scaling is part of resizing that preview; a standalone
-**Scale** tool is outside this milestone.
+Open **Mine** from the viewport or **Mining** directly below **Filter blocks**
+on the lower-pane rail in the right-side [Device Explorer](device-explorer.md).
+The panel shows the draft, assignment and confirmation, and persisted job
+progress and controls. Use **Add cube** to open an editable preview. A
+standalone **Scale** tool is outside this milestone.
 
 - **Add cube:** Show a block-aligned 3D box that can be moved and resized
   independently on each axis before adding it to the draft. A draft can
@@ -109,7 +103,10 @@ off-filter blocks.
   exposed fluids or falling blocks that make movement unsafe require
   replanning or a pause. Inspect again after a dig and send the observed
   result through the existing scoped terrain pipeline. A successful dig
-  call alone does not establish that a cell is air.
+  call alone does not establish that a cell is air. Minecraft cannot make the
+  inspection and native dig atomic: a concurrent change between those calls
+  can defeat the block-type match. Avoid concurrent world edits in the work
+  area during a job.
 - **Manual service:** Default home to the turtle's starting position, verify
   it and show its coordinates and return plan in confirmation. Reserve
   enough fuel for a checked route home through safe air. Before inventory
@@ -131,7 +128,7 @@ off-filter blocks.
   unresolved counts, fuel, inventory/home status and blockers. Scope
   changes require fresh confirmation.
 
-## Next core milestones
+## Search and Quarry
 
 ### Search: surveyed results and ore veins
 
@@ -142,7 +139,9 @@ reuse scanner support, cost and cooldown checks and preserve return fuel.
 An explicit scan never moves the turtle and does not use exploration's
 distance check between scans. Search works without a scanner. Show the source
 and coverage, distinguishing **no ore observed** from **not surveyed**. Group
-adjacent ore blocks into selectable veins. Use caves and passages first;
+adjacent ore blocks into selectable veins. Large veins can span multiple
+result fragments. If mapped observations change between pages, reload the
+results and choose targets again. Use caves and passages first;
 when planning access, show the available air-only and shared-corridor
 options with estimates of ore, moves and host-rock digs for each. Where
 both exist, compare those estimates before the separate corridor approval.
@@ -155,7 +154,9 @@ expand the confirmed dig scope.
 From **Chunk select**, confirm one connected chunk footprint and an inclusive
 Y range. Use the actual selected chunks, including negative coordinates and
 preserving holes; never fill their bounding rectangle. Show the volume,
-reachable entry, home and block policy. Sweep top-down in a repeatable order.
+bounded mapped entry preview, home and block policy. The runtime verifies
+safe entry live and may choose another top-layer approach. Sweep top-down in
+a repeatable order.
 Inspect unmapped cells in the volume. Default to recognized natural terrain
 and ores, with per-job block-type inclusions and exclusions. This is a type
 policy: a placed block and naturally generated block of the same type are
@@ -198,7 +199,7 @@ points:
 
 | Area | Repository anchor |
 | --- | --- |
-| Viewport and picking | `components/Map.tsx`, `components/ViewportIconMenu.tsx`, `components/BlockHover.tsx` and `lib/blockPicking.ts` under `frontend/src/renderer/src/`; reuse visible picking for Paint/eyedropper. Use `components/ChunkSelection.tsx` for brush interaction patterns and the action placeholders in `components/ChunkContextMenu.tsx` for Search/Quarry. |
+| Viewport and picking | `components/Map.tsx`, `components/ViewportIconMenu.tsx`, `components/BlockHover.tsx` and `lib/blockPicking.ts` under `frontend/src/renderer/src/`; reuse visible picking for Paint/eyedropper. Use `components/ChunkSelection.tsx` for brush interaction patterns and `components/ChunkContextMenu.tsx` for Search/Quarry. |
 | Panel and gear | `DeviceExplorer.tsx`, `DevicePanelSplit.tsx`, `BlockTypeFilter.tsx` and `TurtleInventory.tsx` under `frontend/src/renderer/src/components/`; reuse live gear/lock telemetry from `computers/main/controller/websocket.lua`. Extend `controller/equipment.lua` and its `with_ender_modem` caller in `controller/turtle.lua` for the loader-side guard and optional rotation. |
 | Jobs, routing and terrain | Follow the sequencing and durability of [server-led exploration](exploration.md) in `backend/app/services/server_exploration.py` and `computers/main/controller/server_exploration.lua`; reuse known-air routing in `backend/app/services/exploration_planner.py` and scoped observations in `backend/app/services/block_service.py`. Integrate the control handoff with `computers/main/startup.lua`; advertise a separate mining controller capability. Reuse `computers/main/controller/geoscanner.lua` for optional scanning. |
 
