@@ -60,12 +60,11 @@ def run_predicates(runs: Iterable[MiningRun]) -> Iterator:
         )
 
 
-def latest_mining_observations(scope: Scope, predicate, after: MinePoint | None = None):
+def latest_mining_observations(scoped_blocks, block=Block):
     axes = Block.x, Block.y, Block.z
-    latest_ids = scope.query(Block, kind="map").with_only_columns(func.max(Block.id))
-    if after is not None:
-        latest_ids = latest_ids.where(tuple_(*axes) > tuple_(*after.cell()))
-    latest_ids = latest_ids.where(predicate).group_by(*axes)
+    latest_ids = scoped_blocks.with_only_columns(func.max(block.id)).group_by(
+        block.x, block.y, block.z
+    )
     # Select the latest visible row before checking its type. An older matching
     # row must not override air or another superseding observation.
     return select(*axes, Block.name).where(Block.id.in_(latest_ids))
@@ -74,6 +73,7 @@ def latest_mining_observations(scope: Scope, predicate, after: MinePoint | None 
 def _map_observations(
     session: Session, scope: Scope, selection: MineSelection
 ) -> dict[Cell, str]:
+    scoped_blocks = scope.query(Block, kind="map")
     matches = []
     if selection.painted_types:
         matches.append(
@@ -93,7 +93,7 @@ def _map_observations(
         observed.update(
             ((x, y, z), name)
             for x, y, z, name in session.exec(
-                latest_mining_observations(scope, or_(*matches))
+                latest_mining_observations(scoped_blocks.where(or_(*matches)))
             )
         )
     if not selection.include_unmapped:
@@ -103,7 +103,7 @@ def _map_observations(
             observed.update(
                 ((x, y, z), name)
                 for x, y, z, name in session.exec(
-                    latest_mining_observations(scope, predicate)
+                    latest_mining_observations(scoped_blocks.where(predicate))
                 )
             )
     return observed

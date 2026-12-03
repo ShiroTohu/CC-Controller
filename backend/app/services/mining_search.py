@@ -1,13 +1,14 @@
 """Search the scoped terrain map without treating absent observations as air."""
 
-from collections.abc import Iterator, Set
+from collections.abc import Set
 from hashlib import sha256
-from heapq import nsmallest
 from json import dumps
 
 from fastapi import HTTPException
-from sqlalchemy import and_, or_
-from sqlmodel import Session
+from sqlalchemy import JSON, Integer, and_, bindparam, column, func, or_, tuple_
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import aliased
+from sqlmodel import Session, select
 
 from app.models.blocks import Block
 from app.schemas.mining import Cell, MineBlock, MinePoint, MineSelection
@@ -23,19 +24,64 @@ from app.schemas.mining_search import (
 )
 from app.services.access import Scope
 from app.services.exploration_planner import adjacent
-from app.services.mining import NEVER_DIG, latest_mining_observations, run_predicates
+from app.services.mining import NEVER_DIG, latest_mining_observations
 from app.services.terrain import visibility_key
 
 
-def _selection_predicates(selection: SearchSelection) -> Iterator:
+def _run_rows(session: Session, selection: SearchSelection):
+    fields = ("y", "z", "min_x", "max_x")
+    payload = [run.model_dump() for run in selection.runs]
+    # Bind the whole validated region as one value. Both databases work from
+    # one statement snapshot regardless of how many intervals are selected.
+    if session.get_bind().dialect.name == "postgresql":
+        return (
+            func.jsonb_to_recordset(bindparam("mining_runs", payload, type_=JSONB))
+            .table_valued(*(column(field, Integer) for field in fields))
+            .render_derived(name="mining_region", with_types=True)
+        )
+    rows = func.json_each(bindparam("mining_runs", payload, type_=JSON)).table_valued(
+        "value"
+    )
+    return select(
+        *(
+            func.json_extract(rows.c.value, f"$.{field}").label(field)
+            for field in fields
+        )
+    ).subquery("mining_region")
+
+
+def _search_observations(
+    session: Session,
+    scope: Scope,
+    selection: SearchSelection,
+    after: MinePoint | None = None,
+):
+    scoped = scope.query(Block, kind="map")
+    if after is not None:
+        scoped = scoped.where(tuple_(Block.x, Block.y, Block.z) > tuple_(*after.cell()))
     if selection.runs is not None:
-        yield from run_predicates(selection.runs)
-        return
+        runs = _run_rows(session, selection)
+        visible = aliased(Block, scoped.subquery())
+        # Keep runs on the outer side so SQLite can seek indexed block rows
+        # per interval, rather than scan the JSON list for every scoped block.
+        # A run with no match contributes only NULL, which cannot match an ID.
+        matches = select(visible).outerjoin_from(
+            runs,
+            visible,
+            and_(
+                visible.y == runs.c.y,
+                visible.z == runs.c.z,
+                visible.x.between(runs.c.min_x, runs.c.max_x),
+            ),
+        )
+        return latest_mining_observations(matches, visible)
     chunks = [
         and_(Block.x.between(x0, x1), Block.z.between(z0, z1))
         for x0, x1, z0, z1 in (chunk.bounds() for chunk in selection.chunks)
     ]
-    yield and_(Block.y.between(selection.min_y, selection.max_y), or_(*chunks))
+    return latest_mining_observations(
+        scoped.where(Block.y.between(selection.min_y, selection.max_y), or_(*chunks))
+    )
 
 
 def query_search_candidates(
@@ -52,19 +98,12 @@ def query_search_candidates(
             f"Search page size must be between 1 and {MAX_SEARCH_PAGE_SIZE}"
         )
 
-    def candidates():
-        for predicate in _selection_predicates(selection):
-            yield from session.exec(
-                latest_mining_observations(scope, predicate, after)
-                .where(
-                    Block.name.in_(selection.ore_types), Block.name.not_in(NEVER_DIG)
-                )
-                .order_by(Block.x, Block.y, Block.z)
-                .limit(limit + 1)
-            )
-
-    # Wire runs are in Y/Z/X order; page globally by X/Y/Z across all batches.
-    rows = nsmallest(limit + 1, candidates(), key=lambda row: row[:3])
+    rows = session.exec(
+        _search_observations(session, scope, selection, after)
+        .where(Block.name.in_(selection.ore_types), Block.name.not_in(NEVER_DIG))
+        .order_by(Block.x, Block.y, Block.z)
+        .limit(limit + 1)
+    ).all()
     blocks = tuple(
         MineBlock(x=x, y=y, z=z, block_type=name) for x, y, z, name in rows[:limit]
     )
@@ -96,15 +135,12 @@ def _snapshot(session: Session, scope: Scope, selection: SearchSelection):
     ore_types = set(selection.ore_types) - NEVER_DIG
     observed = 0
     ore_by_cell: dict[Cell, str] = {}
-    for predicate in _selection_predicates(selection):
-        for x, y, z, name in session.exec(
-            latest_mining_observations(scope, predicate).execution_options(
-                yield_per=256
-            )
-        ):
-            observed += 1
-            if name in ore_types:
-                ore_by_cell[x, y, z] = name
+    for x, y, z, name in session.exec(
+        _search_observations(session, scope, selection).execution_options(yield_per=256)
+    ):
+        observed += 1
+        if name in ore_types:
+            ore_by_cell[x, y, z] = name
     return observed, ore_by_cell
 
 
