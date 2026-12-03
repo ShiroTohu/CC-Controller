@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import type { MinePoint, MineSelection } from '../lib/mineSelection'
+import type { QuarryPlan } from '../lib/miningArea'
+import type { AccessCorridor } from '../lib/miningAccess'
 
 export interface MiningCandidate {
   computer_id: number
@@ -10,6 +12,7 @@ export interface MiningCandidate {
 
 export interface MiningJob {
   id: number
+  kind?: 'mine' | 'quarry'
   computer_id: number
   status: string
   reason: string
@@ -21,11 +24,17 @@ export interface MiningJob {
 
 export type MiningAction = 'pause' | 'resume' | 'cancel'
 
-export interface MineConfirmation {
+export type MiningDraftForReview =
+  | { kind: 'mine'; selection: MineSelection; previewOpen: boolean }
+  | { kind: 'quarry'; plan: QuarryPlan }
+
+export type MiningConfirmation = {
   computer_id: number
   expected_home: MinePoint
-  selection: MineSelection
-}
+} & (
+  | { kind: 'mine'; selection: MineSelection; confirmed_access?: AccessCorridor }
+  | { kind: 'quarry'; plan: QuarryPlan }
+)
 
 const pollInterval = 3000
 
@@ -45,7 +54,7 @@ export function useMiningJobs(
   pending: boolean
   refreshing: boolean
   refresh: () => void
-  start: (confirmation: MineConfirmation) => Promise<void>
+  start: (confirmation: MiningConfirmation) => Promise<void>
   control: (job: MiningJob, action: MiningAction) => Promise<void>
 } {
   const [jobs, setJobs] = useState<MiningJob[] | null>(null)
@@ -109,10 +118,11 @@ export function useMiningJobs(
     setPending(false)
     setReload((value) => value + 1)
   }
-  const start = async (confirmation: MineConfirmation): Promise<void> => {
+  const start = async ({ kind, ...confirmation }: MiningConfirmation): Promise<void> => {
     if (!beginMutation()) return
     try {
-      const saved = await api<MiningJob>(`/mining/jobs?${scope}`, 'POST', confirmation)
+      const path = kind === 'quarry' ? '/mining/quarry/jobs' : '/mining/jobs'
+      const saved = await api<MiningJob>(`${path}?${scope}`, 'POST', confirmation)
       putJob(saved)
       try {
         putJob(await sendControl(saved.id, 'resume'))

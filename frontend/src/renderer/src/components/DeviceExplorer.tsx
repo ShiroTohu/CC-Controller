@@ -466,7 +466,7 @@ export function DeviceExplorer({
             />
           </>
         }
-        diagnostics={(miningOpen ? miningPanel : detailsPanels[detailsView]) ?? (
+        diagnostics={miningOpen ? null : detailsPanels[detailsView] ?? (
           <>
             {!!selectedDevices.length && (
               <MoveToFolderMenu
@@ -536,7 +536,9 @@ export function DeviceExplorer({
             )}
           </>
         )}
-      />
+      >
+        {miningPanel && <div hidden={!miningOpen}>{miningPanel}</div>}
+      </DevicePanelSplit>
       <WorldPullupPanel
         signedIn={signedIn}
         worlds={worlds}

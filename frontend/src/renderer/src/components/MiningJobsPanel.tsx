@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BlockData } from './BlockData'
-import type { MineConfirmation, useMiningJobs } from '../hooks/useMiningJobs'
+import { MiningFootprint } from './MiningAreaFields'
+import { MiningAccessReview } from './MiningAccessReview'
+import type {
+  MiningConfirmation,
+  MiningDraftForReview,
+  useMiningJobs
+} from '../hooks/useMiningJobs'
 import { deviceName } from '../lib/devicePresentation'
+import { areaVolumeError } from '../lib/miningArea'
+import type { QuarryPlan } from '../lib/miningArea'
 import {
   assessMineSelection,
   formatMinePoint,
+  MINE_LIMITS,
   minePointKey,
+  validBlockId,
   validMinePoint
 } from '../lib/mineSelection'
 import type { MinePoint, MineSelection } from '../lib/mineSelection'
@@ -45,29 +55,53 @@ function TurtleReadiness({
 
 export function MiningJobsPanel({
   service,
-  selection,
-  previewOpen,
+  draft,
   blocks,
   turtles,
   live,
   selectedId,
   world,
-  dimension
+  dimension,
+  scope
 }: {
   service: ReturnType<typeof useMiningJobs>
-  selection: MineSelection
-  previewOpen: boolean
+  draft?: MiningDraftForReview
   blocks: BlockData[]
   turtles: ComputerData[]
   live: boolean
   selectedId: number | null
   world: string
   dimension: string
+  scope: string
 }): React.JSX.Element {
   const [chosenId, setChosenId] = useState<number | null | undefined>(undefined)
-  const [review, setReview] = useState<MineConfirmation | null>(null)
+  const [reviewSnapshot, setReview] = useState<{
+    request: MiningConfirmation
+    scope: string
+    id: number
+  } | null>(null)
+  const nextReviewId = useRef(0)
+  const review = reviewSnapshot?.request
   const reviewElement = useRef<HTMLElement>(null)
-  const assessment = useMemo(() => assessMineSelection(selection, blocks), [selection, blocks])
+  const selection = draft?.kind === 'mine' ? draft.selection : undefined
+  const mineError = useMemo(
+    () => (selection ? assessMineSelection(selection, blocks).error : ''),
+    [selection, blocks]
+  )
+  const quarry = draft?.kind === 'quarry' ? draft.plan : undefined
+  const metadata = quarry ? 'Quarry' : 'Mine'
+  const policyInvalid =
+    quarry &&
+    Object.values(quarry.block_policy).some(
+      (types) => types.length > MINE_LIMITS.points || types.some((type) => !validBlockId(type))
+    )
+  const draftError = quarry
+    ? areaVolumeError(quarry) ||
+      (policyInvalid
+        ? `Each Quarry type list allows up to ${MINE_LIMITS.points} valid block IDs.`
+        : '')
+    : mineError
+  const previewOpen = draft?.kind === 'mine' && draft.previewOpen
   const {
     jobs,
     candidates,
@@ -88,7 +122,12 @@ export function MiningJobsPanel({
   const haveLivePose = live && turtle?.online && home && validMinePoint(home)
   const available = !!(candidate?.ready && !candidateError && haveLivePose)
   const reviewChanged =
-    review && (previewOpen || review.selection !== selection || review.computer_id !== assignedId)
+    review &&
+    (previewOpen ||
+      reviewSnapshot.scope !== scope ||
+      review.kind !== draft?.kind ||
+      review.computer_id !== assignedId ||
+      (review.kind === 'mine' ? review.selection !== selection : review.plan !== quarry))
   const homeChanged = review && (!home || minePointKey(review.expected_home) !== minePointKey(home))
   const sortedJobs = useMemo(() => (jobs ?? []).slice().sort((a, b) => b.id - a.id), [jobs])
   useEffect(() => {
@@ -97,105 +136,140 @@ export function MiningJobsPanel({
 
   return (
     <section className="mining-jobs" aria-label="Mining assignment and jobs">
-      <header>
-        <strong>Assign a turtle</strong>
-      </header>
-      {candidateError && <p role="alert">Could not check turtle eligibility: {candidateError}</p>}
-      {!candidates && !candidateError && <p>Checking turtle eligibility…</p>}
-      {candidates?.length === 0 && <p>No mining candidates in this world and dimension.</p>}
-      {!!candidates?.length && (
-        <label>
-          Named turtle
-          <select
-            value={assignedId ?? ''}
-            disabled={pending}
-            onChange={(event) => {
-              const value = event.currentTarget.value
-              setChosenId(value ? Number(value) : null)
-              setReview(null)
+      {draft && (
+        <>
+          <header>
+            <strong>Assign a turtle</strong>
+          </header>
+          {candidateError && (
+            <p role="alert">Could not check turtle eligibility: {candidateError}</p>
+          )}
+          {!candidates && !candidateError && <p>Checking turtle eligibility…</p>}
+          {candidates?.length === 0 && <p>No mining candidates in this world and dimension.</p>}
+          {!!candidates?.length && (
+            <label>
+              Named turtle
+              <select
+                value={assignedId ?? ''}
+                disabled={pending}
+                onChange={(event) => {
+                  const value = event.currentTarget.value
+                  setChosenId(value ? Number(value) : null)
+                  setReview(null)
+                }}
+              >
+                <option value="">Choose a turtle</option>
+                {candidates.map((row) => (
+                  <option key={row.computer_id} value={row.computer_id}>
+                    {turtleName(
+                      turtles.find((item) => item.id === row.computer_id),
+                      row.computer_id
+                    )}
+                    {' · '}
+                    {row.ready ? 'Ready' : 'Blocked'}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {candidate && (
+            <>
+              <p>
+                {candidate.ready
+                  ? haveLivePose
+                    ? 'Eligible to review.'
+                    : 'Waiting for a valid live position.'
+                  : candidate.reason || 'This turtle is not eligible to mine.'}
+              </p>
+              <p>Current home: {haveLivePose && home ? formatMinePoint(home) : 'Unknown'}</p>
+              <TurtleReadiness computer={turtle} live={live && !!turtle?.online} />
+            </>
+          )}
+          {previewOpen && <small>Save or discard the open cube preview before review.</small>}
+          {draftError && <small>{draftError}</small>}
+          <button
+            type="button"
+            disabled={!available || !!draftError || previewOpen || pending}
+            onClick={() => {
+              if (available && candidate && home) {
+                const assigned = { computer_id: candidate.computer_id, expected_home: home }
+                setReview({
+                  request:
+                    draft.kind === 'quarry'
+                      ? { ...assigned, kind: 'quarry', plan: draft.plan }
+                      : { ...assigned, kind: 'mine', selection: draft.selection },
+                  scope,
+                  id: ++nextReviewId.current
+                })
+              }
             }}
           >
-            <option value="">Choose a turtle</option>
-            {candidates.map((row) => (
-              <option key={row.computer_id} value={row.computer_id}>
+            {review ? 'Review current draft again' : `Review ${metadata} job`}
+          </button>
+          {review && (
+            <section
+              ref={reviewElement}
+              tabIndex={-1}
+              className="mining-review"
+              aria-label={`Review ${metadata} job`}
+            >
+              <strong>Confirm {metadata} job</strong>
+              <p>
                 {turtleName(
-                  turtles.find((item) => item.id === row.computer_id),
-                  row.computer_id
+                  turtles.find((item) => item.id === review.computer_id),
+                  review.computer_id
                 )}
                 {' · '}
-                {row.ready ? 'Ready' : 'Blocked'}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {candidate && (
-        <>
-          <p>
-            {candidate.ready
-              ? haveLivePose
-                ? 'Eligible to review.'
-                : 'Waiting for a valid live position.'
-              : candidate.reason || 'This turtle is not eligible to mine.'}
-          </p>
-          <p>Current home: {haveLivePose && home ? formatMinePoint(home) : 'Unknown'}</p>
-          <TurtleReadiness computer={turtle} live={live && !!turtle?.online} />
-        </>
-      )}
-      {previewOpen && <small>Save or discard the open cube preview before review.</small>}
-      {assessment.error && <small>{assessment.error}</small>}
-      <button
-        type="button"
-        disabled={!available || !!assessment.error || previewOpen || pending}
-        onClick={() => {
-          if (available && candidate && home)
-            setReview({ computer_id: candidate.computer_id, expected_home: home, selection })
-        }}
-      >
-        {review ? 'Review current draft again' : 'Review Mine job'}
-      </button>
-      {review && (
-        <section
-          ref={reviewElement}
-          tabIndex={-1}
-          className="mining-review"
-          aria-label="Review Mine job"
-        >
-          <strong>Confirm Mine job</strong>
-          <p>
-            {turtleName(
-              turtles.find((item) => item.id === review.computer_id),
-              review.computer_id
-            )}
-            {' · '}
-            {world} · {dimension}
-          </p>
-          <p>
-            Home: {formatMinePoint(review.expected_home)}. Return through verified safe space only.
-          </p>
-          <p>Fluids, turtles, other devices, containers and protected blocks may not be dug.</p>
-          <p>Access tunnels: Off. The server rechecks live blocks and gear before work.</p>
-          <MineReviewSelection selection={review.selection} blocks={blocks} />
-          {reviewChanged && <p role="alert">The draft or assignment changed. Review it again.</p>}
-          {homeChanged && (
-            <p role="alert">The turtle moved or its pose is missing. Review its new home.</p>
+                {world} · {dimension}
+              </p>
+              <p>
+                Home: {formatMinePoint(review.expected_home)}. Return through verified safe space
+                only.
+              </p>
+              <p>Fluids, turtles, other devices, containers and protected blocks may not be dug.</p>
+              <p>The server rechecks live blocks and gear before work.</p>
+              {review.kind === 'quarry' ? (
+                <QuarryReview plan={review.plan} />
+              ) : (
+                <MineReviewSelection selection={review.selection} blocks={blocks} />
+              )}
+              {reviewChanged && (
+                <p role="alert">The draft or assignment changed. Review it again.</p>
+              )}
+              {homeChanged && (
+                <p role="alert">The turtle moved or its pose is missing. Review its new home.</p>
+              )}
+              {review.kind === 'mine' && available && !reviewChanged && !homeChanged ? (
+                <MiningAccessReview
+                  key={reviewSnapshot.id}
+                  review={review}
+                  scope={scope}
+                  disabled={pending}
+                  onConfirm={(confirmed_access) => {
+                    setReview(null)
+                    void start({ ...review, confirmed_access })
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  disabled={!available || !!reviewChanged || !!homeChanged || pending}
+                  onClick={() => {
+                    setReview(null)
+                    void start(review)
+                  }}
+                >
+                  Confirm and start
+                </button>
+              )}
+              <div className="mining-actions">
+                <button type="button" onClick={() => setReview(null)}>
+                  Back to draft
+                </button>
+              </div>
+            </section>
           )}
-          <div className="mining-actions">
-            <button
-              type="button"
-              disabled={!available || !!reviewChanged || !!homeChanged || pending}
-              onClick={() => {
-                setReview(null)
-                void start(review)
-              }}
-            >
-              Confirm and start
-            </button>
-            <button type="button" onClick={() => setReview(null)}>
-              Back to draft
-            </button>
-          </div>
-        </section>
+        </>
       )}
       <header>
         <strong>Mining jobs</strong>
@@ -216,9 +290,14 @@ export function MiningJobsPanel({
         const running = state === 'running' || state === 'servicing'
         const paused = state === 'paused'
         return (
-          <article key={job.id} className="mining-job" aria-label={`Mine job ${job.id}`}>
+          <article
+            key={job.id}
+            className="mining-job"
+            aria-label={`${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job ${job.id}`}
+          >
             <strong>
               Job #{job.id} · {turtleName(device, job.computer_id)}
+              {job.kind === 'quarry' && ' · Quarry'}
             </strong>
             <p>
               {state.charAt(0).toUpperCase() + state.slice(1)}
@@ -255,6 +334,29 @@ export function MiningJobsPanel({
         )
       })}
     </section>
+  )
+}
+
+function QuarryReview({ plan }: { plan: QuarryPlan }): React.JSX.Element {
+  return (
+    <>
+      <MiningFootprint volume={plan} />
+      <p>
+        Y {plan.min_y} through {plan.max_y}, inclusive. Sweep top-down within the selected chunks
+        only.
+      </p>
+      <p>
+        The server verifies reachable entry and return through safe space. No entry estimate is
+        available in this preview; the turtle will pause if safe access or return is blocked.
+      </p>
+      <p>Access tunnels are off for Quarry.</p>
+      <p>
+        Quarry uses block types. Natural and player-placed blocks of the same type are
+        indistinguishable. Unmapped cells inside the footprint are checked live.
+      </p>
+      <p>Include in addition to default types: {plan.block_policy.include.join(', ') || 'None'}</p>
+      <p>Exclude (overrides inclusions): {plan.block_policy.exclude.join(', ') || 'None'}</p>
+    </>
   )
 }
 

@@ -2118,9 +2118,22 @@ button.turtle-file-row {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 5px;
 }
+.mining-y-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.mining-search-results,
+.mining-scout,
+.mining-access-review,
+.mining-route-estimates {
+  display: grid;
+  gap: 6px;
+}
 .mining-cube-editor input:not([type='checkbox']),
 .mining-cube-editor select,
-.mining-jobs select {
+.mining-jobs select,
+.mining-scout select {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -2140,6 +2153,15 @@ button.turtle-file-row {
   display: flex;
   align-items: center;
   gap: 5px;
+}
+.mining-jobs label.mining-access-opt-in {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.mining-corridor-cells {
+  max-height: 12rem;
+  overflow-y: auto;
 }
 .mining-jobs {
   border-top: 1px solid var(--border);

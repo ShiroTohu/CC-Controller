@@ -9,12 +9,17 @@ const ContextSurface = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>
   }
 )
 
-/** Planning placeholders only: neither action sends jobs or server commands. */
 export function ChunkContextMenu({
   enabled,
+  onSearch,
+  onQuarry,
   children,
   ...surface
-}: { enabled: boolean } & HTMLAttributes<HTMLDivElement>): React.JSX.Element {
+}: {
+  enabled: boolean
+  onSearch?: () => void
+  onQuarry?: () => void
+} & HTMLAttributes<HTMLDivElement>): React.JSX.Element {
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger
@@ -29,10 +34,18 @@ export function ChunkContextMenu({
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Content className="explorer-view-menu" aria-label="Chunk actions">
-          <ContextMenu.Item className="explorer-view-option" disabled>
+          <ContextMenu.Item
+            className="explorer-view-option"
+            disabled={!onSearch}
+            onSelect={onSearch}
+          >
             Search
           </ContextMenu.Item>
-          <ContextMenu.Item className="explorer-view-option" disabled>
+          <ContextMenu.Item
+            className="explorer-view-option"
+            disabled={!onQuarry}
+            onSelect={onQuarry}
+          >
             Quarry
           </ContextMenu.Item>
         </ContextMenu.Content>
