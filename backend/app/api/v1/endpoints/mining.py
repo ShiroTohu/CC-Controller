@@ -1,6 +1,6 @@
 """Browser confirmation and lifecycle controls for server-owned Mine jobs."""
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from sqlmodel import Session
 
 from app.core.database import get_engine
@@ -8,6 +8,8 @@ from app.core.rate_limits import rate_limits
 from app.models.computers import Computer
 from app.models.mining import MineJob
 from app.schemas.mining import CreateMine, MineControl
+from app.schemas.mining_quarry import MAX_QUARRY_CELLS
+from app.schemas.mining_search import SearchSelection
 from app.services.access import RequestScope
 from app.services.mine_runtime import (
     control_mine,
@@ -18,6 +20,8 @@ from app.services.mine_runtime import (
     unfinished_mine,
 )
 from app.services.mining import require_mining_device
+from app.services.mine_planner import ORE_TYPES
+from app.services.mining_search import search_page
 from app.websockets.manager import computer_manager
 
 router = APIRouter(prefix="/mining", tags=["mining"])
@@ -73,6 +77,20 @@ def jobs(scope: RequestScope):
             summarize(job)
             for job in session.exec(scope.query(MineJob).order_by(MineJob.id.desc()))
         ]
+
+
+@router.post("/search")
+def search(
+    data: SearchSelection,
+    scope: RequestScope,
+    page: int = Query(0, ge=0, lt=MAX_QUARRY_CELLS),
+):
+    rate_limits.consume(("mine-search", scope.user.id), 60, burst=8)
+    unsupported = set(data.ore_types) - ORE_TYPES
+    if unsupported:
+        raise HTTPException(422, f"Unsupported Search ore: {min(unsupported)}")
+    with Session(get_engine()) as session:
+        return search_page(session, scope, data, page)
 
 
 @router.post("/jobs")

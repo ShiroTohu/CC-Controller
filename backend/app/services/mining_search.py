@@ -70,8 +70,7 @@ def query_search_candidates(
     return SearchCandidatePage(blocks, next_after)
 
 
-def _group_veins(ore_by_cell: dict[Cell, str]) -> tuple[SearchVein, ...]:
-    veins = []
+def _vein_cells(ore_by_cell: dict[Cell, str]):
     # The snapshot is owned by the caller here. Consume it while walking each
     # same-type component; diagonal contact and other ore IDs do not connect.
     for origin in sorted(ore_by_cell):
@@ -84,17 +83,10 @@ def _group_veins(ore_by_cell: dict[Cell, str]) -> tuple[SearchVein, ...]:
                 if ore_by_cell.get(neighbor) == block_type:
                     ore_by_cell.pop(neighbor)
                     cells.append(neighbor)
-        blocks = tuple(
-            MineBlock(x=x, y=y, z=z, block_type=block_type) for x, y, z in sorted(cells)
-        )
-        veins.append(SearchVein(block_type, blocks))
-    return tuple(veins)
+        yield block_type, sorted(cells)
 
 
-def survey_search(
-    session: Session, scope: Scope, selection: SearchSelection
-) -> SearchSurvey:
-    """Group across pages from one bounded observation snapshot."""
+def _snapshot(session: Session, scope: Scope, selection: SearchSelection):
     ore_types = set(selection.ore_types) - NEVER_DIG
     observed = 0
     ore_by_cell: dict[Cell, str] = {}
@@ -104,7 +96,74 @@ def survey_search(
         observed += 1
         if name in ore_types:
             ore_by_cell[x, y, z] = name
-    return SearchSurvey(selection.volume, observed, _group_veins(ore_by_cell))
+    return observed, ore_by_cell
+
+
+def survey_search(
+    session: Session, scope: Scope, selection: SearchSelection
+) -> SearchSurvey:
+    """Group across pages from one bounded observation snapshot."""
+    observed, ore_by_cell = _snapshot(session, scope, selection)
+    veins = tuple(
+        SearchVein(
+            block_type,
+            tuple(MineBlock(x=x, y=y, z=z, block_type=block_type) for x, y, z in cells),
+        )
+        for block_type, cells in _vein_cells(ore_by_cell)
+    )
+    return SearchSurvey(selection.volume, observed, veins)
+
+
+def search_page(session: Session, scope: Scope, selection: SearchSelection, page: int):
+    """Return at most 256 coordinates, while grouping across the whole footprint."""
+    observed, ore_by_cell = _snapshot(session, scope, selection)
+    status = (
+        "ore_observed"
+        if ore_by_cell
+        else "no_ore_observed"
+        if observed
+        else "not_surveyed"
+    )
+    response = {
+        "volume": selection.volume,
+        "observed_cells": observed,
+        "unobserved_cells": selection.volume - observed,
+        "source": "map_observations",
+        "status": status,
+        "veins": [],
+        "next_page": None,
+    }
+    size = MAX_SEARCH_PAGE_SIZE
+    current_page, used = 0, 0
+    for block_type, cells in _vein_cells(ore_by_cell):
+        fragment_count = (len(cells) + size - 1) // size
+        for index, offset in enumerate(range(0, len(cells), size), start=1):
+            fragment = cells[offset : offset + size]
+            if used + len(fragment) > size:
+                current_page, used = current_page + 1, 0
+            if current_page > page:
+                response["next_page"] = current_page
+                return response
+            used += len(fragment)
+            if current_page == page:
+                x, y, z = fragment[0]
+                vein = {
+                    "anchor": {"x": x, "y": y, "z": z},
+                    "block_type": block_type,
+                    "blocks": [
+                        {"x": x, "y": y, "z": z, "block_type": block_type}
+                        for x, y, z in fragment
+                    ],
+                }
+                if fragment_count > 1:
+                    x, y, z = cells[0]
+                    vein["fragment"] = {
+                        "vein_anchor": {"x": x, "y": y, "z": z},
+                        "index": index,
+                        "count": fragment_count,
+                    }
+                response["veins"].append(vein)
+    return response
 
 
 def select_search_targets(

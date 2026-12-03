@@ -26,16 +26,18 @@ _STONE = (
     "end_stone",
 )
 _ORES = ("coal", "iron", "copper", "gold", "redstone", "emerald", "lapis", "diamond")
-PERMITTED_TYPES = frozenset(
+ORE_TYPES = frozenset(
     "minecraft:" + identifier
     for identifier in (
-        *_STONE,
         *(ore + "_ore" for ore in _ORES),
         *("deepslate_" + ore + "_ore" for ore in _ORES),
         "nether_gold_ore",
         "nether_quartz_ore",
         "ancient_debris",
     )
+)
+PERMITTED_TYPES = ORE_TYPES | frozenset(
+    "minecraft:" + identifier for identifier in _STONE
 )
 HEADINGS = ("north", "east", "south", "west")
 OFFSETS = ((0, 0, -1), (1, 0, 0), (0, 0, 1), (-1, 0, 0), (0, 1, 0), (0, -1, 0))
