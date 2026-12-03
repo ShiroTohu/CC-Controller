@@ -46,11 +46,17 @@ targets:
   coordinates in the same draft. Face extrusion would also belong here if
   added.
 
-Show the current mode and a visible way to leave or return to the draft editor.
+Put an **Object Mode / Edit Mode** dropdown above the viewport's vertical tool
+rail, with the current mode shown. **Tab** switches modes when the Mine
+viewport has focus; leave normal Tab navigation in forms and panels alone.
+Going from Object to Edit with one visible editable mining job selects that
+job. If more than two editable jobs are visible, use the last selected job.
+Returning to Object Mode remembers the selection. The rule for exactly two
+visible jobs and the fallback when there is no remembered visible job still
+need confirmation.
+
 Creating or editing a draft does not start a turtle; review and confirmation
-remain separate. **Tab** is still a proposed shortcut for an existing draft
-when the Mine viewport has focus; leave normal keyboard navigation in forms
-and panels alone.
+remain separate.
 
 ### Use cubes for Search and Quarry
 
