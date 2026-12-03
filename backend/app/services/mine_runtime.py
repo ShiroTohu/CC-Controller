@@ -58,12 +58,16 @@ from app.services.mining_access import (
     HOST_TYPES,
     matches_approved_access,
     next_access_step,
+    observed_near_home,
     preview_access,
 )
 from app.services.mining_quarry import (
     MAX_APPROACH_INSPECTIONS,
+    approach_entry,
     choose_quarry_target,
+    estimate_entry,
     matches_quarry_target,
+    reachable_top_face,
     trim_quarry_survey,
 )
 from app.services.observations import store_observations
@@ -74,6 +78,7 @@ FINISHED = (MineJobStatus.CANCELLED, MineJobStatus.COMPLETED)
 OPEN_ACTION = (MineActionStatus.PENDING, MineActionStatus.UNCERTAIN)
 PICKAXE = "minecraft:diamond_pickaxe"
 ACTION_SECONDS = 5
+ACCESS_LIVE_SURVEY_LIMIT = 12
 
 
 class MineRuntime(BaseModel):
@@ -92,6 +97,9 @@ class MineRuntime(BaseModel):
         default_factory=set, max_length=MAX_SURVEY_CELLS
     )
     recheck_return: bool = False
+    access_air_checks: int | None = Field(
+        default=None, ge=0, le=ACCESS_LIVE_SURVEY_LIMIT
+    )
 
 
 def lock_mining(session: Session, org_id: int):
@@ -333,6 +341,31 @@ def _preview_for_job(session, scope, job, plan, tick):
     return preview_access(session, scope, plan, tick.pose.cell(), tick.fuel, occupied)
 
 
+def _quarry_entry_hint(session, scope, plan, device, tick):
+    home = tick.pose.cell()
+    occupied = _occupied(
+        session, device.org_id, device.world_id, device.dimension, device.id
+    )
+    observed = observed_near_home(session, scope, home)
+    fuel = float("inf") if tick.fuel == "unlimited" else tick.fuel
+    return estimate_entry(plan, home, observed, occupied, fuel)
+
+
+def preview_quarry_entry(session, scope, data, tick):
+    scope = _refresh_scope(session, scope)
+    device = _checked_assignment(session, scope, data, tick)
+    target, _ = _quarry_entry_hint(session, scope, data.plan, device, tick)
+    if target is None:
+        return {
+            "entry": None,
+            "reason": "No known mapped air approach; live entry is unverified",
+        }
+    return {
+        "entry": MinePoint(x=target[0], y=target[1], z=target[2]),
+        "reason": "Estimated approach from the current pose and scoped map; live verification required",
+    }
+
+
 def create_mine(
     session: Session,
     scope: Scope,
@@ -350,6 +383,9 @@ def create_mine(
                 422, f"Unsupported or protected Quarry block: {min(unsupported)}"
             )
         requested = data.plan
+        entry_hint, approach_hint = _quarry_entry_hint(
+            session, scope, requested, device, tick
+        )
         job = MineJob(
             computer_id=device.id,
             owner_id=device.owner_id,
@@ -363,6 +399,9 @@ def create_mine(
             kind="quarry",
             plan_json=requested.model_dump_json(),
             target_total=requested.volume,
+            progress_json=QuarryProgress(
+                entry_hint=entry_hint, approach_hint=approach_hint
+            ).model_dump_json(),
         )
     else:
         job = prepare_mine_job(
@@ -504,11 +543,16 @@ def control_mine(session, scope, job_id, action, tick):
             progress = QuarryProgress.model_validate_json(job.progress_json)
             progress.candidate = None
             progress.approach_inspections = 0
+            if progress.cursor == 0 and not (
+                progress.excavated or progress.ambiguous_dig
+            ):
+                progress.start_offset = None
             job.progress_json = progress.model_dump_json()
         if job.kind == "quarry" or job.access_json:
             state.observations = {
                 cell: name for cell, name in state.observations.items() if name in AIR
             }
+        state.access_air_checks = None
         job.runtime_json = state.model_dump_json()
         job.status, job.reason = (
             MineJobStatus.RUNNING,
@@ -645,7 +689,9 @@ def _settle_quarry_target(job, plan, progress, instruction, result):
     if instruction.kind not in ("inspect", "dig") or result.status == "stopped":
         return
     cell = instruction.target.cell()
-    if cell != plan.cell_at(progress.cursor):
+    if (
+        progress.start_offset is None and progress.cursor == 0
+    ) or cell != progress.next_cell(plan):
         if instruction.kind == "inspect":
             progress.approach_inspections += 1
             if result.status != "ok":
@@ -801,7 +847,7 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
     home = _home(job)
     quarry = isinstance(plan, QuarryPlan)
     if quarry:
-        sweep_target = plan.cell_at(progress.cursor)
+        sweep_target = progress.next_cell(plan)
         complete = sweep_target is None
     else:
         targets = plan.target_cells - {cell.cell() for cell in progress.resolved}
@@ -841,6 +887,7 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         state.returning = "service"
     expected_type = None
     access_dig = False
+    access_survey = False
     return_check = False
     if state.returning:
         if current == home:
@@ -865,7 +912,47 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         job.reason = "Returning home through inspected air"
     else:
         if quarry:
-            if sweep_target == current or sweep_target in occupied:
+            step = None
+            seeking_entry = (
+                progress.start_offset is None
+                and progress.cursor == 0
+                and not (
+                    progress.candidate or progress.excavated or progress.ambiguous_dig
+                )
+            )
+            if seeking_entry:
+                homeward = routes(home, state.observations, occupied)
+                entry = reachable_top_face(
+                    plan,
+                    outward,
+                    homeward,
+                    state.observations,
+                    occupied,
+                    fuel,
+                )
+                if entry:
+                    sweep_target, _ = entry
+                    progress.start_offset = plan.top_offset(sweep_target)
+                    progress.approach_inspections = 0
+                    seeking_entry = False
+                else:
+                    step = approach_entry(
+                        plan,
+                        progress,
+                        current,
+                        home,
+                        state.observations,
+                        occupied,
+                        outward,
+                        homeward,
+                        fuel,
+                    )
+            elif progress.start_offset is None:
+                # Persist the original sweep order for jobs with saved work.
+                progress.start_offset = 0
+            if not seeking_entry and (
+                sweep_target == current or sweep_target in occupied
+            ):
                 # The verified turtle pose cannot contain another block.
                 # Another registered device's cell is reserved and protected.
                 if (
@@ -875,34 +962,38 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
                     return None
                 _advance_quarry(progress, clear=sweep_target == current)
                 return None
-            step = choose_quarry_target(
-                current,
-                sweep_target,
-                state.observations,
-                occupied,
-                outward,
-                home,
-                fuel,
-                progress.candidate,
-            )
+            if not seeking_entry:
+                step = choose_quarry_target(
+                    current,
+                    sweep_target,
+                    state.observations,
+                    occupied,
+                    outward,
+                    home,
+                    fuel,
+                    progress.candidate,
+                )
             if step is None or (
                 step.kind == "inspect"
-                and step.target != sweep_target
+                and (seeking_entry or step.target != sweep_target)
                 and progress.approach_inspections >= MAX_APPROACH_INSPECTIONS
             ):
                 _pause(
                     job,
-                    f"No safe route to Quarry cell {sweep_target} within survey bounds",
+                    "No verified Quarry entry within survey bounds"
+                    if seeking_entry
+                    else f"No safe route to Quarry cell {sweep_target} within survey bounds",
                 )
                 return None
         else:
             approval = _access(job.access_json)
+            homeward = routes(home, state.observations, occupied)
             step = choose_target(
                 current,
                 state.observations,
                 occupied,
                 outward,
-                routes(home, state.observations, occupied),
+                homeward,
                 targets,
                 fuel,
                 survey_frontier=approval is None,
@@ -910,17 +1001,55 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
             if step is None and approval:
                 kept = plan.selection.kept_cells
                 charged = set(state.charged_access)
-                step = next_access_step(
-                    approval,
-                    current,
-                    targets,
-                    state.observations,
-                    occupied,
-                    kept,
-                    charged,
-                    tick.fuel,
-                    return_length,
-                )
+                proposed = None
+                if (
+                    state.access_air_checks is None
+                    or state.access_air_checks >= ACCESS_LIVE_SURVEY_LIMIT
+                ):
+                    proposed = next_access_step(
+                        approval,
+                        current,
+                        targets,
+                        state.observations,
+                        occupied,
+                        kept,
+                        charged,
+                        tick.fuel,
+                        return_length,
+                    )
+                    if state.access_air_checks is None and (
+                        proposed is None or proposed.kind == "dig"
+                    ):
+                        state.access_air_checks = 0
+                if (
+                    state.access_air_checks is not None
+                    and state.access_air_checks < ACCESS_LIVE_SURVEY_LIMIT
+                ):
+                    step = choose_target(
+                        current,
+                        state.observations,
+                        occupied,
+                        outward,
+                        homeward,
+                        targets,
+                        fuel,
+                    )
+                    if step:
+                        access_survey = step.kind == "inspect"
+                    else:
+                        state.access_air_checks = ACCESS_LIVE_SURVEY_LIMIT
+                if step is None:
+                    step = proposed or next_access_step(
+                        approval,
+                        current,
+                        targets,
+                        state.observations,
+                        occupied,
+                        kept,
+                        charged,
+                        tick.fuel,
+                        return_length,
+                    )
                 if step is None:
                     _pause(
                         job,
@@ -994,6 +1123,9 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         return_check = False
     if access_dig:
         state.charged_access.append(target)
+        state.access_air_checks = None
+    if access_survey and kind == "inspect":
+        state.access_air_checks += 1
     instruction = MineInstruction(
         job_id=job.id,
         sequence=last.sequence + 1 if last else 1,

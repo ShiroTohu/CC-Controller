@@ -118,6 +118,20 @@ class QuarryPlan(MiningChunkVolume):
         x, z = divmod(local, CHUNK_SIZE)
         return chunk.x * CHUNK_SIZE + x, self.max_y - layer, chunk.z * CHUNK_SIZE + z
 
+    @cached_property
+    def chunk_offsets(self) -> dict[tuple[int, int], int]:
+        return {
+            chunk.key(): index * CHUNK_AREA
+            for index, chunk in enumerate(self.ordered_chunks)
+        }
+
+    def top_offset(self, cell: Cell) -> int | None:
+        x, y, z = cell
+        offset = self.chunk_offsets.get((x // CHUNK_SIZE, z // CHUNK_SIZE))
+        if y != self.max_y or offset is None:
+            return None
+        return offset + (x % CHUNK_SIZE) * CHUNK_SIZE + z % CHUNK_SIZE
+
 
 class CreateQuarry(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -136,7 +150,15 @@ class QuarryProgress(BaseModel):
     excavated: bool = False
     ambiguous_dig: bool = False
     approach_inspections: int = Field(default=0, ge=0)
+    start_offset: int | None = Field(default=None, ge=0, lt=MAX_QUARRY_CELLS)
+    entry_hint: Cell | None = None
+    approach_hint: tuple[Cell, ...] = Field(default=(), max_length=48)
 
     @property
     def cursor(self) -> int:
         return self.clear + self.protected
+
+    def next_cell(self, plan: QuarryPlan) -> Cell | None:
+        width = len(plan.chunks) * CHUNK_AREA
+        layer, offset = divmod(self.cursor, width)
+        return plan.cell_at(layer * width + (offset + (self.start_offset or 0)) % width)

@@ -97,7 +97,16 @@ def routes(current: Cell, seen: dict[str, str], occupied: set[Cell]):
 
 
 def choose_target(
-    current, seen, occupied, outward, homeward, targets, fuel, *, survey_frontier=True
+    current,
+    seen,
+    occupied,
+    outward,
+    homeward,
+    targets,
+    fuel,
+    *,
+    survey_frontier=True,
+    target_faces=True,
 ):
     # First prefer reachable target faces. If none are known, survey frontier
     # cells near the nearest unresolved target without doing incidental digs.
@@ -115,7 +124,7 @@ def choose_target(
             if target in occupied:
                 continue
             name = seen.get(key(target))
-            if target in targets and (name is not None or surveying):
+            if target_faces and target in targets and (name is not None or surveying):
                 if length:
                     return Step("move", first)
                 return Step("inspect" if name is None else "dig", target, name)

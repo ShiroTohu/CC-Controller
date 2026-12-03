@@ -19,6 +19,7 @@ from app.services.mine_runtime import (
     live_blocker,
     mine_recovery,
     preview_mine_access,
+    preview_quarry_entry,
     require_mine_job,
     summarize,
     unfinished_mine,
@@ -105,6 +106,14 @@ async def confirm(data: CreateMineWithAccess, scope: RequestScope):
 @router.post("/quarry/jobs")
 async def confirm_quarry(data: CreateQuarry, scope: RequestScope):
     return await _confirm(data, scope)
+
+
+@router.post("/quarry/entry")
+async def quarry_entry(data: CreateQuarry, scope: RequestScope):
+    rate_limits.consume(("quarry-entry-preview", scope.user.id), 30, burst=6)
+    with Session(get_engine()) as session:
+        tick = await _probe_assignment(session, scope, data.computer_id)
+        return preview_quarry_entry(session, scope, data, tick)
 
 
 async def _confirm(data: CreateMine | CreateQuarry, scope: RequestScope):

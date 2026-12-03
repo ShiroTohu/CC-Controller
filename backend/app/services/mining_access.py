@@ -105,7 +105,7 @@ def _max_moves(fuel, return_length=0):
     return min(MAX_APPROACH_MOVES, max(0, (fuel - return_length - 2) // 2))
 
 
-def _observed_near_home(session: Session, scope: Scope, home: Cell):
+def observed_near_home(session: Session, scope: Scope, home: Cell):
     axes = Block.x, Block.y, Block.z
     latest_ids = (
         scope.query(Block, kind="map")
@@ -132,7 +132,7 @@ def preview_access(
     occupied: Set[Cell],
 ) -> tuple[MiningAccessPreview, AccessApproval | None]:
     """Build one repeatable corridor proposal from the current scoped map."""
-    observed = _observed_near_home(session, scope, home)
+    observed = observed_near_home(session, scope, home)
     wanted = {
         cell
         for cell, name in observed.items()

@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from app.core.rate_limits import rate_limits
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.models.mining import MineAction, MineActionStatus, MineJob
@@ -20,6 +21,17 @@ HOST = (-1, 63, 0)
 REMOTE = (0, 63, 0)
 NEAR = (-2, 63, 1)
 STONE, ORE, AIR = "minecraft:stone", "minecraft:iron_ore", "minecraft:air"
+
+
+@pytest.fixture(autouse=True)
+def simulated_turtle_frames(monkeypatch):
+    consume = rate_limits.consume
+
+    def skip_frame_pacing(bucket, *args, **kwargs):
+        if not bucket[0].startswith(("device-frames", "telemetry")):
+            consume(bucket, *args, **kwargs)
+
+    monkeypatch.setattr(rate_limits, "consume", skip_frame_pacing)
 
 
 def point(cell):
@@ -103,11 +115,37 @@ def dig_access(client, executor, socket, plan):
     job, control = start(client, executor, socket, plan, corridor)
     check = tick(socket, pose=POSE, bound_job=job)["action"]
     assert check["kind"] == "inspect" and check["target"] == point(HOST)
-    dig = tick(
+    state = tick(
         socket, pose=POSE, bound_job=job, result=result(check, STONE) | {"pose": POSE}
-    )["action"]
+    )
+    pose, world = POSE, {HOST: STONE, REMOTE: ORE}
+    for _ in range(30):
+        dig = state["action"]
+        assert dig is not None
+        if dig["kind"] == "dig":
+            break
+        settled = instruction_result(dig, pose, world)
+        pose = settled["pose"]
+        state = tick(socket, pose=pose, bound_job=job, result=settled)
+    else:
+        pytest.fail("Bounded air survey did not reach the approved host")
     assert dig["kind"] == "dig" and dig["access"] and dig["block_type"] == STONE
     return job, control, dig
+
+
+def run_no_dig_survey(socket, identifier, state, world, *, fuel=100):
+    pose = POSE
+    for _ in range(35):
+        if not state["active"]:
+            return state
+        action = state["action"]
+        assert action and action["kind"] != "dig"
+        observed = instruction_result(action, pose, world)
+        pose = observed["pose"]
+        state = tick(
+            socket, pose=pose, bound_job=identifier, fuel=fuel, result=observed
+        )
+    pytest.fail("Bounded live air survey did not pause")
 
 
 def test_approved_corridor_prefers_air_then_digs_one_host_and_target(client, session):
@@ -259,6 +297,7 @@ def test_refilled_access_host_is_not_dug_again_after_resume(client, session):
             bound_job=identifier,
             result=result(recheck, STONE) | {"pose": POSE},
         )
+        state = run_no_dig_survey(socket, identifier, state, {HOST: STONE})
         assert not state["active"] and not state["action"]
         assert client.get(JOBS + SCOPE).json()[0]["mined"] == 0
 
@@ -307,19 +346,53 @@ def test_access_dispatch_requires_live_fuel_and_exact_host(
             proposal(client, executor, socket, plan)["corridor"],
         )
         state = tick(socket, pose=POSE, bound_job=identifier, fuel=live_fuel)
-        if state["action"]:
-            inspect = state["action"]
-            assert inspect["kind"] == "inspect"
-            state = tick(
-                socket,
-                pose=POSE,
-                bound_job=identifier,
-                fuel=live_fuel,
-                result=result(inspect, live_host) | {"pose": POSE},
-            )
+        state = run_no_dig_survey(
+            socket, identifier, state, {HOST: live_host}, fuel=live_fuel
+        )
         assert not state["active"] and not state["action"]
         row = session.get(MineJob, identifier)
         assert MineRuntime.model_validate_json(row.runtime_json).charged_access == []
+
+
+def test_live_air_detour_supersedes_approved_access_without_digging_kept_cells(
+    client, session
+):
+    kept = (-2, 62, 0)
+    terrain(session, {HOST: STONE, REMOTE: ORE, kept: STONE})
+    world = {
+        coordinates(HOME): AIR,
+        HOST: STONE,
+        REMOTE: ORE,
+        kept: STONE,
+        (-2, 63, -1): AIR,
+        (-1, 63, -1): AIR,
+        (0, 63, -1): AIR,
+    }
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket, **POSE)
+        plan = draft(REMOTE)
+        plan["selection"]["keep"] = [point(kept)]
+        approved = proposal(client, executor, socket, plan)["corridor"]
+        assert approved and approved["dig_budget"] == 1
+        identifier, _ = start(client, executor, socket, plan, approved)
+        pose, acknowledged = POSE, None
+        digs = []
+        for _ in range(65):
+            state = tick(socket, pose=pose, bound_job=identifier, result=acknowledged)
+            if not state["active"]:
+                break
+            action = state["action"]
+            assert action
+            if action["kind"] == "dig":
+                digs.append(coordinates(action["target"]))
+                assert not action["access"]
+            acknowledged = instruction_result(action, pose, world)
+            pose = acknowledged["pose"]
+        else:
+            pytest.fail("Mine did not finish through the newly discovered air")
+        (summary,) = client.get(JOBS + SCOPE).json()
+        assert summary["status"] == "completed"
+        assert digs == [REMOTE] and world[HOST] == world[kept] == STONE
 
 
 def test_uncertain_access_charge_retains_quarry_scope_until_cancellation_settles(

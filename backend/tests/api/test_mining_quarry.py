@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from app.core.rate_limits import rate_limits
+from app.models.blocks import Block
 from app.models.mining import MineJob
 from app.schemas.mining_quarry import QuarryProgress
 from app.services.mine_planner import HEADINGS, neighbors
@@ -308,3 +309,88 @@ def test_confirmed_home_conflicts_with_other_job_scopes_in_both_directions(clien
             ).status_code
             == 409
         )
+
+
+def test_quarry_previews_and_checks_reachable_top_layer_entry_away_from_first_corner(
+    client, session
+):
+    later_home = {"x": -2, "y": 64, "z": 0}
+    later_pose = later_home | {"direction": "south"}
+    later_target = later_home | {"y": 63}
+    session.add_all(
+        [
+            Block(
+                org_id=1,
+                owner_id=1,
+                world_id=1,
+                x=-16,
+                y=63,
+                z=0,
+                name="minecraft:bedrock",
+            ),
+            Block(
+                org_id=1, owner_id=1, world_id=1, **later_target, name="minecraft:stone"
+            ),
+        ]
+    )
+    session.commit()
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket, **later_pose)
+        selection = draft() | {"expected_home": later_home}
+        preview = mine_post(
+            client,
+            executor,
+            socket,
+            "/api/v1/mining/quarry/entry",
+            selection,
+            pose=later_pose,
+        )
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["entry"] == later_target
+        assert "live verification required" in preview.json()["reason"]
+        confirmed = mine_post(
+            client, executor, socket, QUARRY, selection, pose=later_pose
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        identifier = confirmed.json()["id"]
+        assert (
+            mine_post(
+                client,
+                executor,
+                socket,
+                f"{JOBS}/{identifier}/control",
+                {"action": "resume"},
+                pose=later_pose,
+            ).status_code
+            == 200
+        )
+        check = tick(socket, bound_job=identifier, pose=later_pose)["action"]
+        assert check["kind"] == "inspect" and check["target"] == later_target
+        dig = tick(
+            socket,
+            bound_job=identifier,
+            pose=later_pose,
+            result=result(check, "minecraft:stone") | {"pose": later_pose},
+        )["action"]
+        assert dig["kind"] == "dig" and dig["target"] == later_target
+        progress = QuarryProgress.model_validate_json(
+            session.get(MineJob, identifier).progress_json
+        )
+        assert progress.start_offset == (16 - 2) * 16 and progress.cursor == 0
+
+
+def test_quarry_preview_reports_unverified_when_no_mapped_approach_exists(client):
+    far_home = {"x": 20, "y": 64, "z": 20}
+    far_pose = far_home | {"direction": "north"}
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket, **far_pose)
+        reply = mine_post(
+            client,
+            executor,
+            socket,
+            "/api/v1/mining/quarry/entry",
+            draft() | {"expected_home": far_home},
+            pose=far_pose,
+        )
+        assert reply.status_code == 200 and reply.json()["entry"] is None
+        assert "unverified" in reply.json()["reason"]
