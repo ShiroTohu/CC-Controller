@@ -72,8 +72,13 @@ to cancel.
 In **Vertex select**, select several vertices and press **F** to fill the
 boundary with a face. Filling a face edits the draft geometry. Before a job
 can be confirmed, the geometry must describe a solid mining volume. How
-single-vertex extrusion changes that geometry, and which cells count along
-sloped faces, remain open.
+single-vertex extrusion changes that geometry remains open.
+
+**Proposed calculation for slopes:** Use each block's center to decide whether
+it belongs to the closed volume. Include centers inside or exactly on its
+surface. A 45° slope rises one block per horizontal step, giving the expected
+staircase. The same rule applies at other angles. Show the resulting block
+selection in the preview and use that exact selection for job confirmation.
 
 ### Use cubes for Search and Quarry
 
