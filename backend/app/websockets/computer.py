@@ -27,7 +27,8 @@ from app.schemas.telemetry import LogMessage, RegisterMessage, TurtleTelemetry
 from app.services.telemetry_service import append_log, serialize, serialize_computer
 from app.websockets.events import client_events
 from app.websockets.manager import computer_manager
-from app.core.rate_limits import rate_limits
+from app.schemas.manual_control import ManualResult
+from app.core.rate_limits import MANUAL_FRAME_LIMIT, rate_limits
 from app.core.security import audit, policy
 from app.services.device_service import (
     authenticate_device,
@@ -60,6 +61,7 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 "turn_duration_ms",
                 "program_status",
                 "program_control",
+                "manual_control",
                 "filesystem",
                 "file_read",
                 "file_edit",
@@ -177,7 +179,10 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                 kind = "frame"
                 if len(raw.encode("utf-8")) > 16384:
                     raise ValueError("Message exceeds 16 KiB")
-                rate_limits.consume(("device-frames", id), 1000, burst=100)
+                frame_budget = (
+                    MANUAL_FRAME_LIMIT if computer_manager.manual.active(id) else 1000
+                )
+                rate_limits.consume(("device-frames", id), frame_budget, burst=100)
                 with Session(get_engine()) as session:
                     device, owner = authenticate_device(
                         session, websocket.headers.get("authorization")
@@ -194,6 +199,9 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     # 'name' was used by the old Lua client; tolerate it on upgrade.
                     data = {**data, "label": data.get("label", data.get("name", ""))}
                     registration = RegisterMessage.model_validate(data)
+                    computer_manager.manual.set_supported(
+                        id, websocket, registration.manual_control == 1
+                    )
                     computer_manager.set_file_read(
                         id, websocket, registration.file_read == 1
                     )
@@ -270,6 +278,15 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                 elif kind == "directory_result":
                     result = DirectoryResult.model_validate(data)
                     computer_manager.acknowledge_directory(id, websocket, result)
+                elif kind == "manual_result":
+                    result = ManualResult.model_validate(data)
+                    if computer_manager.manual.accepts(id, websocket, result):
+                        if result.position is not None:
+                            computer = update_computer(
+                                id, result.position.model_dump(exclude_unset=True)
+                            )
+                            await client_events.publish("computer", computer)
+                        computer_manager.manual.acknowledge(id, websocket, result)
                 elif kind == "program_result":
                     result = ProgramResultMessage.model_validate(data)
                     computer_manager.acknowledge_program(

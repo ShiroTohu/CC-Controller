@@ -5,6 +5,11 @@ from time import monotonic
 from threading import RLock
 from fastapi import HTTPException
 
+# Manual actions emit an acknowledgement and an immediate pose in addition
+# to the controller's usual bounded uploads.
+MANUAL_FRAME_LIMIT = 3200
+MANUAL_TELEMETRY_LIMIT = 2000
+
 
 @dataclass
 class Bucket:

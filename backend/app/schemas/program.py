@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-ProgramState = Literal["idle", "exploring", "pausing", "busy"]
+ProgramState = Literal["idle", "exploring", "pausing", "busy", "manual"]
 ProgramResult = Literal[
     "accepted",
     "already_running",

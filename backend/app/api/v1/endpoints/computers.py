@@ -30,6 +30,7 @@ from app.schemas.filesystem import (
     protected_path,
 )
 from app.schemas.telemetry import EquipmentEquipRequest, EquipmentLockRequest
+from app.schemas.manual_control import ManualRequest
 from app.websockets.manager import computer_manager
 
 router = APIRouter(prefix="/computers", tags=["computers"])
@@ -69,6 +70,29 @@ async def equip_upgrade(
     turtle = owned_turtle_for_equipment(computer_id, session, scope)
     await computer_manager.request_equipment_equip(turtle.id, data)
     return {"side": data.side, "item": data.item}
+
+
+@router.post("/{computer_id}/manual")
+async def manual_control(
+    computer_id: int,
+    data: ManualRequest,
+    session: SessionDep,
+    scope: RequestScope,
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "Turtle not found")
+    if row.type != "turtle":
+        raise HTTPException(409, "Manual control is only supported on turtles")
+    if row.owner_id != scope.user.id and not scope.org.share_control:
+        raise HTTPException(403, "Turtle control is not shared")
+    rate_limits.consume(("manual-user", scope.user.id), 720, burst=12)
+    rate_limits.consume(("manual-device", row.id), 600, burst=10)
+    if data.action in {"begin", "end"}:
+        audit(session, "manual_" + data.action + "_requested", scope.user, row.id)
+    return await computer_manager.manual.request(row.id, scope.user.id, data)
 
 
 @router.post("/program-batch", response_model=BatchProgramResponse)

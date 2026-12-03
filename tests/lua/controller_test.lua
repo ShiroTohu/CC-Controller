@@ -134,6 +134,7 @@ equal(logger.offset, 0)
 
 -- Cooperative scheduler simulates CC's network/heartbeat coroutines, including
 -- a dropped connection followed by re-registration with the latest position.
+os.pullEvent = function() return coroutine.yield() end
 sleep = function(seconds) now = now + seconds * 1000; coroutine.yield() end
 parallel = {
     waitForAny = function(...)
