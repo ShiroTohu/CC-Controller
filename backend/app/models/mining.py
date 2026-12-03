@@ -37,6 +37,10 @@ class MineJob(SQLModel, table=True):
     home_z: int
     plan_json: str = Field(sa_type=Text)
     progress_json: str = Field(default="{}", sa_type=Text)
+    runtime_json: str = Field(default="{}", sa_type=Text)
+    target_total: int = 0
+    mined: int = 0
+    skipped: int = 0
     status: MineJobStatus = MineJobStatus.PAUSED
     reason: str = Field(default="Not started", max_length=256)
 
@@ -44,7 +48,7 @@ class MineJob(SQLModel, table=True):
 class MineAction(SQLModel, table=True):
     """A checked request and its outcome, identified by job and sequence."""
 
-    job_id: int = Field(primary_key=True, foreign_key="minejob.id")
+    job_id: int = Field(primary_key=True, foreign_key="minejob.id", ondelete="CASCADE")
     sequence: int = Field(primary_key=True)
     request_json: str = Field(sa_type=Text)
     status: MineActionStatus = MineActionStatus.PENDING

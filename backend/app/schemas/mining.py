@@ -170,3 +170,77 @@ class MineProgress(BaseModel):
     resolved: list[MineCellProgress] = Field(
         default_factory=list, max_length=MAX_TARGET_CELLS
     )
+
+
+class CreateMine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    computer_id: int = Field(strict=True, gt=0)
+    expected_home: MinePoint
+    selection: MineSelection
+
+
+class MineControl(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["pause", "resume", "cancel"]
+
+
+Heading = Literal["north", "east", "south", "west"]
+
+
+class MinePose(MinePoint):
+    direction: Heading
+
+
+class MineReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_id: int = Field(strict=True, gt=0)
+    sequence: int = Field(strict=True, gt=0)
+
+
+class MineResult(MineReceipt):
+    status: Literal["ok", "blocked", "stopped", "uncertain"]
+    pose: MinePose
+    observed: BlockType | None = None
+    # Waterlogged or flowing blocks are never safe route cells.
+    hazard: bool = Field(default=False, strict=True)
+
+
+class MineTick(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pose: MinePose
+    available: bool = Field(strict=True)
+    fuel: (
+        Annotated[int, Field(strict=True, ge=0, le=1_000_000_000)]
+        | Literal["unlimited"]
+    )
+    free_slots: int = Field(strict=True, ge=0, le=16)
+    left: BlockType | None = None
+    right: BlockType | None = None
+    left_locked: bool = Field(default=False, strict=True)
+    right_locked: bool = Field(default=False, strict=True)
+    bound_job: int | None = Field(default=None, strict=True, gt=0)
+    stop_job: int | None = Field(default=None, strict=True, gt=0)
+    stop_run: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    journal_ok: bool = Field(strict=True)
+    receipt: MineReceipt | None = None
+    result: MineResult | None = None
+    probe: str | None = Field(
+        default=None, min_length=32, max_length=32, pattern=r"^[0-9a-f]+$"
+    )
+    boot_id: str | None = Field(
+        default=None, min_length=1, max_length=100, pattern=r"^[0-9:]+$"
+    )
+
+
+class MineInstruction(MineReceipt):
+    kind: Literal["turn_left", "turn_right", "inspect", "move", "dig"]
+    expected: MinePose
+    target: MinePoint | None = None
+    block_type: BlockType | None = None
+    expires_at_ms: int
+    boot_id: str | None = None
+    run_id: str

@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     exploration_parallel_plans: int = Field(default=2, ge=1, le=16)
     exploration_visits_per_device: int = Field(default=1000000, ge=1)
     exploration_fuel_reserve: int = Field(default=20, ge=0)
+    # Exact equipped item IDs for setups verified by this server's operator.
+    mining_chunk_loaders: list[str] = Field(default_factory=list, max_length=32)
     public_base_url: str = "http://localhost:5173"
     secure_cookies: bool = False
     session_ttl_seconds: int = Field(default=28800, ge=300, le=604800)
@@ -81,6 +83,16 @@ class Settings(BaseSettings):
     )
 
     model_config = ConfigDict(env_file=".env", case_sensitive=False)
+
+    @field_validator("mining_chunk_loaders")
+    @classmethod
+    def validate_mining_loaders(cls, values):
+        import re
+
+        for value in values:
+            if len(value) > 100 or not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_./-]+", value):
+                raise ValueError("Mining chunk loaders must be exact namespaced item IDs")
+        return values
 
     @field_validator("computers_folder_path", mode="before")
     @classmethod

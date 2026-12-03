@@ -73,6 +73,12 @@ class ComputerService:
         row = self.get_computer_by_id(computer_id)
         can_manage_device(self.scope.user, row)
         values = data.model_dump(exclude_unset=True)
+        if any(key in values for key in ("x", "y", "z", "direction", "type")):
+            from app.services.mine_runtime import lock_mining, unfinished_mine
+
+            lock_mining(self.session, row.org_id)
+            if unfinished_mine(self.session, row.id):
+                raise HTTPException(409, "Turtle pose is reserved for Mine")
         if any(key in values for key in ("x", "y", "z")):
             # Administrator edits must validate against the actual owner's scope.
             from app.services.access import get_scope
@@ -101,6 +107,15 @@ class ComputerService:
     def delete_computer(self, computer_id: int):
         row = self.get_computer_by_id(computer_id)
         can_manage_device(self.scope.user, row)
+        from app.models.mining import MineAction, MineJob
+        from app.services.mine_runtime import lock_mining, unfinished_mine
+
+        lock_mining(self.session, row.org_id)
+        if unfinished_mine(self.session, row.id):
+            raise HTTPException(409, "Turtle is reserved for Mine")
+        job_ids = select(MineJob.id).where(MineJob.computer_id == row.id)
+        self.session.exec(delete(MineAction).where(MineAction.job_id.in_(job_ids)))
+        self.session.exec(delete(MineJob).where(MineJob.computer_id == row.id))
         from app.models.gps_host import GPSHost
         from app.models.exploration import (
             ExplorationJob,

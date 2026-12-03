@@ -1,0 +1,299 @@
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from sqlmodel import select
+
+from app.core.config import get_settings
+from app.models.auth import Organisation, User
+from app.models.blocks import Block
+from app.models.mining import MineAction, MineActionStatus
+from tests.auth_helpers import device_connect
+from tests.conftest import TEST_HASH, TEST_PASSWORD
+
+POSE = {"x": -7, "y": 63, "z": 0, "direction": "north"}
+HOME = {axis: POSE[axis] for axis in ("x", "y", "z")}
+TARGET = HOME | {"z": -1}
+LOADER = "test:verified_loader"
+JOBS = "/api/v1/mining/jobs"
+SCOPE = "?world_id=1&dimension=minecraft:overworld"
+
+
+@pytest.fixture
+def configured(monkeypatch):
+    monkeypatch.setattr(get_settings(), "mining_chunk_loaders", [LOADER])
+
+
+def register(socket, **extra):
+    socket.send_json(
+        {
+            "message": "register",
+            "data": {**POSE, "program_status": "idle", "mining_control": 1, **extra},
+        }
+    )
+    assert socket.receive_json()["message"] == "registered"
+
+
+def tick(socket, **extra):
+    socket.send_json(
+        {
+            "message": "mine_tick",
+            "data": {
+                "pose": POSE,
+                "available": True,
+                "fuel": 100,
+                "free_slots": 4,
+                "left": "minecraft:diamond_pickaxe",
+                "right": LOADER,
+                "right_locked": True,
+                "journal_ok": True,
+                "boot_id": "123:456",
+                **extra,
+            },
+        }
+    )
+    message = socket.receive_json()
+    assert message["message"] == "mine_state", message
+    return message["data"]
+
+
+def mine_post(client, executor, socket, path, data, **live):
+    future = executor.submit(client.post, path + SCOPE, json=data)
+    probe = socket.receive_json()
+    assert probe["message"] == "mine_probe", probe
+    tick(socket, probe=probe["data"]["id"], **live)
+    return future.result(timeout=5)
+
+
+def draft(computer_id=77, target=TARGET):
+    return {
+        "computer_id": computer_id,
+        "expected_home": HOME,
+        "selection": {"cuboids": [{"lower": target, "upper": target}]},
+    }
+
+
+def result(instruction, observed, status="ok"):
+    return {
+        "job_id": instruction["job_id"],
+        "sequence": instruction["sequence"],
+        "status": status,
+        "pose": POSE,
+        "observed": observed,
+    }
+
+
+def begin(client, executor, socket):
+    created = mine_post(client, executor, socket, JOBS, draft())
+    assert created.status_code == 200, created.text
+    job = created.json()
+    assert job["status"] == "paused" and job["home"] == HOME
+    assert job["total"] == 1
+    assert tick(socket)["action"] is None
+    path = f"{JOBS}/{job['id']}/control"
+    resumed = mine_post(
+        client, executor, socket, path, {"action": "resume"}, bound_job=job["id"]
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["status"] == "running"
+    instruction = tick(socket, bound_job=job["id"])["action"]
+    assert instruction["kind"] == "inspect" and instruction["target"] == TARGET
+    return job["id"], path, instruction
+
+
+def test_acknowledged_dig_publishes_terrain_and_never_replays(
+    client, session, configured
+):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        assert tick(socket) == {"active": False}
+        assert client.get("/api/v1/mining/turtles" + SCOPE).json() == [
+            {"computer_id": 77, "ready": True, "reason": None}
+        ]
+        job, _, inspect = begin(client, executor, socket)
+        instruction = tick(
+            socket, bound_job=job, result=result(inspect, "minecraft:stone")
+        )["action"]
+        assert instruction["kind"] == "dig"
+        assert instruction["target"] == TARGET
+        assert instruction["block_type"] == "minecraft:stone"
+        assert tick(socket, bound_job=job)["action"] is None
+        ack = result(instruction, "minecraft:air")
+        completed = tick(socket, bound_job=job, result=ack)
+        assert completed["action"] is None
+        assert completed["ack"]["sequence"] == instruction["sequence"]
+        assert tick(socket, bound_job=job, result=ack)["ack"] == completed["ack"]
+        summary = client.get(JOBS + SCOPE).json()[0]
+        assert summary["status"] == "completed" and summary["mined"] == 1
+        observed = session.exec(select(Block).filter_by(**TARGET)).one()
+        assert observed.name == "minecraft:air"
+        assert (
+            session.get(MineAction, (job, instruction["sequence"])).status
+            == MineActionStatus.SUCCEEDED
+        )
+
+
+def test_cancel_retains_reservations_and_rejects_unproven_outcome(client, configured):
+    with (
+        device_connect(client, 77) as socket,
+        device_connect(client, 78) as second,
+        ThreadPoolExecutor() as executor,
+    ):
+        register(socket)
+        register(second, x=-8)
+        job, path, inspect = begin(client, executor, socket)
+        dig = tick(socket, bound_job=job, result=result(inspect, "minecraft:stone"))[
+            "action"
+        ]
+        assert dig["kind"] == "dig"
+        assert (
+            client.post(path + SCOPE, json={"action": "cancel"}).json()["status"]
+            == "cancelling"
+        )
+        uncertain = tick(
+            socket, bound_job=job, result=result(dig, "minecraft:air", "uncertain")
+        )
+        assert (
+            uncertain["active"] and not uncertain["action"] and "ack" not in uncertain
+        )
+        rejected = mine_post(
+            client,
+            executor,
+            second,
+            JOBS,
+            draft(78) | {"expected_home": HOME | {"x": -8}},
+            pose=POSE | {"x": -8},
+        )
+        assert rejected.status_code == 409 and "overlaps" in rejected.text
+        assert (
+            client.post(
+                "/api/v1/computers/77/equipment-lock" + SCOPE,
+                json={"side": "right", "locked": False},
+            ).status_code
+            == 409
+        )
+        assert client.get(JOBS + SCOPE).json()[0]["mined"] == 0
+        settled = tick(socket, bound_job=job, result=result(dig, "minecraft:air"))
+        assert settled["ack"]["sequence"] == dig["sequence"] and not settled["active"]
+        assert client.get(JOBS + SCOPE).json()[0]["status"] == "cancelled"
+        allowed = mine_post(
+            client,
+            executor,
+            second,
+            JOBS,
+            draft(78) | {"expected_home": HOME | {"x": -8}},
+            pose=POSE | {"x": -8},
+        )
+        assert allowed.status_code == 200, allowed.text
+
+
+def test_fresh_checks_and_stop_before_dig(client, configured):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        response = mine_post(
+            client, executor, socket, JOBS, draft(), right_locked=False
+        )
+        assert response.status_code == 409 and "locked chunk loader" in response.text
+        response = mine_post(
+            client, executor, socket, JOBS, draft(), pose=POSE | {"x": -6}
+        )
+        assert response.status_code == 409 and "pose changed" in response.text
+        assert client.get(JOBS + SCOPE).json() == []
+        job, path, inspect = begin(client, executor, socket)
+        stopped = tick(
+            socket,
+            bound_job=job,
+            stop_job=job,
+            stop_run=inspect["run_id"],
+            result=result(inspect, "minecraft:stone"),
+        )
+        assert not stopped["active"] and stopped["action"] is None
+        assert client.get(JOBS + SCOPE).json()[0]["status"] == "paused"
+        response = mine_post(
+            client, executor, socket, path, {"action": "resume"}, right_locked=False
+        )
+        assert response.status_code == 409
+        assert client.get(JOBS + SCOPE).json()[0]["status"] == "paused"
+
+
+def test_inventory_return_uses_only_inspected_air(client, configured):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        distant = TARGET | {"z": -2}
+        job = mine_post(client, executor, socket, JOBS, draft(target=distant)).json()
+        identifier = job["id"]
+        path = f"{JOBS}/{identifier}/control"
+        assert (
+            mine_post(client, executor, socket, path, {"action": "resume"}).status_code
+            == 200
+        )
+        first = tick(socket, bound_job=identifier)["action"]
+        assert first["kind"] == "inspect" and first["target"] == TARGET
+        move = tick(
+            socket, bound_job=identifier, result=result(first, "minecraft:air")
+        )["action"]
+        assert move["kind"] == "move" and move["target"] == TARGET
+        away = POSE | TARGET
+        turn = tick(
+            socket,
+            bound_job=identifier,
+            pose=away,
+            free_slots=1,
+            result=result(move, "minecraft:air") | {"pose": away},
+        )["action"]
+        for direction in ("east", "south"):
+            assert turn["kind"] == "turn_right"
+            away = away | {"direction": direction}
+            turn = tick(
+                socket,
+                bound_job=identifier,
+                pose=away,
+                free_slots=1,
+                result=result(turn, None) | {"pose": away},
+            )["action"]
+        assert turn["kind"] == "move" and turn["target"] == HOME
+        arrived = POSE | {"direction": "south"}
+        assert (
+            tick(
+                socket,
+                bound_job=identifier,
+                pose=arrived,
+                free_slots=1,
+                result=result(turn, "minecraft:air") | {"pose": arrived},
+            )["action"]
+            is None
+        )
+        (summary,) = client.get(JOBS + SCOPE).json()
+        assert summary["status"] == "servicing" and summary["mined"] == 0
+
+
+def test_unconfigured_server_cannot_start_mining(client):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        reply = mine_post(client, executor, socket, JOBS, draft())
+        assert (
+            reply.status_code == 409
+            and "No supported chunk loader configured" in reply.text
+        )
+        assert client.get(JOBS + SCOPE).json() == []
+
+
+def test_shared_manual_control_does_not_allow_confirmation(client, session, configured):
+    org = session.get(Organisation, 1)
+    org.share_turtles = org.share_control = True
+    session.add(User(org_id=1, username="shared-operator", password_hash=TEST_HASH))
+    session.commit()
+    with device_connect(client, 77) as socket:
+        register(socket)
+        auth = client.post(
+            "/api/v1/auth/login",
+            json={
+                "username": "shared-operator",
+                "password": TEST_PASSWORD,
+            },
+        )
+        assert auth.status_code == 200
+        client.headers["X-CSRF-Token"] = client.cookies["cc_csrf"]
+        reply = client.post(JOBS + SCOPE, json=draft())
+        assert reply.status_code == 403
+        (readiness,) = client.get("/api/v1/mining/turtles" + SCOPE).json()
+        assert not readiness["ready"] and "administrator" in readiness["reason"]

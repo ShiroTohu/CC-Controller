@@ -1,7 +1,7 @@
 """WebSocket connection manager for handling computer connections."""
 
 import asyncio
-from time import time
+from time import monotonic, time
 from uuid import uuid4
 from typing import Dict
 from fastapi import HTTPException, WebSocket
@@ -32,6 +32,68 @@ class ComputerConnectionManager:
         self._file_pending = {}
         self._file_edit = set()
         self._file_edit_pending = {}
+        self._mining = {}
+        self._mining_probes = {}
+
+    def set_mining_capability(self, computer_id, websocket, supported):
+        if self.get_connection(computer_id) is websocket:
+            if supported:
+                self._mining[computer_id] = (0, None)
+            else:
+                self._mining.pop(computer_id, None)
+
+    def supports_mining(self, computer_id):
+        return computer_id in self._mining
+
+    def set_mining_snapshot(self, computer_id, websocket, tick):
+        if self.get_connection(computer_id) is websocket and self.supports_mining(computer_id):
+            self._mining[computer_id] = monotonic(), tick
+            pending = self._mining_probes.get(computer_id)
+            if pending and pending[0] is websocket and pending[1] == tick.probe and not pending[2].done():
+                pending[2].set_result(tick)
+
+    async def probe_mining(self, computer_id):
+        socket = self.get_connection(computer_id)
+        if not socket or not self.supports_mining(computer_id):
+            raise HTTPException(409, "A connected mining controller is required")
+        if computer_id in self._mining_probes:
+            raise HTTPException(409, "A Mine readiness check is already pending")
+        future = asyncio.get_running_loop().create_future()
+        request_id = uuid4().hex
+        self._mining_probes[computer_id] = socket, request_id, future
+        try:
+            async with asyncio.timeout(4):
+                await socket.send_json({"message": "mine_probe", "data": {"id": request_id}})
+                tick = await future
+            if self.get_connection(computer_id) is socket:
+                return tick
+        except (TimeoutError, OSError, RuntimeError, WebSocketDisconnect):
+            pass
+        finally:
+            self._mining_probes.pop(computer_id, None)
+        raise HTTPException(409, "Could not verify live Mine readiness on the turtle")
+
+    def mining_snapshot(self, computer_id):
+        received, tick = self._mining.get(computer_id, (0, None))
+        return tick if monotonic() - received < 4 else None
+
+    def mining_executor_idle(self, computer_id):
+        return (
+            not self.manual.active(computer_id)
+            and computer_id not in self.manual._pending
+            and computer_id not in self._program_pending
+            and self.program_info(computer_id)["program_status"] == "idle"
+        )
+
+    @staticmethod
+    def require_unreserved(computer_id):
+        from sqlmodel import Session
+        from app.core.database import get_engine
+        from app.services.mine_runtime import unfinished_mine
+
+        with Session(get_engine()) as session:
+            if unfinished_mine(session, computer_id):
+                raise HTTPException(409, "Finish or cancel Mine before changing equipment or programs")
 
     def set_file_edit(self, computer_id, websocket, supported):
         if self.get_connection(computer_id) is websocket:
@@ -561,6 +623,7 @@ class ComputerConnectionManager:
             self._program_info.pop(computer_id, None)
             self._game_times.pop(computer_id, None)
             self._turtle_items.pop(computer_id, None)
+            self._mining.pop(computer_id, None)
             self._active_connections[computer_id] = websocket
         logger.info(
             f"Computer {computer_id} connected. Total active: {len(self._active_connections)}"
@@ -584,6 +647,7 @@ class ComputerConnectionManager:
                 self._program_info.pop(computer_id, None)
                 self._game_times.pop(computer_id, None)
                 self._turtle_items.pop(computer_id, None)
+                self._mining.pop(computer_id, None)
                 self._cancel_program(computer_id)
                 self.manual.cancel(computer_id)
                 self._cancel_directory(computer_id)
