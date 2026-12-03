@@ -11,7 +11,8 @@ These are design notes for the next UI changes. The current preview still uses
 the first-release controls below.
 
 - **Cube overlays:** Draw mining cubes with a red outline and a translucent red
-  fill. Keep the terrain inside legible.
+  fill. Add parallel diagonal hatch lines in the same red as the outline.
+  Use a single direction, not crosshatching, and keep the terrain inside legible.
 - **Contextual mining tools:** Keep **Mine** available on the viewport toolbar.
   In Mine's **Edit Mode**, show a red tool group with **Add cube**, **Scale**,
   and **Loop Cut**, like the contextual turtle controls. Hide that group in
@@ -83,10 +84,10 @@ selection in the preview and use that exact selection for job confirmation.
 ### Mining preview display
 
 Add a separate control group next to the viewport appearance selector while
-editing a mining job. Proposed views:
+editing a mining job:
 
-- **Shape:** Show the red outline and translucent fill of the continuous
-  geometry being edited, including smooth sloped faces.
+- **Shape:** Show the overall volume being edited, including smooth sloped
+  faces, with its red outline, translucent fill, and diagonal hatching.
 - **Blocks:** Show the exact Minecraft blocks included by that geometry,
   including the stepped outline along slopes.
 
