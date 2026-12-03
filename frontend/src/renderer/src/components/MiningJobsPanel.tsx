@@ -11,16 +11,17 @@ import type {
   useMiningJobs
 } from '../hooks/useMiningJobs'
 import { deviceName } from '../lib/devicePresentation'
-import { areaCellCount, areaVolumeError, assessMiningJobSelection } from '../lib/miningArea'
-import type { MiningDraftRevision, MiningJobSelection, QuarryPlan } from '../lib/miningArea'
+import { areaCellCount, areaVolumeError } from '../lib/miningArea'
+import type { MiningDraftRevision, QuarryPlan } from '../lib/miningArea'
 import {
+  assessMineSelection,
   formatMinePoint,
   MINE_LIMITS,
   minePointKey,
   validBlockId,
   validMinePoint
 } from '../lib/mineSelection'
-import type { MinePoint } from '../lib/mineSelection'
+import type { MinePoint, MineSelection } from '../lib/mineSelection'
 import type { ComputerData } from '../lib/worldState'
 
 const turtleName = (computer: ComputerData | undefined, id: number): string =>
@@ -85,7 +86,7 @@ export function MiningJobsPanel({
     id: number
     draft?: MiningDraftRevision
     name?: string
-    source: MiningJobSelection | QuarryPlan
+    source: MineSelection | QuarryPlan
   } | null>(null)
   const nextReviewId = useRef(0)
   const activeReview = useRef<object | null>(null)
@@ -93,7 +94,7 @@ export function MiningJobsPanel({
   const reviewElement = useRef<HTMLElement>(null)
   const selection = draft?.kind === 'mine' ? draft.selection : undefined
   const mineError = useMemo(
-    () => (selection ? assessMiningJobSelection(selection, blocks).error : ''),
+    () => (selection ? assessMineSelection(selection, blocks).error : ''),
     [selection, blocks]
   )
   const quarry = draft?.kind === 'quarry' ? draft.plan : undefined
@@ -487,10 +488,10 @@ function MineReviewSelection({
   selection,
   blocks
 }: {
-  selection: MiningJobSelection
+  selection: MineSelection
   blocks: BlockData[]
 }): React.JSX.Element {
-  const coverage = useMemo(() => assessMiningJobSelection(selection, blocks), [selection, blocks])
+  const coverage = useMemo(() => assessMineSelection(selection, blocks), [selection, blocks])
   const geometry = selection.run_shapes?.length ? 'shape' : 'cube'
   return (
     <>
