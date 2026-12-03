@@ -1,8 +1,9 @@
 """Records for Mine reservations, progress, and checked action outcomes."""
 
 from enum import StrEnum
+from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, Index, Text
+from sqlalchemy import CheckConstraint, Index, Text, false
 from sqlmodel import Field, SQLModel
 
 
@@ -29,6 +30,9 @@ class MineJob(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True)
+    protocol_id: str = Field(
+        default_factory=lambda: uuid4().hex, max_length=32, unique=True
+    )
     computer_id: int = Field(foreign_key="computer.id", index=True)
     owner_id: int = Field(foreign_key="user.id")
     confirmed_by_id: int = Field(foreign_key="user.id")
@@ -57,6 +61,7 @@ class MineAction(SQLModel, table=True):
 
     job_id: int = Field(primary_key=True, foreign_key="minejob.id", ondelete="CASCADE")
     sequence: int = Field(primary_key=True)
+    armed: bool = Field(default=False, sa_column_kwargs={"server_default": false()})
     request_json: str = Field(sa_type=Text)
     status: MineActionStatus = MineActionStatus.PENDING
     result_json: str | None = Field(default=None, sa_type=Text)

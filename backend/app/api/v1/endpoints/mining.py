@@ -7,15 +7,17 @@ from app.core.database import get_engine
 from app.core.rate_limits import rate_limits
 from app.models.computers import Computer
 from app.models.mining import MineJob
-from app.schemas.mining import CreateMine, MineControl
+from app.schemas.mining import CreateMine, MineControl, ResolveMineAction
 from app.schemas.mining_access import CreateMineWithAccess, MiningAccessPreview
 from app.schemas.mining_quarry import MAX_QUARRY_CELLS, CreateQuarry
 from app.schemas.mining_search import SearchSelection
 from app.services.access import RequestScope
 from app.services.mine_runtime import (
+    abandon_uncertain_action,
     control_mine,
     create_mine,
     live_blocker,
+    mine_recovery,
     preview_mine_access,
     require_mine_job,
     summarize,
@@ -146,3 +148,18 @@ async def control(job_id: int, data: MineControl, scope: RequestScope):
                 raise HTTPException(409, "Turtle is busy")
             session.expire_all()
         return control_mine(session, scope, job_id, data.action, tick)
+
+
+@router.get("/jobs/{job_id}/reconcile")
+def recovery(job_id: int, scope: RequestScope):
+    with Session(get_engine()) as session:
+        return mine_recovery(session, scope, job_id)
+
+
+@router.post("/jobs/{job_id}/reconcile")
+async def resolve(job_id: int, data: ResolveMineAction, scope: RequestScope):
+    rate_limits.consume(("mine-resolve", scope.user.id), 20, burst=4)
+    with Session(get_engine()) as session:
+        job = require_mine_job(session, scope, job_id)
+        tick = await _probe_assignment(session, scope, job.computer_id)
+        return abandon_uncertain_action(session, scope, job_id, data, tick)

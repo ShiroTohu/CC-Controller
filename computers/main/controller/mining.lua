@@ -32,7 +32,10 @@ end
 
 local function same_receipt(a, b)
     return type(a) == "table" and type(b) == "table" and
-        a.job_id == b.job_id and a.sequence == b.sequence
+        type(a.job_token) == "string" and type(a.journal_id) == "string" and
+        a.job_id == b.job_id and a.sequence == b.sequence and
+        a.job_token == b.job_token and type(a.action_token) == "string"
+        and a.action_token == b.action_token and a.journal_id == b.journal_id
 end
 
 local function point_ok(p)
@@ -58,6 +61,26 @@ local function write(path, data)
     file.close()
 end
 
+local function save_journal(record)
+    -- A single replacement binds identity and receipt/history. An interrupted
+    -- replacement leaves a scratch file, which can never prove non-execution.
+    write(result_path, record)
+    if fs.exists(journal_path) then fs.delete(journal_path) end
+    fs.move(result_path, journal_path)
+end
+
+local function valid_journal(record)
+    if type(record) ~= "table" or record.version ~= 2 or type(record.id) ~= "string" then return false end
+    local marker = record.receipt
+    if marker and (
+        type(marker) ~= "table" or not positive(marker.job_id) or not positive(marker.sequence)
+        or type(marker.job_token) ~= "string" or type(marker.action_token) ~= "string"
+        or marker.journal_id ~= record.id
+        or type(marker.started) ~= "boolean"
+    ) then return false end
+    return not record.result or same_receipt(record.result, marker)
+end
+
 local function operations(pose, target)
     if not point_ok(target) then return end
     local x, y, z = target.x - pose.x, target.y - pose.y, target.z - pose.z
@@ -75,13 +98,27 @@ function mining.new(options)
     local bot, position, equipment = options.bot, options.position, options.equipment
     local now, connected = options.now, options.connected
     local boot_id = string.format("%.0f:%d", now(), math.random(1, 2147483647))
-    local receipt, receipt_ok = read(journal_path)
-    local result, result_ok = read(result_path)
+    local record, intact = read(journal_path)
     local reservation, reservation_ok = read(reservation_path)
-    local journal_ok = receipt_ok and result_ok and reservation_ok
+    if not reservation_ok then reservation = nil end
+    local journal_ok = true
+    if not intact or fs.exists(result_path) or not valid_journal(record) then
+        -- Missing, legacy or damaged data starts a new identity. The server
+        -- can still hold any old armed action for explicit recovery.
+        record = { version = 2, id = string.format("%.0f:%d:%d", now(),
+            math.random(1, 2147483647), math.random(1, 2147483647)) }
+        journal_ok = pcall(save_journal, record)
+    end
+    local receipt, result = record.receipt, record.result
     local active, run_id, stopped_run, acknowledged, rechecked = false, nil, nil, false, nil
-    if receipt and not (positive(receipt.job_id) and positive(receipt.sequence)) then journal_ok = false end
-    if result and not same_receipt(result, receipt) then result = nil end
+
+    local function save(marker, outcome)
+        local next_record = { version = 2, id = record.id, receipt = marker, result = outcome }
+        if not pcall(save_journal, next_record) then journal_ok = false; return false end
+        record, receipt, result = next_record, marker, outcome
+        acknowledged, rechecked = false, nil
+        return true
+    end
 
     local function pose()
         local point = position.get()
@@ -162,26 +199,45 @@ function mining.new(options)
         return success and "ok" or "blocked", after, exposed_hazard
     end
 
-    local function execute(command, connection, available)
-        if not (journal_ok and reservation and command.job_id == reservation.job_id and
-            positive(command.sequence) and type(command.job_id) == "number") then return end
-        if receipt and receipt.job_id == command.job_id and receipt.sequence >= command.sequence then return end
+    local function bound(command)
+        return journal_ok and reservation and command.job_id == reservation.job_id
+            and command.job_token == reservation.job_token and command.journal_id == record.id
+            and positive(command.sequence)
+    end
+
+    local function prepare(command)
+        if not bound(command) or not (same_receipt(command.previous, receipt)
+            or (command.previous == nil and receipt == nil)) then return false end
+        if receipt and receipt.job_token == command.job_token and receipt.sequence >= command.sequence then
+            return false
+        end
         local marker = {
-            job_id = command.job_id, sequence = command.sequence, kind = command.kind,
-            expected = command.expected, target = command.target,
+            job_id = command.job_id, sequence = command.sequence, job_token = command.job_token,
+            action_token = command.action_token, journal_id = command.journal_id,
+            kind = command.kind, expected = command.expected,
+            target = command.target, started = false,
         }
-        -- Refuse to start an operation unless its receipt can be recovered after reboot.
-        local recorded = pcall(write, journal_path, marker)
-        if not recorded then journal_ok = false; return end
-        receipt, result, acknowledged, rechecked = marker, nil, false, nil
+        return save(marker, nil)
+    end
+
+    local function save_result(marker, status, observed, hazard)
+        return save(marker, {
+            job_id = marker.job_id, sequence = marker.sequence, job_token = marker.job_token,
+            action_token = marker.action_token, journal_id = marker.journal_id,
+            pose = pose(), status = status,
+            observed = observed, hazard = hazard or false,
+        })
+    end
+
+    local function execute(command, connection, available)
+        if not (bound(command) and command.execute == true and same_receipt(command, receipt)
+            and not receipt.started and not result) then return end
+        -- Store the start fence before touching any native operation.
+        receipt.started = true
+        if not save(receipt, nil) then return end
         local ok, status, observed, hazard = true, "stopped"
         if available then ok, status, observed, hazard = pcall(run, command, connection) end
-        local next_result = {
-            job_id = command.job_id, sequence = command.sequence, pose = pose(),
-            status = ok and status or "uncertain", observed = observed, hazard = hazard or false,
-        }
-        if pcall(write, result_path, next_result) then result = next_result
-        else journal_ok = false end
+        save_result(receipt, ok and status or "uncertain", observed, hazard)
     end
 
     local function on_state(state)
@@ -193,29 +249,36 @@ function mining.new(options)
         if run_id ~= state.run_id then stopped_run = nil end
         run_id = state.run_id
         if state.job_id == nil then
-            if reservation and not pcall(fs.delete, reservation_path) then return end
+            if fs.exists(reservation_path) and not pcall(fs.delete, reservation_path) then return end
             reservation = nil
             equipment.reserve_mining(nil)
             return
         end
-        if not positive(state.job_id) or (state.loader_side ~= "left" and state.loader_side ~= "right")
+        if not positive(state.job_id) or type(state.job_token) ~= "string"
+            or (state.loader_side ~= "left" and state.loader_side ~= "right")
             or type(state.loader_item) ~= "string" then return end
         if not reservation or reservation.job_id ~= state.job_id or reservation.side ~= state.loader_side
-            or reservation.item ~= state.loader_item then
-            local next_reservation = { job_id = state.job_id, side = state.loader_side, item = state.loader_item }
+            or reservation.item ~= state.loader_item or reservation.job_token ~= state.job_token then
+            local next_reservation = { job_id = state.job_id, side = state.loader_side,
+                item = state.loader_item, job_token = state.job_token }
             equipment.reserve_mining(next_reservation.side)
             if not pcall(write, reservation_path, next_reservation) then journal_ok = false; return end
             reservation = next_reservation
         end
-        if type(state.action) == "table" and not same_receipt(state.action, receipt) then
-            options.dispatch(state.action)
+        if type(state.action) == "table" then
+            local action = state.action
+            if action.execute == true then
+                if bound(action) and same_receipt(action, receipt) and not receipt.started and not result then
+                    options.dispatch(action)
+                end
+            elseif active and options.available() then prepare(action) end
         end
         local recovery = state.reconcile
-        if type(recovery) == "table" and recovery.boot_id == boot_id and options.available()
-            and not same_receipt(recovery, receipt) then
-            -- Same boot, no native call in flight, and no receipt for this
-            -- sequence: reject it durably before reporting that it never ran.
-            execute(recovery, connected(), false)
+        if type(recovery) == "table" and recovery.armed == false and bound(recovery)
+            and options.available() and (same_receipt(recovery, receipt) or prepare(recovery))
+            and not receipt.started and not result then
+            -- Only the server's still-unarmed action can be fenced as absent.
+            save_result(receipt, "stopped")
         end
     end
 
@@ -226,17 +289,20 @@ function mining.new(options)
         local left, right = equipped("left"), equipped("right")
         local locks = equipment.locks() or {}
         local free = free_slots()
-        local report = result
+        local report = result or rechecked
         -- A reboot between native execution and its durable result is never
         -- a reason to retry a dig. Report a fresh observation independently.
-        if receipt and receipt.kind == "dig" and not result and not acknowledged and not rechecked
+        if receipt and receipt.started and receipt.kind == "dig"
+            and (not result or result.status == "uncertain") and not acknowledged and not rechecked
             and active and available
-            and reservation and reservation.job_id == receipt.job_id and same(current, receipt.expected) then
+            and reservation and reservation.job_token == receipt.job_token and same(current, receipt.expected) then
             local method = operations(current, receipt.target)
             if method then
                 local observed, hazard = inspect(method)
                 rechecked = {
                     job_id = receipt.job_id, sequence = receipt.sequence, pose = pose(),
+                    job_token = receipt.job_token, action_token = receipt.action_token,
+                    journal_id = receipt.journal_id,
                     status = "uncertain", observed = observed, hazard = hazard or false,
                 }
                 report = rechecked
@@ -247,7 +313,10 @@ function mining.new(options)
             left = left, right = right, left_locked = locks.left or false, right_locked = locks.right or false,
             free_slots = free, bound_job = reservation and reservation.job_id,
             stop_job = stopped_run and reservation and reservation.job_id, stop_run = stopped_run,
-            journal_ok = journal_ok, receipt = receipt and { job_id = receipt.job_id, sequence = receipt.sequence },
+            journal_ok = journal_ok, journal_protocol = 2, journal_id = record.id,
+            receipt = receipt and { job_id = receipt.job_id, sequence = receipt.sequence,
+                job_token = receipt.job_token, action_token = receipt.action_token,
+                journal_id = receipt.journal_id },
             result = report, boot_id = boot_id,
         }
     end
@@ -255,8 +324,8 @@ function mining.new(options)
     return {
         on_state = on_state, tick = tick, execute = execute,
         stop = function() if reservation and active then stopped_run = run_id end end,
-        active = function() return active or not journal_ok end,
-        reserved = function() return reservation ~= nil or not journal_ok end,
+        active = function() return active end,
+        reserved = function() return reservation ~= nil or fs.exists(reservation_path) end,
     }
 end
 

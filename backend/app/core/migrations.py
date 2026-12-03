@@ -3,23 +3,60 @@
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from uuid import uuid4
 from sqlalchemy import inspect, text
 from sqlalchemy.schema import CreateTable
 
 
+def migrate_mine_protocol_identity(engine):
+    """Old actions were sent without an arm phase and may have executed."""
+    inspector = inspect(engine)
+    job_columns = {column["name"] for column in inspector.get_columns("minejob")}
+    action_columns = {column["name"] for column in inspector.get_columns("mineaction")}
+    with engine.begin() as connection:
+        if "protocol_id" not in job_columns:
+            connection.execute(
+                text("ALTER TABLE minejob ADD COLUMN protocol_id VARCHAR(32)")
+            )
+            ids = connection.execute(text("SELECT id FROM minejob")).scalars().all()
+            for job_id in ids:
+                connection.execute(
+                    text("UPDATE minejob SET protocol_id = :token WHERE id = :job_id"),
+                    {"token": uuid4().hex, "job_id": job_id},
+                )
+            connection.execute(
+                text(
+                    "CREATE UNIQUE INDEX ix_minejob_protocol_id ON minejob (protocol_id)"
+                )
+            )
+        if "armed" not in action_columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE mineaction ADD COLUMN armed BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            )
+            connection.execute(text("UPDATE mineaction SET armed = TRUE"))
+
+
 def migrate_mine_job_kind(engine):
     """Keep existing plans and action history as Mine when introducing Quarry."""
-    if "kind" not in {column["name"] for column in inspect(engine).get_columns("minejob")}:
+    if "kind" not in {
+        column["name"] for column in inspect(engine).get_columns("minejob")
+    }:
         with engine.begin() as connection:
-            connection.execute(text(
-                "ALTER TABLE minejob ADD COLUMN kind VARCHAR(6) NOT NULL "
-                "DEFAULT 'mine' CHECK (kind IN ('mine', 'quarry'))"
-            ))
+            connection.execute(
+                text(
+                    "ALTER TABLE minejob ADD COLUMN kind VARCHAR(6) NOT NULL "
+                    "DEFAULT 'mine' CHECK (kind IN ('mine', 'quarry'))"
+                )
+            )
 
 
 def migrate_mine_job_access(engine):
     """Legacy jobs have no corridor approval."""
-    if "access_json" not in {column["name"] for column in inspect(engine).get_columns("minejob")}:
+    if "access_json" not in {
+        column["name"] for column in inspect(engine).get_columns("minejob")
+    }:
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE minejob ADD COLUMN access_json TEXT"))
 

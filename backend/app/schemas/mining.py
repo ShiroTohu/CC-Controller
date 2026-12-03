@@ -186,6 +186,19 @@ class MineControl(BaseModel):
     action: Literal["pause", "resume", "cancel"]
 
 
+ProtocolJob = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+JournalID = Annotated[str, Field(pattern=r"^[0-9:]+$", min_length=1, max_length=100)]
+
+
+class ResolveMineAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    job_token: ProtocolJob
+    action_token: ProtocolJob | None
+    sequence: int = Field(strict=True, gt=0)
+    abandon: Literal[True]
+
+
 Heading = Literal["north", "east", "south", "west"]
 
 
@@ -198,6 +211,10 @@ class MineReceipt(BaseModel):
 
     job_id: int = Field(strict=True, gt=0)
     sequence: int = Field(strict=True, gt=0)
+    # Null only when reading a legacy journal or an old controller message.
+    job_token: ProtocolJob | None = None
+    action_token: ProtocolJob | None = None
+    journal_id: JournalID | None = None
 
 
 class MineResult(MineReceipt):
@@ -234,6 +251,8 @@ class MineTick(BaseModel):
     boot_id: str | None = Field(
         default=None, min_length=1, max_length=100, pattern=r"^[0-9:]+$"
     )
+    journal_protocol: Literal[2] | None = None
+    journal_id: JournalID | None = None
 
 
 class MineInstruction(MineReceipt):
@@ -245,3 +264,4 @@ class MineInstruction(MineReceipt):
     boot_id: str | None = None
     run_id: str
     access: bool = False
+    previous: MineReceipt | None = None

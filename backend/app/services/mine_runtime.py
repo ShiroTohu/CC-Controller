@@ -1,6 +1,7 @@
 """Mine lifecycle and the durable, single-action turtle protocol."""
 
 from functools import lru_cache
+from json import dumps
 from time import time
 from typing import Literal
 from uuid import uuid4
@@ -27,7 +28,9 @@ from app.schemas.mining import (
     MinePoint,
     MinePose,
     MineProgress,
+    MineReceipt,
     MineTick,
+    ResolveMineAction,
 )
 from app.schemas.mining_access import (
     MAX_ACCESS_DIGS,
@@ -219,7 +222,11 @@ def live_blocker(tick: MineTick | None) -> str | None:
         return "No supported chunk loader configured on this server"
     if tick is None:
         return "Waiting for live mining telemetry"
-    if not tick.journal_ok:
+    if tick.journal_protocol != 2 or tick.journal_id is None:
+        return "Update the turtle controller to use the durable Mine journal"
+    if not tick.journal_ok or (
+        tick.receipt and tick.receipt.journal_id != tick.journal_id
+    ):
         return "Turtle action journal unavailable"
     if not tick.available:
         return "Turtle is busy"
@@ -460,6 +467,81 @@ def control_mine(session, scope, job_id, action, tick):
     return summarize(job)
 
 
+def mine_recovery(session, scope, job_id):
+    job = require_mine_job(session, scope, job_id)
+    action = _latest_action(session, job)
+    if action is None or action.status != MineActionStatus.UNCERTAIN:
+        raise HTTPException(409, "No uncertain Mine action to resolve")
+    issued = MineInstruction.model_validate_json(action.request_json)
+    return {
+        "job_token": job.protocol_id,
+        "sequence": action.sequence,
+        "kind": issued.kind,
+        "action_token": issued.action_token,
+        "target": issued.target,
+        "evidence": action.result_json,
+    }
+
+
+def abandon_uncertain_action(session, scope, job_id, data: ResolveMineAction, tick):
+    lock_mining(session, scope.user.org_id)
+    scope = _refresh_scope(session, scope)
+    job = require_mine_job(session, scope, job_id)
+    action = _latest_action(session, job)
+    if (
+        not action
+        or action.status != MineActionStatus.UNCERTAIN
+        or (job.protocol_id, action.sequence) != (data.job_token, data.sequence)
+        or job.status not in (MineJobStatus.PAUSED, MineJobStatus.CANCELLING)
+    ):
+        raise HTTPException(409, "Mine recovery evidence changed")
+    if tick.journal_protocol != 2 or not tick.available:
+        raise HTTPException(
+            409, "The updated controller must be quiescent to resolve an action"
+        )
+    issued = MineInstruction.model_validate_json(action.request_json)
+    if issued.action_token != data.action_token:
+        raise HTTPException(409, "Mine recovery evidence changed")
+    state = MineRuntime.model_validate_json(job.runtime_json)
+    state.pose = tick.pose
+    if issued.kind == "dig":
+        if issued.access:
+            if issued.target.cell() not in state.charged_access:
+                state.charged_access.append(issued.target.cell())
+        elif job.kind == "quarry":
+            progress = QuarryProgress.model_validate_json(job.progress_json)
+            progress.ambiguous_dig = True
+            progress.candidate = None
+            job.progress_json = progress.model_dump_json()
+        else:
+            progress = MineProgress.model_validate_json(job.progress_json)
+            if all(entry.cell() != issued.target.cell() for entry in progress.resolved):
+                _skip(
+                    progress,
+                    issued.target,
+                    "Operator abandoned an ambiguous dig; never retry",
+                )
+                job.skipped += 1
+            job.progress_json = progress.model_dump_json()
+    job.runtime_json = state.model_dump_json()
+    action.status = MineActionStatus.FAILED
+    action.result_json = dumps(
+        {
+            "resolution": "operator_abandoned",
+            "resolved_by": scope.user.id,
+            "pose": tick.pose.model_dump(),
+            "prior_evidence": action.result_json,
+        }
+    )
+    if job.status == MineJobStatus.CANCELLING:
+        job.status = MineJobStatus.CANCELLED
+        job.reason = "Cancelled after operator resolved the outstanding action"
+    else:
+        _pause(job, "Operator abandoned the uncertain action; confirm Resume")
+    session.commit()
+    return summarize(job)
+
+
 def pause_for_manual(computer_id: int, org_id: int):
     with Session(get_engine()) as session:
         lock_mining(session, org_id)
@@ -504,6 +586,7 @@ def _advance_quarry(progress: QuarryProgress, *, clear: bool):
         progress.protected += 1
     progress.candidate = None
     progress.excavated = False
+    progress.ambiguous_dig = False
     progress.approach_inspections = 0
 
 
@@ -533,7 +616,7 @@ def _settle_quarry_target(job, plan, progress, instruction, result):
                 return
     if clear:
         _advance_quarry(progress, clear=True)
-    elif progress.excavated:
+    elif progress.excavated or progress.ambiguous_dig:
         _pause(job, "Excavated Quarry cell still obstructed; it will not be dug again")
     elif result.observed and (
         result.hazard
@@ -714,7 +797,9 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
             if sweep_target == current or sweep_target in occupied:
                 # The verified turtle pose cannot contain another block.
                 # Another registered device's cell is reserved and protected.
-                if progress.excavated and sweep_target != current:
+                if (
+                    progress.excavated or progress.ambiguous_dig
+                ) and sweep_target != current:
                     _pause(job, "Another device occupies the excavated Quarry cell")
                     return None
                 _advance_quarry(progress, clear=sweep_target == current)
@@ -848,6 +933,10 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         boot_id=tick.boot_id,
         run_id=state.run_id,
         access=access_dig,
+        job_token=job.protocol_id,
+        action_token=uuid4().hex,
+        journal_id=tick.journal_id,
+        previous=tick.receipt,
     )
     session.add(
         MineAction(
@@ -859,6 +948,37 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
     return instruction
 
 
+def _receipt_key(receipt):
+    return (
+        receipt.job_id,
+        receipt.sequence,
+        receipt.job_token,
+        receipt.action_token,
+        receipt.journal_id,
+    )
+
+
+def _matches_receipt(issued, receipt):
+    return (
+        issued is not None
+        and issued.job_token is not None
+        and issued.action_token is not None
+        and issued.journal_id is not None
+        and receipt is not None
+        and _receipt_key(issued) == _receipt_key(receipt)
+    )
+
+
+def _acknowledgement(receipt):
+    return MineReceipt(
+        job_id=receipt.job_id,
+        sequence=receipt.sequence,
+        job_token=receipt.job_token,
+        action_token=receipt.action_token,
+        journal_id=receipt.journal_id,
+    ).model_dump()
+
+
 def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
     with Session(get_engine()) as session:
         if not unfinished_mine(session, device.id):
@@ -867,11 +987,15 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
                 job = session.get(MineJob, tick.result.job_id)
                 if job and job.computer_id == device.id and job.status in FINISHED:
                     action = session.get(MineAction, (job.id, tick.result.sequence))
-                    if action and action.status not in OPEN_ACTION:
-                        response["ack"] = {
-                            "job_id": job.id,
-                            "sequence": action.sequence,
-                        }
+                    if (
+                        action
+                        and action.status not in OPEN_ACTION
+                        and _matches_receipt(
+                            MineInstruction.model_validate_json(action.request_json),
+                            tick.result,
+                        )
+                    ):
+                        response["ack"] = _acknowledgement(tick.result)
             return response, []
         policy(session)
         lock_mining(session, device.org_id)
@@ -899,11 +1023,23 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
         progress = progress_type.model_validate_json(job.progress_json)
         journal = _latest_action(session, job)
         result, instruction, observations = tick.result, None, []
+        execute = False
+        issued = (
+            MineInstruction.model_validate_json(journal.request_json)
+            if journal
+            else None
+        )
         if (
             journal
             and journal.status in OPEN_ACTION
-            and result
-            and (result.job_id, result.sequence) == (job.id, journal.sequence)
+            and _matches_receipt(issued, result)
+            and (
+                journal.armed
+                or (
+                    journal.status == MineActionStatus.UNCERTAIN
+                    and result.status == "stopped"
+                )
+            )
         ):
             observations = _settle(
                 session, device, job, journal, state, plan, progress, result
@@ -911,20 +1047,22 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
         outstanding = journal is not None and journal.status in OPEN_ACTION
         reconcile = None
         if outstanding:
-            issued = MineInstruction.model_validate_json(journal.request_json)
-            if (
-                journal.status == MineActionStatus.PENDING
-                and issued.expires_at_ms + 10_000 < time() * 1000
+            if journal.status == MineActionStatus.PENDING and (
+                (not journal.armed and job.status != MineJobStatus.RUNNING)
+                or issued.expires_at_ms + 10_000 < time() * 1000
             ):
-                _invalidate(session, job, "Action acknowledgement expired")
+                _invalidate(session, job, "Outstanding action needs reconciliation")
             if (
                 journal.status == MineActionStatus.UNCERTAIN
-                and issued.boot_id == tick.boot_id
+                and issued.journal_id is not None
+                and issued.journal_id == tick.journal_id
             ):
                 reconcile = {
-                    "job_id": job.id,
-                    "sequence": journal.sequence,
-                    "boot_id": issued.boot_id,
+                    **_acknowledgement(issued),
+                    "previous": issued.previous.model_dump()
+                    if issued.previous
+                    else None,
+                    "armed": journal.armed,
                 }
         if (
             tick.stop_job == job.id
@@ -934,7 +1072,10 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
             _pause(job, "Stopped on the turtle; confirm Resume")
         if job.status == MineJobStatus.CANCELLING and not outstanding:
             job.status, job.reason = MineJobStatus.CANCELLED, "Cancelled"
-        if job.status == MineJobStatus.RUNNING and not outstanding:
+        if job.status == MineJobStatus.RUNNING and (
+            not outstanding
+            or (not journal.armed and journal.status == MineActionStatus.PENDING)
+        ):
             blocker = live_blocker(tick)
             if blocker or not executor_idle:
                 _pause(job, blocker or "Another executor owns this turtle")
@@ -943,16 +1084,27 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
             elif tick.pose != state.pose:
                 _pause(job, "Turtle pose changed; confirm Resume")
             elif tick.bound_job == job.id and tick.probe is None:
-                instruction = _next_instruction(
-                    session, job, state, plan, progress, tick, journal
-                )
+                if not outstanding:
+                    instruction = _next_instruction(
+                        session, job, state, plan, progress, tick, journal
+                    )
+                elif _matches_receipt(issued, tick.receipt) and (
+                    tick.journal_id == issued.journal_id
+                    and issued.expires_at_ms > time() * 1000
+                ):
+                    # This commit is the fence: after it, absence from disk
+                    # can never establish that the native action didn't run.
+                    journal.armed = execute = True
+                    instruction = issued
         response = {
             "active": job.status == MineJobStatus.RUNNING or outstanding,
             "job_id": job.id if job.status not in FINISHED else None,
+            "job_token": job.protocol_id if job.status not in FINISHED else None,
             "run_id": state.run_id,
             "loader_side": state.loader_side if job.status not in FINISHED else None,
             "loader_item": state.loader_item if job.status not in FINISHED else None,
             "action": instruction.model_dump(mode="json", exclude_none=True)
+            | {"execute": execute}
             if instruction
             else None,
             "reconcile": reconcile,
@@ -963,9 +1115,9 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
             journal
             and result
             and journal.status not in OPEN_ACTION
-            and (result.job_id, result.sequence) == (job.id, journal.sequence)
+            and _matches_receipt(issued, result)
         ):
-            response["ack"] = {"job_id": job.id, "sequence": journal.sequence}
+            response["ack"] = _acknowledgement(result)
         job.runtime_json = state.model_dump_json()
         job.progress_json = progress.model_dump_json()
         if isinstance(progress, QuarryProgress):

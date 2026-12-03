@@ -72,6 +72,7 @@ def initialize_schema(target):
         migrate_computer_fuel,
         migrate_mine_job_access,
         migrate_mine_job_kind,
+        migrate_mine_protocol_identity,
         migrate_ownership,
     )
 
@@ -80,6 +81,7 @@ def initialize_schema(target):
     migrate_computer_fuel(target)
     migrate_mine_job_kind(target)
     migrate_mine_job_access(target)
+    migrate_mine_protocol_identity(target)
 
 
 def get_session():

@@ -134,6 +134,7 @@ class QuarryProgress(BaseModel):
     protected: int = Field(default=0, ge=0, le=MAX_QUARRY_CELLS)
     candidate: BlockType | None = None
     excavated: bool = False
+    ambiguous_dig: bool = False
     approach_inspections: int = Field(default=0, ge=0)
 
     @property

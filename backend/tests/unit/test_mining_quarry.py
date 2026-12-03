@@ -2,7 +2,11 @@ import pytest
 from pydantic import ValidationError
 from sqlmodel import create_engine
 
-from app.core.migrations import migrate_mine_job_access, migrate_mine_job_kind
+from app.core.migrations import (
+    migrate_mine_job_access,
+    migrate_mine_job_kind,
+    migrate_mine_protocol_identity,
+)
 from app.schemas.mining_quarry import MAX_QUARRY_CELLS, MiningChunk, QuarryPlan
 from app.services.mine_planner import key, routes
 from app.services.mining_quarry import (
@@ -106,11 +110,24 @@ def test_old_job_discriminator_migrates_as_mine_without_rewriting_actions():
     for _ in range(2):
         migrate_mine_job_kind(engine)
         migrate_mine_job_access(engine)
+        migrate_mine_protocol_identity(engine)
     with engine.connect() as connection:
         assert connection.exec_driver_sql(
             "SELECT id, kind, plan_json, access_json FROM minejob"
         ).one() == (7, "mine", "prior-plan", None)
-        assert connection.exec_driver_sql("SELECT * FROM mineaction").one() == (7, 12)
+        assert (
+            len(
+                connection.exec_driver_sql(
+                    "SELECT protocol_id FROM minejob"
+                ).scalar_one()
+            )
+            == 32
+        )
+        assert connection.exec_driver_sql("SELECT * FROM mineaction").one() == (
+            7,
+            12,
+            True,
+        )
     engine.dispose()
 
 

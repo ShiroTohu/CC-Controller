@@ -34,7 +34,14 @@ def register(socket, **extra):
     assert socket.receive_json()["message"] == "registered"
 
 
-def tick(socket, **extra):
+def receipt(instruction):
+    return {
+        key: instruction[key]
+        for key in ("job_id", "sequence", "job_token", "action_token", "journal_id")
+    }
+
+
+def raw_tick(socket, **extra):
     socket.send_json(
         {
             "message": "mine_tick",
@@ -48,6 +55,9 @@ def tick(socket, **extra):
                 "right_locked": True,
                 "journal_ok": True,
                 "boot_id": "123:456",
+                "journal_protocol": 2,
+                "journal_id": "123:456:1",
+                "receipt": getattr(socket, "_mine_receipt", None),
                 **extra,
             },
         }
@@ -55,6 +65,20 @@ def tick(socket, **extra):
     message = socket.receive_json()
     assert message["message"] == "mine_state", message
     return message["data"]
+
+
+def tick(socket, **extra):
+    """Drive the durable prepare handshake for normal simulator actions."""
+    response = raw_tick(socket, **extra)
+    pending = response.get("action")
+    if pending and not pending["execute"]:
+        socket._mine_receipt = receipt(pending)
+        armed = raw_tick(
+            socket, **(extra | {"result": None, "receipt": socket._mine_receipt})
+        )
+        assert armed["action"]["execute"] is True, armed
+        return response | armed
+    return response
 
 
 def mine_post(client, executor, socket, path, data, **live):
@@ -75,15 +99,14 @@ def draft(computer_id=77, target=TARGET):
 
 def result(instruction, observed, status="ok"):
     return {
-        "job_id": instruction["job_id"],
-        "sequence": instruction["sequence"],
+        **receipt(instruction),
         "status": status,
         "pose": POSE,
         "observed": observed,
     }
 
 
-def begin(client, executor, socket):
+def begin(client, executor, socket, *, arm=True):
     created = mine_post(client, executor, socket, JOBS, draft())
     assert created.status_code == 200, created.text
     job = created.json()
@@ -96,7 +119,7 @@ def begin(client, executor, socket):
     )
     assert resumed.status_code == 200, resumed.text
     assert resumed.json()["status"] == "running"
-    instruction = tick(socket, bound_job=job["id"])["action"]
+    instruction = (tick if arm else raw_tick)(socket, bound_job=job["id"])["action"]
     assert instruction["kind"] == "inspect" and instruction["target"] == TARGET
     return job["id"], path, instruction
 
@@ -329,27 +352,117 @@ def test_restart_requires_resume_and_recovers_a_persisted_native_result(
         assert summary["status"] == "completed" and summary["mined"] == 1
 
 
-def test_expired_unreceived_action_needs_same_boot_evidence(
-    client, configured, monkeypatch
+@pytest.mark.parametrize("prepared_locally", [False, True])
+def test_reboot_of_unarmed_action_checks_the_durable_receipt(
+    client, configured, prepared_locally
 ):
-    epoch = 1000
-    monkeypatch.setattr("app.services.mine_runtime.time", lambda: epoch)
     with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
         register(socket)
-        job, path, inspect = begin(client, executor, socket)
+        job, path, inspect = begin(client, executor, socket, arm=False)
+        assert inspect["execute"] is False
         assert (
             client.post(path + SCOPE, json={"action": "cancel"}).json()["status"]
             == "cancelling"
         )
-        epoch += 16
-        lost = tick(socket, bound_job=job, boot_id="987:654")
+    with device_connect(client, 77) as socket:
+        register(socket)
+        lost = raw_tick(socket, bound_job=job, journal_id="987:654", boot_id="987:654")
         assert lost["active"] and lost["reconcile"] is None and lost["action"] is None
-        recovery = tick(socket, bound_job=job)["reconcile"]
-        assert recovery == {
-            "job_id": job,
-            "sequence": inspect["sequence"],
-            "boot_id": "123:456",
-        }
+        recovery = raw_tick(
+            socket,
+            bound_job=job,
+            boot_id="987:654",
+            receipt=receipt(inspect) if prepared_locally else None,
+        )["reconcile"]
+        assert recovery == (receipt(inspect) | {"previous": None, "armed": False})
         settled = tick(socket, bound_job=job, result=result(inspect, None, "stopped"))
         assert settled["ack"]["sequence"] == inspect["sequence"]
         assert client.get(JOBS + SCOPE).json()[0]["status"] == "cancelled"
+
+
+def test_armed_dig_with_lost_journal_requires_quiescent_operator_abandonment(
+    client, session, configured
+):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        job, control, inspect = begin(client, executor, socket)
+        dig = tick(socket, bound_job=job, result=result(inspect, "minecraft:stone"))[
+            "action"
+        ]
+        assert dig["execute"] and dig["kind"] == "dig"
+        recover_mines(session.get_bind())
+        rebooted = raw_tick(socket, bound_job=job, journal_id="987:654", receipt=None)
+        assert (
+            rebooted["active"]
+            and rebooted["reconcile"] is None
+            and not rebooted["action"]
+        )
+        recovery_path = f"{JOBS}/{job}/reconcile"
+        evidence = client.get(recovery_path + SCOPE).json()
+        assert evidence["target"] == TARGET
+        decision = {
+            key: evidence[key] for key in ("job_token", "action_token", "sequence")
+        } | {"abandon": True}
+        blocked = mine_post(
+            client,
+            executor,
+            socket,
+            recovery_path,
+            decision,
+            journal_id="987:654",
+            receipt=None,
+            available=False,
+        )
+        assert blocked.status_code == 409 and "quiescent" in blocked.text
+        assert (
+            mine_post(
+                client,
+                executor,
+                socket,
+                recovery_path,
+                decision,
+                journal_id="987:654",
+                receipt=None,
+            ).status_code
+            == 200
+        )
+        assert (
+            mine_post(
+                client,
+                executor,
+                socket,
+                control,
+                {"action": "resume"},
+                journal_id="987:654",
+                receipt=None,
+            ).status_code
+            == 200
+        )
+        state = raw_tick(socket, bound_job=job, journal_id="987:654", receipt=None)
+        assert not state["active"] and not state["action"]
+        (summary,) = client.get(JOBS + SCOPE).json()
+    assert (
+        summary["status"] == "completed"
+        and summary["mined"] == 0
+        and summary["skipped"] == 1
+    )
+
+
+def test_legacy_public_id_reuse_never_admits_a_previous_job_receipt(client, configured):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        old_job, _, old_action = begin(client, executor, socket)
+        old_result = result(old_action, "minecraft:air")
+        assert tick(socket, bound_job=old_job, result=old_result)["ack"]
+    assert client.delete("/api/v1/computers/77" + SCOPE).status_code == 204
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        socket._mine_receipt = receipt(old_action)
+        new_job, _, new_action = begin(client, executor, socket)
+        assert new_job == old_job and new_action["sequence"] == old_action["sequence"]
+        assert new_action["job_token"] != old_action["job_token"]
+        stale = raw_tick(socket, bound_job=new_job, result=old_result)
+        assert stale["active"] and stale["action"] is None and "ack" not in stale
+        assert tick(
+            socket, bound_job=new_job, result=result(new_action, "minecraft:air")
+        )["ack"]
