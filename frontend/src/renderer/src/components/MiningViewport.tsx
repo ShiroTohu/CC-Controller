@@ -1,5 +1,5 @@
 /* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import type { RefObject } from 'react'
 import { useThree } from '@react-three/fiber'
 import { BoxGeometry, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Vector2 } from 'three'
@@ -13,6 +13,20 @@ import { TERRAIN_CHUNK_SIZE as CHUNK_SIZE } from '../lib/terrainMeshing'
 import { areaVolumeError } from '../lib/miningArea'
 import type { MiningAreaVolume } from '../lib/miningArea'
 import { chunkKey } from '../lib/chunkSelection'
+import {
+  AuthoredOverlay,
+  BlocksOverlay,
+  LoopCutOverlay,
+  SelectedElements
+} from './MiningViewportOverlay'
+import { useMiningViewportGestures } from './useMiningViewportGestures'
+import type { MiningViewportDraft } from './useMiningViewportGestures'
+
+export type {
+  MiningViewportDraft,
+  MiningViewportEdit,
+  MiningViewportShape
+} from './useMiningViewportGestures'
 
 const paintColor = '#72e3ff'
 const keepColor = '#ff86a7'
@@ -24,19 +38,28 @@ export function MiningViewport({
   brush,
   onPick,
   area,
-  anchor
+  anchor,
+  draft
 }: {
   enabled: boolean
-  selection: MineSelection
+  selection: Pick<MineSelection, 'painted' | 'keep'> &
+    Partial<Pick<MineSelection, 'cuboids' | 'include_unmapped'>>
   editor?: { cube: MineCuboid; index: number | null }
   brush: MineBrush
   onPick: (block: BlockData) => void
   area?: MiningAreaVolume
   anchor: RefObject<(() => MinePoint) | null>
+  draft?: MiningViewportDraft
 }): React.JSX.Element | null {
   const get = useThree((state) => state.get)
   const canvas = useThree((state) => state.gl.domElement)
+  const getCamera = useCallback(() => get().camera, [get])
   const pick = useMemo(() => createBlockPicker(VIEW_DISTANCE), [])
+  const picking =
+    enabled &&
+    !area &&
+    (!draft ||
+      (draft.mode === 'edit' && !!draft.draftId && draft.brushActive && !draft.loopCutActive))
   useEffect(() => {
     anchor.current = () => {
       const { controls, camera } = get()
@@ -48,7 +71,7 @@ export function MiningViewport({
     }
   }, [anchor, get])
   useEffect(() => {
-    if (!enabled || area) return
+    if (!picking) return
     let stroke: { pointer: number; visited: Set<string> } | null = null
     const pointer = new Vector2()
     const finish = (): void => {
@@ -107,7 +130,7 @@ export function MiningViewport({
       window.removeEventListener('blur', finish)
       finish()
     }
-  }, [area, brush, canvas, enabled, get, onPick, pick])
+  }, [brush, canvas, get, onPick, pick, picking])
 
   const painted = useMemo(() => {
     const kept = new Set(selection.keep.map(minePointKey))
@@ -139,15 +162,63 @@ export function MiningViewport({
   }
   return (
     <group aria-label="Mining preview">
-      {selection.cuboids.map((cube, index) =>
-        index === editor?.index ? null : <CubeOutline key={index} cube={cube} color={paintColor} />
-      )}
-      {editor && !cubeBoundsError(editor.cube) && (
-        <CubeOutline cube={editor.cube} color="#ffd981" preview />
+      {draft ? (
+        <DraftViewport draft={draft} canvas={canvas} getCamera={getCamera} />
+      ) : (
+        <>
+          {selection.cuboids?.map((cube, index) =>
+            index === editor?.index ? null : (
+              <CubeOutline key={index} cube={cube} color={paintColor} />
+            )
+          )}
+          {editor && !cubeBoundsError(editor.cube) && (
+            <CubeOutline cube={editor.cube} color="#ffd981" preview />
+          )}
+        </>
       )}
       <CellOutlines cells={painted} color={paintColor} />
       <CellOutlines cells={selection.keep} color={keepColor} />
     </group>
+  )
+}
+
+function DraftViewport({
+  draft,
+  canvas,
+  getCamera
+}: {
+  draft: MiningViewportDraft
+  canvas: HTMLCanvasElement
+  getCamera: Parameters<typeof useMiningViewportGestures>[1]
+}): React.JSX.Element {
+  const activeShape = draft.shapes.find(({ id }) => id === draft.activeShapeId)
+  const { cut, extruded, selection } = useMiningViewportGestures(
+    canvas,
+    getCamera,
+    draft,
+    activeShape
+  )
+  const edit = draft.mode === 'edit'
+  return (
+    <>
+      {edit && draft.display === 'blocks'
+        ? draft.runs && <BlocksOverlay runs={draft.runs} />
+        : draft.shapes.map((shape) =>
+            shape.id !== draft.boxPreview?.replacesShapeId ? (
+              <AuthoredOverlay
+                key={shape.id}
+                surface={shape.surface}
+                active={shape === activeShape}
+              />
+            ) : null
+          )}
+      {edit && draft.boxPreview && <AuthoredOverlay surface={draft.boxPreview.surface} preview />}
+      {edit && cut && <LoopCutOverlay axis={cut.axis} slabs={cut.slabs} />}
+      {edit && extruded && <AuthoredOverlay surface={extruded} preview />}
+      {edit && activeShape && selection.length > 0 && (
+        <SelectedElements mesh={activeShape.surface.mesh} elements={selection} />
+      )}
+    </>
   )
 }
 
@@ -187,6 +258,39 @@ function CubeOutline({
 }
 
 function CellOutlines({ cells, color }: { cells: MinePoint[]; color: string }): React.JSX.Element {
+  const groups = useMemo(() => {
+    const result = new Map<string, { origin: MinePoint; cells: MinePoint[] }>()
+    for (const cell of cells) {
+      const origin = {
+        x: Math.floor(cell.x / CHUNK_SIZE) * CHUNK_SIZE,
+        y: Math.floor(cell.y / CHUNK_SIZE) * CHUNK_SIZE,
+        z: Math.floor(cell.z / CHUNK_SIZE) * CHUNK_SIZE
+      }
+      const key = minePointKey(origin)
+      const group = result.get(key)
+      if (group) group.cells.push(cell)
+      else result.set(key, { origin, cells: [cell] })
+    }
+    return result
+  }, [cells])
+  return (
+    <>
+      {[...groups].map(([key, group]) => (
+        <LocalCellOutlines key={key} {...group} color={color} />
+      ))}
+    </>
+  )
+}
+
+function LocalCellOutlines({
+  cells,
+  color,
+  origin
+}: {
+  cells: MinePoint[]
+  color: string
+  origin: MinePoint
+}): React.JSX.Element {
   const geometry = useMemo(() => {
     const box = new BoxGeometry(1.016, 1.016, 1.016)
     const edges = new EdgesGeometry(box)
@@ -195,9 +299,9 @@ function CellOutlines({ cells, color }: { cells: MinePoint[]; color: string }): 
     let i = 0
     for (const cell of cells) {
       for (let j = 0; j < local.count; j++) {
-        positions[i++] = cell.x + local.getX(j)
-        positions[i++] = cell.y + local.getY(j)
-        positions[i++] = cell.z + local.getZ(j)
+        positions[i++] = cell.x - origin.x + local.getX(j)
+        positions[i++] = cell.y - origin.y + local.getY(j)
+        positions[i++] = cell.z - origin.z + local.getZ(j)
       }
     }
     const merged = new BufferGeometry()
@@ -205,11 +309,22 @@ function CellOutlines({ cells, color }: { cells: MinePoint[]; color: string }): 
     edges.dispose()
     box.dispose()
     return merged
-  }, [cells])
+  }, [cells, origin])
   useEffect(() => () => geometry.dispose(), [geometry])
   return (
-    <lineSegments geometry={geometry} renderOrder={14} raycast={() => null}>
-      <lineBasicMaterial color={color} depthTest={false} depthWrite={false} toneMapped={false} />
+    <lineSegments
+      position={[origin.x, origin.y, origin.z]}
+      geometry={geometry}
+      renderOrder={14}
+      raycast={() => null}
+    >
+      <lineBasicMaterial
+        transparent
+        color={color}
+        depthTest={false}
+        depthWrite={false}
+        toneMapped={false}
+      />
     </lineSegments>
   )
 }

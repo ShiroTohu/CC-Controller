@@ -3,8 +3,6 @@ import {
   IconPointer2,
   IconGrid3x3,
   IconBoxOff,
-  IconDimensions,
-  IconCubePlus,
   IconZoomIn,
   IconArrowsMove,
   IconDeviceGamepad3,
@@ -12,6 +10,8 @@ import {
 } from '@tabler/icons-react'
 import type { CameraNavigationRequest } from '../lib/cameraNavigation'
 import type { ViewportTool } from '../lib/chunkSelection'
+import { MiningEditTools, MiningModeControl } from './MiningViewportControls'
+import type { MiningViewportControls } from './MiningViewportControls'
 
 /** Camera navigation on the right; reserved editing tools on the left. */
 export function ViewportIconMenu({
@@ -21,6 +21,7 @@ export function ViewportIconMenu({
   tool = 'cursor',
   onToolChange,
   onAddCube,
+  mining,
   onManualControl,
   manualActive = false,
   manualDisabled = false
@@ -31,6 +32,7 @@ export function ViewportIconMenu({
   tool?: ViewportTool
   onToolChange?: (tool: ViewportTool) => void
   onAddCube?: () => void
+  mining?: MiningViewportControls
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -52,6 +54,8 @@ export function ViewportIconMenu({
       current.button.releasePointerCapture(current.pointerId)
   }, [])
   const enabled = placement === 'gizmo' && !!onNavigate
+  const miningControls =
+    placement === 'left' && tool === 'mine' && !manualActive ? mining : undefined
   useEffect(() => {
     if (!enabled) finishDrag()
     window.addEventListener('blur', finishDrag)
@@ -65,9 +69,7 @@ export function ViewportIconMenu({
       ? [
           { label: 'Cursor', icon: IconPointer2 },
           { label: 'Chunk select', icon: IconGrid3x3 },
-          { label: 'Mine', icon: IconBoxOff },
-          { label: 'Scale', icon: IconDimensions },
-          { label: 'Add cube', icon: IconCubePlus }
+          { label: 'Mine', icon: IconBoxOff }
         ]
       : [
           { label: 'Zoom', icon: IconZoomIn },
@@ -131,10 +133,10 @@ export function ViewportIconMenu({
         buttons[next].focus()
       }}
     >
+      {miningControls && <MiningModeControl {...miningControls} />}
       {tools.map(({ label, icon: Icon }, index) => {
         const leftTool = (['cursor', 'chunk-select', 'mine'] as const)[index]
-        const leftAvailable =
-          index === 0 || Boolean(leftTool && onToolChange) || (index === 4 && !!onAddCube)
+        const leftAvailable = index === 0 || Boolean(leftTool && onToolChange)
         return (
           <button
             key={index}
@@ -168,11 +170,7 @@ export function ViewportIconMenu({
                     ? 'Chunk select — left-drag to toggle; Shift-click to fill; right-click for options'
                     : index === 2 && onToolChange
                       ? 'Mine — open the Mining pane'
-                      : index === 4
-                        ? onAddCube
-                          ? 'Add cube — open an editable preview'
-                          : 'Add cube — requires Mine and no open preview'
-                        : `${label} — not implemented yet`
+                      : label
             }
             tabIndex={focused === index ? 0 : -1}
             onFocus={() => setFocused(index)}
@@ -210,7 +208,6 @@ export function ViewportIconMenu({
             onClick={(event) => {
               if (placement === 'left') {
                 if (leftTool) onToolChange?.(leftTool)
-                else if (index === 4) onAddCube?.()
                 return
               }
               if (!enabled) return
@@ -241,6 +238,9 @@ export function ViewportIconMenu({
           </button>
         )
       })}
+      {placement === 'left' && tool === 'mine' && !manualActive && (
+        <MiningEditTools controls={miningControls} legacyAddCube={onAddCube} />
+      )}
       {placement === 'left' && onManualControl && (
         <div className="viewport-turtle-tools" role="group" aria-label="Turtle tools">
           <button
