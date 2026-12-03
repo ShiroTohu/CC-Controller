@@ -1,5 +1,6 @@
 import type { BlockData } from '../components/BlockData'
 import { APIError, api } from './api'
+import { BlockEdits, blockIndex, materializeBlocks } from './blockStore'
 
 export interface Section {
   x: number
@@ -49,9 +50,10 @@ export function terrainChunks(
   disconnect: () => void
   clear: () => void
 } {
-  const cache = new Map<string, TerrainChunk>()
+  const revisions = new Map<string, string>()
   const pending = new Map<string, VersionedSection>()
   const indexed = new Set<string>()
+  let terrain = blockIndex([])
   let active = new Set<string>()
   let generation = 0
   let epoch = 0
@@ -64,12 +66,12 @@ export function terrainChunks(
   let working = false
   let connected = false
 
-  const emit = (): void => {
-    const blocks: BlockData[] = []
-    for (const chunk of cache.values()) {
-      for (const block of chunk.blocks) blocks.push(block)
-    }
-    publish(blocks)
+  const publishEdits = (edits: BlockEdits): void => {
+    const next = edits.commit()
+    if (next === terrain) return
+    // Keep the flat view tied to the same section maps used by the mesher and skylight.
+    terrain = next
+    publish(materializeBlocks(terrain))
   }
 
   const loadIndex = async (requestEpoch: number): Promise<void> => {
@@ -80,7 +82,7 @@ export function terrainChunks(
     if (requestEpoch !== epoch) return
     for (const chunk of page.chunks) {
       const key = sectionKey(chunk)
-      if (cache.get(key)?.revision === chunk.revision) continue
+      if (revisions.get(key) === chunk.revision) continue
       indexed.add(key)
       if (!pending.has(key)) pending.set(key, chunk)
     }
@@ -129,18 +131,19 @@ export function terrainChunks(
           x,
           y,
           z,
-          revision: cache.get(sectionKey({ x, y, z }))?.revision
+          revision: revisions.get(sectionKey({ x, y, z }))
         }))
       })
       if (requestEpoch !== epoch) return
       for (const chunk of batch) indexed.delete(sectionKey(chunk))
-      let geometryChanged = false
+      const edits = new BlockEdits(terrain)
       for (const chunk of response.chunks) {
         const key = sectionKey(chunk)
-        geometryChanged ||= !!(chunk.blocks.length || cache.get(key)?.blocks.length)
-        cache.set(key, chunk)
+        if (revisions.get(key) === chunk.revision) continue
+        revisions.set(key, chunk.revision)
+        edits.replaceChunk(key, chunk.blocks)
       }
-      if (geometryChanged) emit()
+      publishEdits(edits)
     } catch (error) {
       if (requestEpoch !== epoch || (error instanceof APIError && error.status === 401)) return
       delay = 1000
@@ -201,30 +204,30 @@ export function terrainChunks(
     change(data) {
       if (!connected || data.generation !== generation) return
       receivedWatch = true
-      let geometryChanged = false
+      const edits = new BlockEdits(terrain)
       for (const chunk of data.chunks) {
         const key = sectionKey(chunk)
         if (!active.has(key)) continue
         if (chunk.revision.endsWith(':0')) {
-          geometryChanged ||= !!cache.get(key)?.blocks.length
-          cache.delete(key)
+          if (revisions.delete(key)) edits.replaceChunk(key, [])
           pending.delete(key)
           indexed.delete(key)
-        } else if (cache.get(key)?.revision !== chunk.revision) {
+        } else if (revisions.get(key) !== chunk.revision) {
           pending.set(key, chunk)
         } else {
           pending.delete(key)
           indexed.delete(key)
         }
       }
-      if (geometryChanged) emit()
+      publishEdits(edits)
       void drain()
     },
     disconnect,
     clear() {
       disconnect()
-      cache.clear()
-      emit()
+      revisions.clear()
+      terrain = blockIndex([])
+      publish(materializeBlocks(terrain))
     }
   }
 }

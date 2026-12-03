@@ -81,6 +81,40 @@ try {
     setTimeout(() => resolve(document.querySelector('#test-status').dataset.blocks),250);
   })`)
   assert.equal(privacy, '0')
+  const loaded = new Promise((resolve) => {
+    function onMessage(raw) {
+      if (JSON.parse(raw).method !== 'Page.loadEventFired') return
+      socket.off('message', onMessage)
+      resolve()
+    }
+    socket.on('message', onMessage)
+  })
+  await command('Page.enable')
+  await command('Page.navigate', { url: `${web}/tests/live-map.html?versioned` })
+  await loaded
+  const versioned = await evaluate(`new Promise((resolve, reject) => {
+    const deadline = performance.now() + 10000
+    let nearby
+    let nearbyCells
+    function check() {
+      const meshes = window.testScene?.children.filter(object => object.userData.terrainChunk) ?? []
+      const near = meshes.find(object => object.userData.blocks[0].x < 16)
+      const far = meshes.find(object => object.userData.blocks[0].x >= 320)
+      if (!nearby && near && window.releaseDistantChunk) {
+        nearby = near.geometry
+        nearbyCells = window.testBlockIndex.chunks.get('0,3,0')
+        window.releaseDistantChunk()
+      }
+      if (nearby && far) return resolve({
+        retained: near?.geometry === nearby,
+        indexed: window.testBlockIndex.chunks.get('0,3,0') === nearbyCells
+      })
+      if (performance.now() > deadline) return reject(new Error('Versioned terrain did not load'))
+      requestAnimationFrame(check)
+    }
+    check()
+  })`)
+  assert.deepEqual(versioned, { retained: true, indexed: true }, 'Distant terrain must reuse nearby chunk data and geometry')
   assert.deepEqual(errors, [])
   console.log('Live map browser stress passed:', JSON.stringify(result))
 } finally {

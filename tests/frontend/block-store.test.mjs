@@ -30,6 +30,28 @@ test('negative and world-border coordinates have distinct chunk-local addresses'
   assert.equal(materializeBlocks(index).length,4)
 })
 
+test('versioned section replacement preserves unrelated cells and drops omitted blocks', () => {
+  const original = [cell(-2), cell(-1), cell(16)]
+  const before = blockIndex(original)
+  const unchanged = new BlockEdits(before)
+  unchanged.replaceChunk('-1,3,0', [{ ...original[1] }, { ...original[0] }])
+  assert.equal(unchanged.commit(), before)
+
+  const edits = new BlockEdits(before)
+  edits.replaceChunk('-1,3,0', [cell(-2, 63, 0, 'dirt')])
+  const after = edits.commit()
+  assert.deepEqual([...after.changed], ['-1,3,0'])
+  assert.equal(after.chunks.get('1,3,0'), before.chunks.get('1,3,0'))
+  assert.equal(indexedBlock(after, original[0]).name, 'dirt')
+  assert.equal(indexedBlock(after, original[1]), undefined)
+  assert.equal(indexedBlock(before, original[1]), original[1])
+  assert.equal(after.size, 2)
+
+  const remove = new BlockEdits(after)
+  remove.replaceChunk('-1,3,0', [])
+  assert.deepEqual(materializeBlocks(remove.commit()), [original[2]])
+})
+
 test('empty chunk removal/reinsertion matches individual reducer events', () => {
   const events=[
     {message:'block',data:cell(-1)}, {message:'block',data:cell(16)},

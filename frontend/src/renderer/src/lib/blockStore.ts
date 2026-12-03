@@ -106,6 +106,32 @@ export class BlockEdits {
     if (!cells.has(cell)) this.size++
     cells.set(cell, block)
   }
+  /** Replace one complete section from the versioned terrain API. */
+  replaceChunk(id: string, blocks: BlockData[]): void {
+    if (this.finished) throw new Error('Block transaction already committed')
+    const previous = (this.chunks ?? this.base.chunks).get(id)
+    const cells = new Map<number, BlockData>()
+    for (const block of blocks) {
+      if (!isAirBlock(block)) cells.set(cellKey(block), block)
+    }
+    let unchanged = (previous?.size ?? 0) === cells.size
+    if (unchanged) {
+      for (const [key, block] of cells) {
+        const old = previous?.get(key)
+        if (!old || old.name !== block.name || old.direction !== block.direction) {
+          unchanged = false
+          break
+        }
+      }
+    }
+    if (unchanged) return
+
+    this.chunks ||= new Map(this.base.chunks)
+    if (cells.size) this.chunks.set(id, cells)
+    else this.chunks.delete(id)
+    this.edited.set(id, cells)
+    this.size += cells.size - (previous?.size ?? 0)
+  }
   delete(point: { x: number; y: number; z: number }) {
     if (this.finished) throw new Error('Block transaction already committed')
     if (!this.get(point)) return

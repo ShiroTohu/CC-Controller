@@ -14,9 +14,12 @@
       import { BlockHover } from '../src/components/BlockHover'
       import { ViewportStatisticsSampler } from '../src/components/ViewportStatistics'
       import { useWorldStream } from '../src/hooks/useWorldStream'
+      import { blockIndex } from '../src/lib/blockStore'
       import '../src/assets/app.css'
 
       const h = React.createElement
+      const versioned = new URLSearchParams(location.search).has('versioned')
+      const center = { x: 0, y: 3, z: 0 }
       const blocks = Array.from({ length: 50000 }, (_, i) => ({
         x: (i % 224) - 112,
         y: 62,
@@ -26,12 +29,78 @@
       }))
       window.testCloses = []
       window.testBlocks = blocks
+      const sections = [0, 20].map((x) => ({
+        x,
+        y: 3,
+        z: 0,
+        revision: 'shared:1',
+        blocks: Array.from({ length: 256 }, (_, i) => ({
+          x: x * 16 + (i % 16),
+          y: 62,
+          z: Math.floor(i / 16),
+          name: 'stone',
+          direction: null
+        }))
+      }))
+      if (versioned) {
+        const originalFetch = window.fetch.bind(window)
+        const { blocks: _, ...distant } = sections[1]
+        window.fetch = async (url, init) => {
+          const path = new URL(url, location.href).pathname
+          if (path.endsWith('/blocks/chunk-index')) {
+            await new Promise((resolve) => {
+              window.releaseDistantChunk = resolve
+            })
+            return Response.json({ chunks: [distant], next: null })
+          }
+          if (path.endsWith('/blocks/chunks')) {
+            const { chunks } = JSON.parse(init.body)
+            return Response.json({
+              chunks: sections.filter((section) =>
+                chunks.some(
+                  (request) =>
+                    request.x === section.x &&
+                    request.y === section.y &&
+                    request.z === section.z &&
+                    request.revision !== section.revision
+                )
+              )
+            })
+          }
+          return originalFetch(url, init)
+        }
+      }
       window.WebSocket = class {
+        static OPEN = 1
+        readyState = 1
+
         constructor() {
           window.testSocket = this
           queueMicrotask(() => {
             this.onopen?.()
-            this.sendEvent({ message: 'snapshot', data: { blocks, computers: [], logs: [] } })
+            if (versioned) {
+              this.sendEvent({
+                message: 'devices',
+                data: { computers: [], logs: [], terrain: true, anchor: { x: 0, y: 62, z: 0 } }
+              })
+            } else {
+              this.sendEvent({ message: 'snapshot', data: { blocks, computers: [], logs: [] } })
+            }
+          })
+        }
+        send(message) {
+          const { generation, chunks } = JSON.parse(message)
+          this.generation = generation
+          this.sendEvent({
+            message: 'terrain',
+            data: {
+              generation,
+              chunks: chunks.map((section) => ({
+                ...section,
+                revision:
+                  section.x === 0 && section.y === 3 && section.z === 0 ? 'shared:1' : 'shared:0'
+              }))
+            }
           })
         }
         sendEvent(event) {
@@ -48,7 +117,8 @@
         return null
       }
       function Fixture() {
-        const world = useWorldStream(1, 'minecraft:overworld')
+        const world = useWorldStream(1, 'minecraft:overworld', versioned ? center : null)
+        if (versioned) window.testBlockIndex = blockIndex(world.blocks)
         const tooltip = React.useRef(null)
         const [stats, setStats] = React.useState({ blocks: 0 })
         return h(
@@ -61,7 +131,7 @@
               Canvas,
               { camera: { position: [40, 100, 40] }, dpr: 0.5, gl: { antialias: false } },
               h('ambientLight', { intensity: 1 }),
-              h(TerrainBlocks, { blocks: world.blocks }),
+              h(TerrainBlocks, { blocks: world.blocks, caveShading: versioned }),
               h(BlockHover, { blocks: world.blocks, computers: world.computers, tooltip }),
               h(ViewportStatisticsSampler, { onChange: setStats }),
               h(Probe)
