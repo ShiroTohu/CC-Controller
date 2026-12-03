@@ -513,29 +513,6 @@ async function brush(from, to = from) {
     clickCount: 1,
   });
 }
-async function chunkMenu(at) {
-  const position = await screen(at);
-  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...position });
-  await send("Input.dispatchMouseEvent", {
-    type: "mousePressed",
-    ...position,
-    button: "right",
-    buttons: 2,
-    clickCount: 1,
-  });
-  await send("Input.dispatchMouseEvent", {
-    type: "mouseReleased",
-    ...position,
-    button: "right",
-    clickCount: 1,
-  });
-  await wait(`document.querySelector('[aria-label="Chunk actions"]')`);
-}
-const menuItem = (label) =>
-  `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(label)})`;
-const chunkItemDisabled = (label) =>
-  evaluate(`${menuItem(label)}.hasAttribute('data-disabled')`);
-const selectChunkAction = (label) => evaluate(`${menuItem(label)}.click()`);
 const openDetails = (prefix) =>
   evaluate(`(() => {
   const summary = [...document.querySelectorAll('.selected-device-diagnostics summary')].find(row =>
@@ -563,6 +540,7 @@ try {
   await loadPage("Page.navigate", { url: web });
   await text("Boreal");
   await wait(`document.querySelector('.viewport-scene canvas')`);
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Chunk select"]')`), false);
   assert.equal(
     await evaluate(
       `document.querySelector('[aria-label="Filter blocks"]').nextElementSibling.getAttribute('aria-label')`,
@@ -604,7 +582,8 @@ try {
   await mode("object");
   await toggleMiningMode();
   await mode("edit");
-  await click("Edit cube 1");
+  await click("Select shape 1");
+  await click("Scale");
   await text("Selected types: minecraft:stone");
   await click("Eyedropper");
   await brush([29, 0.5, -18]);
@@ -1038,6 +1017,9 @@ try {
   await toggleMiningMode();
   await mode("object");
   await click("New mining job");
+  await mode("edit");
+  const quarryDraft = await draftOption("Mining job 2");
+  assert.notEqual(quarryDraft, searchDraft);
   await addBox([-15, -6, -12], [3, 3, 1]);
   await addBox([-13, -6, -11], [3, 3, 1]);
   await click("Quarry");
@@ -1122,6 +1104,11 @@ try {
   await click("Confirm and start");
   await wait(
     `document.querySelector('[aria-label="Quarry job 103"]')?.textContent.includes("Running")`,
+  );
+  assert.deepEqual(
+    await evaluate(`[...document.querySelector('.mining-draft select').options].map(option => option.value)`),
+    ["", earlierDraft],
+    "Only the exact submitted Quarry draft is retired",
   );
   const [refused, quarry] = await createQuarry();
   assert.equal((await createQuarry()).length, 2);

@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, getCsrfToken } from '../lib/api.ts'
 import type { MinePoint, MineSelection } from '../lib/mineSelection'
-import type { ChunkQuarryPlan, ExactQuarryPlan, MiningDraftRevision, QuarryPlan } from '../lib/miningArea'
+import type {
+  ChunkQuarryPlan,
+  ExactQuarryPlan,
+  MiningDraftRevision,
+  QuarryPlan
+} from '../lib/miningArea'
 import type { AccessCorridor } from '../lib/miningAccess'
 
 export interface MiningCandidate {

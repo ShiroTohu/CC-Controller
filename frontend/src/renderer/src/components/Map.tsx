@@ -7,8 +7,6 @@ import { OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { TerrainBlocks } from './Block'
 import { BlockHover } from './BlockHover'
-import { ChunkContextMenu } from './ChunkContextMenu'
-import { ChunkSelection } from './ChunkSelection'
 import { ManualCamera } from './ManualCamera'
 import { MiningViewport } from './MiningViewport'
 import type { MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
@@ -18,7 +16,7 @@ import { MiningDraftPanel } from './MiningDraftPanel'
 import type { MiningBoxEditor } from './MiningDraftPanel'
 import { MiningJobsPanel } from './MiningJobsPanel'
 import { MiningSearchPanel } from './MiningSearchPanel'
-import { MiningAreaBounds, MiningAreaTypes, MiningExactArea } from './MiningAreaFields'
+import { MiningAreaTypes, MiningExactArea } from './MiningAreaFields'
 import { newMiningId, useScopedMiningDraft } from '../hooks/useMiningDraft'
 import type { MiningDraftMode, MiningDraftReference } from '../hooks/useMiningDraft'
 import { useMiningJobs } from '../hooks/useMiningJobs'
@@ -31,8 +29,7 @@ import {
   validBlockId
 } from '../lib/mineSelection'
 import type { MineBrush, MineCuboid, MinePoint } from '../lib/mineSelection'
-import { footprintError, snapshotArea } from '../lib/miningArea'
-import type { MiningAreaVolume, PinnedMiningArea, QuarryPlan } from '../lib/miningArea'
+import type { ExactQuarryPlan, PinnedMiningArea } from '../lib/miningArea'
 import {
   boxToMesh,
   extrudeMiningElement,
@@ -47,8 +44,7 @@ import {
 import type { MiningGeometry, MiningShape } from '../lib/miningGeometry'
 import type { ViewportMeshSurface } from '../lib/miningViewport'
 import type { BlockData } from './BlockData'
-import { applyChunkBrush, MAX_SELECTED_CHUNKS } from '../lib/chunkSelection'
-import type { ChunkBrushMode, ChunkCoordinate, ViewportTool } from '../lib/chunkSelection'
+import type { ViewportTool } from '../lib/chunkSelection'
 import { manualOcclusionCells } from '../lib/manualView'
 import { useManualControl } from '../hooks/useManualControl'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
@@ -92,11 +88,10 @@ import { blenderMouseNavigation } from '../lib/blenderMouseNavigation'
 
 const NO_MOUSE_ACTIONS = {}
 
-type AreaDraft = { id: number } & (
-  | { source: 'chunks'; volume: MiningAreaVolume; reference: MiningDraftReference | null }
-  | { source: 'exact'; pin: PinnedMiningArea; reference: MiningDraftReference }
-) &
-  ({ kind: 'search' } | { kind: 'quarry'; policy: QuarryPlan['block_policy'] })
+type AreaDraft = { id: number; pin: PinnedMiningArea; reference: MiningDraftReference } & (
+  | { kind: 'search' }
+  | { kind: 'quarry'; policy: ExactQuarryPlan['block_policy'] }
+)
 
 function miningSurface(geometry: MiningGeometry): ViewportMeshSurface {
   const mesh = geometry.kind === 'box' ? boxToMesh(geometry) : geometry
@@ -362,27 +357,13 @@ function Map({
   const gesturePreview = useRef(false)
   const previewOpening = useRef(false)
   const [selectedBlockTypes, setSelectedBlockTypes] = useState<string[]>([])
-  const [chunks, setChunks] = useState<ChunkCoordinate[]>([])
-  const [chunkMessage, setChunkMessage] = useState('')
   const [area, setArea] = useState<AreaDraft | null>(null)
   const nextAreaId = useRef(0)
   useEffect(() => {
     setTool('cursor')
     setSelectedBlockTypes([])
-    setChunks([])
-    setChunkMessage('')
     setArea(null)
   }, [controlUserId, worldId, dimension])
-  const chooseChunk = useCallback((stroke: ChunkCoordinate[], mode: ChunkBrushMode): void => {
-    if (!stroke.length) {
-      setChunkMessage(
-        `Rectangle too large: select at most ${MAX_SELECTED_CHUNKS.toLocaleString()} chunks.`
-      )
-      return
-    }
-    setChunkMessage('')
-    setChunks((current) => applyChunkBrush(current, stroke, mode))
-  }, [])
   const navigation = useRef<((request: CameraNavigationRequest) => void) | null>(null)
   const navigate = useCallback(
     (request: CameraNavigationRequest) => navigation.current?.(request),
@@ -435,7 +416,6 @@ function Map({
     scope
   })
   const manualMode = manual.phase !== 'off'
-  const chunkActive = !manualMode && tool === 'chunk-select' && workspaceView === 'viewport'
   const miningOpen = !manualMode && tool === 'mine'
   const miningActive = miningOpen && workspaceView === 'viewport'
   const draft = useScopedMiningDraft(
@@ -451,24 +431,7 @@ function Map({
     previewOpening.current = false
   }, [draftReference, draft.previewOpen])
   const draftVersion = draftReference && { id: draftReference.draft.id, revision: draftReference }
-  const currentArea =
-    area?.source !== 'exact' || (area.reference === draftReference && !draft.previewOpen)
-  const openChunkArea = (kind: AreaDraft['kind']): void => {
-    if (footprintError(chunks, kind === 'quarry')) return
-    const volume = snapshotArea(chunks, cubeAnchor.current?.().y ?? SEA_LEVEL)
-    const base = {
-      source: 'chunks' as const,
-      id: ++nextAreaId.current,
-      volume,
-      reference: draftReference
-    }
-    setArea(
-      kind === 'search'
-        ? { ...base, kind }
-        : { ...base, kind, policy: { include: [], exclude: [] } }
-    )
-    setTool('mine')
-  }
+  const currentArea = !area || (area.reference === draftReference && !draft.previewOpen)
   const openExactArea = (kind: AreaDraft['kind'], pin: PinnedMiningArea): void => {
     if (
       !draftReference ||
@@ -478,12 +441,7 @@ function Map({
       gesturePreview.current
     )
       return
-    const base = {
-      source: 'exact' as const,
-      id: ++nextAreaId.current,
-      pin,
-      reference: draftReference
-    }
+    const base = { id: ++nextAreaId.current, pin, reference: draftReference }
     setBrushActive(false)
     setArea(
       kind === 'search'
@@ -493,9 +451,7 @@ function Map({
   }
   const quarryPlan = useMemo(() => {
     if (area?.kind !== 'quarry') return undefined
-    return area.source === 'exact'
-      ? { ...area.pin.region, block_policy: area.policy }
-      : { ...area.volume, block_policy: area.policy }
+    return { ...area.pin.region, block_policy: area.policy }
   }, [area])
   const pinnedArea: PinnedMiningArea | undefined =
     draftVersion && activeDraft && draft.areaRuns
@@ -512,19 +468,15 @@ function Map({
         }
       : undefined
     : quarryPlan && currentArea
-      ? 'runs' in quarryPlan
-        ? area.source === 'exact'
-          ? {
-              kind: 'quarry',
-              plan: quarryPlan,
-              draft: area.pin.draft,
-              name: area.pin.name,
-              previewOpen: draft.previewOpen
-            }
-          : undefined
-        : { kind: 'quarry', plan: quarryPlan, previewOpen: draft.previewOpen }
+      ? {
+          kind: 'quarry',
+          plan: quarryPlan,
+          draft: area.pin.draft,
+          name: area.pin.name,
+          previewOpen: draft.previewOpen
+        }
       : undefined
-  const reviewReference = area?.source === 'exact' ? area.reference : area ? null : draftReference
+  const reviewReference = area?.reference ?? draftReference
   const isReviewCurrent = (): boolean =>
     miningActive &&
     !previewOpening.current &&
@@ -762,17 +714,7 @@ function Map({
       }
     >
       <div className="world-viewport">
-        <ChunkContextMenu
-          className="viewport-scene"
-          hidden={workspaceView !== 'viewport'}
-          enabled={chunkActive}
-          onSearch={
-            chunkActive && !footprintError(chunks) ? () => openChunkArea('search') : undefined
-          }
-          onQuarry={
-            chunkActive && !footprintError(chunks, true) ? () => openChunkArea('quarry') : undefined
-          }
-        >
+        <div className="viewport-scene" hidden={workspaceView !== 'viewport'}>
           <Canvas
             frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
             camera={{
@@ -801,23 +743,15 @@ function Map({
               computers={world.computers}
               tooltip={blockTooltip}
             />
-            <ChunkSelection
-              enabled={chunkActive}
-              selected={miningOpen ? [] : chunks}
-              onPaint={chooseChunk}
-            />
             <MiningViewport
               enabled={miningActive}
-              area={area?.source === 'chunks' ? area.volume : undefined}
               selection={activeDraft ?? { painted: [], keep: [] }}
               brush={draft.brush}
               onPick={pickMiningBlock}
               anchor={cubeAnchor}
               draft={miningViewport}
             />
-            {miningActive && area?.source === 'exact' && currentArea && (
-              <BlocksOverlay runs={area.pin.region.runs} />
-            )}
+            {miningActive && area && currentArea && <BlocksOverlay runs={area.pin.region.runs} />}
             {turtles.map((computer) => (
               <Turtle
                 key={computer.id}
@@ -940,33 +874,7 @@ function Map({
               </button>
             </section>
           )}
-          {!manualMode && !manual.message && !miningOpen && (chunkActive || chunks.length > 0) && (
-            <div className="chunk-selection-status">
-              <span role="status">
-                {chunks.length} chunk{chunks.length === 1 ? '' : 's'} selected
-              </span>
-              {chunkActive && (
-                <small>
-                  {chunks.length === MAX_SELECTED_CHUNKS
-                    ? 'Selection limit reached'
-                    : 'Left-drag to toggle · Shift-click to fill · Right-click for options'}
-                </small>
-              )}
-              {chunkActive && chunkMessage && <small role="alert">{chunkMessage}</small>}
-              {!!chunks.length && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChunks([])
-                    setChunkMessage('')
-                  }}
-                >
-                  Clear chunks
-                </button>
-              )}
-            </div>
-          )}
-        </ChunkContextMenu>
+        </div>
         <ViewportToolbar
           accountId={controlUserId}
           accountUsername={accountUsername}
@@ -1028,20 +936,7 @@ function Map({
                     <button type="button" onClick={() => setArea(null)}>
                       Back to Mine
                     </button>
-                    {area.source === 'chunks' && (
-                      <button type="button" onClick={() => changeTool('chunk-select')}>
-                        Return to chunk select
-                      </button>
-                    )}
                   </div>
-                  {area.source === 'chunks' && (
-                    <MiningAreaBounds
-                      volume={area.volume}
-                      onYChange={(min_y, max_y) =>
-                        setArea({ ...area, volume: { ...area.volume, min_y, max_y } })
-                      }
-                    />
-                  )}
                   <small>
                     {area.kind === 'search'
                       ? 'Optional access corridors are reviewed separately after adding exact targets to Mine.'
@@ -1051,7 +946,7 @@ function Map({
                     <p role="status">
                       The draft changed. Return to Mine and open the current region again.
                     </p>
-                  ) : area.kind === 'search' && area.source === 'exact' ? (
+                  ) : area.kind === 'search' ? (
                     <MiningSearchPanel
                       area={area.pin}
                       previewOpen={draft.previewOpen}
@@ -1072,26 +967,9 @@ function Map({
                         setArea(null)
                       }}
                     />
-                  ) : area.kind === 'search' ? (
-                    <MiningSearchPanel
-                      volume={area.volume}
-                      scope={scope}
-                      blocks={world.blocks}
-                      turtles={turtles}
-                      live={world.status === 'live'}
-                      draftTargets={area.reference?.draft.painted ?? []}
-                      transferDisabled={
-                        !area.reference || area.reference !== draftReference || draft.previewOpen
-                      }
-                      onTransfer={(painted) => {
-                        if (!area.reference || !draft.isCurrent(area.reference)) return
-                        draft.setPainted(painted, area.reference)
-                        setArea(null)
-                      }}
-                    />
                   ) : (
                     <>
-                      {area.source === 'exact' && <MiningExactArea area={area.pin} />}
+                      <MiningExactArea area={area.pin} />
                       <p>
                         Quarry sweeps top-down. Natural and player-placed blocks of the same type
                         are indistinguishable.

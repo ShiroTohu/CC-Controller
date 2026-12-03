@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   IconPointer2,
-  IconGrid3x3,
   IconBoxOff,
   IconZoomIn,
   IconArrowsMove,
@@ -68,7 +67,6 @@ export function ViewportIconMenu({
     placement === 'left'
       ? [
           { label: 'Cursor', icon: IconPointer2 },
-          { label: 'Chunk select', icon: IconGrid3x3 },
           { label: 'Mine', icon: IconBoxOff }
         ]
       : [
@@ -135,7 +133,7 @@ export function ViewportIconMenu({
     >
       {miningControls && <MiningModeControl {...miningControls} />}
       {tools.map(({ label, icon: Icon }, index) => {
-        const leftTool = (['cursor', 'chunk-select', 'mine'] as const)[index]
+        const leftTool = (['cursor', 'mine'] as const)[index]
         const leftAvailable = index === 0 || Boolean(leftTool && onToolChange)
         return (
           <button
@@ -166,11 +164,9 @@ export function ViewportIconMenu({
                   ][index]
                 : index === 0
                   ? 'Cursor — default tool'
-                  : index === 1 && onToolChange
-                    ? 'Chunk select — left-drag to toggle; Shift-click to fill; right-click for options'
-                    : index === 2 && onToolChange
-                      ? 'Mine — open the Mining pane'
-                      : label
+                  : leftTool === 'mine' && onToolChange
+                    ? 'Mine — open the Mining pane'
+                    : label
             }
             tabIndex={focused === index ? 0 : -1}
             onFocus={() => setFocused(index)}
