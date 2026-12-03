@@ -68,6 +68,10 @@ revision publishes exact runs. For incomplete, invalid, or pending
 geometry, expose its status, clear any old Blocks mask, and disable all
 confirm actions and new Search/scan or Quarry entry requests. Use validated
 results in Blocks and payloads. Preview operations work on a disposable copy.
+While a cube, cut, or extrusion preview is open, block all review,
+confirmation, Search/scan, and Quarry entry requests even if the preceding
+committed revision has valid runs. This prevents submitting the old shape
+while the viewport shows an uncommitted candidate.
 
 Client handoff: expose `MiningRun` in the wire shape below; use a discriminated
 box/mesh geometry type and a validated result containing runs by shape ID and
@@ -76,7 +80,7 @@ that union; use those runs for their Blocks preview and payloads. Keep
 selection IDs and candidate geometry separate from the validated result.
 Mount the viewport editor against the active draft ID; panel and network code
 consume the committed result, never Three objects or hit tests. Pass explicit
-incomplete/invalid/pending state to all review actions.
+open-preview and incomplete/invalid/pending states to all review actions.
 
 **Coordinate convention.** In grid coordinates, cell `(x,y,z)` occupies
 `[x,x+1] × [y,y+1] × [z,z+1]`, and its center is
@@ -133,8 +137,9 @@ as a commit, and use the same commit/cancel gestures as Loop Cut:
   arbitrary face inference.
 - Provide an **Undo last geometry edit** action for the active draft so a
   committed F, extrusion, or split can be undone without rebuilding the
-  shape. One previous geometry edit is enough; avoid a full edit history
-  or rolling back unrelated name, policy, Paint, or Keep changes.
+  shape. Persist and validate that single bounded snapshot with the draft so
+  an unfinished face can be undone even after reload. Do not roll back
+  unrelated name, policy, Paint, or Keep changes.
 
 **Validation and voxelization.** A confirmable custom shape is one consistently
 oriented, closed, connected, non-self-intersecting shell with nonzero volume.
@@ -195,12 +200,15 @@ Use the same immutable result for a Quarry preview and confirmation, or for
 Search pagination and scan. Invalidate results when region, relevant policy,
 assignment/home, or scope changes; an earlier active request cannot install
 results on the new revision. In `useMiningJobs`, capture the active
-confirmation operation, auth/scope, and submitted draft ID/revision at the
-job POST. Before sending the separate automatic Resume, verify all are still
-current; a scope switch, logout, replaced operation, or changed draft must
-suppress that Resume. Ignore stale UI results and retire only the matching
-submitted draft version. The server may already have saved the job paused;
-surface it through the correct scope's job list for deliberate Resume.
+confirmation operation, auth/scope, submitted draft ID/revision, and current
+session's CSRF token at the job POST. Bind that token to both the create
+request and the separate automatic Resume; the server checks it against the
+session cookie even if another tab replaces the cookie between local
+validation and sending Resume. Suppress automatic Resume on a scope switch,
+logout, changed cookie token, replaced operation, or changed draft. Ignore
+stale UI results and retire only the matching submitted draft version. The
+server may already have saved the job paused; surface it through the correct
+scope's job list for deliberate Resume.
 Keep old chunk payloads and persisted Quarry plans readable with the same
 cursor order. Keep job data in existing JSON;
 no backfill or change to the action protocol for Mine/Quarry.
