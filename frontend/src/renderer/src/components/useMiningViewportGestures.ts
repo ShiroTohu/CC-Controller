@@ -110,8 +110,6 @@ export function useMiningViewportGestures(
     surface.current = shape?.surface
   })
   useLayoutEffect(() => {
-    const container = canvas.parentElement
-    if (!container) return
     const previous = {
       tabIndex: canvas.getAttribute('tabindex'),
       label: canvas.getAttribute('aria-label')
@@ -119,6 +117,17 @@ export function useMiningViewportGestures(
     canvas.tabIndex = 0
     canvas.setAttribute('aria-label', 'Mining viewport')
     canvas.setAttribute('data-mining-canvas', '')
+    return () => {
+      canvas.removeAttribute('data-mining-canvas')
+      if (previous.tabIndex === null) canvas.removeAttribute('tabindex')
+      else canvas.setAttribute('tabindex', previous.tabIndex)
+      if (previous.label === null) canvas.removeAttribute('aria-label')
+      else canvas.setAttribute('aria-label', previous.label)
+    }
+  }, [canvas])
+  useLayoutEffect(() => {
+    const container = canvas.parentElement
+    if (!container) return
     const edit = mode === 'edit'
     const editable = edit && !!(draftId && shapeId && geometry) && !hasBoxPreview
     let elements: ViewportElement[] = []
@@ -415,7 +424,6 @@ export function useMiningViewportGestures(
     canvas.addEventListener('pointerleave', leave)
     canvas.addEventListener('pointercancel', loseFocus)
     canvas.addEventListener('keydown', keydown, true)
-    canvas.addEventListener('blur', loseFocus)
     window.addEventListener('blur', loseFocus)
     return () => {
       cancelAnimationFrame(frame)
@@ -423,11 +431,6 @@ export function useMiningViewportGestures(
       if (loop) latest.current.onLoopCutChange(false)
       setPreviewOpen(false)
       canvas.removeAttribute('data-mining-gesture')
-      canvas.removeAttribute('data-mining-canvas')
-      if (previous.tabIndex === null) canvas.removeAttribute('tabindex')
-      else canvas.setAttribute('tabindex', previous.tabIndex)
-      if (previous.label === null) canvas.removeAttribute('aria-label')
-      else canvas.setAttribute('aria-label', previous.label)
       if (status) latest.current.onStatusChange?.('')
       container.removeEventListener('pointerdown', down, true)
       container.removeEventListener('pointermove', move, true)
@@ -436,7 +439,6 @@ export function useMiningViewportGestures(
       canvas.removeEventListener('pointerleave', leave)
       canvas.removeEventListener('pointercancel', loseFocus)
       canvas.removeEventListener('keydown', keydown, true)
-      canvas.removeEventListener('blur', loseFocus)
       window.removeEventListener('blur', loseFocus)
     }
   }, [

@@ -224,7 +224,7 @@ export function snappedExtrusion(
   const from = projection.screen(center)
   const onScreen = (vector: Vector3): Vector2 => {
     const end = projection.clip(guide.center.clone().add(vector))
-    if (Math.abs(center.w) < 1e-8 || Math.abs(end.w) < 1e-8) return new Vector2()
+    if (Math.abs(center.w) < 1e-8) return new Vector2()
     // Screen derivative at the selected element: perspective scale stays
     // stable, even when a full one-block step would cross the near plane.
     const perspective = (end.w - center.w) / center.w
@@ -234,19 +234,20 @@ export function snappedExtrusion(
     return new Vector2(to.x - from.x, to.y - from.y)
   }
   const delta = new Vector2(drag.x, drag.y)
-  let direction = axis ? axisVector(axis) : guide.normal
-  let projected = direction ? onScreen(direction) : new Vector2()
-  if (!axis && projected.lengthSq() < 1e-6) {
-    // Compare displacement along well-projected axes in screen pixels.
-    // For a degenerate face normal use the strongest projection instead.
+  const preferred = axis ? axisVector(axis) : guide.normal
+  let direction = preferred
+  let projected = preferred ? onScreen(preferred) : new Vector2()
+  if (projected.lengthSq() < 1e-6) {
+    // A head-on direction still moves on its authored axis. Borrow the
+    // strongest projected axis as the drag guide in that case.
     let score = 0
     for (const candidate of viewportAxes) {
       const unit = axisVector(candidate)
       const screen = onScreen(unit)
-      const weight = guide.normal ? screen.lengthSq() : Math.abs(delta.dot(screen))
+      const weight = preferred ? screen.lengthSq() : Math.abs(delta.dot(screen))
       if (weight <= score) continue
       score = weight
-      direction = unit
+      direction = preferred ?? unit
       projected = screen
     }
   }
@@ -264,7 +265,12 @@ export function miningMaskLines(runs: readonly ViewportRun[]): MaskLineBuffer[] 
   let volume = 0
   for (const run of runs) {
     const width = run.max_x - run.min_x + 1
-    if (!Number.isSafeInteger(width) || width < 1 || (volume += width) > 65_536) return []
+    if (
+      ![run.min_x, run.max_x, run.y, run.z].every(Number.isSafeInteger) ||
+      width < 1 ||
+      (volume += width) > 65_536
+    )
+      return []
   }
   const key = (x: number, y: number, z: number): string => `${x},${y},${z}`
   const occupied = new Set<string>()
