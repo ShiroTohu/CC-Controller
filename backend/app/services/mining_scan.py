@@ -1,9 +1,9 @@
-"""Plan paid stationary scans conservatively and fill gaps in the scoped map."""
+"""Plan paid stationary scans and merge samples newer than scoped terrain."""
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import text, tuple_
-from sqlmodel import Session
+from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
@@ -12,12 +12,15 @@ from app.core.rate_limits import block_upload_burst, rate_limits
 from app.core.security import policy
 from app.models.auth import User
 from app.models.blocks import Block
+from app.models.computers import Computer
 from app.models.exploration import ExplorationJob
 from app.schemas.block import BlockCreate
-from app.schemas.mining import MinePoint
+from app.schemas.mining import Cell, MinePoint
+from app.schemas.mining_quarry import CHUNK_SIZE
 from app.schemas.mining_scan import (
     MAX_SCAN_RADIUS,
     MAX_SCAN_ROWS,
+    ScanObservation,
     ScanPose,
     StationaryScanRequest,
     StationaryScanResult,
@@ -32,6 +35,7 @@ from app.services.mining import NEVER_DIG, require_mining_device
 from app.services.observations import store_observations
 from app.services.server_exploration import observation_limits
 from app.services.telemetry_service import serialize
+from app.services.terrain import chunk_versions
 from app.websockets.events import client_events
 from app.websockets.manager import computer_manager
 
@@ -49,6 +53,20 @@ def _minimum_radius(pose: ScanPose, selection: SearchSelection) -> int:
         max(1, y_distance, x0 - pose.x, pose.x - x1, z0 - pose.z, pose.z - z1)
         for x0, x1, z0, z1 in (chunk.bounds() for chunk in selection.chunks)
     )
+
+
+def _scan_sections(pose: ScanPose, selection: SearchSelection):
+    x0, y0, z0 = ((axis - MAX_SCAN_RADIUS) // CHUNK_SIZE for axis in pose.cell())
+    x1, y1, z1 = ((axis + MAX_SCAN_RADIUS) // CHUNK_SIZE for axis in pose.cell())
+    return [
+        (x, y, z)
+        for x, z in selection.chunk_keys
+        if x0 <= x <= x1 and z0 <= z <= z1
+        for y in range(
+            max(y0, selection.min_y // CHUNK_SIZE),
+            min(y1, selection.max_y // CHUNK_SIZE) + 1,
+        )
+    ]
 
 
 def _fuel_reserve(session, device, pose: ScanPose) -> int | None:
@@ -103,7 +121,77 @@ def _prepare(scope: Scope, data: StationaryScanRequest):
             "fuel_reserve": _fuel_reserve(session, device, pose),
             "selection": selection.model_dump(),
         }
-        return device.owner_id, pose, arguments
+        # Record at most 27 sections as the last read before dispatch. A write
+        # even to a different cell in a sampled section invalidates that section.
+        versions = chunk_versions(session, scope, _scan_sections(pose, selection))
+        return device.owner_id, pose, arguments, versions
+
+
+def _merge_scan_rows(
+    session: Session,
+    scope: Scope,
+    device: Computer,
+    rows: dict[Cell, ScanObservation],
+    dispatched_versions: dict[Cell, str],
+):
+    axes = Block.x, Block.y, Block.z
+    query = scope.query(Block, kind="map").where(tuple_(*axes).in_(list(rows)))
+    if session.get_bind().dialect.name == "sqlite":
+        session.execute(text("BEGIN IMMEDIATE"))
+    else:
+        lock_terrain_writes(session, device.org_id)
+        # Position telemetry may delete an observation without the advisory
+        # lock. Lock matching rows before reading revisions so an in-flight
+        # delete either bumps the fence first or takes effect after this merge.
+        query = query.with_for_update()
+
+    latest = {}
+    owned = {}
+    for block in session.exec(query.order_by(Block.id)):
+        cell = block.x, block.y, block.z
+        latest[cell] = block
+        if block.owner_id == device.owner_id:
+            owned[cell] = block
+
+    sections = {cell: tuple(axis // CHUNK_SIZE for axis in cell) for cell in rows}
+    versions = chunk_versions(session, scope, set(sections.values()))
+    occupied = set(
+        session.exec(
+            select(Computer.x, Computer.y, Computer.z)
+            .filter_by(
+                org_id=device.org_id,
+                world_id=device.world_id,
+                dimension=device.dimension,
+                owner_id=device.owner_id,
+            )
+            .where(tuple_(Computer.x, Computer.y, Computer.z).in_(list(rows)))
+        ).all()
+    )
+    observations = []
+    for cell, row in rows.items():
+        section = sections[cell]
+        if cell in occupied or dispatched_versions.get(section) != versions[section]:
+            continue
+        previous = owned.get(cell)
+        direction = (
+            previous.direction if previous and previous.name == row.name else None
+        )
+        if (
+            previous
+            and latest[cell].id != previous.id
+            and latest[cell].name != row.name
+        ):
+            # The map uses latest-created visible rows for shared coordinates.
+            # Promote our own stale row via reinsert so it won't stay shadowed.
+            # Other owners' rows are untouched; IDs are not the freshness fence.
+            session.delete(previous)
+        observations.append(BlockCreate(**row.model_dump(), direction=direction))
+    session.flush()
+    changed = [
+        serialize(row)
+        for row in store_observations(session, device, observations, skip_occupied=True)
+    ]
+    return observations, changed
 
 
 def _store(
@@ -113,6 +201,7 @@ def _store(
     expected: ScanPose,
     result: StationaryScanResult,
     max_rows: int,
+    dispatched_versions: dict[Cell, str],
 ):
     radius = result.radius
     if radius is None or radius < _minimum_radius(expected, data.selection):
@@ -150,7 +239,7 @@ def _store(
                 409, "Turtle scope, pose, or activity changed during the scan"
             )
         limit = policy(session).blocks_per_minute
-        changed = []
+        observations, changed = [], []
         if rows:
             rate, burst, cap = _geo_limits(limit)
             if len(rows) > cap:
@@ -163,36 +252,14 @@ def _store(
                     *observation_limits(device, limit, len(rows)),
                 ]
             )
-            if session.get_bind().dialect.name == "sqlite":
-                session.execute(text("BEGIN IMMEDIATE"))
-            else:
-                lock_terrain_writes(session, device.org_id)
-            # A new row from a different shared-map owner could otherwise mask
-            # a newer known block even though fill_only preserves owned rows.
-            axes = Block.x, Block.y, Block.z
-            known = set(
-                session.execute(
-                    current_scope.query(Block, kind="map")
-                    .with_only_columns(*axes)
-                    .where(tuple_(*axes).in_(list(rows)))
-                ).all()
+            observations, changed = _merge_scan_rows(
+                session, current_scope, device, rows, dispatched_versions
             )
-            observations = [
-                BlockCreate(**row.model_dump())
-                for cell, row in rows.items()
-                if cell not in known
-            ]
-            changed = [
-                serialize(row)
-                for row in store_observations(
-                    session, device, observations, fill_only=True, skip_occupied=True
-                )
-            ]
             session.commit()
     selected_ores = set(data.selection.ore_types) - NEVER_DIG
     summary = StationaryScanSummary(
-        surveyed_cells=len(rows),
-        observed_ore=sum(row.name in selected_ores for row in rows.values()),
+        surveyed_cells=len(observations),
+        observed_ore=sum(row.name in selected_ores for row in observations),
         radius=radius,
         center=MinePoint(x=expected.x, y=expected.y, z=expected.z),
     )
@@ -202,12 +269,14 @@ def _store(
 async def stationary_scan(scope: Scope, data: StationaryScanRequest):
     rate_limits.consume(("stationary-scan-user", scope.user.id), 30, burst=4)
     rate_limits.consume(("stationary-scan-org", scope.user.org_id), 120, burst=12)
-    owner_id, expected, arguments = await run_in_threadpool(_prepare, scope, data)
+    owner_id, expected, arguments, versions = await run_in_threadpool(
+        _prepare, scope, data
+    )
     result = await computer_manager.stationary_scan.request(
         data.computer_id, expected, arguments
     )
     summary, changed = _store(
-        scope, data, owner_id, expected, result, arguments["max_rows"]
+        scope, data, owner_id, expected, result, arguments["max_rows"], versions
     )
     await client_events.publish_batch("block", changed)
     return summary

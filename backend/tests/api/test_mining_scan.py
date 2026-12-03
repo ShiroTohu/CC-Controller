@@ -8,13 +8,11 @@ from app.core.config import get_settings
 from app.models.auth import Organisation, User, World
 from app.models.blocks import Block
 from app.models.exploration import ExplorationJob, ExplorationScan
-from app.schemas.mining_search import SearchSelection
-from app.services.access import get_scope
-from app.services.mining_search import survey_search
 from tests.auth_helpers import device_connect
 from tests.conftest import TEST_HASH, TEST_PASSWORD
 
 SCAN = "/api/v1/mining/search/scan?world_id=1&dimension=minecraft:overworld"
+SEARCH = SCAN.replace("/scan?", "?")
 SCOUT_ID = 77
 POSE = {"x": -7, "y": 63, "z": 0, "direction": "north"}
 CENTER = {"x": -7, "y": 63, "z": 0}
@@ -73,25 +71,54 @@ def error(response):
     return response.json()["error"]["message"]
 
 
-def test_scanned_ore_is_visible_to_search_without_replacing_known_terrain(
+def observation(cell, name=STONE, **scope):
+    return Block(
+        x=cell[0],
+        y=cell[1],
+        z=cell[2],
+        name=name,
+        **(dict(org_id=1, owner_id=1, world_id=1) | scope),
+    )
+
+
+def scan_ore(cell):
+    return {"x": cell[0], "y": cell[1], "z": cell[2], "name": IRON}
+
+
+def search_cells(client):
+    response = client.post(SEARCH, json=DATA["selection"])
+    assert response.status_code == 200, response.text
+    return {
+        (block["x"], block["y"], block["z"])
+        for vein in response.json()["veins"]
+        for block in vein["blocks"]
+    }
+
+
+def test_scan_refreshes_known_stone_without_writing_another_owners_observation(
     client, session
 ):
+    owner_cell, shadowed_cell, peer_cell = (-7, 62, 0), (-8, 63, 0), (-6, 63, 0)
+    owned = observation(owner_cell)
+    hidden = observation(shadowed_cell)
+    elsewhere = observation(owner_cell, dimension="minecraft:the_nether")
     session.add(User(id=2, org_id=1, username="neighbour"))
+    session.add_all([owned, hidden, elsewhere])
     session.commit()
+    peer_rows = [observation(cell, owner_id=2) for cell in (shadowed_cell, peer_cell)]
+    session.add_all(peer_rows)
+    session.commit()
+    assert search_cells(client) == set()
+
     with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:
-        register(socket)  # No mining capability, loader, or pickaxe.
+        register(socket)
         future, command = start(client, executor, socket)
         assert command["max_rows"] == 4
-        # A newer visible observation arrived while the scout was scanning.
-        session.add(Block(org_id=1, owner_id=2, world_id=1, x=-6, y=63, z=0, name=AIR))
-        session.commit()
         ack(
             socket,
             command,
             observations=[
-                {"x": -6, "y": 63, "z": 0, "name": IRON},
-                {"x": -7, "y": 62, "z": 0, "name": IRON},
-                {"x": -8, "y": 63, "z": 0, "name": STONE},
+                scan_ore(cell) for cell in (owner_cell, shadowed_cell, peer_cell)
             ],
         )
         response = future.result(timeout=5)
@@ -99,17 +126,51 @@ def test_scanned_ore_is_visible_to_search_without_replacing_known_terrain(
         assert response.json() == {
             "source": "geo_scanner",
             "surveyed_cells": 3,
-            "observed_ore": 2,
+            "observed_ore": 3,
             "radius": 4,
             "center": CENTER,
         }
-        scope = get_scope(session, session.get(User, 1))
-        survey = survey_search(session, scope, SearchSelection(**DATA["selection"]))
-        assert survey.observed_cells == 3
-        assert [block.cell() for vein in survey.veins for block in vein.blocks] == [
-            (-7, 62, 0)
-        ]
+        assert search_cells(client) == {owner_cell, shadowed_cell, peer_cell}
+        for row, name in [
+            (owned, IRON),
+            (elsewhere, STONE),
+            *((peer, STONE) for peer in peer_rows),
+        ]:
+            session.refresh(row)
+            assert row.name == name
         assert session.exec(select(ExplorationScan)).all() == []
+
+
+@pytest.mark.parametrize("concurrent", ["insert", "update", "revert"])
+def test_scan_preserves_sections_changed_during_dispatch(client, session, concurrent):
+    accepted_cell, conflict_cell = (-7, 62, 0), (-6, 64, 0)
+    session.add(User(id=2, org_id=1, username="neighbour"))
+    newer = observation(conflict_cell, owner_id=2)
+    if concurrent != "insert":
+        session.add(newer)
+    session.commit()
+    with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        future, command = start(client, executor, socket)
+        # Updating a shared owner in place keeps the row ID. Even changes that
+        # restore the original value must fence out the earlier scanner sample.
+        newer.name = AIR
+        session.add(newer)
+        session.commit()
+        if concurrent == "revert":
+            newer.name = STONE
+            session.commit()
+        ack(
+            socket,
+            command,
+            observations=[scan_ore(accepted_cell), scan_ore(conflict_cell)],
+        )
+        response = future.result(timeout=5)
+        assert response.status_code == 200, response.text
+        assert response.json()["surveyed_cells"] == response.json()["observed_ore"] == 1
+        assert search_cells(client) == {accepted_cell}
+        session.refresh(newer)
+        assert newer.name == (STONE if concurrent == "revert" else AIR)
 
 
 def test_busy_and_idempotent_requests_do_not_dispatch_a_second_scan(client):

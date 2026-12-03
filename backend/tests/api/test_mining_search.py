@@ -11,12 +11,14 @@ ORE = "minecraft:iron_ore"
 SEARCH = "/api/v1/mining/search" + SCOPE
 
 
-def survey(client, chunks, page=0):
+def survey(
+    client, chunks, page=0, revision=None, *, scope=SEARCH, status=200, ores=(ORE,)
+):
     response = client.post(
-        f"{SEARCH}&page={page}",
-        json={"chunks": chunks, "min_y": 63, "max_y": 63, "ore_types": [ORE]},
+        f"{scope}&page={page}" + (f"&revision={revision}" if revision else ""),
+        json={"chunks": chunks, "min_y": 63, "max_y": 63, "ore_types": ores},
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == status, response.text
     return response.json()
 
 
@@ -39,6 +41,7 @@ def test_search_bounds_coverage_and_scope(client, session):
     )
     session.commit()
     result = survey(client, chunks)
+    assert len(result.pop("revision")) == 64
     assert result == {
         "volume": 512,
         "observed_cells": 1,
@@ -54,7 +57,9 @@ def test_large_vein_pages_label_fragments_and_keep_exact_cells(client, session):
     chunks = [{"x": -1, "z": 0}, {"x": 0, "z": 0}]
     session.add_all([mapped(x, z) for x in range(-16, 16) for z in range(16)])
     session.commit()
-    first, second = (survey(client, chunks, page) for page in (0, 1))
+    first = survey(client, chunks)
+    second = survey(client, list(reversed(chunks)), 1, first["revision"])
+    assert first["revision"] == second["revision"]
     assert first["observed_cells"] == second["observed_cells"] == 512
     assert first["next_page"] == 1 and second["next_page"] is None
     (left,), (right,) = first["veins"], second["veins"]
@@ -64,6 +69,58 @@ def test_large_vein_pages_label_fragments_and_keep_exact_cells(client, session):
     assert len(left["blocks"]) == len(right["blocks"]) == 256
     assert {row["x"] for row in left["blocks"]} == set(range(-16, 0))
     assert {row["x"] for row in right["blocks"]} == set(range(16))
+
+
+def test_search_requires_revision_and_restarts_without_omitting_ore(client, session):
+    chunks = [{"x": -1, "z": 0}, {"x": 0, "z": 0}]
+    first_cell = mapped(-16, 0)
+    extra = mapped(0, 0)  # The 257th coordinate, originally on page 1.
+    session.add_all(
+        [
+            first_cell,
+            extra,
+            *[
+                mapped(x, z)
+                for x in range(-16, 0)
+                for z in range(16)
+                if (x, z) != (-16, 0)
+            ],
+        ]
+    )
+    session.commit()
+    first = survey(client, chunks)
+    assert first["next_page"] == 1
+    assert len(first["veins"][0]["blocks"]) == 256
+    survey(client, chunks, 1, status=422)
+
+    # An in-place type change leaves the observation count and IDs unchanged,
+    # but shifts all remaining ore onto page 0.
+    first_cell.name = "minecraft:stone"
+    session.commit()
+    conflict = survey(client, chunks, 1, first["revision"], status=409)
+    assert "restart from the first page" in conflict["error"]["message"]
+    restarted = survey(client, chunks)
+    assert restarted["revision"] != first["revision"]
+    assert restarted["observed_cells"] == first["observed_cells"] == 257
+    assert restarted["next_page"] is None
+    (vein,) = restarted["veins"]
+    assert len(vein["blocks"]) == 256
+    assert vein["blocks"][-1] == {"x": 0, "y": 63, "z": 0, "block_type": ORE}
+
+
+def test_search_revision_cannot_be_reused_for_another_query_or_scope(client):
+    chunks = [{"x": -1, "z": 0}]
+    revision = survey(client, chunks)["revision"]
+    survey(client, [{"x": 0, "z": 0}], 1, revision, status=409)
+    survey(client, chunks, 1, revision, ores=("minecraft:gold_ore",), status=409)
+    survey(
+        client,
+        chunks,
+        1,
+        revision,
+        scope=SEARCH.replace("minecraft:overworld", "minecraft:the_nether"),
+        status=409,
+    )
 
 
 @pytest.mark.usefixtures("configured")

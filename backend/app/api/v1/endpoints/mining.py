@@ -89,13 +89,14 @@ def search(
     data: SearchSelection,
     scope: RequestScope,
     page: int = Query(0, ge=0, lt=MAX_QUARRY_CELLS),
+    revision: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
 ):
     rate_limits.consume(("mine-search", scope.user.id), 60, burst=8)
     unsupported = set(data.ore_types) - ORE_TYPES
     if unsupported:
         raise HTTPException(422, f"Unsupported Search ore: {min(unsupported)}")
     with Session(get_engine()) as session:
-        return search_page(session, scope, data, page)
+        return search_page(session, scope, data, page, revision)
 
 
 @router.post("/jobs")
