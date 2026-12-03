@@ -67,6 +67,7 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 "manual_control",
                 "mining_control",
                 "stationary_scan",
+                "stationary_scan_runs",
                 "filesystem",
                 "file_read",
                 "file_edit",
@@ -217,6 +218,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         id,
                         websocket,
                         registration.type == "turtle" and registration.stationary_scan == 1,
+                        registration.stationary_scan_runs == 1,
                     )
                     computer_manager.set_file_read(
                         id, websocket, registration.file_read == 1
