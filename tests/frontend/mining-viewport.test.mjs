@@ -2,6 +2,11 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import {
+  boxToMesh,
+  miningMeshEdges,
+  triangulateMiningFaces
+} from '../../frontend/src/renderer/src/lib/miningGeometry.ts'
+import {
   createMiningProjection,
   cutEdgeAxis,
   extrusionGuide,
@@ -15,49 +20,13 @@ const require = createRequire(new URL('../../frontend/package.json', import.meta
 const { OrthographicCamera, PerspectiveCamera } = require('three')
 
 function cubeFixture(offset = 0) {
-  const vertices = [
-    [0, 0, 0],
-    [2, 0, 0],
-    [2, 2, 0],
-    [0, 2, 0],
-    [0, 0, 2],
-    [2, 0, 2],
-    [2, 2, 2],
-    [0, 2, 2]
-  ].map(([x, y, z]) => ({ x: x + offset, y, z: z + offset }))
-  const boundaries = [
-    [3, 2, 1, 0],
-    [4, 5, 6, 7],
-    [0, 1, 5, 4],
-    [1, 2, 6, 5],
-    [2, 3, 7, 6],
-    [3, 0, 4, 7]
-  ]
-  return {
-    mesh: {
-      kind: 'mesh',
-      vertices,
-      faces: boundaries.map((vertices) => ({ vertices }))
-    },
-    faces: boundaries.map(([a, b, c, d]) => [
-      [a, b, c],
-      [a, c, d]
-    ]),
-    edges: [
-      [0, 1],
-      [1, 2],
-      [2, 3],
-      [3, 0],
-      [4, 5],
-      [5, 6],
-      [6, 7],
-      [7, 4],
-      [0, 4],
-      [1, 5],
-      [2, 6],
-      [3, 7]
-    ]
+  const geometry = {
+    kind: 'box',
+    lower: { x: offset, y: 0, z: offset },
+    upper: { x: offset + 1, y: 1, z: offset + 1 }
   }
+  const mesh = boxToMesh(geometry)
+  return { mesh, faces: triangulateMiningFaces(geometry), edges: miningMeshEdges(mesh) }
 }
 
 test('box-edge picking uses CSS tolerance, depth and authored axes in both projections', () => {
@@ -160,7 +129,7 @@ test('exact Blocks outline loses planar seams and retains a stepped reentrant ed
   assert.ok(stepped.includes(concave))
   assert.ok(!stepped.includes(samePlane))
   assert.equal(new Set(stepped).size, stepped.length)
-  assert.equal(asEdges([{ ...base, max_x: x + 65_536 }]).length, 0)
+  assert.equal(asEdges([{ ...base, min_x: 0, max_x: 65_536 }]).length, 0)
   assert.equal(asEdges([{ ...base, min_x: 1e20, max_x: 1e20 }]).length, 0)
 })
 

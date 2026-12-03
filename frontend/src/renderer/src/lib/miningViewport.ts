@@ -1,31 +1,28 @@
 import { Matrix4, Raycaster, Vector2, Vector3, Vector4 } from 'three'
 import type { Camera, Ray } from 'three'
 import { setCameraRay } from './cameraRay.ts'
+import { MINE_AXES, validMinePoint } from './mineSelection.ts'
 import type { MinePoint } from './mineSelection'
+import { MINING_GEOMETRY_LIMITS } from './miningGeometry.ts'
+import type {
+  MiningAxis,
+  MiningBox,
+  MiningEdge,
+  MiningElement,
+  MiningGeometry,
+  MiningMesh,
+  MiningRun,
+  MiningTriangle
+} from './miningGeometry'
 
-export type ViewportAxis = keyof MinePoint
-export type ViewportEdge = [number, number]
-export type ViewportTriangle = [number, number, number]
-export type ViewportElement =
-  | { kind: 'vertex'; index: number }
-  | { kind: 'face'; index: number }
-  | { kind: 'edge'; vertices: ViewportEdge }
-
-export type ViewportBox = {
-  kind: 'box'
-  lower: MinePoint
-  upper: MinePoint
-}
-
-export type ViewportMesh = {
-  kind: 'mesh'
-  vertices: MinePoint[]
-  faces: { vertices: number[]; triangles?: ViewportTriangle[] }[]
-  wires?: ViewportEdge[]
-}
-
-export type ViewportGeometry = ViewportBox | ViewportMesh
-export type ViewportRun = { y: number; z: number; min_x: number; max_x: number }
+export type ViewportAxis = MiningAxis
+export type ViewportBox = MiningBox
+export type ViewportEdge = MiningEdge
+export type ViewportElement = MiningElement
+export type ViewportGeometry = MiningGeometry
+export type ViewportMesh = MiningMesh
+export type ViewportRun = MiningRun
+export type ViewportTriangle = MiningTriangle
 
 export type ViewportMeshSurface = {
   mesh: ViewportMesh
@@ -35,7 +32,7 @@ export type ViewportMeshSurface = {
   faces: readonly ViewportTriangle[][]
 }
 
-export const viewportAxes = ['x', 'y', 'z'] as const
+export const viewportAxes = MINE_AXES
 export const miningPickTolerance = 8
 
 export function gridToWorld({ x, y, z }: MinePoint): Vector3 {
@@ -261,14 +258,16 @@ type MaskLineBuffer = { origin: MinePoint; positions: number[] }
 
 /** Draw only occupancy transitions, including reentrant and corner-touching boundaries. */
 export function miningMaskLines(runs: readonly ViewportRun[]): MaskLineBuffer[] {
-  if (runs.length > 16_384) return []
+  const { areaCells } = MINING_GEOMETRY_LIMITS
+  if (runs.length > areaCells) return []
   let volume = 0
-  for (const run of runs) {
-    const width = run.max_x - run.min_x + 1
+  for (const { y, z, min_x, max_x } of runs) {
+    const width = max_x - min_x + 1
     if (
-      ![run.min_x, run.max_x, run.y, run.z].every(Number.isSafeInteger) ||
+      !validMinePoint({ x: min_x, y, z }) ||
+      !validMinePoint({ x: max_x, y, z }) ||
       width < 1 ||
-      (volume += width) > 65_536
+      (volume += width) > areaCells
     )
       return []
   }
