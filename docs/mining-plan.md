@@ -80,6 +80,19 @@ surface. A 45° slope rises one block per horizontal step, giving the expected
 staircase. The same rule applies at other angles. Show the resulting block
 selection in the preview and use that exact selection for job confirmation.
 
+### Mining preview display
+
+Add a separate control group next to the viewport appearance selector while
+editing a mining job. Proposed views:
+
+- **Shape:** Show the red outline and translucent fill of the continuous
+  geometry being edited, including smooth sloped faces.
+- **Blocks:** Show the exact Minecraft blocks included by that geometry,
+  including the stepped outline along slopes.
+
+Switching between these views changes the overlay only. It doesn't change
+the camera, viewport appearance, or job targets.
+
 ### Use cubes for Search and Quarry
 
 Move **Search** and **Quarry** into the Mining panel and use the same cube
