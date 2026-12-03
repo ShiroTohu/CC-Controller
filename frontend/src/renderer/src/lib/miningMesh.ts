@@ -36,7 +36,7 @@ interface ClosedMesh {
 
 type PreparedMesh =
   | ClosedMesh
-  | { status: 'incomplete'; error: string; faces: MiningTriangle[][] }
+  | { status: 'incomplete'; error: string; faces: MiningTriangle[][]; work: number }
   | { status: 'invalid'; error: string }
 
 const subtract = (a: MinePoint, b: MinePoint): MinePoint => ({
@@ -226,6 +226,8 @@ export function meshFaceTriangles(mesh: MiningMesh): MiningTriangle[][] {
     !mesh.vertices.length ||
     mesh.vertices.length > MINING_GEOMETRY_LIMITS.vertices ||
     mesh.faces.length > MINING_GEOMETRY_LIMITS.triangles ||
+    mesh.faces.reduce((count, face) => count + Math.max(0, face.vertices.length - 2), 0) >
+      MINING_GEOMETRY_LIMITS.triangles ||
     meshBounds(mesh.vertices).candidates > MINING_GEOMETRY_LIMITS.candidateCells
   )
     return []
@@ -464,7 +466,8 @@ export function prepareMiningMesh(
     return {
       status: 'incomplete',
       error: 'Close the mesh and remove all loose wires before review.',
-      faces
+      faces,
+      work
     }
   if (surface.reduce((volume, { normal, points }) => volume + dot(normal, points[0]), 0) === 0)
     return invalid('A closed mesh needs nonzero volume.')

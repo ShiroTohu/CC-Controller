@@ -67,6 +67,8 @@ export type MiningGeometryResult =
       volume: number
       mineError: string
       areaError: string
+      sourceShapes: readonly MiningShape[]
+      sourceKeep: readonly MinePoint[]
     }
   | { status: 'invalid' | 'incomplete'; error: string; shapeId?: string }
 
@@ -187,7 +189,11 @@ export function validateMiningGeometry(
     return { status: 'invalid', error: 'Use at most 256 valid Keep coordinates.' }
 
   const ids = new Set<string>()
-  const prepared = []
+  const prepared: (
+    | { id: string; box: MiningBox }
+    | { id: string; mesh: Extract<ReturnType<typeof prepareMiningMesh>, { status: 'valid' }> }
+  )[] = []
+  let incomplete: MiningGeometryResult | undefined
   let budget: number = MINING_GEOMETRY_LIMITS.draftTests
   for (const { id, geometry } of shapes) {
     if (!id || ids.has(id)) return { status: 'invalid', error: 'Mining shape IDs must be unique.' }
@@ -198,25 +204,28 @@ export function validateMiningGeometry(
       prepared.push({ id, box: geometry })
     } else {
       const mesh = prepareMiningMesh(geometry, budget)
-      if (mesh.status !== 'valid') return { status: mesh.status, shapeId: id, error: mesh.error }
+      if (mesh.status === 'invalid') return { status: 'invalid', shapeId: id, error: mesh.error }
       budget -= mesh.work
-      prepared.push({ id, mesh })
+      if (mesh.status === 'incomplete')
+        incomplete ??= { status: 'incomplete', shapeId: id, error: mesh.error }
+      else prepared.push({ id, mesh })
     }
   }
+  if (incomplete) return incomplete
 
   const byShapeId = new Map<string, readonly MiningRun[]>()
   let unionRuns: MiningRun[] = []
   let customRuns = 0
   let volume = 0
   for (const shape of prepared) {
-    const runs = shape.box ? geometryBoxRuns(shape.box) : meshRuns(shape.mesh)
+    const runs = 'box' in shape ? geometryBoxRuns(shape.box) : meshRuns(shape.mesh)
     if (!runs.length)
       return {
         status: 'invalid',
         shapeId: shape.id,
         error: 'This shape contains no block centers.'
       }
-    if (shape.mesh) customRuns += runs.length
+    if ('mesh' in shape) customRuns += runs.length
     byShapeId.set(shape.id, runs)
     unionRuns = mergeMiningRuns([...unionRuns, ...runs])
     volume = miningRunVolume(unionRuns)
@@ -235,7 +244,17 @@ export function validateMiningGeometry(
     : areaRuns.length > MINING_GEOMETRY_LIMITS.runs
       ? 'Search and Quarry support at most 16,384 runs.'
       : ''
-  return { status: 'valid', byShapeId, unionRuns, areaRuns, volume, mineError, areaError }
+  return {
+    status: 'valid',
+    byShapeId,
+    unionRuns,
+    areaRuns,
+    volume,
+    mineError,
+    areaError,
+    sourceShapes: shapes,
+    sourceKeep: keep
+  }
 }
 
 export function loopCutLimit(
