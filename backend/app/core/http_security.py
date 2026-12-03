@@ -9,10 +9,12 @@ from app.schemas.filesystem import FILE_LIMIT
 FILE_EDIT_ROUTE = re.compile(r"/api/v1/computers/[0-9]+/file/edit/?")
 # Saving sends the old and new text. JSON may spend six bytes escaping one byte.
 FILE_EDIT_BODY_LIMIT = 2 * FILE_LIMIT * 6 + 4096
-STATIONARY_SCAN_ROUTE = re.compile(r"/api/v1/mining/search/scan/?")
-# A browser scan can submit 16,384 runs and 256 ore types. The controller
-# receives a separate, compact representation.
-STATIONARY_SCAN_BODY_LIMIT = 2 * 1024 * 1024
+MINING_SELECTION_ROUTE = re.compile(
+    r"/api/v1/mining/(?:search(?:/scan)?|quarry/(?:entry|jobs)|access-preview|jobs)/?"
+)
+# A compact Mine confirmation is the largest selection request: 16,384 runs,
+# 32 lists of up to 256 100-byte IDs, plus Paint, Keep and an access corridor.
+MINING_SELECTION_BODY_LIMIT = 2 * 1024 * 1024
 
 
 class RequestBodyLimit:
@@ -25,10 +27,10 @@ class RequestBodyLimit:
         path = scope["path"]
         if scope["method"] == "POST" and FILE_EDIT_ROUTE.fullmatch(path):
             limit, detail = FILE_EDIT_BODY_LIMIT, "File edit request is too large"
-        elif scope["method"] == "POST" and STATIONARY_SCAN_ROUTE.fullmatch(path):
+        elif scope["method"] == "POST" and MINING_SELECTION_ROUTE.fullmatch(path):
             limit, detail = (
-                STATIONARY_SCAN_BODY_LIMIT,
-                "Stationary scan request exceeds 2 MiB",
+                MINING_SELECTION_BODY_LIMIT,
+                "Mining selection request exceeds 2 MiB",
             )
         else:
             limit, detail = 16384, "Request exceeds 16 KiB"
