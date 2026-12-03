@@ -24,6 +24,14 @@ export interface MiningJob {
 
 export type MiningAction = 'pause' | 'resume' | 'cancel'
 
+export interface MiningRecoveryAction {
+  job_token: string
+  action_token: string | null
+  sequence: number
+  kind: string
+  target: MinePoint | null
+}
+
 export type MiningDraftForReview =
   | { kind: 'mine'; selection: MineSelection; previewOpen: boolean }
   | { kind: 'quarry'; plan: QuarryPlan }
@@ -56,6 +64,7 @@ export function useMiningJobs(
   refresh: () => void
   start: (confirmation: MiningConfirmation) => Promise<void>
   control: (job: MiningJob, action: MiningAction) => Promise<void>
+  abandon: (job: MiningJob, recovery: MiningRecoveryAction) => Promise<void>
 } {
   const [jobs, setJobs] = useState<MiningJob[] | null>(null)
   const [candidates, setCandidates] = useState<MiningCandidate[] | null>(null)
@@ -149,6 +158,25 @@ export function useMiningJobs(
       endMutation()
     }
   }
+  const abandon = async (job: MiningJob, recovery: MiningRecoveryAction): Promise<void> => {
+    if (!beginMutation()) return
+    try {
+      const { job_token, action_token, sequence } = recovery
+      const updated = await api<MiningJob>(`/mining/jobs/${job.id}/reconcile?${scope}`, 'POST', {
+        job_token,
+        action_token,
+        sequence,
+        abandon: true
+      })
+      putJob(updated)
+    } catch (error) {
+      setActionError(
+        `Could not resolve recovery for job #${job.id}: ${messageOf(error)} Check recovery again before retrying.`
+      )
+    } finally {
+      endMutation()
+    }
+  }
   return {
     jobs,
     candidates,
@@ -159,6 +187,7 @@ export function useMiningJobs(
     refreshing,
     refresh: (): void => setReload((value) => value + 1),
     start,
-    control
+    control,
+    abandon
   }
 }

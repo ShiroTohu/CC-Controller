@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BlockData } from './BlockData'
 import { MiningFootprint } from './MiningAreaFields'
 import { MiningAccessReview } from './MiningAccessReview'
+import { MiningRecoveryControls } from './MiningRecoveryControls'
 import type {
   MiningConfirmation,
   MiningDraftForReview,
@@ -113,7 +114,8 @@ export function MiningJobsPanel({
     refreshing,
     refresh,
     start,
-    control
+    control,
+    abandon
   } = service
   const preferred = candidates?.find((row) => row.computer_id === selectedId && row.ready)
   const assignedId = chosenId === undefined ? preferred?.computer_id : chosenId
@@ -340,6 +342,15 @@ export function MiningJobsPanel({
                   Cancel
                 </button>
               </div>
+            )}
+            {(state === 'paused' || state === 'cancelling') && (
+              <MiningRecoveryControls
+                key={`${scope}:${job.id}:${state}:${job.reason}`}
+                jobId={job.id}
+                scope={scope}
+                disabled={pending}
+                onAbandon={(action) => void abandon(job, action)}
+              />
             )}
           </article>
         )

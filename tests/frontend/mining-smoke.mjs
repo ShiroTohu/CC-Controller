@@ -265,6 +265,47 @@ function installFixture() {
       sessionStorage.setItem("mining-jobs", JSON.stringify([...saved, job]));
       return Response.json(job);
     }
+    const recoveryJob = saved.find(
+      (row) => route === `/mining/jobs/${row.id}/reconcile`,
+    );
+    if (recoveryJob) {
+      if (!sessionStorage.getItem("uncertain-mining-action"))
+        return Response.json(
+          { detail: "No uncertain Mine action to resolve" },
+          { status: 409 },
+        );
+      if (!body) {
+        if (recoveryJob.status === "paused")
+          await new Promise((resolve) => {
+            window.finishPausedRecovery = resolve;
+          });
+        return Response.json({
+          job_token: "a".repeat(32),
+          action_token: null,
+          sequence: 23,
+          kind: "move",
+          target: { x: -5, y: 63, z: 2 },
+          evidence: { hidden: "do not render raw recovery evidence" },
+        });
+      }
+      if (!sessionStorage.getItem("recovery-quiescent")) {
+        sessionStorage.setItem("recovery-quiescent", "true");
+        return Response.json(
+          {
+            detail:
+              "The updated controller must be quiescent to resolve an action",
+          },
+          { status: 409 },
+        );
+      }
+      recoveryJob.status =
+        recoveryJob.status === "cancelling" ? "cancelled" : "paused";
+      recoveryJob.reason =
+        "Cancelled after operator resolved the outstanding action";
+      sessionStorage.removeItem("uncertain-mining-action");
+      sessionStorage.setItem("mining-jobs", JSON.stringify(saved));
+      return Response.json(recoveryJob);
+    }
     const job = saved.find((row) => route === `/mining/jobs/${row.id}/control`);
     if (
       body.action === "resume" &&
@@ -277,6 +318,13 @@ function installFixture() {
       body.action
     ];
     job.reason = "";
+    if (
+      body.action === "cancel" &&
+      sessionStorage.getItem("uncertain-mining-action")
+    ) {
+      job.status = "cancelling";
+      job.reason = "Waiting for the uncertain action to be resolved";
+    }
     sessionStorage.setItem("mining-jobs", JSON.stringify(saved));
     return Response.json(job);
   };
@@ -565,6 +613,9 @@ try {
   );
   await click("Pause");
   await text("Paused");
+  await click("Check recovery");
+  await text("No uncertain action to resolve for this job.");
+  assert.equal(await evaluate(`!!${btn("Abandon uncertain action")}`), false);
   await evaluate(`(() => {
     const jobs = JSON.parse(sessionStorage.getItem('mining-jobs'));
     jobs[0].status = 'servicing';
@@ -583,8 +634,61 @@ try {
   await click("Resume", servicingJob);
   await wait(`${servicingJob}.textContent.includes('Running')`);
   assert.deepEqual((await mutations()).at(-1).body, { action: "resume" });
+  assert.equal(
+    await evaluate(`!!${btn("Check recovery", servicingJob)}`),
+    false,
+  );
+  await click("Pause", servicingJob);
+  await wait(`${servicingJob}.textContent.includes('Paused')`);
+  await evaluate(`sessionStorage.setItem('uncertain-mining-action', 'true')`);
+  await click("Check recovery", servicingJob);
+  await wait(`typeof window.finishPausedRecovery === 'function'`);
   await click("Cancel");
-  await text("Cancelled");
+  await text("Cancelling · Waiting for the uncertain action to be resolved");
+  await evaluate(
+    "new Promise(resolve => { window.finishPausedRecovery(); requestAnimationFrame(() => requestAnimationFrame(resolve)); })",
+    true,
+  );
+  assert.equal(await evaluate(`!!${btn("Abandon uncertain action")}`), false);
+  await click("Check recovery", servicingJob);
+  await text("Uncertain action: move at (-5, 63, 2).");
+  await text(
+    "The outcome is unknown. Abandoning this action means it will not be retried.",
+  );
+  assert.equal(
+    await evaluate(
+      `document.body.innerText.includes("do not render raw recovery evidence")`,
+    ),
+    false,
+  );
+  assert.equal(
+    await evaluate(`document.body.innerText.includes("a".repeat(32))`),
+    false,
+  );
+  const recoveryPosts = async () =>
+    (await mutations()).filter(
+      (row) => row.route === "/mining/jobs/101/reconcile",
+    );
+  assert.equal((await recoveryPosts()).length, 0);
+  await click("Abandon uncertain action", servicingJob);
+  await text("The updated controller must be quiescent to resolve an action");
+  assert.equal(await evaluate(`!!${btn("Abandon uncertain action")}`), false);
+  await click("Check recovery", servicingJob);
+  await click("Abandon uncertain action", servicingJob);
+  await text("Cancelled after operator resolved the outstanding action");
+  assert.equal(
+    await evaluate(`!!${btn("Check recovery", servicingJob)}`),
+    false,
+  );
+  const posts = await recoveryPosts();
+  assert.equal(posts.length, 2);
+  for (const post of posts)
+    assert.deepEqual(post.body, {
+      job_token: "a".repeat(32),
+      action_token: null,
+      sequence: 23,
+      abandon: true,
+    });
 
   // Work from actual canvas chunk selection, including a disconnected negative footprint.
   await click("Chunk select");
@@ -903,7 +1007,7 @@ try {
     ),
   );
   console.log(
-    "Mining browser smoke passed: service Resume, revision-pinned Search fragments and reload, Quarry entry preview, corridor approval, and job controls",
+    "Mining browser smoke passed: service Resume, explicit uncertain-action recovery, revision-pinned Search, Quarry entry preview, corridor approval, and job controls",
   );
 } catch (error) {
   console.error(
