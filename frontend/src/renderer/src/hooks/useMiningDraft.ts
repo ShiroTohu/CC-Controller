@@ -18,7 +18,16 @@ interface MiningDraftState {
   error: string
 }
 
-export function useMiningDraft() {
+export function useMiningDraft(): MiningDraftState & {
+  setBrush: (brush: MineBrush) => void
+  setSelection: (selection: MineSelection) => void
+  openCube: (anchor: MinePoint) => void
+  editCube: (index: number) => void
+  changeCube: (cube: MineCuboid) => void
+  closeEditor: () => void
+  saveCube: () => void
+  pick: (block: BlockData) => void
+} {
   const [draft, setDraft] = useState<MiningDraftState>({
     selection: emptyMineSelection,
     brush: 'paint',

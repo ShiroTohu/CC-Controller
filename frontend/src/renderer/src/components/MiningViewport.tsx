@@ -46,15 +46,14 @@ export function MiningViewport({
     let stroke: { pointer: number; visited: Set<string> } | null = null
     const pointer = new Vector2()
     const finish = (): void => {
-      const id = stroke?.pointer
       stroke = null
-      if (id !== undefined && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
     }
     const sample = (event: PointerEvent): boolean => {
+      if (!stroke || document.elementFromPoint(event.clientX, event.clientY) !== canvas)
+        return false
       const bounds = canvas.getBoundingClientRect()
       const x = event.clientX - bounds.left
       const y = event.clientY - bounds.top
-      if (!stroke || x < 0 || y < 0 || x >= bounds.width || y >= bounds.height) return false
       pointer.set((x / bounds.width) * 2 - 1, 1 - (y / bounds.height) * 2)
       const { scene, camera } = get()
       const block = pick(scene, camera, pointer)
@@ -69,9 +68,7 @@ export function MiningViewport({
       if (event.button !== 0 || event.buttons & 4 || !event.isPrimary) return
       event.preventDefault()
       event.stopImmediatePropagation()
-      finish()
       stroke = { pointer: event.pointerId, visited: new Set() }
-      canvas.setPointerCapture(event.pointerId)
       if (sample(event) && brush === 'eyedropper') finish()
     }
     const move = (event: PointerEvent): void => {
@@ -90,17 +87,17 @@ export function MiningViewport({
       finish()
     }
     canvas.addEventListener('pointerdown', start, true)
-    canvas.addEventListener('pointermove', move, true)
-    canvas.addEventListener('pointerup', up, true)
-    canvas.addEventListener('pointercancel', finish)
-    canvas.addEventListener('lostpointercapture', finish)
+    // Track the gesture through release outside the viewport. Sampling still
+    // requires the actual canvas so a stroke never paints through a menu.
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', finish, true)
     window.addEventListener('blur', finish)
     return () => {
       canvas.removeEventListener('pointerdown', start, true)
-      canvas.removeEventListener('pointermove', move, true)
-      canvas.removeEventListener('pointerup', up, true)
-      canvas.removeEventListener('pointercancel', finish)
-      canvas.removeEventListener('lostpointercapture', finish)
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', finish, true)
       window.removeEventListener('blur', finish)
       finish()
     }
