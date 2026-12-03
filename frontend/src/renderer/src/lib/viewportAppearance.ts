@@ -7,10 +7,10 @@ export type SkyColors = Record<SkyPhase, { horizon: string; zenith: string }>
 export const skyPreviewHours: Record<SkyPhase, number> = { dawn: 6, day: 12, dusk: 18, night: 0 }
 
 export const defaultSkyColors: SkyColors = {
-  dawn: { horizon: '#ba928a', zenith: '#1d3559' },
-  day: { horizon: '#beddfa', zenith: '#4b8ee0' },
-  dusk: { horizon: '#ba928a', zenith: '#1d3559' },
-  night: { horizon: '#516583', zenith: '#172743' }
+  dawn: { horizon: '#50627b', zenith: '#374d71' },
+  day: { horizon: '#aad1fe', zenith: '#7fabff' },
+  dusk: { horizon: '#50627b', zenith: '#374d71' },
+  night: { horizon: '#0a0c16', zenith: '#05070c' }
 }
 
 export interface ViewportAppearanceSettings {
