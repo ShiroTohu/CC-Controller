@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { MiningAreaTypes } from './MiningAreaFields'
 import type { BlockData } from './BlockData'
-import { api } from '../lib/api'
+import { api, APIError } from '../lib/api'
 import { deviceName } from '../lib/devicePresentation'
 import { areaVolumeError, mergeExactTargets } from '../lib/miningArea'
 import type {
@@ -36,15 +36,33 @@ export function MiningSearchPanel({
 }): React.JSX.Element {
   const [oreTypes, setOreTypes] = useState<string[]>([])
   const [scoutId, setScoutId] = useState<number>()
-  const [search, setSearch] = useState<{ selection: SearchSelection; pages: SearchPage[] }>()
+  const [search, setSearch] = useState<{
+    scope: string
+    selection: SearchSelection
+    revision: string
+    pages: SearchPage[]
+  }>()
   const [pageIndex, setPageIndex] = useState(0)
   const [picked, setPicked] = useState<PaintedBlock[]>([])
-  const [report, setReport] = useState<{ selection: SearchSelection; scan: ScoutReport }>()
+  const [report, setReport] = useState<{
+    scope: string
+    selection: SearchSelection
+    scan: ScoutReport
+  }>()
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [targetError, setTargetError] = useState('')
-  const pending = useRef(false)
+  const [stale, setStale] = useState(false)
+  const request = useRef<object | null>(null)
   const selection = useMemo(() => ({ ...volume, ore_types: oreTypes }), [volume, oreTypes])
+  useLayoutEffect(() => {
+    setBusy('')
+    setError('')
+    setStale(false)
+    return () => {
+      request.current = null
+    }
+  }, [scope, selection])
   const errorInRange = areaVolumeError(volume)
   const typesValid =
     oreTypes.length > 0 && oreTypes.length <= MINE_LIMITS.points && oreTypes.every(validBlockId)
@@ -58,7 +76,8 @@ export function MiningSearchPanel({
       )
     : []
   const scout = scoutOptions.find((row) => row.id === scoutId)
-  const currentSearch = search?.selection === selection ? search : undefined
+  const currentSearch =
+    search?.selection === selection && search.scope === scope ? search : undefined
   const page = currentSearch?.pages[pageIndex]
   const latest = pageIndex === (currentSearch?.pages.length ?? 0) - 1
   const selectedByPoint = useMemo(
@@ -74,14 +93,21 @@ export function MiningSearchPanel({
     [blocks]
   )
 
-  const fetchPage = (number: number): Promise<SearchPage> =>
-    api<SearchPage>(`/mining/search?${scope}&page=${number}`, 'POST', selection)
+  const invalidateSearch = (): void => {
+    setSearch(undefined)
+    setPageIndex(0)
+    setPicked([])
+    setTargetError('')
+    setStale(true)
+    setError('Map observations changed. Reload Search results before selecting targets again.')
+  }
 
   const query = async (append: boolean, scan = false): Promise<void> => {
-    if (!canSearch || pending.current || (scan && !scout)) return
+    if (!canSearch || request.current || (scan && !scout)) return
     const nextPage = append ? page?.next_page : 0
     if (nextPage === undefined || nextPage === null) return
-    pending.current = true
+    const ticket = {}
+    request.current = ticket
     setBusy(scan ? 'Requesting a stationary scan…' : 'Searching map observations…')
     setError('')
     try {
@@ -90,25 +116,41 @@ export function MiningSearchPanel({
           computer_id: scout.id,
           selection
         })
-        setReport({ selection, scan: result })
+        if (request.current !== ticket) return
+        setReport({ scope, selection, scan: result })
         setBusy('Scan complete. Refreshing map results…')
       }
-      const result = await fetchPage(nextPage)
+      const params = new URLSearchParams(scope)
+      params.set('page', String(nextPage))
+      if (append && currentSearch) params.set('revision', currentSearch.revision)
+      const result = await api<SearchPage>(`/mining/search?${params}`, 'POST', selection)
+      if (request.current !== ticket) return
+      if (append && result.revision !== currentSearch?.revision) {
+        invalidateSearch()
+        return
+      }
+      if (typeof result.revision !== 'string' || !result.revision)
+        throw new Error('The server did not provide a Search revision. Reload Search results.')
       const next = result.next_page
       const safePage = {
         ...result,
         next_page: typeof next === 'number' && next > nextPage ? next : null
       }
       const previous = append ? (currentSearch?.pages ?? []) : []
-      setSearch({ selection, pages: [...previous, safePage] })
+      setSearch({ scope, selection, revision: result.revision, pages: [...previous, safePage] })
       setPageIndex(previous.length)
       if (!append) setPicked([])
       setTargetError('')
+      setStale(false)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Search did not complete.')
+      if (request.current !== ticket) return
+      if (append && failure instanceof APIError && failure.status === 409) invalidateSearch()
+      else setError(failure instanceof Error ? failure.message : 'Search did not complete.')
     } finally {
-      pending.current = false
-      setBusy('')
+      if (request.current === ticket) {
+        request.current = null
+        setBusy('')
+      }
     }
   }
 
@@ -136,7 +178,7 @@ export function MiningSearchPanel({
       {!typesValid && <small>Choose 1–{MINE_LIMITS.points} namespaced ore types.</small>}
       <div className="mining-actions">
         <button type="button" disabled={!canSearch} onClick={() => void query(false)}>
-          Search map
+          {stale ? 'Reload Search results' : 'Search map'}
         </button>
       </div>
       <details>
@@ -170,7 +212,7 @@ export function MiningSearchPanel({
       </details>
       {busy && <p role="status">{busy}</p>}
       {error && <p role="alert">{error}</p>}
-      {report?.selection === selection && (
+      {report?.selection === selection && report.scope === scope && (
         <p role="status">
           Geo Scanner at {formatMinePoint(report.scan.center)} · radius {report.scan.radius} ·{' '}
           {report.scan.surveyed_cells.toLocaleString()} surveyed cells ·{' '}
@@ -206,18 +248,26 @@ export function MiningSearchPanel({
             const veinError =
               proposed &&
               (proposed.error || mergeExactTargets(draftTargets, proposed.targets).error)
+            const blockCount = `${vein.blocks.length} ${vein.blocks.length === 1 ? 'block' : 'blocks'}`
+            const selectLabel = vein.fragment ? 'Select fragment' : 'Select entire vein'
+            const unselectLabel = vein.fragment ? 'Unselect fragment' : 'Unselect vein'
             return (
-              <details key={`${pageIndex}:${index}:${minePointKey(vein.anchor)}:${vein.blocks.length}`}>
+              <details
+                key={`${currentSearch.revision}:${pageIndex}:${index}:${minePointKey(vein.anchor)}:${vein.blocks.length}`}
+              >
                 <summary>
-                  {vein.block_type} vein at {formatMinePoint(vein.anchor)} · {vein.blocks.length}{' '}
-                  blocks
+                  {vein.block_type} vein at{' '}
+                  {formatMinePoint(vein.fragment?.vein_anchor ?? vein.anchor)}
+                  {vein.fragment
+                    ? ` · Fragment ${vein.fragment.index} of ${vein.fragment.count} · ${blockCount} in this fragment`
+                    : ` · ${blockCount}`}
                 </summary>
                 <button
                   type="button"
                   disabled={!!busy || !!veinError}
                   onClick={() => choose(vein.blocks, allSelected)}
                 >
-                  {allSelected ? 'Unselect vein' : 'Select entire vein'}
+                  {allSelected ? unselectLabel : selectLabel}
                 </button>
                 {veinError && <small>{veinError} Select individual coordinates instead.</small>}
                 <VeinCoordinates

@@ -142,14 +142,28 @@ function installFixture() {
     }
     if (route === "/mining/search") {
       const calls = requests.filter(
-        (request) => request.route === route,
+        (request) => request.route === route && request.body.min_y === -5,
       ).length;
       const base = {
         volume: 512,
         observed_cells: 0,
         unobserved_cells: 512,
         source: "map_observations",
+        revision: "map revision/1",
       };
+      if (body.min_y === -6) {
+        await new Promise((resolve) => {
+          window.finishStaleSearch = resolve;
+        });
+        return Response.json({
+          ...base,
+          revision: "old",
+          source: "Stale Search source",
+          status: "not_surveyed",
+          veins: [],
+          next_page: null,
+        });
+      }
       if (!sessionStorage.getItem("scouted"))
         return Response.json(
           calls === 1
@@ -164,11 +178,26 @@ function installFixture() {
               },
         );
       const page = Number(url.searchParams.get("page"));
+      const changed = sessionStorage.getItem("changed-search-observations");
+      if (page === 1 && !changed) {
+        sessionStorage.setItem("changed-search-observations", "1");
+        return Response.json(
+          { detail: "Search observations changed" },
+          { status: 409 },
+        );
+      }
+      const revision = changed ? "map revision/2" : base.revision;
+      if (page > 0 && url.searchParams.get("revision") !== revision)
+        return Response.json(
+          { detail: "Wrong Search revision" },
+          { status: 409 },
+        );
       const anchor =
         page === 0 ? { x: -3, y: -5, z: -3 } : { x: 1, y: -5, z: 1 };
       const block_type = "minecraft:iron_ore";
       return Response.json({
         ...base,
+        revision,
         observed_cells: 64,
         unobserved_cells: 448,
         status: "ore_observed",
@@ -176,6 +205,11 @@ function installFixture() {
           {
             anchor,
             block_type,
+            fragment: {
+              vein_anchor: { x: -3, y: -5, z: -3 },
+              index: page + 1,
+              count: 2,
+            },
             blocks:
               page === 0
                 ? [
@@ -186,6 +220,34 @@ function installFixture() {
           },
         ],
         next_page: page === 0 ? 1 : null,
+      });
+    }
+    if (route === "/mining/quarry/entry") {
+      const previews = requests.filter(
+        (request) => request.route === route,
+      ).length;
+      if (previews === 1)
+        return Response.json(
+          { detail: "Map preview temporarily unavailable" },
+          { status: 503 },
+        );
+      if (previews === 2)
+        return Response.json({
+          entry: null,
+          reason: "No mapped air approach to this layer",
+        });
+      if (previews === 3) {
+        await new Promise((resolve) => {
+          window.finishStaleQuarryEntry = resolve;
+        });
+        return Response.json({
+          entry: { x: -10, y: -5, z: -12 },
+          reason: null,
+        });
+      }
+      return Response.json({
+        entry: { x: -15, y: body.plan.max_y, z: -12 },
+        reason: null,
       });
     }
     if (route === "/mining/jobs" || route === "/mining/quarry/jobs") {
@@ -460,6 +522,7 @@ try {
   await field("Named turtle", 7, "select");
   await click("Review Mine job");
   await text("Boreal (#7) · Test world · minecraft:overworld");
+  await text("Avoid concurrent world edits in the work area.");
   assert.equal((await mutations()).length, 0);
   await click("Confirm and start");
   await text("Job #101 was saved, but starting it was not confirmed");
@@ -502,6 +565,24 @@ try {
   );
   await click("Pause");
   await text("Paused");
+  await evaluate(`(() => {
+    const jobs = JSON.parse(sessionStorage.getItem('mining-jobs'));
+    jobs[0].status = 'servicing';
+    jobs[0].reason = 'At home: unload and refuel';
+    sessionStorage.setItem('mining-jobs', JSON.stringify(jobs));
+  })()`);
+  await click("Refresh mining data");
+  await text("Servicing · At home: unload and refuel");
+  const servicingJob = `document.querySelector('[aria-label="Mine job 101"]')`;
+  assert.deepEqual(
+    await evaluate(
+      `[...${servicingJob}.querySelectorAll('.mining-actions button')].map(item => item.textContent.trim())`,
+    ),
+    ["Resume", "Cancel"],
+  );
+  await click("Resume", servicingJob);
+  await wait(`${servicingJob}.textContent.includes('Running')`);
+  assert.deepEqual((await mutations()).at(-1).body, { action: "resume" });
   await click("Cancel");
   await text("Cancelled");
 
@@ -537,8 +618,20 @@ try {
   await openDetails("Ore types");
   await field("Block ID", "minecraft:iron_ore");
   await click("Add block type");
+  await field("Minimum Y", -6);
+  await click("Search map");
+  await wait("typeof window.finishStaleSearch === 'function'");
+  await field("Minimum Y", -5);
   await click("Search map");
   await text("Not surveyed");
+  await evaluate(
+    "new Promise(resolve => { window.finishStaleSearch(); requestAnimationFrame(() => requestAnimationFrame(resolve)); })",
+    true,
+  );
+  assert.equal(
+    await evaluate(`document.body.innerText.includes('Stale Search source')`),
+    false,
+  );
   await click("Search map");
   await text("No ore observed");
   await openDetails("Optional stationary Geo Scanner");
@@ -549,9 +642,23 @@ try {
   await text("Geo Scanner at (3, 63, 0)");
   await text("Source: Map observations. 64 observed · 448 not surveyed");
   await openDetails("minecraft:iron_ore vein");
-  await click("Select entire vein");
+  await text("Fragment 1 of 2 · 2 blocks in this fragment");
+  await click("Select fragment");
+  await text("Selected exact targets (2 of 256)");
+  assert.equal(await evaluate(`!!${btn("Select entire vein")}`), false);
+  await click("Load more results");
+  await text("Map observations changed. Reload Search results");
+  assert.equal(
+    await evaluate(`!!document.querySelector('.mining-search-results')`),
+    false,
+  );
+  await click("Reload Search results");
+  await text("Selected exact targets (0 of 256)");
+  await openDetails("minecraft:iron_ore vein");
+  await click("Select fragment");
   await click("Load more results");
   await text("Page 2");
+  await text("Fragment 2 of 2 · 1 block in this fragment");
   await openDetails("minecraft:iron_ore vein");
   await evaluate(
     `document.querySelector('.mining-search-results input[type="checkbox"]').click()`,
@@ -578,8 +685,16 @@ try {
   assert.deepEqual(
     (await mutations())
       .filter((row) => row.route === "/mining/search")
-      .map((row) => row.query.page),
-    ["0", "0", "0", "1"],
+      .map(({ query }) => [query.page, query.revision]),
+    [
+      ["0", undefined],
+      ["0", undefined],
+      ["0", undefined],
+      ["0", undefined],
+      ["1", "map revision/1"],
+      ["0", undefined],
+      ["1", "map revision/2"],
+    ],
   );
   await click("Add selected targets to Mine draft");
   await text("Painted blocks (3)");
@@ -588,6 +703,7 @@ try {
   await text("Kept blocks (1)");
   await field("Named turtle", 7, "select");
   await click("Review Mine job");
+  await text("Avoid concurrent world edits in the work area.");
   await openDetails("Painted coordinates");
   await text("(-3, -5, -3) · minecraft:iron_ore");
   await text("(-2, -5, -3) · minecraft:iron_ore");
@@ -705,6 +821,7 @@ try {
   await text("Excluded types (1)");
   await field("Named turtle", 7, "select");
   await click("Review Quarry job");
+  await text("Avoid concurrent world edits in the work area.");
   await text(
     "Natural and player-placed blocks of the same type are indistinguishable.",
   );
@@ -712,6 +829,36 @@ try {
     (await mutations()).filter((row) => row.route === "/mining/quarry/jobs")
       .length,
     0,
+  );
+  await text(
+    "Could not preview Quarry entry: Map preview temporarily unavailable",
+  );
+  assert.equal(await evaluate(`${btn("Confirm and start")}.disabled`), false);
+  await click("Refresh mapped approach");
+  await text("No known mapped Quarry approach.");
+  await text("No mapped air approach to this layer");
+  await click("Refresh mapped approach");
+  await wait("typeof window.finishStaleQuarryEntry === 'function'");
+  await field("Maximum Y", -4);
+  await text("The draft or assignment changed. Review it again.");
+  assert.equal(
+    await evaluate(
+      `!!document.querySelector('[aria-label="Quarry entry preview"]')`,
+    ),
+    false,
+  );
+  await evaluate("window.moveMiningTurtle(1)");
+  await text("The turtle moved or its pose is missing.");
+  await click("Review current draft again");
+  await text("Mapped Quarry entry: (-15, -4, -12).");
+  await text("This is a bounded map preview, not a live verification.");
+  await evaluate(
+    "new Promise(resolve => { window.finishStaleQuarryEntry(); requestAnimationFrame(() => requestAnimationFrame(resolve)); })",
+    true,
+  );
+  assert.equal(
+    await evaluate(`document.body.innerText.includes('(-10, -5, -12)')`),
+    false,
   );
   await click("Confirm and start");
   await wait(
@@ -722,7 +869,7 @@ try {
   );
   assert.deepEqual(quarry.body, {
     computer_id: 7,
-    expected_home: { x: 0, y: 63, z: 0 },
+    expected_home: { x: 1, y: 63, z: 0 },
     plan: {
       chunks: [
         { x: -1, z: -1 },
@@ -730,13 +877,19 @@ try {
         { x: -1, z: -2 },
       ],
       min_y: -6,
-      max_y: -5,
+      max_y: -4,
       block_policy: {
         include: ["minecraft:stone"],
         exclude: ["minecraft:dirt"],
       },
     },
   });
+  assert.deepEqual(
+    (await mutations())
+      .filter((row) => row.route === "/mining/quarry/entry")
+      .at(-1).body,
+    quarry.body,
+  );
   assert.deepEqual(
     (await mutations()).find((row) => row.route === "/mining/jobs/103/control")
       .body,
@@ -750,7 +903,7 @@ try {
     ),
   );
   console.log(
-    "Mining browser smoke passed: Mine, pinned Search/Quarry footprints, paged exact targets, scout, separate corridor approval, and job controls",
+    "Mining browser smoke passed: service Resume, revision-pinned Search fragments and reload, Quarry entry preview, corridor approval, and job controls",
   );
 } catch (error) {
   console.error(
