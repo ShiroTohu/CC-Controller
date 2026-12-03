@@ -17,6 +17,7 @@ from app.models.exploration import ExplorationJob
 from app.schemas.block import BlockCreate
 from app.schemas.mining import Cell, MinePoint
 from app.schemas.mining_quarry import CHUNK_SIZE
+from app.schemas.mining_region import MiningRunRegion
 from app.schemas.mining_scan import (
     MAX_SCAN_RADIUS,
     MAX_SCAN_ROWS,
@@ -48,6 +49,8 @@ def _pose(device) -> ScanPose:
 
 
 def _minimum_radius(pose: ScanPose, selection: SearchSelection) -> int:
+    if selection.run_region is not None:
+        return max(1, selection.run_region.minimum_radius(pose.cell()))
     y_distance = max(0, selection.min_y - pose.y, pose.y - selection.max_y)
     return min(
         max(1, y_distance, x0 - pose.x, pose.x - x1, z0 - pose.z, pose.z - z1)
@@ -55,7 +58,7 @@ def _minimum_radius(pose: ScanPose, selection: SearchSelection) -> int:
     )
 
 
-def _scan_sections(pose: ScanPose, selection: SearchSelection):
+def _legacy_scan_sections(pose: ScanPose, selection: SearchSelection):
     x0, y0, z0 = ((axis - MAX_SCAN_RADIUS) // CHUNK_SIZE for axis in pose.cell())
     x1, y1, z1 = ((axis + MAX_SCAN_RADIUS) // CHUNK_SIZE for axis in pose.cell())
     return [
@@ -67,6 +70,27 @@ def _scan_sections(pose: ScanPose, selection: SearchSelection):
             min(y1, selection.max_y // CHUNK_SIZE) + 1,
         )
     ]
+
+
+def _exact_scan_mask(pose: ScanPose, region: MiningRunRegion) -> tuple[str, set[Cell]]:
+    radius = MAX_SCAN_RADIUS
+    side = 2 * radius + 1
+    lower = pose.x - radius, pose.y - radius, pose.z - radius
+    upper = pose.x + radius, pose.y + radius, pose.z + radius
+    x0, y0, z0 = lower
+    mask = bytearray((side**3 + 7) // 8)
+    sections = set()
+    for run in region.clipped_runs(lower, upper):
+        # X varies fastest; byte bit 0 is the lowest index in the byte.
+        line = ((run.y - y0) * side + run.z - z0) * side - x0
+        for x in range(run.min_x, run.max_x + 1):
+            byte, bit = divmod(line + x, 8)
+            mask[byte] |= 1 << bit
+        sections.update(
+            (chunk_x, run.y // CHUNK_SIZE, run.z // CHUNK_SIZE)
+            for chunk_x in range(run.min_x // CHUNK_SIZE, run.max_x // CHUNK_SIZE + 1)
+        )
+    return mask.hex(), sections
 
 
 def _fuel_reserve(session, device, pose: ScanPose) -> int | None:
@@ -115,15 +139,21 @@ def _prepare(scope: Scope, data: StationaryScanRequest):
                 409, "The selected Search area is beyond Geo Scanner range"
             )
         _, _, max_rows = _geo_limits(policy(session).blocks_per_minute)
+        if selection.run_region is not None:
+            mask, sections = _exact_scan_mask(pose, selection.run_region)
+            command_selection = {"mask": mask, "ore_types": selection.ore_types}
+        else:
+            sections = _legacy_scan_sections(pose, selection)
+            command_selection = selection.model_dump()
         arguments = {
             "min_radius": minimum,
             "max_rows": max_rows,
             "fuel_reserve": _fuel_reserve(session, device, pose),
-            "selection": selection.model_dump(),
+            "selection": command_selection,
         }
         # Record at most 27 sections as the last read before dispatch. A write
         # even to a different cell in a sampled section invalidates that section.
-        versions = chunk_versions(session, scope, _scan_sections(pose, selection))
+        versions = chunk_versions(session, scope, sections)
         return device.owner_id, pose, arguments, versions
 
 

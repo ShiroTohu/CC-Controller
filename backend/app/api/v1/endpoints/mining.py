@@ -10,7 +10,7 @@ from app.models.mining import MineJob
 from app.schemas.mining import CreateMine, MineControl, ResolveMineAction
 from app.schemas.mining_access import CreateMineWithAccess, MiningAccessPreview
 from app.schemas.mining_quarry import MAX_QUARRY_CELLS, CreateQuarry
-from app.schemas.mining_search import SearchSelection
+from app.schemas.mining_search import SearchPage, SearchSelection
 from app.services.access import RequestScope
 from app.services.mine_runtime import (
     abandon_uncertain_action,
@@ -90,7 +90,7 @@ def search(
     scope: RequestScope,
     page: int = Query(0, ge=0, lt=MAX_QUARRY_CELLS),
     revision: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
-):
+) -> SearchPage:
     rate_limits.consume(("mine-search", scope.user.id), 60, burst=8)
     unsupported = set(data.ore_types) - ORE_TYPES
     if unsupported:

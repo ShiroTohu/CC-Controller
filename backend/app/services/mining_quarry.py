@@ -170,13 +170,16 @@ def approach_entry(
     # Aim toward the nearest point in the actual footprint without expanding
     # the top layer (or assuming its first coordinate is the only entrance).
     x, _, z = current
-    nearest = min(
-        (
+    if plan.runs is not None:
+        top_cells = (
+            (min(max(x, run.min_x), run.max_x), run.y, run.z) for run in plan.top_runs
+        )
+    else:
+        top_cells = (
             (min(max(x, x0), x1), plan.max_y, min(max(z, z0), z1))
             for x0, x1, z0, z1 in (chunk.bounds() for chunk in plan.chunks)
-        ),
-        key=lambda cell: (distance(current, cell), cell),
-    )
+        )
+    nearest = min(top_cells, key=lambda cell: (distance(current, cell), cell))
     return choose_target(
         current,
         seen,

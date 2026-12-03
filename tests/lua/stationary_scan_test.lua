@@ -4,15 +4,16 @@ local stationary = require("controller/stationary_scan")
 local geoscanner = require("controller/geoscanner")
 local now, fuel, attempts, cooldown = 1000, 24, 0, 0
 local pose = { x = -2, y = 63, z = 0, direction = "north" }
-local scanner, on_scan, on_cost
+local scanner, on_scan, on_cost, scan_rows
 local function point()
     return { x = pose.x, y = pose.y, z = pose.z, direction = pose.direction }
 end
-local scan = stationary.new({
+local services = {
     now = function() return now end,
     fuel = function() return fuel end,
     pose = point,
-}, 4)
+}
+local scan = stationary.new(services, 4)
 peripheral = {
     getType = function(side) return side == "left" and scanner and "geoScanner" or nil end,
     wrap = function() return scanner end,
@@ -35,13 +36,14 @@ local function install(free)
             attempts = attempts + 1
             if on_scan then on_scan() end
             fuel = type(fuel) == "number" and fuel - (free and 0 or radius * 2) or fuel
-            return {
+            return scan_rows or {
                 { x = 0, y = 0, z = 0, name = "computercraft:turtle_normal" },
                 { x = 0, y = 1, z = 0, name = "minecraft:air" },
                 { x = 1, y = 0, z = 0, name = "minecraft:stone" },
                 { x = -1, y = 0, z = 0, name = "minecraft:iron_ore" },
                 { x = -1, y = 0, z = 0, name = "minecraft:iron_ore" }, -- duplicate
                 { x = 0, y = -1, z = -1, name = "minecraft:iron_ore" }, -- outside footprint
+                { x = 3, y = 0, z = 0, name = "minecraft:iron_ore" },
             }
         end,
     }
@@ -108,4 +110,61 @@ local explore = geoscanner.new(4)
 assert(explore(point(), fuel, 0, now))
 now = now + 2000
 assert(not explore(point(), fuel, 0, now), "Exploration must still suppress same-pose scans")
-print("Lua stationary scan passed: sample, reserve, cooldown, repeat, replay, expiry, pose and exploration suppression")
+
+local function mask(...)
+    local bytes = {}
+    for _, index in ipairs({ ... }) do
+        local byte = math.floor(index / 8) + 1
+        bytes[byte] = (bytes[byte] or 0) + 2 ^ (index % 8)
+    end
+    local hex = {}
+    for i = 1, 4493 do hex[i] = string.format("%02x", bytes[i] or 0) end
+    return table.concat(hex)
+end
+
+local exact = command()
+exact.max_rows = 1
+exact.selection = {
+    mask = mask(17965, 17971, 19057), -- (-3,0,0), (+3,0,0), (0,+1,0)
+    ore_types = { "minecraft:iron_ore" },
+}
+result = scan(exact, alive)
+assert(result.status == "ok" and #result.observations == 1)
+assert(result.observations[1].name == "minecraft:iron_ore" and result.observations[1].x == 1)
+
+now = now + 2000
+local gap = command()
+gap.selection = {
+    mask = mask(17966, 17968, 17969), -- (-2,0,0), (0,0,0), (+1,0,0)
+    ore_types = exact.selection.ore_types,
+}
+result = scan(gap, alive)
+assert(result.status == "ok" and #result.observations == 1)
+assert(result.observations[1].name == "minecraft:stone" and result.observations[1].x == -1)
+
+local paid = attempts
+for _, bad in ipairs({ "abc", string.rep("g0", 4493), string.rep("00", 4492) .. "02" }) do
+    local invalid = command()
+    invalid.selection = { mask = bad, ore_types = exact.selection.ore_types }
+    assert(scan(invalid, alive).status == "error" and attempts == paid)
+end
+local mixed = command()
+mixed.selection.mask = exact.selection.mask
+assert(scan(mixed, alive).status == "error" and attempts == paid)
+
+local full_scan = stationary.new(services, 16)
+pose = { x = -29999984, y = -48, z = 29999984, direction = "south" }
+fuel = "unlimited"
+scan_rows = {
+    { x = -16, y = -16, z = -16, name = "minecraft:iron_ore" },
+    { x = 15, y = 16, z = 16, name = "minecraft:iron_ore" }, -- neighboring clear bit
+    { x = 16, y = 16, z = 16, name = "minecraft:iron_ore" },
+}
+local boundaries = command()
+boundaries.selection = { mask = mask(0, 35936), ore_types = exact.selection.ore_types }
+result = full_scan(boundaries, alive)
+assert(result.status == "ok" and result.radius == 16 and #result.observations == 2)
+assert(result.observations[1].x == -30000000 and result.observations[1].y == -64)
+assert(result.observations[2].z == 30000000 and result.observations[2].x == -29999968)
+
+print("Lua stationary scan passed: exact mask, legacy samples, fuel, cooldown, replay, expiry and pose")

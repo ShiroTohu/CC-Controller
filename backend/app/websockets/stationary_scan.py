@@ -38,19 +38,25 @@ class StationaryScan:
     def __init__(self, manager):
         self.manager = manager
         self._supported = set()
+        self._supports_runs = set()
         self._pending: dict[int, PendingScan] = {}
 
     def active(self, computer_id: int) -> bool:
         return computer_id in self._pending
 
-    def register(self, computer_id: int, socket: WebSocket, supported: bool):
+    def register(
+        self, computer_id: int, socket: WebSocket, supported: bool, supports_runs: bool
+    ):
         if self.manager.get_connection(computer_id) is socket:
             self.disconnect(computer_id)
             if supported:
                 self._supported.add(computer_id)
+                if supports_runs:
+                    self._supports_runs.add(computer_id)
 
     def disconnect(self, computer_id: int):
         self._supported.discard(computer_id)
+        self._supports_runs.discard(computer_id)
         pending = self._pending.pop(computer_id, None)
         if pending and not pending.future.done():
             pending.future.set_result(None)
@@ -86,6 +92,10 @@ class StationaryScan:
         if computer_id not in self._supported:
             raise HTTPException(
                 409, "Update the turtle controller to enable Geo Scanner Search"
+            )
+        if "mask" in arguments["selection"] and computer_id not in self._supports_runs:
+            raise HTTPException(
+                409, "Update the turtle controller to scan exact Search areas"
             )
         if self.active(computer_id):
             raise HTTPException(409, "A Geo Scanner request is already pending")

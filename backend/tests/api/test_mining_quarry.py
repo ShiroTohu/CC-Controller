@@ -23,14 +23,17 @@ def coordinates(point):
     return point["x"], point["y"], point["z"]
 
 
-def draft(computer_id=77, *, policy=None, layers=(62, 63)):
+def draft(computer_id=77, *, policy=None, layers=(62, 63), runs=None):
+    geometry = (
+        {"chunks": [{"x": -1, "z": 0}], "min_y": layers[0], "max_y": layers[1]}
+        if runs is None
+        else {"runs": runs}
+    )
     return {
         "computer_id": computer_id,
         "expected_home": HOME,
         "plan": {
-            "chunks": [{"x": -1, "z": 0}],
-            "min_y": layers[0],
-            "max_y": layers[1],
+            **geometry,
             "block_policy": policy or {},
         },
     }
@@ -57,26 +60,40 @@ def start_quarry(client, executor, socket, **options):
     return job, control
 
 
-def test_checked_quarry_sweeps_top_down_and_returns_home(client, session, monkeypatch):
+@pytest.mark.parametrize("exact", [False, True])
+def test_checked_quarry_sweeps_top_down_and_returns_home(
+    client, session, monkeypatch, exact
+):
     # Drive a whole two-layer job without sleeping for the real turtle frame budget.
     monkeypatch.setattr(rate_limits, "consume", lambda *_, **__: None)
     top, bottom = (-16, 63, 0), (-16, 62, 0)
-    chest, excluded, off_volume = (-16, 63, 1), (-16, 63, 2), (-17, 63, 0)
+    chest, excluded = (-16, 63, 1), (-16, 63, 2)
+    off_volume = (-15 if exact else -17, 63, 0)
     world = {
         top: "minecraft:grass_block",
         bottom: ORE,
         chest: "minecraft:chest",
         excluded: "minecraft:stone",
-        off_volume: "minecraft:stone",
+        off_volume: ORE,
     }
+    runs = (
+        [
+            {"y": y, "z": z, "min_x": -16, "max_x": -16}
+            for y, z in [(62, 0), (63, 0), (63, 1), (63, 2)]
+        ]
+        if exact
+        else None
+    )
     with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
         job, _ = start_quarry(
             client,
             executor,
             socket,
             policy={"include": [], "exclude": ["minecraft:stone"]},
+            runs=runs,
         )
-        assert job["total"] == 512
+        total = 4 if exact else 512
+        assert job["total"] == total
         identifier = job["id"]
         pose, acknowledged, digs = POSE, None, []
         for _ in range(4000):
@@ -116,17 +133,23 @@ def test_checked_quarry_sweeps_top_down_and_returns_home(client, session, monkey
         (summary,) = client.get(JOBS + SCOPE).json()
         assert summary["status"] == "completed", summary
         assert summary["kind"] == "quarry" and summary["mined"] == 2
-        assert summary["skipped"] == 510 and coordinates(pose) == coordinates(HOME)
+        assert summary["skipped"] == total - 2 and coordinates(pose) == coordinates(
+            HOME
+        )
         assert digs == [top, bottom]
         assert world == {
             chest: "minecraft:chest",
             excluded: "minecraft:stone",
-            off_volume: "minecraft:stone",
+            off_volume: ORE,
         }
         row = session.get(MineJob, identifier)
         assert len(row.plan_json) < 400
         progress = QuarryProgress.model_validate_json(row.progress_json)
-        assert (progress.clear, progress.protected, progress.cursor) == (510, 2, 512)
+        assert (progress.clear, progress.protected, progress.cursor) == (
+            total - 2,
+            2,
+            total,
+        )
         assert "0 unresolved" in summary["reason"]
 
 
@@ -311,8 +334,9 @@ def test_confirmed_home_conflicts_with_other_job_scopes_in_both_directions(clien
         )
 
 
+@pytest.mark.parametrize("exact", [False, True])
 def test_quarry_previews_and_checks_reachable_top_layer_entry_away_from_first_corner(
-    client, session
+    client, session, exact
 ):
     later_home = {"x": -2, "y": 64, "z": 0}
     later_pose = later_home | {"direction": "south"}
@@ -336,7 +360,16 @@ def test_quarry_previews_and_checks_reachable_top_layer_entry_away_from_first_co
     session.commit()
     with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
         register(socket, **later_pose)
-        selection = draft() | {"expected_home": later_home}
+        runs = (
+            [
+                {"y": 62, "z": 0, "min_x": -3, "max_x": -3},
+                {"y": 63, "z": 0, "min_x": -16, "max_x": -16},
+                {"y": 63, "z": 0, "min_x": -2, "max_x": -2},
+            ]
+            if exact
+            else None
+        )
+        selection = draft(runs=runs) | {"expected_home": later_home}
         preview = mine_post(
             client,
             executor,
@@ -376,7 +409,8 @@ def test_quarry_previews_and_checks_reachable_top_layer_entry_away_from_first_co
         progress = QuarryProgress.model_validate_json(
             session.get(MineJob, identifier).progress_json
         )
-        assert progress.start_offset == (16 - 2) * 16 and progress.cursor == 0
+        assert progress.start_offset == (1 if exact else (16 - 2) * 16)
+        assert progress.cursor == 0
 
 
 def test_quarry_preview_reports_unverified_when_no_mapped_approach_exists(client):

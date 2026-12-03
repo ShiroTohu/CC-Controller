@@ -126,11 +126,7 @@ def _overlaps(first: MinePlan | QuarryPlan, second: MinePlan | QuarryPlan) -> bo
     if isinstance(first, MinePlan) and isinstance(second, MinePlan):
         return not first.target_cells.isdisjoint(second.target_cells)
     if isinstance(first, QuarryPlan) and isinstance(second, QuarryPlan):
-        return (
-            first.min_y <= second.max_y
-            and second.min_y <= first.max_y
-            and not first.chunk_keys.isdisjoint(second.chunk_keys)
-        )
+        return first.overlaps(second)
     mine, quarry = (first, second) if isinstance(first, MinePlan) else (second, first)
     return any(quarry.contains(cell) for cell in mine.target_cells)
 
@@ -1110,12 +1106,16 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         if (
             kind == "dig"
             and quarry
-            and not matches_quarry_target(
-                plan,
-                target,
-                expected_type,
-                permitted_types=PERMITTED_TYPES,
-                protected_cells=occupied,
+            and (
+                seeking_entry
+                or target != sweep_target
+                or not matches_quarry_target(
+                    plan,
+                    target,
+                    expected_type,
+                    permitted_types=PERMITTED_TYPES,
+                    protected_cells=occupied,
+                )
             )
         ):
             _pause(job, f"Quarry cell {target} no longer matches its confirmed policy")

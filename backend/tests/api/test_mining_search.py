@@ -12,11 +12,24 @@ SEARCH = "/api/v1/mining/search" + SCOPE
 
 
 def survey(
-    client, chunks, page=0, revision=None, *, scope=SEARCH, status=200, ores=(ORE,)
+    client,
+    chunks=None,
+    page=0,
+    revision=None,
+    *,
+    runs=None,
+    scope=SEARCH,
+    status=200,
+    ores=(ORE,),
 ):
+    geometry = (
+        {"runs": runs}
+        if runs is not None
+        else {"chunks": chunks, "min_y": 63, "max_y": 63}
+    )
     response = client.post(
         f"{scope}&page={page}" + (f"&revision={revision}" if revision else ""),
-        json={"chunks": chunks, "min_y": 63, "max_y": 63, "ore_types": ores},
+        json=geometry | {"ore_types": ores},
     )
     assert response.status_code == status, response.text
     return response.json()
@@ -121,6 +134,21 @@ def test_search_revision_cannot_be_reused_for_another_query_or_scope(client):
         scope=SEARCH.replace("minecraft:overworld", "minecraft:the_nether"),
         status=409,
     )
+
+
+def test_exact_search_returns_only_selected_observations(client, session):
+    runs = [
+        {"y": 63, "z": -1, "min_x": -9, "max_x": -9},
+        {"y": 63, "z": -1, "min_x": -7, "max_x": -7},
+    ]
+    session.add_all([mapped(-9, -1), mapped(-8, -1), mapped(-7, -1)])
+    session.commit()
+    page = survey(client, runs=runs)
+    assert page["volume"] == page["observed_cells"] == 2
+    assert [vein["anchor"]["x"] for vein in page["veins"]] == [-9, -7]
+    assert all("fragment" not in vein for vein in page["veins"])
+    survey(client, runs=runs[:1], page=1, revision=page["revision"], status=409)
+    survey(client, runs=list(reversed(runs)), status=422)
 
 
 @pytest.mark.usefixtures("configured")

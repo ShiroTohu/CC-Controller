@@ -1,4 +1,6 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
+from itertools import product
 from uuid import uuid4
 
 import pytest
@@ -8,6 +10,7 @@ from app.core.config import get_settings
 from app.models.auth import Organisation, User, World
 from app.models.blocks import Block
 from app.models.exploration import ExplorationJob, ExplorationScan
+from app.schemas.mining_region import MAX_MINING_RUNS
 from tests.auth_helpers import device_connect
 from tests.conftest import TEST_HASH, TEST_PASSWORD
 
@@ -30,12 +33,12 @@ DATA = {
 }
 
 
-def register(socket, **extra):
+def register(socket, *, pose=POSE, **extra):
     socket.send_json(
         {
             "message": "register",
             "data": {
-                **POSE,
+                **pose,
                 "stationary_scan": 1,
                 "program_status": "idle",
                 "manual_control": 1,
@@ -43,7 +46,8 @@ def register(socket, **extra):
             },
         }
     )
-    assert socket.receive_json()["message"] == "registered"
+    frame = socket.receive_json()
+    assert frame["message"] == "registered", frame
 
 
 def start(client, executor, socket, **options):
@@ -83,6 +87,17 @@ def observation(cell, name=STONE, **scope):
 
 def scan_ore(cell):
     return {"x": cell[0], "y": cell[1], "z": cell[2], "name": IRON}
+
+
+def run(y, z, min_x, max_x):
+    return {"y": y, "z": z, "min_x": min_x, "max_x": max_x}
+
+
+def exact_scan(*runs, ore_types=(IRON,)):
+    return {
+        "computer_id": SCOUT_ID,
+        "selection": {"runs": runs, "ore_types": ore_types},
+    }
 
 
 def search_cells(client):
@@ -244,6 +259,140 @@ def test_busy_or_unupdated_turtle_is_rejected_before_dispatch(client):
         register(socket, stationary_scan=None)
         old = client.post(SCAN, json=DATA)
         assert old.status_code == 409 and "Update" in error(old)
+
+
+def test_legacy_controller_keeps_map_search_and_legacy_scan(client):
+    data = exact_scan(run(63, 0, -6, -6))
+    with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        response = client.post(SCAN, json=data)
+        assert response.status_code == 409
+        assert "Update the turtle controller" in error(response)
+        survey = client.post(SEARCH, json=data["selection"])
+        assert survey.status_code == 200 and survey.json()["volume"] == 1
+        future, command = start(client, executor, socket)
+        ack(socket, command)
+        assert future.result(timeout=5).status_code == 200
+
+
+def test_exact_scan_command_fits_websocket_limit_at_world_bounds(client):
+    pose = POSE | {"x": -29_999_984, "y": -48, "z": 29_999_984}
+    ys = range(pose["y"] - 16, pose["y"] + 17)
+    zs = range(pose["z"] - 16, pose["z"] + 17)
+    xs = range(pose["x"] - 16, pose["x"] + 17)
+    # Alternating singleton runs maximize the number of runs per line. Exercise
+    # the browser's full run budget, both corner bits, and the full ore type budget.
+    runs = [run(y, z, x, x) for y, z, x in product(ys, zs, xs[::2])]
+    runs = runs[: MAX_MINING_RUNS - 1] + runs[-1:]
+    assert len(runs) == MAX_MINING_RUNS
+    types = ["test:" + "x" * 92 + f"{number:03d}" for number in range(256)]
+    selected = {(row["min_x"], row["y"], row["z"]) for row in runs}
+    with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:
+        register(socket, pose=pose, stationary_scan_runs=1)
+        future = executor.submit(
+            client.post, SCAN, json=exact_scan(*runs, ore_types=types)
+        )
+        frame = socket.receive_text()
+        assert len(frame.encode("utf-8")) < 128 * 1024
+        message = json.loads(frame)
+        assert message["message"] == "stationary_scan"
+        command = message["data"]
+        assert command["expected"] == pose
+        assert command["min_radius"] == 1
+        assert command["fuel_reserve"] == get_settings().exploration_fuel_reserve + 2
+        selection = command["selection"]
+        assert set(selection) == {"mask", "ore_types"}
+        assert selection["ore_types"] == types
+        assert len(selection["mask"]) == 8986
+        mask = bytes.fromhex(selection["mask"])
+        decoded = {
+            (x, y, z)
+            for index, (y, z, x) in enumerate(product(ys, zs, xs))
+            if mask[index // 8] & (1 << (index % 8))
+        }
+        assert decoded == selected
+        assert mask[0] & 1 and mask[-1] == 1
+        ack(
+            socket,
+            command,
+            pose=pose,
+            radius=16,
+            observations=[
+                scan_ore((xs[0], ys[0], zs[0])),
+                scan_ore((xs[-1], ys[-1], zs[-1])),
+            ],
+        )
+        response = future.result(timeout=5)
+        assert response.status_code == 200, response.text
+        assert response.json()["surveyed_cells"] == 2
+
+
+def test_exact_scan_clips_runs_and_fences_only_intersecting_sections(
+    client, session, monkeypatch
+):
+    from app.services import mining_scan
+
+    captured = []
+    real_versions = mining_scan.chunk_versions
+
+    def versions(session, scope, keys):
+        captured.append(set(keys))
+        return real_versions(session, scope, keys)
+
+    monkeypatch.setattr(mining_scan, "chunk_versions", versions)
+    accepted_cell, conflict_cell = (-7, 62, 0), (-6, 64, 0)
+    data = exact_scan(run(62, 0, -50, -22), run(62, 0, -7, -7), run(64, 0, -6, -6))
+    with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:
+        register(socket, stationary_scan_runs=1)
+        future = executor.submit(client.post, SCAN, json=data)
+        command = socket.receive_json()["data"]
+        assert captured == [{(-2, 3, 0), (-1, 3, 0), (-1, 4, 0)}]
+        mask = bytes.fromhex(command["selection"]["mask"])
+        # At this Y/Z the clipped run occupies exactly the first two X bits.
+        index = (15 * 33 + 16) * 33
+        line = (int.from_bytes(mask, "little") >> index) & ((1 << 33) - 1)
+        assert line == (1 << 16) | 3
+        # This cell is unselected but shares the conflict cell's section.
+        session.add(observation((-5, 64, 0)))
+        session.commit()
+        ack(
+            socket,
+            command,
+            observations=[scan_ore(accepted_cell), scan_ore(conflict_cell)],
+        )
+        response = future.result(timeout=5)
+        assert response.status_code == 200, response.text
+        assert response.json()["surveyed_cells"] == response.json()["observed_ore"] == 1
+        assert search_cells(client) == {accepted_cell}
+
+
+@pytest.mark.parametrize(("cell", "radius"), [((-8, 63, 0), 4), ((-10, 63, 0), 2)])
+def test_exact_scan_rejects_gap_or_out_of_radius_reply(client, session, cell, radius):
+    data = exact_scan(run(63, 0, -10, -10), run(63, 0, -6, -6))
+    with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:
+        register(socket, stationary_scan_runs=1)
+        future = executor.submit(client.post, SCAN, json=data)
+        command = socket.receive_json()["data"]
+        ack(socket, command, radius=radius, observations=[scan_ore(cell)])
+        assert future.result(timeout=5).status_code == 502
+        assert session.exec(select(Block)).all() == []
+
+
+def test_exact_scan_computes_chebyshev_radius_and_rejects_mixed_variants(client):
+    data = exact_scan(run(65, -2, -25, -23), run(69, 2, -15, -11))
+    mixed = data | {"selection": DATA["selection"] | data["selection"]}
+    with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:
+        register(socket, stationary_scan_runs=1)
+        assert client.post(SCAN, json=mixed).status_code == 422
+        far = exact_scan(run(63, 0, -25, -24))
+        rejected = client.post(SCAN, json=far)
+        assert rejected.status_code == 409
+        assert "beyond Geo Scanner range" in error(rejected)
+        future = executor.submit(client.post, SCAN, json=data)
+        command = socket.receive_json()["data"]
+        assert command["min_radius"] == 6
+        ack(socket, command, radius=5)
+        assert future.result(timeout=5).status_code == 502
 
 
 def test_result_requires_unchanged_pose_and_exact_scoped_coordinates(client, session):
