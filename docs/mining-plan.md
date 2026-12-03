@@ -34,6 +34,21 @@ the first-release controls below.
   cube's block-type policy. Splitting preserves the selected volume without
   gaps or duplicate cells.
 
+### Object Mode and Edit Mode
+
+Give **Mine** two Blender-style modes for working on the draft. Proposed split:
+
+- **Object Mode:** Add and select whole cubes, then move, scale, or remove them.
+- **Edit Mode:** Work on the active cube's faces and edges. **Loop Cut** and its
+  **Ctrl+R** shortcut belong here. Face extrusion would also belong here if
+  added.
+
+Show the current mode near the mining tools and provide a visible way to switch.
+**Tab** is a proposed shortcut while the Mine viewport has focus; leave normal
+keyboard navigation in forms and panels alone. **Paint blocks** and **Keep
+blocks** still mark world coordinates in the job draft and don't require
+entering a cube's Edit Mode.
+
 ### Proposed: use cubes for Search and Quarry
 
 Working direction: retire the standalone **Chunk select** tool once **Search**
