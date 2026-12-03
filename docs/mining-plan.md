@@ -1,168 +1,228 @@
 # Turtle mining plan
 
-Status: **Planned — not implemented.**
+Status: **Planned — not implemented.** Deliver **Mine** and the shared job
+controls first, then **Search** and **Quarry** as separate milestones. Manual
+unload and refuel at a verified home are part of Mine. Shulker packing and
+temporary tool swaps are optional follow-ups.
 
-Add three viewport workflows to CC-Controller: **Mine** selected blocks,
-**Search** for ore and mine confirmed results, and **Quarry** a bounded volume.
-They share a server-run job system. Each job uses one turtle, survives browser
-closure, and preserves progress for explicit recovery. Players unload and
-refuel at home; optional shulker packing extends the time between trips.
+## First release: Mine
 
-## Viewport tools
+Open Mine from the viewport and use a **Mining** panel below **Filter blocks**
+in the right-side [Device Explorer](device-explorer.md). Proposed layout: put
+the next button after **Filter blocks** on the same lower-pane rail and show
+Mining in that pane. Whether to use that button or stack the content under the
+filter is open. The panel shows the draft, assignment and confirmation, and
+persisted job progress and controls.
 
-| Tool | Workflow | Dig permission |
-| --- | --- | --- |
-| **Mine** | Use the Mine toolbar button to mark individual mapped blocks, review the selection, assign a turtle, and confirm. | Only the selected coordinates, when the live block matches the selected type. Approach through air. |
-| **Search** | Use the Chunk select menu, enter an inclusive Y range, and choose ore types. Review results from permitted map observations or request an on-demand Geo Scanner scan from the turtle's current position. Select results before starting a job. | Confirmed ore targets by default. An optional, separately confirmed tunnel can break permitted host rock inside a previewed corridor, up to a stated access-block budget. |
-| **Quarry** | Use the Chunk select menu and enter an inclusive Y range. Review the volume, entry, home, and block policy before assigning a turtle and confirming. | Permitted blocks in the selected chunks and Y range, including unmapped cells. Default to recognized natural terrain and ores, with per-job block-type additions and exclusions. Protected block rules still apply. |
+- **Add cube:** Show a block-aligned 3D box that can be moved and resized
+  independently on each axis before adding it to the draft. A draft can
+  contain multiple editable boxes, including disconnected or overlapping ones.
+  Each box independently permits **All permitted blocks** or **Selected block
+  types**. Adding a box only edits the draft; it neither places a Minecraft
+  block nor starts work.
+- **Paint:** Use a brush gesture like chunk painting to mark individual,
+  visible, mapped blocks returned by the current viewport picker. Unmark
+  painted selections with the brush; do not interpolate unknown or hidden
+  cells. A painted cell authorizes its picked block type at that coordinate.
+  **Keep blocks** switches the brush to marking or unmarking exact excluded
+  coordinates. It defaults off (Paint). Turning the mode off does not clear
+  exclusions. Kept cells override every inclusion and cannot be dug for access.
+- **Block types:** The viewport filter only changes what's displayed and
+  pickable. Reuse its searchable type list in the per-cube policy editor.
+  **Copy viewport filter** takes a one-time snapshot into the active cube;
+  show the result before confirmation. Copying an unfiltered viewport uses
+  **All permitted blocks**. An eyedropper adds the sampled **type** to the
+  active cube's selected types; it does not paint that coordinate. Allow
+  choosing known types absent from view and entering a block ID where
+  feasible; the current list is not a complete Minecraft catalogue.
+- **Include unmapped blocks** defaults on for cubes. Inside their confirmed
+  bounds, inspect unmapped cells live and apply the same cube type and
+  protection rules before digging. With the toggle off, capture which
+  cube cells have permitted map observations at confirmation; later
+  discoveries don't add previously unmapped cells. The toggle never expands
+  the painted selection.
+- **Allow access tunnels** defaults off. With it off, approach through safe
+  air or space cleared by authorized target digs. With it on, the planner may
+  propose a corridor under the separate rules below. Disconnected boxes do
+  not confer permission to dig across gaps.
 
-Search identifies the result source and distinguishes **no ore observed** from
-**area not surveyed**. The optional scan stays at the current pose, respects
-scanner cooldown and the fuel reserve, and cannot start digging. Tunnel
-replanning may use air or the approved corridor. Expanding the corridor or
-changing the access-block budget requires a new confirmation.
+Confirm the named turtle separately. Show world and dimension, exact cube
+bounds and each type policy, painted and kept coordinates, unmapped policy,
+protected-block rules, home, and any separately approved access. Preview
+unmapped space as conditional, since its contents are unknown until
+inspected. A coordinate is one target when its live block matches any
+applicable cube or its painted selection, unless kept or protected; overlap
+never counts or digs it twice. Honor all policies on the controller's live
+inspection, regardless of what the map showed.
 
-Quarry clears the volume top-down in a repeatable sweep. Use the selected chunk
-footprint, preserving holes, rather than filling its bounding rectangle. The
-first release takes one connected footprint per job and requires a reachable
-entry. Travel to the entry never excavates outside the volume. Natural terrain
-is a block-type policy: the turtle cannot distinguish naturally generated stone
-from stone a player placed. State this in the confirmation.
+### Access corridors
 
-## Turtle assignment
+Find safe routes through existing air, including caves and passages, before
+proposing excavation. An access proposal shows the exact corridor, allowed
+host block types and access-block budget. Confirm it separately before any
+access dig. Prefer one bounded shared corridor for targets that can sensibly
+use it. Replanning can use air and the unspent portion of the approved
+corridor. Added cells, host types, or a larger budget require new confirmation.
+Keep cells and protected blocks still block digging. Pause and report an
+unreachable target or exhausted budget rather than digging incidental
+off-filter blocks.
 
-The **Assign turtle** picker lists turtles the operator can use in the current
-world and dimension. Reuse live equipment telemetry for both upgrade sides.
-For digging, an eligible turtle is online, idle, running a compatible
-controller, has no unfinished mining job, and has a supported tool **equipped**.
-Start with the vanilla diamond pickaxe; support modded tools explicitly.
-A pickaxe in inventory does not qualify until the player equips it.
+## Shared assignment and execution
 
-Show the turtle's name, equipped tool, fuel, and approximate distance to the
-work area. For unavailable turtles, show why: **No mining tool equipped**,
-**Equipment unknown**, **Busy**, **Offline**, or **Update required**. Preselect
-the currently selected turtle when eligible, and name it in the confirmation.
-Recheck the equipped tool on the turtle before start, resume, and each dig.
-If it is missing, pause with a clear reason. Search can use a scanner-equipped
-turtle for discovery and a different, pickaxe-equipped turtle for the mining
-job. A confirmed job stays assigned to one turtle.
+- **Named miner:** Offer the current selection when eligible, but require
+  explicit confirmation of one named turtle. The turtle must be online,
+  idle, updated for mining, in the current world and dimension, authorized
+  for the operator, and have no unfinished mining job. Only its owner or
+  an organization owner/admin for the device can start or resume mining;
+  shared movement control alone grants no mining permission. Scope search,
+  job views and device requests by existing account, world and dimension
+  permissions. Optional tags only filter candidates; no silent reassignment
+  or queue-based dispatcher in core.
+- **Live gear:** Reuse the equipped-side, lock and inventory snapshot. Show
+  both upgrades, fuel, free inventory and the reason a candidate is blocked
+  (including missing or unknown gear, busy, offline, or update required).
+  Require a live equipped supported mining tool (initially vanilla diamond
+  pickaxe) on one side and a supported chunk loader, equipped and
+  equipment-locked, on the other. Verify both on the turtle before start
+  and resume. Guard the loader side for the unfinished job against swaps
+  and unlocks, including GPS and other equipment commands, and pause if
+  live verification fails. Recheck the loader and mining tool before digging.
+  A tool in inventory does not qualify. Support only setups verified to
+  actually keep chunks loaded; no universal loader item ID or package is
+  assumed and this work does not implement a Minecraft chunk loader.
+- **Server-run jobs:** Persist confirmed scope, assignment, home, approvals,
+  progress and action outcome. Allow one unfinished mining job per turtle.
+  Independent jobs in the same world and dimension may run if their dig
+  scopes, including access corridors, do not overlap. Coordinate mining
+  with exploration, routes, manual control, equipment changes, updates and
+  other program leases. Manual takeover pauses mining and waits for the
+  outstanding action to settle.
+- **Checked actions:** The controller executes at most one checked action in
+  flight. Validate the expected pose and inspect adjacent cells before
+  moving or digging. Move only through verified safe space. Protect fluids,
+  turtles and other devices, containers, and policy-protected blocks;
+  exposed fluids or falling blocks that make movement unsafe require
+  replanning or a pause. Inspect again after a dig and send the observed
+  result through the existing scoped terrain pipeline. A successful dig
+  call alone does not establish that a cell is air.
+- **Manual service:** Default home to the turtle's starting position, verify
+  it and show its coordinates and return plan in confirmation. Reserve
+  enough fuel for a checked route home through safe air. Before inventory
+  or fuel runs low, return to verified home for manual unload/refuel and
+  wait for **Resume**. If return is blocked, pause and show the position and
+  obstruction. Never dig for the sake of returning home.
+- **Recovery and controls:** Browser closure does not stop work. Turtle
+  disconnect, backend restart, pose correction or an uncertain operation
+  pauses it. Require authorized explicit **Resume**, fresh checks of pose,
+  gear, scope and return route, and reconciliation of uncertain outcomes
+  before dependent work. Retry acknowledgements without replaying physical
+  actions; re-observe an ambiguous dig and keep its outcome uncertain when
+  evidence is inconclusive. **Pause** and local **X** stop dispatch;
+  **Cancel** ends the job. An already-started native action may finish.
+  Show recovered progress on reload: state, current work, mined/skipped or
+  unresolved counts, fuel, inventory/home status and blockers. Scope
+  changes require fresh confirmation.
 
-### Proposed: tags for assignment
+## Next core milestones
 
-Let a turtle have multiple user-defined tags, such as `quarry`, `scout`, or
-`west-base`, independently of its [Device Explorer folder](device-explorer.md).
-Use tags as optional filters in **Assign turtle**. For example, filtering by
-`west-base` narrows the list to that crew; live equipment, availability, world,
-and permission checks still determine which turtles can do the job. A turtle
-tagged `quarry` that loses its pickaxe stays tagged but becomes unavailable for
-digging.
+### Search: surveyed results and ore veins
 
-Add the filter after the basic picker works. If a tag has no eligible matches,
-show that explicitly and let the operator clear the filter or fix the blocker.
-The operator still confirms a specific turtle. Tag changes do not affect
-running jobs or grant control. Automatically choosing a turtle from a tagged
-group is a follow-up that would use the same eligibility checks.
+From **Chunk select**, choose a footprint, inclusive Y range and ore types.
+Search permitted map observations. Optionally request a Geo Scanner scan at
+the current pose of an equipped turtle (which may be a separate scout);
+respect scan cooldown, scan cost and return fuel. Search works without a
+scanner. Show the source and coverage, distinguishing **no ore observed**
+from **not surveyed**. Group adjacent ore blocks into selectable veins and
+show estimates of ore, moves and access digs. Review the exact coordinates
+and types before confirming a named miner. Use caves and passages first;
+offer a separately confirmed shared corridor when needed. Revalidate stale
+results against the live block; further discoveries do not expand the
+confirmed dig scope.
 
-### Other assignment options
+### Quarry: bounded top-down sweep
 
-| Option | When it helps |
+From **Chunk select**, confirm one connected chunk footprint and an inclusive
+Y range. Use the actual selected chunks, including negative coordinates and
+preserving holes; never fill their bounding rectangle. Show the volume,
+reachable entry, home and block policy. Sweep top-down in a repeatable order.
+Inspect unmapped cells in the volume. Default to recognized natural terrain
+and ores, with per-job block-type inclusions and exclusions. This is a type
+policy: a placed block and naturally generated block of the same type are
+indistinguishable, which the confirmation must say. Protected blocks stay
+protected. No excavation outside the volume for entrance or exit; pause if
+no reachable entry or safe return exists. Report verified clear cells
+separately from protected or unresolved cells.
+
+## Optional follow-ups
+
+- **Reversible tool rotation:** At a stationary safe checkpoint, the
+  non-loader side can temporarily swap the pickaxe for a Geo Scanner or
+  Ender Modem for GPS. Extend the existing reversible GPS helper to
+  constrain the swap to that side during mining. Reserve inventory for
+  stowed upgrades, separate from loot; verify the pickaxe is restored before
+  any dig. Pause on unclear gear or a pose correction. Mine does not depend
+  on this feature; the loader lock is mandatory from the first release.
+- **Simple shulker packing:** Opt in with one fixed, player-designated empty
+  cell adjacent to the parked turtle, never in its approach or exit path.
+  An optional permanent marker can sit immediately below the cell. Approve
+  the coordinates separately for temporary placement only. Use one supplied
+  vanilla box at a time. Reserve a pickup slot and protect fuel and equipment
+  slots; transfer only designated loot. Verify placement and the receiving
+  inventory before transferring, confirm transfer, and verify the box was
+  picked up before leaving. Record the location and operation state before
+  placement. If blocked or uncertain, stop, report where the box may be and
+  leave recovery to the player; no blind retry. Continue manual service at
+  home when packing is unavailable. Defer automatic placement-cell choice,
+  exact-cell marker swaps and a shared single-file dock with head-only
+  packing and forward or side exit. Basic packing does not depend on a dock
+  queue.
+
+## Integration and release checks
+
+Implement from a baseline that includes the viewport chunk-selection and
+turtle-control work. Use these integration points:
+
+| Area | Repository anchor |
 | --- | --- |
-| **Pick a named turtle** | The operator knows which turtle to use. Reuse the current selection when eligible. This is the baseline. |
-| **Recommend a ready turtle** | Several turtles qualify. Suggest one using the route to the work area, return fuel, and free inventory. The operator still confirms the named turtle. |
-| **Filter by Device Explorer folder** | The operator already groups turtles in private folders. A folder is a convenient picker filter when multiple overlapping tags are unnecessary. |
-| **Prefer a home station** | Turtles operate from different service points. Prefer one based on its confirmed home and route rather than its straight-line distance to the job. |
-| **Dispatch from a job queue** | Operators want to submit work before a turtle is available. A future dispatcher could assign each job to one eligible turtle when it becomes available, with an explicit waiting state and a fresh eligibility check at dispatch. |
+| Viewport and picking | `components/Map.tsx`, `components/BlockHover.tsx` and `lib/blockPicking.ts` under `frontend/src/renderer/src/`; reuse visible picking for Paint/eyedropper. Use `components/ChunkSelection.tsx` for brush interaction patterns and the action placeholders in `components/ChunkContextMenu.tsx` for Search/Quarry. |
+| Panel and gear | `DeviceExplorer.tsx`, `DevicePanelSplit.tsx`, `BlockTypeFilter.tsx` and `TurtleInventory.tsx` under `frontend/src/renderer/src/components/`; reuse live gear/lock telemetry from `computers/main/controller/websocket.lua`. Extend `controller/equipment.lua` and its `with_ender_modem` caller in `controller/turtle.lua` for the loader-side guard and optional rotation. |
+| Jobs, routing and terrain | Follow the sequencing and durability of [server-led exploration](exploration.md) in `backend/app/services/server_exploration.py` and `computers/main/controller/server_exploration.lua`; reuse known-air routing in `backend/app/services/exploration_planner.py` and scoped observations in `backend/app/services/block_service.py`. Integrate the control handoff with `computers/main/startup.lua`; advertise a separate mining controller capability. Reuse `computers/main/controller/geoscanner.lua` for optional scanning. |
 
-Start with the named picker. A recommendation can reduce clicks without
-changing who confirms the job. Queue-based dispatch and automatic assignment
-are separate follow-ups.
+1. **Mine:** Exercise moving/resizing boxes, disconnected and overlapping
+   scopes, mixed cube policies, painting/unmarking visible blocks only, and
+   Keep overriding every inclusion and blocking access. Verify the filter
+   snapshot and eyedropper, unmapped on/off, no action before confirmation,
+   and denial of incidental digs with tunnels off. Check named assignment,
+   mining authorization, stale gear and loader guarding (including GPS),
+   exclusive control, overlapping-job rejection, post-dig observation and
+   manual service.
+2. **Search:** Verify map-only use, scan coverage and empty vs unsurveyed,
+   vein selection, stale discoveries, safe-air preference, and no scope
+   expansion after another scan. Exercise separately approved shared
+   corridors, wrong host type, blocked or kept cells, and budget exhaustion.
+   Apply the same corridor checks to Mine before releasing its tunnel option.
+3. **Quarry:** Exercise negative chunk coordinates, holes, disconnected
+   footprint rejection, inclusive Y, top-down order, type overrides,
+   protected cells, liquids and falling blocks. Verify blocked entry and
+   return handling and no out-of-volume dig.
+4. **Optional logistics/rotation:** Verify full and partial boxes, reserved
+   slots, blocked or interrupted placement/transfer/pickup and cancellation
+   or restart with a box still placed. Exercise failed tool restore,
+   inventory pressure and GPS pose correction without ever touching the
+   loader side.
+5. **In-game release verification:** Before releasing Mine, verify genuine
+   chunk loading on the supported Minecraft/CC:Tweaked setup with players
+   away from the work area. Run Mine with a real turtle, close the browser
+   mid-job, and verify local X, disconnect, restart and explicit resume
+   without repeating a dig. Recheck checked movement, return and terrain
+   visibility for Search and Quarry on release. Before enabling optional
+   packing, verify intact pickup and transfer without drops: `turtle.drop`
+   can eject items if the receiving inventory is absent.
 
-## Fuel, loot, and shulker packing
-
-- **Home:** Default to the turtle's starting position and show the home
-  coordinates before confirmation. Reserve fuel for a checked route home
-  through air. When fuel or inventory space is low, return for manual service
-  and wait for **Resume**. If the return route is blocked, pause and show the
-  turtle's position and the obstruction.
-- **Shulker setup:** Packing is opt-in per job. The player supplies empty vanilla
-  shulker boxes in designated slots and confirms a reachable staging cell.
-  Show the staging cell separately in the preview; it grants permission to
-  temporarily place and retrieve the turtle's own box there.
-- **Pack and retrieve:** When inventory space runs low, travel to staging through
-  air. Place one box, verify that the intended inventory is present before
-  transferring, move only the contents of designated loot slots, and retrieve
-  the box. Keep fuel and equipment slots out of packing, reserve pickup space,
-  and verify that the box is back onboard before moving. Return home when no
-  usable boxes remain.
-- **Recover interrupted packing:** Record the staging coordinates and operation
-  state before placement. If a disconnect, missing box, or ambiguous pickup
-  interrupts the operation, pause and show where the box may be. Reconcile the
-  box and inventory before resuming. Verify transfer and intact pickup in
-  Minecraft before enabling packing on a supported setup: CC:Tweaked's `drop`
-  can eject items into the world when the receiving inventory is absent.
-
-## Job execution and recovery
-
-The server owns the confirmed scope, work plan, and durable progress. The Lua
-controller executes one checked action at a time. Reuse the sequencing and
-persistence patterns from [server-led exploration](exploration.md), the
-non-digging path planner, and the scoped observation pipeline. Advertise mining
-as a separate controller capability and show **Update required** on older
-controllers.
-
-- **Confirmation and access:** Show the turtle, world and dimension, exact dig
-  scope, block rules, home, and any tunnel or shulker permissions. Require a
-  fresh confirmation for a scope change. The turtle owner or an organisation
-  owner/admin can start or resume digging. Shared movement control alone
-  does not grant mining. Search, job views, and device requests use the
-  appropriate account, world, dimension, and device scope.
-- **Exclusive control:** Allow one unfinished mining job per turtle. Independent
-  jobs may run concurrently in non-overlapping dig areas in the same world and
-  dimension. Exploration, routes, manual control, equipment changes, and
-  updates share the turtle's execution lock. Manual takeover first pauses mining
-  and waits for an outstanding action to settle.
-- **Live checks:** Check pose and inspect the adjacent target immediately before
-  movement or digging. Report changed targets, protected blocks, fluids,
-  failed digs, and pose errors. Inspect again after digging and publish the
-  observed result through the existing terrain stream. A successful dig call
-  alone does not make a cell air.
-- **Recovery:** Browser closure does not pause the job. Turtle disconnect, server
-  restart, and pose correction require explicit resume. Acknowledgements may
-  be retried without repeating physical actions. After an ambiguous dig,
-  reconcile with fresh observations and keep its outcome uncertain unless
-  confirmed. **Pause** preserves progress, local **X** pauses the turtle, and
-  **Cancel** ends the job. An action already in progress may finish.
-- **Progress:** Show the status, current work, mined and skipped counts, fuel,
-  shulker status, and current blocker in the device panel. Reload the view
-  from persisted state when the app reconnects. Quarry distinguishes confirmed
-  clear cells from protected or unresolved cells.
-
-## Delivery and acceptance
-
-1. **Shared jobs and Mine:** Deliver persistence, permissions, controller
-   handoff, the assignment picker, checked digging, terrain updates, progress,
-   and recovery. Verify that only picked blocks are dug, that control cannot
-   overlap, and that missing or changed equipment blocks digging even when
-   the picker last showed the turtle as ready. For tag filtering, verify that
-   a tag match cannot bypass eligibility or retarget an existing job.
-2. **Search and tunnels:** Add scoped ore search, scan coverage, target review,
-   and separate corridor confirmation. Verify stale results, scanner-less
-   operation, blocked corridors, and exhaustion of the access-block budget.
-3. **Quarry:** Add the volume preview, block settings, sweep, overlap checks, and
-   return trips. Verify negative chunk coordinates, holes, inclusive Y bounds,
-   protected blocks, liquids, falling blocks, and blocked entries or exits.
-4. **Shulker packing and live verification:** Verify full and partially filled
-   boxes, reserved pickup space, blocked placement, interrupted transfers, and
-   restart or cancellation with a box still placed. Exercise all three workflows
-   on a CC:Tweaked server, including closing the browser mid-job and resuming
-   after a disconnect without repeating a dig.
-
-Proposed launch limits are **256** selected Mine or Search targets, **128** access
-blocks for a Search tunnel, and **65,536** Quarry cells (four chunks across
-64 layers). Paginate Search results and bound planner work. Validate these
-starting limits against in-game throughput.
-
-Start the implementation branch from a baseline that includes the viewport
-chunk selection and turtle-control work. Cooperative fleet jobs, autonomous
-scanner expeditions, automatic depot unloading or refueling, and chunk loading
-are outside the first release.
+**Proposed limits, open to calibration:** Start with 256 explicit painted or
+confirmed ore targets per job, a separate 16,384-cell ceiling for the union
+of Mine cuboids, 128 access blocks per job, and 65,536 Quarry cells (four
+chunks across 64 layers). Count volume cells before filtering by type so
+planner work remains bounded even when few blocks match. Paginate Search
+results and bound planning work. Final limits and the supported chunk-loader
+setup depend on in-game verification.
