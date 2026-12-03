@@ -69,7 +69,8 @@ local function command(sequence, kind, block)
     }
 end
 start()
-local first = command(1, "dig", "minecraft:stone")
+world = "minecraft:grass_block"
+local first = command(1, "dig", world)
 state({ action = first })
 assert(queued == first and reserved == "right" and executor.tick().bound_job == 3)
 executor.execute(queued, connection, true)

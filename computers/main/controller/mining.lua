@@ -10,6 +10,7 @@ local permitted = {}
 for _, id in ipairs({
     "stone", "cobblestone", "granite", "diorite", "andesite", "deepslate",
     "cobbled_deepslate", "tuff", "calcite", "dripstone_block",
+    "dirt", "coarse_dirt", "rooted_dirt", "grass_block", "clay", "sandstone", "red_sandstone",
     "netherrack", "blackstone", "basalt", "smooth_basalt", "end_stone",
     "nether_gold_ore", "nether_quartz_ore", "ancient_debris",
 }) do

@@ -62,7 +62,7 @@ def test_checked_quarry_sweeps_top_down_and_returns_home(client, session, monkey
     top, bottom = (-16, 63, 0), (-16, 62, 0)
     chest, excluded, off_volume = (-16, 63, 1), (-16, 63, 2), (-17, 63, 0)
     world = {
-        top: ORE,
+        top: "minecraft:grass_block",
         bottom: ORE,
         chest: "minecraft:chest",
         excluded: "minecraft:stone",
