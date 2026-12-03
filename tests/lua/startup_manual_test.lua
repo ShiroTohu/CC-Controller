@@ -1,0 +1,64 @@
+-- A remote movement must finish in the independent worker even if its socket receiver dies.
+package.path = "computers/main/?.lua;" .. package.path
+local program_handler, program_state, manual_handler
+local connection, now, calls, recorded = 1, 1000, 0, 0
+local queued, results = {}, {}
+local logger = { draw=function() end, scroll=function() end, info=function() end, warning=function() end,
+    error=function(reason) error(reason,0) end }
+local network = {
+    has_credentials=function() return true end, connected=function() return connection ~= nil end,
+    connection_token=function() return connection end, close=function() connection=nil end,
+    set_program_handler=function(handler,status) program_handler,program_state=handler,status end,
+    set_manual_handler=function(handler) manual_handler=handler end,
+    run=function() while true do local _,command=os.pullEvent("remote_manual"); results[#results+1]=manual_handler(command) end end,
+}
+package.loaded["controller/turtle"]={logger=logger,network=network,position={get=function()return{x=0,y=63,z=0}end}}
+package.loaded["controller/update"]={run=function()while true do os.pullEvent("update")end end}
+package.loaded["controller/server_exploration"]={run=function(stop)while not stop()do os.pullEvent("scan_step")end end}
+turtle={forward=function()calls=calls+1;os.pullEvent("move_completed");recorded=recorded+1;return true end}
+keys={w=1,s=2,a=3,d=4,space=5,leftShift=6,pageUp=7,pageDown=8,["end"]=9,x=10,q=11,r=12,e=13}
+os.epoch=function()return now end
+os.startTimer=function()return 1 end
+os.queueEvent=function(...)queued[#queued+1]={...}end
+os.pullEvent=function(filter)while true do local event={coroutine.yield()};if not filter or event[1]==filter then return table.unpack(event)end end end
+local sequence=0
+local function command(action,token)
+    sequence=sequence+1
+    return {request_id=string.format("%032x",sequence),session_id=string.rep(token or "a",32),action=action,expires_at_ms=now+2000,lease_expires_at_ms=now+15000}
+end
+parallel={waitForAny=function(...)
+    local tasks={}
+    for i,fn in ipairs({...})do tasks[i]=coroutine.create(fn);assert(coroutine.resume(tasks[i]))end
+    local function send(...)
+        for i=1,4 do if tasks[i] then local ok,reason=coroutine.resume(tasks[i],...);assert(ok,reason)end end
+    end
+    local function drain()while #queued>0 do send(table.unpack(table.remove(queued,1)))end end
+    assert(program_handler("start")=="accepted");drain()
+    send("remote_manual",command("begin"))
+    assert(results[#results].status=="busy","Manual begin must not preempt the scanner")
+    assert(program_handler("pause")=="pausing" and program_state()=="pausing")
+    send("scan_step");drain()
+    assert(program_state()=="idle","Pause completes at the scanner's safe boundary")
+    send("remote_manual",command("begin"))
+    assert(results[#results].status=="ready" and program_state()=="manual")
+    assert(program_handler("start")=="busy","Manual ownership blocks program starts")
+    send("remote_manual",command("forward"));drain()
+    assert(calls==1 and recorded==0,"Current movement is still awaiting the turtle API result")
+    tasks[1]=nil;connection=nil -- The nested socket receiver goes away, but the worker remains.
+    assert(program_state()=="busy" and program_handler("start")=="busy")
+    send("move_completed");drain()
+    assert(calls==1 and recorded==1 and program_state()=="idle","Worker must finish and record the movement after disconnect")
+    connection=2;tasks[1]=coroutine.create(network.run);assert(coroutine.resume(tasks[1]))
+    send("remote_manual",command("begin","b"))
+    assert(results[#results].status=="ready")
+    send("remote_manual",command("forward","b"))
+    connection=3 -- Replacement before the worker starts must cancel, not move.
+    drain()
+    assert(calls==1 and recorded==1 and program_state()=="idle","Queued manual movement must be fenced by connection identity")
+    send("remote_manual",command("begin","c"))
+    assert(results[#results].status=="ready")
+    send("remote_manual",command("end","c"))
+    assert(results[#results].status=="released" and program_state()=="idle")
+end}
+dofile("computers/main/startup.lua")
+print("Lua startup manual passed: safe scanner handoff, exclusive worker, and movement completion after socket loss")

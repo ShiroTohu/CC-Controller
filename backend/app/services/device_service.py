@@ -7,7 +7,7 @@ from sqlalchemy import func, text
 from sqlmodel import Session, select
 
 from app.core.database import get_engine
-from app.core.rate_limits import block_upload_burst, rate_limits
+from app.core.rate_limits import MANUAL_TELEMETRY_LIMIT, block_upload_burst, rate_limits
 from app.core.security import audit, digest, policy
 from app.models.auth import DeviceCredential, User
 from app.models.blocks import Block
@@ -133,9 +133,14 @@ def ingestion_limit(session: Session, computer: Computer, kind: str):
         ]:
             rate_limits.consume(("logs-" + name, value), limit, burst=min(limit, 30))
     else:
-        rate_limits.consume(("telemetry", computer.id), 600, burst=60)
-        rate_limits.consume(("telemetry-user", computer.owner_id), 3000, burst=120)
-        rate_limits.consume(("telemetry-org", computer.org_id), 12000, burst=240)
+        limit = (
+            MANUAL_TELEMETRY_LIMIT
+            if computer_manager.manual.active(computer.id)
+            else 600
+        )
+        rate_limits.consume(("telemetry", computer.id), limit, burst=60)
+        rate_limits.consume(("telemetry-user", computer.owner_id), limit * 5, burst=120)
+        rate_limits.consume(("telemetry-org", computer.org_id), limit * 20, burst=240)
 
 
 def lock_terrain_writes(session: Session, org_id: int):

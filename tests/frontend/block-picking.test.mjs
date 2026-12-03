@@ -4,7 +4,7 @@ import test from 'node:test'
 import { createBlockPicker, easeBlockOutline } from '../../frontend/src/renderer/src/lib/blockPicking.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const { Scene, Group, PerspectiveCamera, BoxGeometry, MeshBasicMaterial, InstancedMesh, Mesh, Matrix4, Vector2, Vector3 } = require('three')
+const { Scene, Group, PerspectiveCamera, OrthographicCamera, BoxGeometry, MeshBasicMaterial, InstancedMesh, Mesh, Matrix4, Vector2, Vector3 } = require('three')
 
 function fixture() {
   const scene = new Scene()
@@ -53,6 +53,30 @@ test('resolves current block data after live replacements and removal', () => {
   assert.equal(pick(scene, camera, center).name, 'mod:renamed_block')
   scene.remove(blocks)
   assert.equal(pick(scene, camera, center), null)
+})
+
+test('faded terrain cannot be inspected or occlude selected terrain behind it', () => {
+  const { scene, camera, geometry, blocks, center } = fixture()
+  const faded = new Mesh(geometry, new MeshBasicMaterial({ transparent: true, opacity: 0.1 }))
+  faded.position.z = -2
+  faded.userData = { viewportKind: 'blocks', blockPickable: false }
+  scene.add(faded)
+  assert.equal(createBlockPicker()(scene, camera, center), blocks.userData.blocks[0])
+  blocks.userData.blockPickable = false
+  assert.equal(createBlockPicker()(scene, camera, center), null)
+})
+
+test('orthographic picking includes rendered cells behind the eye and excludes clipped cells', () => {
+  const {scene,blocks,center}=fixture()
+  const camera=new OrthographicCamera(-5,5,5,-5,-100,100)
+  blocks.setMatrixAt(0,new Matrix4().makeTranslation(0,0,20))
+  blocks.setMatrixAt(1,new Matrix4().makeTranslation(0,0,-10))
+  const pick=createBlockPicker(50)
+  assert.equal(pick(scene,camera,center),blocks.userData.blocks[0],'Behind-eye cells rendered in parallel projection must be inspectable')
+  blocks.setMatrixAt(0,new Matrix4().makeTranslation(0,0,110))
+  assert.equal(pick(scene,camera,center),blocks.userData.blocks[1],'Cells outside the near clip plane must not intercept picking')
+  blocks.setMatrixAt(1,new Matrix4().makeTranslation(0,0,-60))
+  assert.equal(pick(scene,camera,center),null,'Forward picking distance remains bounded')
 })
 
 test('respects camera motion, distance, hidden objects and layers', () => {

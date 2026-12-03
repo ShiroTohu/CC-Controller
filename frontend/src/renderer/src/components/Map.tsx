@@ -7,6 +7,13 @@ import { OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { TerrainBlocks } from './Block'
 import { BlockHover } from './BlockHover'
+import { ChunkContextMenu } from './ChunkContextMenu'
+import { ChunkSelection } from './ChunkSelection'
+import { ManualCamera } from './ManualCamera'
+import { applyChunkBrush, MAX_SELECTED_CHUNKS } from '../lib/chunkSelection'
+import type { ChunkBrushMode, ChunkCoordinate, ViewportTool } from '../lib/chunkSelection'
+import { manualOcclusionCells } from '../lib/manualView'
+import { useManualControl } from '../hooks/useManualControl'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { ViewportLighting } from './ViewportLighting'
 import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
@@ -56,6 +63,7 @@ export function WorldCamera({
   onProjectionChange,
   selectedIds = [],
   active = true,
+  navigationActive = active,
   onTerrainSection
 }: {
   world: WorldState & { terrainAnchor?: Section | null }
@@ -65,6 +73,7 @@ export function WorldCamera({
   onProjectionChange?: (orthographic: boolean) => void
   selectedIds?: number[]
   active?: boolean
+  navigationActive?: boolean
   onTerrainSection?: (section: Section) => void
 }): React.JSX.Element {
   const controls = useRef<OrbitControlsImpl>(null)
@@ -153,13 +162,13 @@ export function WorldCamera({
   }, [navigation, get, set, onProjectionChange, world.computers, world.blocks, selectedIds])
 
   useEffect(() => {
-    if (!active) return
+    if (!navigationActive) return
     return blenderMouseNavigation(
       canvas,
       () => ({ camera: get().camera as NavigationCamera, controls: controls.current }),
       (request) => execute.current(request)
     )
-  }, [active, canvas, get])
+  }, [navigationActive, canvas, get])
 
   useEffect(() => {
     if (camera instanceof OrthographicCamera && size.width > 0 && size.height > 0) {
@@ -171,7 +180,13 @@ export function WorldCamera({
   }, [camera, size.width, size.height])
 
   useEffect(() => {
-    if (!world.ready || !controls.current || (framed.current && lastFocus.current === focus)) return
+    if (
+      !active ||
+      !world.ready ||
+      !controls.current ||
+      (framed.current && lastFocus.current === focus)
+    )
+      return
     const target = focus ||
       world.computers.find((row) => row.type === 'turtle') ||
       world.blocks[0] || world.terrainAnchor || { x: 0, y: SEA_LEVEL, z: 0 }
@@ -190,7 +205,7 @@ export function WorldCamera({
     framed.current = true
     lastFocus.current = focus
     // Frame once per initial snapshot or explicit Focus request, never on movement.
-  }, [world.ready, world.computers, world.blocks, world.terrainAnchor, focus, camera])
+  }, [active, world.ready, world.computers, world.blocks, world.terrainAnchor, focus, camera])
 
   useEffect(() => {
     if (view && view !== lastView.current && controls.current) {
@@ -281,6 +296,26 @@ function Map({
   const [statistics, setStatistics] = useState({ blocks: 0, turtles: 0, vertices: 0 })
   const [editorLoading, setEditorLoading] = useState(false)
   const [orthographic, setOrthographic] = useState(false)
+  const [tool, setTool] = useState<ViewportTool>('cursor')
+  const [selectedBlockTypes, setSelectedBlockTypes] = useState<string[]>([])
+  const [chunks, setChunks] = useState<ChunkCoordinate[]>([])
+  const [chunkMessage, setChunkMessage] = useState('')
+  useEffect(() => {
+    setTool('cursor')
+    setSelectedBlockTypes([])
+    setChunks([])
+    setChunkMessage('')
+  }, [controlUserId, worldId, dimension])
+  const chooseChunk = useCallback((stroke: ChunkCoordinate[], mode: ChunkBrushMode): void => {
+    if (!stroke.length) {
+      setChunkMessage(
+        `Rectangle too large: select at most ${MAX_SELECTED_CHUNKS.toLocaleString()} chunks.`
+      )
+      return
+    }
+    setChunkMessage('')
+    setChunks((current) => applyChunkBrush(current, stroke, mode))
+  }, [])
   const navigation = useRef<((request: CameraNavigationRequest) => void) | null>(null)
   const navigate = useCallback(
     (request: CameraNavigationRequest) => navigation.current?.(request),
@@ -308,10 +343,6 @@ function Map({
       direction: [sun[0] * side, Math.max(0.04, sun[1] * side), sun[2] * side]
     })
   }, [lightingTime, navigate])
-  const viewportAppearance = useMemo(
-    () => ({ ...appearance, lookAtSky: workspaceView === 'viewport' ? lookAtSky : undefined }),
-    [appearance, workspaceView, lookAtSky]
-  )
   const selection = useDeviceSelection(world.computers)
   const selectedId = selection.singleId
   const setSelectedId = selection.selectOne
@@ -319,6 +350,49 @@ function Map({
     null
   )
   const turtles = world.computers.filter((row) => row.type === 'turtle')
+  const manualTurtle = turtles.find((computer) => computer.id === selectedId)
+  const manualAvailable = Boolean(
+    manualTurtle &&
+      world.status === 'live' &&
+      manualTurtle.online &&
+      manualTurtle.manual_control &&
+      manualTurtle.program_control &&
+      (manualTurtle.owner_id === controlUserId || sharedControl)
+  )
+  const manual = useManualControl({
+    computer: manualTurtle,
+    available: manualAvailable,
+    enabled: workspaceView === 'viewport',
+    contextKey: `${controlUserId}:${worldId}:${dimension}`,
+    scope: new URLSearchParams({ world_id: String(worldId), dimension }).toString()
+  })
+  const manualMode = manual.phase !== 'off'
+  const chunkActive = !manualMode && tool === 'chunk-select' && workspaceView === 'viewport'
+  const controlledTurtle = turtles.find((computer) => computer.id === manual.controlledId)
+  const manualFaded = useMemo(
+    () =>
+      manualMode && controlledTurtle
+        ? manualOcclusionCells(world.blocks, controlledTurtle)
+        : undefined,
+    [manualMode, controlledTurtle, world.blocks]
+  )
+  const viewportAppearance = useMemo(
+    () => ({
+      ...appearance,
+      lookAtSky: workspaceView === 'viewport' && !manualMode ? lookAtSky : undefined
+    }),
+    [appearance, workspaceView, manualMode, lookAtSky]
+  )
+  useEffect(() => {
+    if (manualMode) navigate({ type: 'begin' })
+  }, [manualMode, navigate])
+  useEffect(() => {
+    if (!manualMode || !controlledTurtle) return
+    const section = sectionAt(controlledTurtle)
+    setTerrainSection((previous) =>
+      previous && sectionKey(previous) === sectionKey(section) ? previous : section
+    )
+  }, [manualMode, controlledTurtle])
   const fileSource = {
     computer: world.computers.find((row) => row.id === selectedId),
     live: world.status === 'live',
@@ -327,7 +401,7 @@ function Map({
     dimension
   }
   const turtleFile = useTurtleFile(fileSource)
-  const focusTurtle = (computer: ComputerData) => {
+  const focusTurtle = (computer: ComputerData): void => {
     setSelectedId(computer.id)
     setFocus({ x: computer.x, y: computer.y, z: computer.z, request: Date.now() })
   }
@@ -350,7 +424,11 @@ function Map({
       }
     >
       <div className="world-viewport">
-        <div className="viewport-scene" hidden={workspaceView !== 'viewport'}>
+        <ChunkContextMenu
+          className="viewport-scene"
+          hidden={workspaceView !== 'viewport'}
+          enabled={chunkActive}
+        >
           <Canvas
             frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
             camera={{
@@ -368,16 +446,25 @@ function Map({
             <WorldGrid />
             <TerrainBlocks
               blocks={world.blocks}
+              selectedTypes={selectedBlockTypes}
+              fadedCells={manualFaded}
               textured={appearance.settings.mode !== 'colors'}
               animateFluids={appearance.settings.animateFluids}
             />
-            <BlockHover blocks={world.blocks} computers={world.computers} tooltip={blockTooltip} />
+            <BlockHover
+              active={tool === 'cursor' && workspaceView === 'viewport' && !manualMode}
+              blocks={world.blocks}
+              computers={world.computers}
+              tooltip={blockTooltip}
+            />
+            <ChunkSelection enabled={chunkActive} selected={chunks} onPaint={chooseChunk} />
             {turtles.map((computer) => (
               <Turtle
                 key={computer.id}
                 computer={computer}
                 live={world.status === 'live'}
                 selected={selection.ids.includes(computer.id)}
+                interactive={tool === 'cursor' && !manualMode}
                 onSelect={(modifiers) => selection.selectFromMap(computer.id, modifiers)}
                 onFocus={() => focusTurtle(computer)}
               />
@@ -389,8 +476,14 @@ function Map({
               navigation={navigation}
               onProjectionChange={setOrthographic}
               selectedIds={selection.ids}
-              active={workspaceView === 'viewport'}
+              active={workspaceView === 'viewport' && !manualMode}
+              navigationActive={workspaceView === 'viewport'}
               onTerrainSection={setTerrainSection}
+            />
+            <ManualCamera
+              active={manualMode}
+              computer={controlledTurtle}
+              onProjectionChange={setOrthographic}
             />
             <CompassCamera compass={compass} />
             <ViewportStatisticsSampler onChange={setStatistics} />
@@ -398,6 +491,24 @@ function Map({
           <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
           <ViewportOrientation
             onNavigate={navigate}
+            tool={tool}
+            onToolChange={(next) => {
+              manual.exit()
+              setTool(next)
+            }}
+            onManualControl={
+              manualTurtle
+                ? () => {
+                    if (manualMode) manual.exit()
+                    else {
+                      setTool('cursor')
+                      manual.enter()
+                    }
+                  }
+                : undefined
+            }
+            manualActive={manualMode}
+            manualDisabled={!manualAvailable}
             orthographic={orthographic}
             active={workspaceView === 'viewport'}
             onSelectTurtle={(computer) => {
@@ -412,7 +523,48 @@ function Map({
             xyz={compassXYZ}
             onView={(direction, toggleOpposite) => setView({ direction, toggleOpposite })}
           />
-        </div>
+          {(manualMode || manual.message) && (
+            <section className="manual-control-status" aria-label="Manual turtle control">
+              <strong>
+                {manual.phase === 'stopping'
+                  ? 'Preparing manual control'
+                  : manualMode
+                    ? `Manual control · #${manual.controlledId}`
+                    : 'Manual control stopped'}
+              </strong>
+              <p role="status">{manual.message}</p>
+              <button type="button" onClick={manual.exit}>
+                {manualMode ? 'Exit manual control' : 'Dismiss'}
+              </button>
+            </section>
+          )}
+          {!manualMode && !manual.message && (chunkActive || chunks.length > 0) && (
+            <div className="chunk-selection-status">
+              <span role="status">
+                {chunks.length} chunk{chunks.length === 1 ? '' : 's'} selected
+              </span>
+              {chunkActive && (
+                <small>
+                  {chunks.length === MAX_SELECTED_CHUNKS
+                    ? 'Selection limit reached'
+                    : 'Left-drag to toggle · Shift-click to fill · Right-click for options'}
+                </small>
+              )}
+              {chunkActive && chunkMessage && <small role="alert">{chunkMessage}</small>}
+              {!!chunks.length && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChunks([])
+                    setChunkMessage('')
+                  }}
+                >
+                  Clear chunks
+                </button>
+              )}
+            </div>
+          )}
+        </ChunkContextMenu>
         <ViewportToolbar
           accountId={controlUserId}
           accountUsername={accountUsername}
@@ -450,6 +602,10 @@ function Map({
         />
       </div>
       <DeviceExplorer
+        ownerId={controlUserId}
+        blocks={world.blocks}
+        selectedBlockTypes={selectedBlockTypes}
+        onBlockTypesChange={setSelectedBlockTypes}
         computers={world.computers}
         status={world.status}
         selectedId={selectedId}

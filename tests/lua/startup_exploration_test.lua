@@ -14,6 +14,7 @@ package.loaded["controller/turtle"] = {
     network = { has_credentials = function() return true end, close = function() end,
         connected = function() return true end,
         connection_token = function() return connection end,
+        set_manual_handler = function() end,
         set_program_handler = function(handler, status, equip_handler)
             remote, state, equip = handler, status, equip_handler
         end,

@@ -14,6 +14,7 @@ local geo_scan
 local geo_retry_at = 0
 local server_exploration = false
 local program_handler, program_status, equip_handler
+local manual_handler
 local program_results, program_order = {}, {}
 local connection_generation = 0
 function network.connection_token() return registered and connection_generation or nil end
@@ -21,6 +22,7 @@ function network.connection_token() return registered and connection_generation 
 function network.set_program_handler(handler, status, equip)
     program_handler, program_status, equip_handler = handler, status, equip
 end
+function network.set_manual_handler(handler) manual_handler = handler end
 
 function network.connected() return registered and not network.enrollment_required end
 function network.set_server_exploration(active)
@@ -267,6 +269,22 @@ function network.run()
                 local last_refill = os.epoch("utc")
                 local blocked = {}
                 local equip_revision, equipping = 0, false
+                local waiting_for_manual = false
+                local function observe_throttle(info)
+                    local kind = info.kind or "frame"
+                    local wait = math.max(1, math.min(3600, tonumber(info.retry_after) or 60))
+                    local now = os.epoch("utc")
+                    local previous = blocked[kind] or 0
+                    blocked[kind] = math.max(previous, now + wait * 1000)
+                    if now >= previous then
+                        logger.log("warning", "Upload limited; backing off " .. wait .. "s", true)
+                    end
+                    if kind == "manual_result" or kind == "heartbeat" then
+                        blocked.position = math.max(blocked.position or 0, now + wait * 1000)
+                    end
+                    if kind == "connection" then delay = wait; return true end
+                    return false
+                end
                 local function report_items(data)
                     if equipping then return end
                     local revision = equip_revision
@@ -276,19 +294,39 @@ function network.run()
                     data.inventory, data.equipped = inventory_snapshot(), equipped
                     data.equipment_locks = equipment.locks()
                 end
-                local success = pcall(function()
+                local success, failure = pcall(function()
                     local data = telemetry_position()
                     report_items(data)
                     data.equipment_equip = equip_handler and equipment.can_equip() or nil
                     data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
                     data.type = "turtle"
                     data.program_control = program_handler and 1 or nil
+                    data.manual_control = manual_handler and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1
                     data.file_edit = filesystem.editor and 1 or nil
                     local edit_file
                     send("register", data)
                     parallel.waitForAny(function()
+                        -- CC drops websocket events for the receiver while it
+                        -- waits for the independent manual action worker.
+                        while true do
+                            local event, target, raw = os.pullEvent()
+                            if target == url and event == "websocket_message" then
+                                local decoded, message = pcall(textutils.unserializeJSON, raw)
+                                if decoded and type(message) == "table" then
+                                    if message.message == "heartbeat" then
+                                        last_ack = os.epoch("utc")
+                                        logger.last_ack = last_ack
+                                    elseif message.message == "throttled" and waiting_for_manual then
+                                        if observe_throttle(message.data or {}) then return end
+                                    end
+                                end
+                            elseif target == url and (event == "websocket_closed" or event == "websocket_failure") then
+                                error("Connection closed", 0)
+                            end
+                        end
+                    end, function()
                         while true do
                             local raw = socket.receive()
                             if not raw then error("Connection closed", 0) end
@@ -324,6 +362,20 @@ function network.run()
                                             -- CC serializes plain empty tables as {}, not [].
                                             if #result.entries == 0 then result.entries = textutils.empty_json_array end
                                             send("directory_result", result, { unicode_strings = true })
+                                        end
+                                    end
+                                elseif message.message == "manual_control" then
+                                    if registered and manual_handler then
+                                        waiting_for_manual = true
+                                        local result = manual_handler(message.data)
+                                        waiting_for_manual = false
+                                        if result then
+                                            local now = os.epoch("utc")
+                                            if now >= math.max(blocked.position or 0, blocked.frame or 0) then
+                                                send("position", telemetry_position())
+                                                dirty = false
+                                            else dirty = true end
+                                            send("manual_result", result)
                                         end
                                     end
                                 elseif message.message == "program_control" then
@@ -376,11 +428,7 @@ function network.run()
                                     logger.log("warning", "Device access revoked or invalid. Press E for a new enrollment key.", true)
                                     return
                                 elseif message.message == "throttled" then
-                                    local info = message.data or {}
-                                    local wait = math.max(1, math.min(3600, tonumber(info.retry_after) or 60))
-                                    blocked[info.kind or "frame"] = os.epoch("utc") + wait * 1000
-                                    logger.log("warning", "Upload limited; backing off " .. wait .. "s", true)
-                                    if info.kind == "connection" then delay = wait; return end
+                                    if observe_throttle(message.data or {}) then return end
                                 elseif message.message == "error" then
                                     logger.log("warning", "Server rejected a packet; check data/quota in website", true)
                                 end
@@ -423,7 +471,10 @@ function network.run()
                     end, upload_geoscans)
                 end)
                 network.close()
-                if not success then logger.warning("Disconnected; retrying automatically") end
+                if not success then
+                    local reason = tostring(failure):gsub("[%c]", " "):sub(1, 180)
+                    logger.warning("Disconnected: " .. reason .. "; retrying automatically")
+                end
             else
                 logger.status = "Offline"
                 logger.warning("Connection failed; check server address and network permissions")

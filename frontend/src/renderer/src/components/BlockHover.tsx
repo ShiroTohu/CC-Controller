@@ -11,11 +11,13 @@ import { VIEW_DISTANCE } from './WorldGrid'
 export function BlockHover({
   blocks,
   computers,
-  tooltip
+  tooltip,
+  active = true
 }: {
   blocks: BlockData[]
   computers: ComputerData[]
   tooltip: RefObject<HTMLDivElement | null>
+  active?: boolean
 }): React.JSX.Element {
   const canvas = useThree((state) => state.gl.domElement)
   const outline = useRef<LineSegments>(null)
@@ -32,11 +34,19 @@ export function BlockHover({
     pointer.current.dirty = true
   }, [blocks, computers])
   useEffect(() => {
-    const hide = () => {
+    const hide = (): void => {
       if (outline.current) outline.current.visible = false
       if (tooltip.current) tooltip.current.hidden = true
     }
-    const move = (event: PointerEvent) => {
+    const leave = (): void => {
+      pointer.current.inside = false
+      hide()
+    }
+    if (!active) {
+      leave()
+      return
+    }
+    const move = (event: PointerEvent): void => {
       const state = pointer.current
       state.x = event.clientX
       state.y = event.clientY
@@ -45,11 +55,7 @@ export function BlockHover({
       state.dirty = true
       if (!state.inside || state.dragging) hide()
     }
-    const leave = () => {
-      pointer.current.inside = false
-      hide()
-    }
-    const track = (event: PointerEvent) => {
+    const track = (event: PointerEvent): void => {
       if (event.target === canvas) move(event)
       else leave()
     }
@@ -67,9 +73,9 @@ export function BlockHover({
       window.removeEventListener('pointerup', track, true)
       canvas.removeEventListener('pointerleave', leave)
       canvas.removeEventListener('pointercancel', leave)
-      hide()
+      leave()
     }
-  }, [canvas, tooltip])
+  }, [canvas, tooltip, active])
 
   useFrame((_, delta) => {
     if (outline.current?.visible) {
