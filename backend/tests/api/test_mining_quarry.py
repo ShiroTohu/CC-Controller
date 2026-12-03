@@ -208,8 +208,11 @@ def test_simultaneous_mine_and_quarry_confirmation_grant_one_scope(client):
         register(first, **POSE)
         register(second, **second_pose)
         quarry_future = executor.submit(client.post, QUARRY + SCOPE, json=draft())
+        quarry_probe = first.receive_json()
+        # Keep both confirmations in flight, but don't run their synchronous
+        # auth dependencies concurrently on the fixture's shared Session.
         mine_future = executor.submit(client.post, JOBS + SCOPE, json=mine)
-        probes = [first.receive_json(), second.receive_json()]
+        probes = [quarry_probe, second.receive_json()]
         assert all(probe["message"] == "mine_probe" for probe in probes)
         tick(first, pose=POSE, probe=probes[0]["data"]["id"])
         tick(second, pose=second_pose, probe=probes[1]["data"]["id"])

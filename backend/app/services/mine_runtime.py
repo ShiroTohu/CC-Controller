@@ -19,6 +19,7 @@ from app.models.exploration import ExplorationJob
 from app.models.mining import MineAction, MineActionStatus, MineJob, MineJobStatus
 from app.schemas.block import BlockCreate
 from app.schemas.mining import (
+    Cell,
     CreateMine,
     MineCellProgress,
     MineInstruction,
@@ -27,6 +28,11 @@ from app.schemas.mining import (
     MinePose,
     MineProgress,
     MineTick,
+)
+from app.schemas.mining_access import (
+    MAX_ACCESS_DIGS,
+    AccessApproval,
+    CreateMineWithAccess,
 )
 from app.schemas.mining_quarry import CreateQuarry, QuarryPlan, QuarryProgress
 from app.services.access import Scope, get_scope
@@ -44,6 +50,12 @@ from app.services.mining import (
     matches_mine_target,
     prepare_mine_job,
     require_mining_device,
+)
+from app.services.mining_access import (
+    HOST_TYPES,
+    matches_approved_access,
+    next_access_step,
+    preview_access,
 )
 from app.services.mining_quarry import (
     MAX_APPROACH_INSPECTIONS,
@@ -70,6 +82,9 @@ class MineRuntime(BaseModel):
     )
     returning: Literal["service", "complete", "resume"] | None = None
     run_id: str | None = None
+    # Charged in the same transaction that journals an access dig, before any
+    # native call. Lost results and later refills cannot grant another attempt.
+    charged_access: list[Cell] = Field(default_factory=list, max_length=MAX_ACCESS_DIGS)
 
 
 def lock_mining(session: Session, org_id: int):
@@ -102,6 +117,39 @@ def _overlaps(first: MinePlan | QuarryPlan, second: MinePlan | QuarryPlan) -> bo
         )
     mine, quarry = (first, second) if isinstance(first, MinePlan) else (second, first)
     return any(quarry.contains(cell) for cell in mine.target_cells)
+
+
+@lru_cache(maxsize=16)
+def _access(access_json: str | None) -> AccessApproval | None:
+    return AccessApproval.model_validate_json(access_json) if access_json else None
+
+
+def _reserved_corridor(job: MineJob) -> frozenset[Cell]:
+    approval = _access(job.access_json)
+    return (
+        frozenset(block.cell() for block in approval.corridor.cells)
+        if approval
+        else frozenset()
+    )
+
+
+def _corridor_intersects(cells: frozenset[Cell], plan: MinePlan | QuarryPlan) -> bool:
+    if isinstance(plan, MinePlan):
+        return not cells.isdisjoint(plan.target_cells)
+    return any(plan.contains(cell) for cell in cells)
+
+
+def _occupied(session, org_id, world_id, dimension, device_id):
+    return set(
+        session.exec(
+            select(Computer.x, Computer.y, Computer.z).where(
+                Computer.org_id == org_id,
+                Computer.world_id == world_id,
+                Computer.dimension == dimension,
+                Computer.id != device_id,
+            )
+        )
+    )
 
 
 def unfinished_mine(session: Session, computer_id: int) -> MineJob | None:
@@ -188,6 +236,10 @@ def summarize(job: MineJob) -> dict:
             f" — {progress.clear} verified clear, {progress.protected} protected or excluded, "
             f"{job.target_total - progress.cursor} unresolved"
         )
+    elif job.access_json:
+        approval = _access(job.access_json)
+        charged = len(MineRuntime.model_validate_json(job.runtime_json).charged_access)
+        reason += f" — access {charged}/{approval.corridor.dig_budget} digs charged"
     return {
         "id": job.id,
         "computer_id": job.computer_id,
@@ -201,14 +253,7 @@ def summarize(job: MineJob) -> dict:
     }
 
 
-def create_mine(
-    session: Session,
-    scope: Scope,
-    data: CreateMine | CreateQuarry,
-    tick: MineTick | None,
-):
-    lock_mining(session, scope.user.org_id)
-    scope = _refresh_scope(session, scope)
+def _checked_assignment(session, scope, data, tick):
     device = require_mining_device(session, scope, data.computer_id)
     blocker = live_blocker(tick)
     if blocker:
@@ -225,6 +270,44 @@ def create_mine(
         raise HTTPException(409, "Pause exploration before confirming Mine")
     if unfinished_mine(session, device.id):
         raise HTTPException(409, "Turtle already has an unfinished Mine")
+    return device
+
+
+def preview_mine_access(
+    session: Session, scope: Scope, data: CreateMine, tick: MineTick
+):
+    scope = _refresh_scope(session, scope)
+    device = _checked_assignment(session, scope, data, tick)
+    job = prepare_mine_job(
+        session,
+        scope,
+        device.id,
+        data.selection,
+        data.expected_home,
+        permitted_types=PERMITTED_TYPES,
+    )
+    preview, _ = _preview_for_job(
+        session, scope, job, _plan(job.kind, job.plan_json), tick
+    )
+    return preview
+
+
+def _preview_for_job(session, scope, job, plan, tick):
+    occupied = _occupied(
+        session, job.org_id, job.world_id, job.dimension, job.computer_id
+    )
+    return preview_access(session, scope, plan, tick.pose.cell(), tick.fuel, occupied)
+
+
+def create_mine(
+    session: Session,
+    scope: Scope,
+    data: CreateMine | CreateQuarry,
+    tick: MineTick | None,
+):
+    lock_mining(session, scope.user.org_id)
+    scope = _refresh_scope(session, scope)
+    device = _checked_assignment(session, scope, data, tick)
 
     if isinstance(data, CreateQuarry):
         unsupported = data.plan.block_policy.include - PERMITTED_TYPES
@@ -258,14 +341,31 @@ def create_mine(
         )
         requested = _plan(job.kind, job.plan_json)
         job.target_total = len(requested.target_cells)
+        if isinstance(data, CreateMineWithAccess) and data.confirmed_access is not None:
+            preview, approval = _preview_for_job(session, scope, job, requested, tick)
+            if preview.corridor != data.confirmed_access:
+                raise HTTPException(
+                    409, "Access proposal changed; preview and approve it again"
+                )
+            job.access_json = approval.model_dump_json()
+    corridor = _reserved_corridor(job)
     existing_jobs = session.exec(
         _open_jobs().filter_by(
             org_id=job.org_id, world_id=job.world_id, dimension=job.dimension
         )
     )
     for existing in existing_jobs:
-        if _overlaps(requested, _plan(existing.kind, existing.plan_json)):
-            raise HTTPException(409, "Mine selection overlaps an unfinished Mine")
+        other_plan = _plan(existing.kind, existing.plan_json)
+        other_corridor = _reserved_corridor(existing)
+        if (
+            _overlaps(requested, other_plan)
+            or _corridor_intersects(corridor, other_plan)
+            or _corridor_intersects(other_corridor, requested)
+            or not corridor.isdisjoint(other_corridor)
+        ):
+            raise HTTPException(
+                409, "Mine selection or access overlaps an unfinished Mine"
+            )
     side, item = _loader(tick)
     job.runtime_json = MineRuntime(
         pose=tick.pose, loader_side=side, loader_item=item
@@ -347,6 +447,7 @@ def control_mine(session, scope, job_id, action, tick):
             progress.candidate = None
             progress.approach_inspections = 0
             job.progress_json = progress.model_dump_json()
+        if job.kind == "quarry" or job.access_json:
             state.observations = {
                 cell: name for cell, name in state.observations.items() if name in AIR
             }
@@ -477,6 +578,12 @@ def _settle(session, device, job, journal, state, plan, progress, result):
         state.pose = result.pose
         if result.status == "stopped":
             _pause(job, "Turtle stopped before executing the action")
+        elif instruction.access:
+            if result.status != "ok" or result.observed not in AIR or result.hazard:
+                _pause(
+                    job,
+                    "Access dig did not verify clear; charged cell will not be dug again",
+                )
         elif isinstance(plan, QuarryPlan) and instruction.kind in ("inspect", "dig"):
             _settle_quarry_target(job, plan, progress, instruction, result)
         elif instruction.kind == "dig" and result.status == "ok":
@@ -557,15 +664,8 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
     if complete:
         state.returning = "complete"
     # Exact scope for known device coordinates even when the owner is different.
-    occupied = set(
-        session.exec(
-            select(Computer.x, Computer.y, Computer.z).where(
-                Computer.org_id == job.org_id,
-                Computer.world_id == job.world_id,
-                Computer.dimension == job.dimension,
-                Computer.id != job.computer_id,
-            )
-        )
+    occupied = _occupied(
+        session, job.org_id, job.world_id, job.dimension, job.computer_id
     )
     # The held pose and the verified original home are traversable trail nodes.
     # Every translation still re-inspects its destination on the turtle.
@@ -590,6 +690,7 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
     if not state.returning and (tick.free_slots < 2 or fuel < return_length + 3):
         state.returning = "service"
     expected_type = None
+    access_dig = False
     if state.returning:
         if current == home:
             if state.returning == "complete":
@@ -639,6 +740,7 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
                 )
                 return None
         else:
+            approval = _access(job.access_json)
             step = choose_target(
                 current,
                 state.observations,
@@ -647,7 +749,43 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
                 routes(home, state.observations, occupied),
                 targets,
                 fuel,
+                survey_frontier=approval is None,
             )
+            if step is None and approval:
+                kept = plan.selection.kept_cells
+                charged = set(state.charged_access)
+                step = next_access_step(
+                    approval,
+                    current,
+                    targets,
+                    state.observations,
+                    occupied,
+                    kept,
+                    charged,
+                    tick.fuel,
+                    return_length,
+                )
+                if step is None:
+                    _pause(
+                        job,
+                        "No safe route within approved access and remaining fuel or dig budget",
+                    )
+                    return None
+                access_dig = step.kind == "dig"
+                if access_dig and (
+                    step.target in plan.target_cells
+                    or not matches_approved_access(
+                        approval,
+                        step.target,
+                        step.block_type,
+                        permitted_host_types=HOST_TYPES,
+                        kept_cells=kept,
+                        protected_cells=occupied,
+                        charged_cells=charged,
+                    )
+                ):
+                    _pause(job, "Live block no longer matches the approved access host")
+                    return None
         if step is None:
             _pause(
                 job,
@@ -671,6 +809,7 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         if (
             kind == "dig"
             and not quarry
+            and not access_dig
             and not matches_mine_target(
                 plan,
                 target,
@@ -684,7 +823,8 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
                 "Air, changed block type, or protected block",
             )
             return None
-        job.reason = f"{kind.capitalize()} at {target[0]}, {target[1]}, {target[2]}"
+        label = "Access dig" if access_dig else kind.capitalize()
+        job.reason = f"{label} at {target[0]}, {target[1]}, {target[2]}"
     point = MinePoint(x=target[0], y=target[1], z=target[2])
     heading = facing(current, target)
     if heading and heading != state.pose.direction:
@@ -694,6 +834,9 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
             None,
             None,
         )
+        access_dig = False
+    if access_dig:
+        state.charged_access.append(target)
     instruction = MineInstruction(
         job_id=job.id,
         sequence=last.sequence + 1 if last else 1,
@@ -704,6 +847,7 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         expires_at_ms=int((time() + ACTION_SECONDS) * 1000),
         boot_id=tick.boot_id,
         run_id=state.run_id,
+        access=access_dig,
     )
     session.add(
         MineAction(

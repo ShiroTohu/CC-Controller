@@ -129,6 +129,12 @@ assert(executor.tick().result.status == "stopped")
 executor.execute(command(10, "dig", "minecraft:stone"), connection, true)
 assert(digs == 2, "Recovery must fence a delayed copy of a never-executed command")
 
+world = "minecraft:granite"
+local changed_host = command(11, "dig", "minecraft:stone")
+changed_host.access = true
+executor.execute(changed_host, connection, true)
+assert(digs == 2 and executor.tick().result.status == "blocked", "Access requires the exact live host ID")
+
 executor.on_state({ active = false })
 assert(reserved == nil and not executor.reserved())
 print("Mine Lua: durable result retry, uncertain reinspection, exact native checks, and local stop passed")

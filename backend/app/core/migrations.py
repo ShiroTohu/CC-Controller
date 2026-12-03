@@ -17,6 +17,13 @@ def migrate_mine_job_kind(engine):
             ))
 
 
+def migrate_mine_job_access(engine):
+    """Legacy jobs have no corridor approval."""
+    if "access_json" not in {column["name"] for column in inspect(engine).get_columns("minejob")}:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE minejob ADD COLUMN access_json TEXT"))
+
+
 def migrate_computer_fuel(engine):
     """Add last-reported fuel without rewriting existing accounts/maps/devices."""
     inspector = inspect(engine)

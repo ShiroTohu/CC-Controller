@@ -6,12 +6,13 @@ from types import MappingProxyType
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.mining import MAX_EXPLICIT_TARGETS, Cell, MineBlock
+from app.schemas.mining import MAX_EXPLICIT_TARGETS, Cell, CreateMine, MineBlock
 from app.services.exploration_planner import adjacent
 from app.services.terrain import AIR
 
 MAX_ACCESS_DIGS = 128
 MAX_CORRIDOR_CELLS = 256
+MAX_ACCESS_ROUTE_NODES = 4096
 
 
 class AccessCorridor(BaseModel):
@@ -55,6 +56,19 @@ class AccessApproval(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     corridor: AccessCorridor
+    # Bounded map hints steer inspections. They never count as a verified
+    # return path or authorize movement without a fresh inspection.
+    air_hints: tuple[Cell, ...] = Field(default=(), max_length=MAX_ACCESS_ROUTE_NODES)
+
+    @cached_property
+    def air_cells(self) -> frozenset[Cell]:
+        return frozenset(self.air_hints) | {
+            block.cell() for block in self.corridor.cells if block.block_type in AIR
+        }
+
+
+class CreateMineWithAccess(CreateMine):
+    confirmed_access: AccessCorridor | None = None
 
 
 class AccessEstimate(BaseModel):

@@ -244,3 +244,4 @@ class MineInstruction(MineReceipt):
     expires_at_ms: int
     boot_id: str | None = None
     run_id: str
+    access: bool = False

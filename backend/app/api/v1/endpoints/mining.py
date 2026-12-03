@@ -8,6 +8,7 @@ from app.core.rate_limits import rate_limits
 from app.models.computers import Computer
 from app.models.mining import MineJob
 from app.schemas.mining import CreateMine, MineControl
+from app.schemas.mining_access import CreateMineWithAccess, MiningAccessPreview
 from app.schemas.mining_quarry import MAX_QUARRY_CELLS, CreateQuarry
 from app.schemas.mining_search import SearchSelection
 from app.services.access import RequestScope
@@ -15,6 +16,7 @@ from app.services.mine_runtime import (
     control_mine,
     create_mine,
     live_blocker,
+    preview_mine_access,
     require_mine_job,
     summarize,
     unfinished_mine,
@@ -94,7 +96,7 @@ def search(
 
 
 @router.post("/jobs")
-async def confirm(data: CreateMine, scope: RequestScope):
+async def confirm(data: CreateMineWithAccess, scope: RequestScope):
     return await _confirm(data, scope)
 
 
@@ -106,12 +108,30 @@ async def confirm_quarry(data: CreateQuarry, scope: RequestScope):
 async def _confirm(data: CreateMine | CreateQuarry, scope: RequestScope):
     rate_limits.consume(("mine-confirm", scope.user.id), 20, burst=5)
     with Session(get_engine()) as session:
-        require_mining_device(session, scope, data.computer_id)
-        tick = await computer_manager.probe_mining(data.computer_id)
-        if not computer_manager.mining_executor_idle(data.computer_id):
-            raise HTTPException(409, "Turtle is busy")
-        session.expire_all()
+        tick = await _probe_assignment(session, scope, data.computer_id)
         return create_mine(session, scope, data, tick)
+
+
+@router.post("/access-preview", response_model=MiningAccessPreview)
+async def access_preview(data: CreateMine, scope: RequestScope):
+    """Estimate round-trip translations and exact host digs from map observations.
+
+    Each alternative estimates up to one target by air and one additional
+    target via a proposed corridor. Live checks can change reachability.
+    """
+    rate_limits.consume(("mine-access-preview", scope.user.id), 30, burst=6)
+    with Session(get_engine()) as session:
+        tick = await _probe_assignment(session, scope, data.computer_id)
+        return preview_mine_access(session, scope, data, tick)
+
+
+async def _probe_assignment(session, scope, computer_id):
+    require_mining_device(session, scope, computer_id)
+    tick = await computer_manager.probe_mining(computer_id)
+    if not computer_manager.mining_executor_idle(computer_id):
+        raise HTTPException(409, "Turtle is busy")
+    session.expire_all()
+    return tick
 
 
 @router.post("/jobs/{job_id}/control")

@@ -68,12 +68,18 @@ def initialize_schema(target):
     from app.models import minecraft_profile  # noqa: F401 - register private skin cache
     from app.models import mining  # noqa: F401 - register new Mine tables before import
     from app.models import terrain  # noqa: F401 - register persisted section revisions
-    from app.core.migrations import migrate_computer_fuel, migrate_mine_job_kind, migrate_ownership
+    from app.core.migrations import (
+        migrate_computer_fuel,
+        migrate_mine_job_access,
+        migrate_mine_job_kind,
+        migrate_ownership,
+    )
 
     migrate_ownership(target)
     SQLModel.metadata.create_all(target)
     migrate_computer_fuel(target)
     migrate_mine_job_kind(target)
+    migrate_mine_job_access(target)
 
 
 def get_session():

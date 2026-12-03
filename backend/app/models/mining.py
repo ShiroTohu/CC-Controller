@@ -42,6 +42,7 @@ class MineJob(SQLModel, table=True):
     home_y: int
     home_z: int
     plan_json: str = Field(sa_type=Text)
+    access_json: str | None = Field(default=None, sa_type=Text)
     progress_json: str = Field(default="{}", sa_type=Text)
     runtime_json: str = Field(default="{}", sa_type=Text)
     target_total: int = 0

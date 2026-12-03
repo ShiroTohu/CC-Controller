@@ -96,10 +96,16 @@ def routes(current: Cell, seen: dict[str, str], occupied: set[Cell]):
     return paths
 
 
-def choose_target(current, seen, occupied, outward, homeward, targets, fuel):
+def choose_target(
+    current, seen, occupied, outward, homeward, targets, fuel, *, survey_frontier=True
+):
     # First prefer reachable target faces. If none are known, survey frontier
     # cells near the nearest unresolved target without doing incidental digs.
-    nearest = min(targets, key=lambda cell: (distance(current, cell), cell))
+    nearest = (
+        min(targets, key=lambda cell: (distance(current, cell), cell))
+        if survey_frontier
+        else None
+    )
     frontier = None
     surveying = len(seen) < MAX_SURVEY_CELLS
     for origin, (length, first) in outward.items():
@@ -113,7 +119,7 @@ def choose_target(current, seen, occupied, outward, homeward, targets, fuel):
                 if length:
                     return Step("move", first)
                 return Step("inspect" if name is None else "dig", target, name)
-            if name is None and surveying:
+            if name is None and surveying and nearest is not None:
                 # The boundary is also a search limit: don't survey an entire
                 # world for a route around a wall.
                 detour = distance(target, nearest)
