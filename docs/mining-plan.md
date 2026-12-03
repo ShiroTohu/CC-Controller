@@ -29,6 +29,54 @@ entry. Travel to the entry never excavates outside the volume. Natural terrain
 is a block-type policy: the turtle cannot distinguish naturally generated stone
 from stone a player placed. State this in the confirmation.
 
+## Turtle assignment
+
+The **Assign turtle** picker lists turtles the operator can use in the current
+world and dimension. Reuse live equipment telemetry for both upgrade sides.
+For digging, an eligible turtle is online, idle, running a compatible
+controller, has no unfinished mining job, and has a supported tool **equipped**.
+Start with the vanilla diamond pickaxe; support modded tools explicitly.
+A pickaxe in inventory does not qualify until the player equips it.
+
+Show the turtle's name, equipped tool, fuel, and approximate distance to the
+work area. For unavailable turtles, show why: **No mining tool equipped**,
+**Equipment unknown**, **Busy**, **Offline**, or **Update required**. Preselect
+the currently selected turtle when eligible, and name it in the confirmation.
+Recheck the equipped tool on the turtle before start, resume, and each dig.
+If it is missing, pause with a clear reason. Search can use a scanner-equipped
+turtle for discovery and a different, pickaxe-equipped turtle for the mining
+job. A confirmed job stays assigned to one turtle.
+
+### Proposed: tags for assignment
+
+Let a turtle have multiple user-defined tags, such as `quarry`, `scout`, or
+`west-base`, independently of its [Device Explorer folder](device-explorer.md).
+Use tags as optional filters in **Assign turtle**. For example, filtering by
+`west-base` narrows the list to that crew; live equipment, availability, world,
+and permission checks still determine which turtles can do the job. A turtle
+tagged `quarry` that loses its pickaxe stays tagged but becomes unavailable for
+digging.
+
+Add the filter after the basic picker works. If a tag has no eligible matches,
+show that explicitly and let the operator clear the filter or fix the blocker.
+The operator still confirms a specific turtle. Tag changes do not affect
+running jobs or grant control. Automatically choosing a turtle from a tagged
+group is a follow-up that would use the same eligibility checks.
+
+### Other assignment options
+
+| Option | When it helps |
+| --- | --- |
+| **Pick a named turtle** | The operator knows which turtle to use. Reuse the current selection when eligible. This is the baseline. |
+| **Recommend a ready turtle** | Several turtles qualify. Suggest one using the route to the work area, return fuel, and free inventory. The operator still confirms the named turtle. |
+| **Filter by Device Explorer folder** | The operator already groups turtles in private folders. A folder is a convenient picker filter when multiple overlapping tags are unnecessary. |
+| **Prefer a home station** | Turtles operate from different service points. Prefer one based on its confirmed home and route rather than its straight-line distance to the job. |
+| **Dispatch from a job queue** | Operators want to submit work before a turtle is available. A future dispatcher could assign each job to one eligible turtle when it becomes available, with an explicit waiting state and a fresh eligibility check at dispatch. |
+
+Start with the named picker. A recommendation can reduce clicks without
+changing who confirms the job. Queue-based dispatch and automatic assignment
+are separate follow-ups.
+
 ## Fuel, loot, and shulker packing
 
 - **Home:** Default to the turtle's starting position and show the home
@@ -92,8 +140,11 @@ controllers.
 ## Delivery and acceptance
 
 1. **Shared jobs and Mine:** Deliver persistence, permissions, controller
-   handoff, checked digging, terrain updates, progress, and recovery. Verify
-   that only the picked blocks are dug and that control cannot overlap.
+   handoff, the assignment picker, checked digging, terrain updates, progress,
+   and recovery. Verify that only picked blocks are dug, that control cannot
+   overlap, and that missing or changed equipment blocks digging even when
+   the picker last showed the turtle as ready. For tag filtering, verify that
+   a tag match cannot bypass eligibility or retarget an existing job.
 2. **Search and tunnels:** Add scoped ore search, scan coverage, target review,
    and separate corridor confirmation. Verify stale results, scanner-less
    operation, blocked corridors, and exhaustion of the access-block budget.
