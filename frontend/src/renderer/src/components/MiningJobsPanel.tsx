@@ -6,10 +6,10 @@ import { MiningRecoveryControls } from './MiningRecoveryControls'
 import type {
   MiningConfirmation,
   MiningDraftForReview,
+  QuarryEntry,
   useMiningJobs
 } from '../hooks/useMiningJobs'
 import { deviceName } from '../lib/devicePresentation'
-import { api } from '../lib/api'
 import { areaVolumeError } from '../lib/miningArea'
 import type { QuarryPlan } from '../lib/miningArea'
 import {
@@ -113,6 +113,7 @@ export function MiningJobsPanel({
     pending,
     refreshing,
     refresh,
+    previewQuarryEntry,
     start,
     control,
     abandon
@@ -132,6 +133,9 @@ export function MiningJobsPanel({
       review.computer_id !== assignedId ||
       (review.kind === 'mine' ? review.selection !== selection : review.plan !== quarry))
   const homeChanged = review && (!home || minePointKey(review.expected_home) !== minePointKey(home))
+  const confirm = async (request: MiningConfirmation, id: number): Promise<void> => {
+    if (await start(request)) setReview((current) => (current?.id === id ? null : current))
+  }
   const sortedJobs = useMemo(() => (jobs ?? []).slice().sort((a, b) => b.id - a.id), [jobs])
   useEffect(() => {
     if (review) reviewElement.current?.focus()
@@ -240,7 +244,13 @@ export function MiningJobsPanel({
                 <>
                   <QuarryReview plan={review.plan} />
                   {available && !reviewChanged && !homeChanged && (
-                    <QuarryEntryPreview key={reviewSnapshot.id} review={review} scope={scope} />
+                    <QuarryEntryPreview
+                      key={reviewSnapshot.id}
+                      review={review}
+                      loadPreview={previewQuarryEntry}
+                      disabled={pending}
+                      onConfirm={() => void confirm(review, reviewSnapshot.id)}
+                    />
                   )}
                 </>
               ) : (
@@ -258,23 +268,15 @@ export function MiningJobsPanel({
                   review={review}
                   scope={scope}
                   disabled={pending}
-                  onConfirm={(confirmed_access) => {
-                    setReview(null)
-                    void start({ ...review, confirmed_access })
-                  }}
+                  onConfirm={(confirmed_access) =>
+                    void confirm({ ...review, confirmed_access }, reviewSnapshot.id)
+                  }
                 />
-              ) : (
-                <button
-                  type="button"
-                  disabled={!available || !!reviewChanged || !!homeChanged || pending}
-                  onClick={() => {
-                    setReview(null)
-                    void start(review)
-                  }}
-                >
+              ) : !available || reviewChanged || homeChanged ? (
+                <button type="button" disabled>
                   Confirm and start
                 </button>
-              )}
+              ) : null}
               <div className="mining-actions">
                 <button type="button" onClick={() => setReview(null)}>
                   Back to draft
@@ -381,36 +383,31 @@ function QuarryReview({ plan }: { plan: QuarryPlan }): React.JSX.Element {
 
 function QuarryEntryPreview({
   review,
-  scope
+  loadPreview,
+  disabled,
+  onConfirm
 }: {
   review: Extract<MiningConfirmation, { kind: 'quarry' }>
-  scope: string
+  loadPreview: ReturnType<typeof useMiningJobs>['previewQuarryEntry']
+  disabled: boolean
+  onConfirm: () => void
 }): React.JSX.Element {
-  const [preview, setPreview] = useState<{ entry: MinePoint | null; reason: string | null }>()
+  const [preview, setPreview] = useState<QuarryEntry>()
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     let active = true
-    const { computer_id, expected_home, plan } = review
-    // Skip previews cancelled before dispatch, including the development remount.
-    queueMicrotask(() => {
-      if (!active) return
-      void api<{ entry: MinePoint | null; reason: string | null }>(
-        `/mining/quarry/entry?${scope}`,
-        'POST',
-        { computer_id, expected_home, plan }
-      )
-        .then((result) => {
-          if (active) setPreview(result)
-        })
-        .catch((failure: unknown) => {
-          if (active) setError(failure instanceof Error ? failure.message : 'Request failed.')
-        })
-    })
+    void loadPreview(review, () => active)
+      .then((result) => {
+        if (active) setPreview(result)
+      })
+      .catch((failure: unknown) => {
+        if (active) setError(failure instanceof Error ? failure.message : 'Request failed.')
+      })
     return () => {
       active = false
     }
-  }, [review, retry, scope])
+  }, [loadPreview, review, retry])
   return (
     <section aria-label="Quarry entry preview">
       <p role="status">
@@ -428,10 +425,11 @@ function QuarryEntryPreview({
         This is a bounded map preview, not a live verification. The runtime rechecks the approach
         and can choose a different top-layer entry.
       </small>
-      {(preview || error) && (
-        <div className="mining-actions">
+      <div className="mining-actions">
+        {(preview || error) && (
           <button
             type="button"
+            disabled={disabled}
             onClick={() => {
               setPreview(undefined)
               setError('')
@@ -440,8 +438,11 @@ function QuarryEntryPreview({
           >
             Refresh mapped approach
           </button>
-        </div>
-      )}
+        )}
+        <button type="button" disabled={disabled || (!preview && !error)} onClick={onConfirm}>
+          Confirm and start
+        </button>
+      </div>
     </section>
   )
 }

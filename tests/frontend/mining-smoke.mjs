@@ -245,12 +245,25 @@ function installFixture() {
           reason: null,
         });
       }
+      if (previews === 4) {
+        await new Promise((resolve) => {
+          window.finishCurrentQuarryEntry = resolve;
+        });
+      }
       return Response.json({
         entry: { x: -15, y: body.plan.max_y, z: -12 },
         reason: null,
       });
     }
     if (route === "/mining/jobs" || route === "/mining/quarry/jobs") {
+      if (
+        route === "/mining/quarry/jobs" &&
+        requests.filter((request) => request.route === route).length === 1
+      )
+        return Response.json(
+          { detail: "A Mine readiness check is already pending" },
+          { status: 409 },
+        );
       const job = {
         id: Math.max(100, ...saved.map((row) => row.id)) + 1,
         ...(route === "/mining/quarry/jobs" ? { kind: "quarry" } : {}),
@@ -574,6 +587,12 @@ try {
   assert.equal((await mutations()).length, 0);
   await click("Confirm and start");
   await text("Job #101 was saved, but starting it was not confirmed");
+  assert.equal(
+    await evaluate(
+      `!!document.querySelector('[aria-label="Review Mine job"]')`,
+    ),
+    false,
+  );
   await text("Paused · Not started");
   const [create, resume] = await mutations();
   assert.deepEqual(create.body, {
@@ -941,6 +960,7 @@ try {
   await click("Refresh mapped approach");
   await text("No known mapped Quarry approach.");
   await text("No mapped air approach to this layer");
+  assert.equal(await evaluate(`${btn("Confirm and start")}.disabled`), false);
   await click("Refresh mapped approach");
   await wait("typeof window.finishStaleQuarryEntry === 'function'");
   await field("Maximum Y", -4);
@@ -954,23 +974,50 @@ try {
   await evaluate("window.moveMiningTurtle(1)");
   await text("The turtle moved or its pose is missing.");
   await click("Review current draft again");
-  await text("Mapped Quarry entry: (-15, -4, -12).");
-  await text("This is a bounded map preview, not a live verification.");
+  await text("Checking for a mapped Quarry approach…");
+  const createQuarry = async () =>
+    (await mutations()).filter((row) => row.route === "/mining/quarry/jobs");
+  const quarryPreviews = async () =>
+    (await mutations()).filter((row) => row.route === "/mining/quarry/entry");
+  assert.equal(
+    (await quarryPreviews()).length,
+    3,
+    "Wait for the old probe before starting a new one",
+  );
+  assert.equal(await evaluate(`${btn("Confirm and start")}.disabled`), true);
   await evaluate(
     "new Promise(resolve => { window.finishStaleQuarryEntry(); requestAnimationFrame(() => requestAnimationFrame(resolve)); })",
     true,
   );
+  await wait("typeof window.finishCurrentQuarryEntry === 'function'");
+  assert.equal(await evaluate(`${btn("Confirm and start")}.disabled`), true);
   assert.equal(
     await evaluate(`document.body.innerText.includes('(-10, -5, -12)')`),
     false,
+  );
+  await evaluate(`${btn("Confirm and start")}.click()`);
+  assert.equal((await createQuarry()).length, 0);
+  await evaluate("window.finishCurrentQuarryEntry()");
+  await text("Mapped Quarry entry: (-15, -4, -12).");
+  await text("This is a bounded map preview, not a live verification.");
+  await click("Confirm and start");
+  await text(
+    "Job creation was not confirmed: A Mine readiness check is already pending",
+  );
+  const quarryReview = `document.querySelector('[aria-label="Review Quarry job"]')`;
+  assert.equal(
+    await evaluate(
+      `${quarryReview}.textContent.includes('Mapped Quarry entry: (-15, -4, -12).')`,
+    ),
+    true,
   );
   await click("Confirm and start");
   await wait(
     `document.querySelector('[aria-label="Quarry job 103"]')?.textContent.includes("Running")`,
   );
-  const quarry = (await mutations()).find(
-    (row) => row.route === "/mining/quarry/jobs",
-  );
+  const [refused, quarry] = await createQuarry();
+  assert.equal((await createQuarry()).length, 2);
+  assert.deepEqual(refused.body, quarry.body);
   assert.deepEqual(quarry.body, {
     computer_id: 7,
     expected_home: { x: 1, y: 63, z: 0 },
