@@ -1,38 +1,9 @@
-import { useLayoutEffect, useMemo } from 'react'
-import { BackSide, Color, Vector3 } from 'three'
+import { useMemo } from 'react'
+import { Color, Vector3 } from 'three'
 import { daylightAt } from '../lib/viewportAppearance'
 import type { ViewportMode } from '../lib/viewportAppearance'
-import { VIEW_DISTANCE, WorldEnvironment } from './WorldGrid'
-
-const skyVertexShader = /* glsl */ `
-  varying vec3 skyDirection;
-  void main() {
-    skyDirection = position;
-    vec4 clip = projectionMatrix * viewMatrix *
-      vec4(cameraPosition + position * ${VIEW_DISTANCE}.0, 1.0);
-    gl_Position = clip.xyww;
-  }
-`
-
-const skyFragmentShader = /* glsl */ `
-  uniform vec3 horizon;
-  uniform vec3 zenith;
-  uniform vec3 sunDirection;
-  varying vec3 skyDirection;
-
-  void main() {
-    vec3 direction = normalize(skyDirection);
-    float elevation = pow(max(direction.y, 0.0), 0.6);
-    vec3 sky = mix(horizon, zenith, elevation);
-    float aboveHorizon = smoothstep(-0.02, 0.04, direction.y);
-    float sun = smoothstep(0.9986, 0.9993, dot(direction, sunDirection)) * aboveHorizon;
-    float moon = smoothstep(0.9992, 0.9997, dot(direction, -sunDirection)) * aboveHorizon;
-    sky = mix(sky, vec3(1.0, 0.86, 0.55), sun);
-    sky = mix(sky, vec3(0.82, 0.9, 1.0), moon);
-    gl_FragColor = vec4(sky, 1.0);
-    #include <colorspace_fragment>
-  }
-`
+import { ViewportSkybox } from './ViewportSkybox'
+import { WorldEnvironment } from './WorldGrid'
 
 export function ViewportLighting({
   mode,
@@ -52,10 +23,10 @@ export function ViewportLighting({
     const light = new Color('#a6c2ff')
       .lerp(new Color('#fff4df'), daylight)
       .lerp(new Color('#ffc095'), twilight * 0.55)
-    const horizon = new Color('#53647f')
-      .lerp(new Color('#c8e2f9'), daylight)
+    const horizon = new Color('#516583')
+      .lerp(new Color('#beddfa'), daylight)
       .lerp(new Color('#e8a786'), twilight * 0.55)
-    const zenith = new Color('#19253d').lerp(new Color('#5591d8'), daylight)
+    const zenith = new Color('#172743').lerp(new Color('#4b8ee0'), daylight)
     return {
       ambient,
       directional,
@@ -66,20 +37,6 @@ export function ViewportLighting({
       sunDirection
     }
   }, [hours])
-  const skyUniforms = useMemo(
-    () => ({
-      horizon: { value: new Color() },
-      zenith: { value: new Color() },
-      sunDirection: { value: new Vector3() }
-    }),
-    []
-  )
-  useLayoutEffect(() => {
-    skyUniforms.horizon.value.copy(preset.horizon)
-    skyUniforms.zenith.value.copy(preset.zenith)
-    skyUniforms.sunDirection.value.copy(preset.sunDirection)
-  }, [preset, skyUniforms])
-
   return (
     <>
       <WorldEnvironment
@@ -92,18 +49,11 @@ export function ViewportLighting({
         intensity={dynamic ? preset.directional : 1}
       />
       {sky && (
-        <mesh name="Viewport skybox" frustumCulled={false} renderOrder={-10} raycast={() => {}}>
-          <boxGeometry args={[2, 2, 2]} />
-          <shaderMaterial
-            side={BackSide}
-            depthTest={false}
-            depthWrite={false}
-            toneMapped={false}
-            vertexShader={skyVertexShader}
-            fragmentShader={skyFragmentShader}
-            uniforms={skyUniforms}
-          />
-        </mesh>
+        <ViewportSkybox
+          horizon={preset.horizon}
+          zenith={preset.zenith}
+          sunDirection={preset.sunDirection}
+        />
       )}
     </>
   )

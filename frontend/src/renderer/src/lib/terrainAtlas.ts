@@ -2,6 +2,7 @@ import { CanvasTexture, NearestFilter, SRGBColorSpace } from 'three'
 import type { MeshStandardMaterial } from 'three'
 import type { BlockData } from '../components/BlockData'
 import { terrainMaterialName } from './terrainMeshing'
+import { skyTextureFromImage } from './skyTextures'
 
 const TILE_SIZE = 32
 const TILE_STRIDE = TILE_SIZE + 2
@@ -49,16 +50,20 @@ export interface TerrainAtlas {
   transparentTiles: ReadonlySet<number>
   blendedTiles: ReadonlySet<number>
   columns: number
+  sky: { sun?: CanvasTexture; moon?: CanvasTexture }
 }
 
 export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> {
-  const { readStaticBlockTexture, scanResourcePack } = await import('./resourcePackArchive')
+  const { readStaticBlockTexture, readSkyTexture, scanResourcePack } = await import(
+    './resourcePackArchive'
+  )
   const canvas = document.createElement('canvas')
   const tiles = new Map<string, number>()
   const transparentTiles = new Set<number>()
   const blendedTiles = new Set<number>()
+  const sky: TerrainAtlas['sky'] = {}
   let columns = 1
-  await scanResourcePack(zip, async (textures) => {
+  await scanResourcePack(zip, async (textures, skyEntries) => {
     // Tile zero is reserved for blocks that use the original map colors.
     columns = Math.ceil(Math.sqrt(textures.size + 1))
     canvas.width = canvas.height = columns * TILE_STRIDE
@@ -88,16 +93,32 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
         }
       }
     }
+    if (!tiles.size)
+      throw new Error('This pack does not contain any supported static block textures.')
+
+    sky.sun = skyTextureFromImage(
+      (await readSkyTexture(skyEntries.get('sun'))) ??
+        (await readSkyTexture(skyEntries.get('legacySun')))
+    )
+    sky.moon = skyTextureFromImage(
+      (await readSkyTexture(skyEntries.get('moon'))) ??
+        (await readSkyTexture(skyEntries.get('moonPhases'), true))
+    )
   })
-  if (!tiles.size)
-    throw new Error('This pack does not contain any supported static block textures.')
   const texture = new CanvasTexture(canvas)
   texture.flipY = false
   texture.colorSpace = SRGBColorSpace
   texture.magFilter = NearestFilter
   texture.minFilter = NearestFilter
   texture.generateMipmaps = false
-  return { texture, tiles, transparentTiles, blendedTiles, columns }
+  return { texture, tiles, transparentTiles, blendedTiles, columns, sky }
+}
+
+export function disposeTerrainAtlas(atlas: TerrainAtlas | null): void {
+  if (!atlas) return
+  atlas.texture.dispose()
+  atlas.sky.sun?.dispose()
+  atlas.sky.moon?.dispose()
 }
 
 const bottomDirt = new Set(['minecraft:grass_block', 'minecraft:mycelium', 'minecraft:podzol'])

@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { MAX_RESOURCE_PACK_BYTES } from '../../../shared/resourcePacks'
 import type { ResourcePackCatalog, ResourcePackStorage } from '../../../shared/resourcePacks'
 import { browserResourcePacks } from '../lib/browserResourcePacks'
-import { loadTerrainAtlas } from '../lib/terrainAtlas'
+import { disposeTerrainAtlas, loadTerrainAtlas } from '../lib/terrainAtlas'
 import type { TerrainAtlas } from '../lib/terrainAtlas'
 
 interface ResourcePackState extends ResourcePackCatalog {
@@ -20,7 +20,7 @@ function publish(changes: Partial<ResourcePackState>): void {
   const previousAtlas = state.atlas
   state = { ...state, ...changes }
   for (const notify of listeners) notify()
-  if (previousAtlas !== state.atlas) previousAtlas?.texture.dispose()
+  if (previousAtlas !== state.atlas) disposeTerrainAtlas(previousAtlas)
 }
 
 function subscribe(notify: () => void): () => void {
@@ -82,7 +82,7 @@ export async function installResourcePack(file: File): Promise<void> {
     try {
       await storage().install(pack, zip)
     } catch (error) {
-      atlas.texture.dispose()
+      disposeTerrainAtlas(atlas)
       throw error
     }
     publish({ packs: [...state.packs, pack], activeId: pack.id, atlas })
@@ -96,7 +96,7 @@ export async function selectResourcePack(id: string | null): Promise<void> {
     try {
       await storage().activate(id)
     } catch (error) {
-      atlas?.texture.dispose()
+      disposeTerrainAtlas(atlas)
       throw error
     }
     publish({ activeId: id, atlas })

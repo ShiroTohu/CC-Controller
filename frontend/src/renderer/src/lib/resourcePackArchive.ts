@@ -9,6 +9,13 @@ const MAX_TEXTURE_DIMENSION = 1_024
 const MAX_STRIP_PIXELS = 4 * 1024 * 1024
 const TEXTURE_PATH =
   /^assets\/([a-z0-9_.-]+)\/textures\/block\/([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*)\.png$/
+const skyTexturePaths = {
+  sun: 'celestial/sun',
+  moon: 'celestial/moon/full_moon',
+  legacySun: 'sun',
+  moonPhases: 'moon_phases'
+}
+type SkyTextureId = keyof typeof skyTexturePaths
 
 async function boundedEntry(file: FileEntry, limit: number): Promise<Uint8Array<ArrayBuffer>> {
   const size = file.uncompressedSize
@@ -31,8 +38,8 @@ async function boundedEntry(file: FileEntry, limit: number): Promise<Uint8Array<
   return data
 }
 
-function pngFrameSize(data: Uint8Array, allowStrip: boolean): number {
-  if (data.length < 33) return 0
+function pngDimensions(data: Uint8Array): [number, number] | undefined {
+  if (data.length < 33) return
   const header = new DataView(data.buffer, data.byteOffset, data.byteLength)
   if (
     header.getUint32(0) !== 0x89504e47 ||
@@ -40,21 +47,18 @@ function pngFrameSize(data: Uint8Array, allowStrip: boolean): number {
     header.getUint32(8) !== 13 ||
     header.getUint32(12) !== 0x49484452
   ) {
-    return 0
+    return
   }
-  const width = header.getUint32(16)
-  const height = header.getUint32(20)
-  if (!width || width > MAX_TEXTURE_DIMENSION) return 0
-  if (height === width) return width
-  if (allowStrip && height > width && height % width === 0 && width * height <= MAX_STRIP_PIXELS)
-    return width
-  return 0
+  return [header.getUint32(16), header.getUint32(20)]
 }
 
 /** Keep the archive in memory; entry names are texture IDs, never filesystem paths. */
 export async function scanResourcePack(
   zip: ArrayBuffer,
-  load: (textures: ReadonlyMap<string, FileEntry>) => Promise<void>
+  load: (
+    textures: ReadonlyMap<string, FileEntry>,
+    sky: ReadonlyMap<SkyTextureId, FileEntry>
+  ) => Promise<void>
 ): Promise<void> {
   if (zip.byteLength < 22 || zip.byteLength > MAX_RESOURCE_PACK_BYTES) {
     throw new Error('Choose a Minecraft Java resource pack ZIP up to 64 MB.')
@@ -95,7 +99,14 @@ export async function scanResourcePack(
       }
     }
     if (!textures.size) throw new Error('This pack does not contain Java block textures.')
-    await load(textures)
+    const sky = new Map<SkyTextureId, FileEntry>()
+    for (const id of Object.keys(skyTexturePaths) as SkyTextureId[]) {
+      const entry = entries.get(
+        `${folder}assets/minecraft/textures/environment/${skyTexturePaths[id]}.png`
+      )
+      if (entry) sky.set(id, entry)
+    }
+    await load(textures, sky)
   } finally {
     await reader.close()
   }
@@ -106,9 +117,32 @@ export async function readStaticBlockTexture(
   allowStrip = false
 ): Promise<ImageBitmap | null> {
   const data = await boundedEntry(entry, MAX_TEXTURE_BYTES)
-  const frame = pngFrameSize(data, allowStrip)
-  if (!frame) return null
-  return createImageBitmap(new Blob([data], { type: 'image/png' }), 0, 0, frame, frame).catch(
+  const [width, height] = pngDimensions(data) ?? [0, 0]
+  if (!width || width > MAX_TEXTURE_DIMENSION) return null
+  const strip =
+    allowStrip && height > width && height % width === 0 && width * height <= MAX_STRIP_PIXELS
+  if (height !== width && !strip) return null
+  return createImageBitmap(new Blob([data], { type: 'image/png' }), 0, 0, width, width).catch(
     () => null
   )
+}
+
+export async function readSkyTexture(
+  entry?: FileEntry,
+  phases = false
+): Promise<ImageBitmap | null> {
+  if (!entry) return null
+  try {
+    const data = await boundedEntry(entry, MAX_TEXTURE_BYTES)
+    const [width, height] = pngDimensions(data) ?? [0, 0]
+    if (!width || !height || width > MAX_TEXTURE_DIMENSION || height > MAX_TEXTURE_DIMENSION)
+      return null
+    const tile = phases ? width / 4 : width
+    if (!Number.isInteger(tile) || height !== tile * (phases ? 2 : 1)) return null
+    // The full moon is the top-left tile in legacy phase sheets.
+    return await createImageBitmap(new Blob([data], { type: 'image/png' }), 0, 0, tile, tile)
+  } catch {
+    // Optional sky art can fall back independently of terrain.
+    return null
+  }
 }
