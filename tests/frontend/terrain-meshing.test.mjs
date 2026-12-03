@@ -65,6 +65,37 @@ test('transparent textures keep terrain faces visible behind them across chunk b
   assert.equal(glass.blendedIndexStart, 0, 'Glass is drawn in the blended pass')
 })
 
+test('crossed plants keep neighboring cube faces and use smaller shapes without textures', () => {
+  const [stone, mushroom] = meshAll([block(15, 0, 0), block(16, 0, 0, 'minecraft:red_mushroom')])
+  assert.equal(stone.indices.length, 36, 'Plants do not occlude an adjacent cube')
+  assert.equal(mushroom.positions.length / 3, 8, 'Two crossed planes')
+  assert.equal(mushroom.indices.length, 24, 'Each plane can be seen from either side')
+  const heights = mushroom.positions.filter((_, index) => index % 3 === 1)
+  assert.equal(Math.min(...heights), -0.5, 'Plant rests at the bottom of its block')
+  assert.ok(Math.max(...heights) < 0, 'A flat-color mushroom is shorter than a block')
+  const [capBlock] = meshAll([block(0, 0, 0, 'minecraft:red_mushroom_block')])
+  assert.equal(capBlock.indices.length, 36, 'Giant mushroom blocks remain cubes')
+})
+
+test('large ferns use separate textures for their halves across vertical chunk boundaries', () => {
+  const [lower, upper] = [
+    block(0, 15, 0, 'minecraft:large_fern'),
+    block(0, 16, 0, 'large_fern')
+  ]
+  const chunks = terrainChunks([lower, upper])
+  const options = {
+    tileForFace: () => 1,
+    tileForTexture: name => ({ 'minecraft:large_fern_bottom': 2, 'minecraft:large_fern_top': 3 })[name]
+  }
+  const bottom = meshTerrain(chunks.get('0,0,0'), options)
+  const top = meshTerrain(chunks.get('0,1,0'), options)
+  assert.deepEqual([...bottom.blockTile], Array(8).fill(2))
+  assert.deepEqual([...top.blockTile], Array(8).fill(3))
+  assert.deepEqual([...top.blockUV].slice(0, 8), [0, 1, 1, 1, 1, 0, 0, 0])
+  const partial = terrainChunks([upper], chunks)
+  assert.deepEqual([...meshTerrain(partial.get('0,1,0'), options).blockTile], Array(8).fill(2))
+})
+
 test('cavities and unknown neighbors remain exposed', () => {
   const cells = box(3,3,3).filter(b => !(b.x===1 && b.y===1 && b.z===1))
   assert.equal(meshAll(cells)[0].materials.length, 12)
@@ -151,6 +182,21 @@ test('picking returns the outward normal of each terrain face', () => {
     camera.lookAt(x, 0, 0)
     assert.equal(pick(scene, camera, pointer, normal), cells[x])
     assert.ok(normal.equals(new Vector3().fromArray(expected)), `normal for view from ${eye}`)
+  }
+})
+
+test('crossed plants are pickable from both sides with a cardinal placement direction', () => {
+  const fern = block(0, 0, 0, 'minecraft:fern')
+  const scene = new Scene()
+  scene.add(terrainMesh([fern]))
+  const camera = new PerspectiveCamera(75, 1, 0.1, 100)
+  const pointer = new Vector2(), normal = new Vector3()
+  const pick = createBlockPicker()
+  for (const side of [-1, 1]) {
+    camera.position.set(0, 0, side * 10)
+    camera.lookAt(0, -0.15, 0)
+    assert.equal(pick(scene, camera, pointer, normal), fern)
+    assert.deepEqual(normal.toArray(), [0, 0, side])
   }
 })
 

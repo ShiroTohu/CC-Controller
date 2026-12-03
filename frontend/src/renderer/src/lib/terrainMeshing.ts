@@ -1,11 +1,19 @@
 import type { BlockData } from '../components/BlockData'
 import { blockIndex, chunkBlocks } from './blockStore.ts'
 import type { BlockIndex } from './blockStore.ts'
+import { crossPlant } from './terrainPlants.ts'
+import type { CrossPlant } from './terrainPlants.ts'
 
 export const TERRAIN_CHUNK_SIZE = 16
 const size = TERRAIN_CHUNK_SIZE
 const axes = ['x', 'y', 'z'] as const
 const key = (x: number, y: number, z: number) => `${x},${y},${z}`
+const plantCorners = [
+  [-1, 0],
+  [1, 0],
+  [1, 1],
+  [-1, 1]
+] as const
 export interface TerrainChunk {
   key: string
   blocks: BlockData[]
@@ -86,16 +94,18 @@ export function terrainChunks(blocks: BlockData[], previous = new Map<string, Te
   return result
 }
 
-/** Mesh exposed full-voxel faces, merging neighbors that share the same display material. */
+/** Mesh terrain, merging exposed full-voxel faces that share a display material. */
 export function meshTerrain(
   chunk: TerrainChunk,
   options?: {
     tileForFace: (block: BlockData, axis: number, sign: number) => number
+    tileForTexture?: (name: string) => number | undefined
     transparentTiles?: ReadonlySet<number>
     blendedTiles?: ReadonlySet<number>
   }
 ) {
   const tileForFace = options?.tileForFace
+  const tileForTexture = options?.tileForTexture
   const transparentTiles = options?.transparentTiles
   const blendedTiles = options?.blendedTiles
   const occupied = new Map<string, BlockData>()
@@ -112,7 +122,13 @@ export function meshTerrain(
       tiles?: Uint16Array
     }
   >()
+  const plants: { block: BlockData; model: CrossPlant }[] = []
   for (const block of chunk.blocks) {
+    const model = crossPlant(block.name)
+    if (model) {
+      plants.push({ block, model })
+      continue
+    }
     const xyz = axes.map((axis) => block[axis])
     const material = terrainMaterialName(block.name)
     for (let axis = 0; axis < 3; axis++)
@@ -121,7 +137,7 @@ export function meshTerrain(
         neighbor[axis] += sign
         const adjacent = occupied.get(key(neighbor[0], neighbor[1], neighbor[2]))
         let adjacentTile: number | undefined
-        if (adjacent) {
+        if (adjacent && !crossPlant(adjacent.name)) {
           if (!transparentTiles?.size) continue
           adjacentTile = tileForFace?.(adjacent, axis, -sign) ?? 0
           if (!transparentTiles.has(adjacentTile)) continue
@@ -211,6 +227,41 @@ export function meshTerrain(
         indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
         materials.push(name)
       }
+  }
+  for (const {
+    block: { x, y, z, name },
+    model
+  } of plants) {
+    // Older map records lack the half state. The observed lower half also
+    // counts when it lives across the vertical chunk boundary.
+    const below = occupied.get(key(x, y - 1, z))
+    const upper =
+      model.upperTexture && below && crossPlant(below.name) === model
+        ? tileForTexture?.(model.upperTexture)
+        : undefined
+    const tile = upper ?? tileForTexture?.(model.texture) ?? 0
+    const halfWidth = tile ? 0.45 : model.halfWidth
+    const height = tile ? 1 : model.height
+    const indices = blendedTiles?.has(tile) ? blendedIndices : opaqueIndices
+    for (const diagonal of [1, -1]) {
+      const base = positions.length / 3
+      for (const [side, top] of plantCorners) {
+        positions.push(
+          x + side * halfWidth,
+          y - 0.5 + top * height,
+          z + side * halfWidth * diagonal
+        )
+        // Minecraft shades crossed plants like up-facing faces on both sides.
+        normals.push(0, 1, 0)
+        if (tileForFace) {
+          blockUV.push((side + 1) / 2, 1 - top)
+          blockTile.push(tile)
+        }
+      }
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+      indices.push(base + 2, base + 1, base, base + 3, base + 2, base)
+      materials.push(name)
+    }
   }
   const indices = new Uint32Array(opaqueIndices.length + blendedIndices.length)
   indices.set(opaqueIndices)

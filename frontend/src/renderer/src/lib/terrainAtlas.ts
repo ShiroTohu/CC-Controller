@@ -14,11 +14,19 @@ const stripTextures = new Set(['minecraft:magma', 'minecraft:magma_block', ...fl
 type Rgb = readonly [red: number, green: number, blue: number]
 const plainsWater: Rgb = [0x3f, 0x76, 0xe4]
 const plainsFoliage: Rgb = [0x77, 0xab, 0x2f]
+const plainsGrass: Rgb = [0x91, 0xbd, 0x59]
 const textureTints = new Map<string, Rgb>([
   ['minecraft:water', plainsWater],
   ['minecraft:water_still', plainsWater],
   ['minecraft:water_flow', plainsWater],
-  ['minecraft:grass_block_top', [0x91, 0xbd, 0x59]],
+  ['minecraft:grass_block_top', plainsGrass],
+  ['minecraft:fern', plainsGrass],
+  ['minecraft:large_fern_bottom', plainsGrass],
+  ['minecraft:large_fern_top', plainsGrass],
+  ['minecraft:sugar_cane', plainsGrass],
+  ['minecraft:short_grass', plainsGrass],
+  ['minecraft:tall_grass_bottom', plainsGrass],
+  ['minecraft:tall_grass_top', plainsGrass],
   ['minecraft:oak_leaves', plainsFoliage],
   ['minecraft:jungle_leaves', plainsFoliage],
   ['minecraft:acacia_leaves', plainsFoliage],

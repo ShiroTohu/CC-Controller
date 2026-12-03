@@ -107,6 +107,7 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
       atlas
         ? {
             tileForFace: (block, axis, sign) => terrainFaceTile(atlas, block, axis, sign),
+            tileForTexture: (name) => atlas.tiles.get(name),
             transparentTiles: atlas.transparentTiles,
             blendedTiles: atlas.blendedTiles
           }

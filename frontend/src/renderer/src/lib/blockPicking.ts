@@ -1,6 +1,7 @@
 import { Matrix3, Matrix4, Raycaster, Vector3 } from 'three'
 import type { Camera, InstancedMesh, Mesh, Object3D, Vector2 } from 'three'
 import type { BlockData } from '../components/BlockData'
+import { crossPlant } from './terrainPlants.ts'
 
 /** Step just inside the hit face so merged rectangles still select one voxel. */
 export function terrainHitCell(
@@ -25,6 +26,7 @@ export function createBlockPicker(maxDistance = Infinity) {
   const instanceMatrix = new Matrix4()
   const normalMatrix = new Matrix3()
   const localPoint = new Vector3()
+  const localRay = new Vector3()
   return (
     scene: Object3D,
     camera: Camera,
@@ -65,7 +67,17 @@ export function createBlockPicker(maxDistance = Infinity) {
       }
     }
     if (block && faceNormal && hit.face) {
-      faceNormal.copy(hit.face.normal).applyNormalMatrix(normalMatrix.getNormalMatrix(matrix))
+      faceNormal.copy(hit.face.normal)
+      if (hit.object.userData.terrainChunk && crossPlant(block.name)) {
+        // Placement still targets a neighboring voxel, even when the model's
+        // rendered face is diagonal. Use the cell side the camera faces.
+        localRay.copy(raycaster.ray.direction).transformDirection(inverse)
+        const [x, y, z] = [Math.abs(localRay.x), Math.abs(localRay.y), Math.abs(localRay.z)]
+        const axis = y >= x && y >= z ? 'y' : x >= z ? 'x' : 'z'
+        faceNormal.set(0, 0, 0)
+        faceNormal[axis] = -Math.sign(localRay[axis])
+      }
+      faceNormal.applyNormalMatrix(normalMatrix.getNormalMatrix(matrix))
     }
     return block ?? null
   }
