@@ -45,6 +45,25 @@ can be imported without deleting its checkpoint. See [upgrade and recovery](docs
 The browser uses [greedy terrain surface meshing](docs/terrain-meshing.md) to remove
 hidden internal faces and merge matching exposed faces, while keeping per-block hover.
 
+## Set up Mine
+
+Mine is available as an opt-in feature. It stays unavailable until the server has
+a configured chunk loader. Verify that your Minecraft and CC:Tweaked setup keeps
+the turtle's chunks loaded with players away, then set `MINING_CHUNK_LOADERS` in
+the root `.env` to a JSON array of the exact equipped item IDs you verified. The
+default `[]` disables Mine. Apply the Compose configuration with
+`docker compose up -d backend`.
+
+Install or update the controller on the enrolled turtle. Equip a vanilla diamond
+pickaxe and a configured chunk loader on opposite sides, then lock the loader
+side in the turtle's equipment controls. Park the turtle at the intended home.
+Open **Mine** in the viewport, add cubes or paint mapped blocks, select the turtle,
+and review and confirm the job. Click **Resume** to start; the turtle returns
+home for manual unloading and refuelling.
+
+See the [mining plan](docs/mining-plan.md) for scope and recovery details.
+Access tunnels, Search, and Quarry are separate milestones.
+
 ## Accounts and turtle enrollment
 
 See [authentication setup and security boundaries](docs/authentication.md).

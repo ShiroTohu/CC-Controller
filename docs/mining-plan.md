@@ -1,9 +1,9 @@
 # Turtle mining plan
 
-Status: **Planned — not implemented.** Deliver **Mine** and the shared job
-controls first, then **Search** and **Quarry** as separate milestones. Manual
-unload and refuel at a verified home are part of Mine. Shulker packing and
-temporary tool swaps are optional follow-ups.
+Status: **Mine is implemented and opt-in**, with manual unload and refuel at a
+verified home. See [Mine setup](../README.md#set-up-mine) for loader configuration
+and in-game verification. Access tunnels, **Search**, and **Quarry** are separate
+milestones. Shulker packing and temporary tool swaps are optional follow-ups.
 
 ## First release: Mine
 
