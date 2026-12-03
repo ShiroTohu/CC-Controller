@@ -351,11 +351,12 @@ in-game verification gaps.
   ```
 
   Run dependency setup per the repository README if needed. For browser smoke,
-  run `yarn dev:web --host 127.0.0.1 --port 15173` from `frontend`, and launch
+  run `yarn dev:web --host 127.0.0.1 --port 25173` from `frontend`, and launch
   Chromium with a fresh user-data directory and `--remote-debugging-port=19222`.
-  Run `node tests/frontend/mining-smoke.mjs` and
-  `node tests/frontend/viewport-menus-smoke.mjs` (override `SMOKE_WEB` and
-  `SMOKE_DEBUGGER` if using other ports). Check visual hatch/terrain legibility
+  Set `SMOKE_WEB=http://127.0.0.1:25173` and run
+  `node tests/frontend/mining-smoke.mjs` and
+  `node tests/frontend/viewport-menus-smoke.mjs`. Override `SMOKE_DEBUGGER`
+  if using a different debugger port. Check visual hatch/terrain legibility
   in both camera projections. If a Minecraft server and scout are available,
   verify one exact stationary scan and one Quarry with a stepped boundary;
   report in-game verification separately from fixture results.

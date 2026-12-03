@@ -7,8 +7,8 @@ Shulker packing and temporary tool swaps are not implemented.
 
 ## Mining viewport follow-up
 
-These are design notes for the next UI changes. The current preview still uses
-the first-release controls below. See the
+These editor controls are implemented. The local preview uses a simulated
+world; verification with a real Minecraft turtle is still pending. See the
 [viewport implementation plan](mining-viewport-implementation.md) for delivery,
 contracts, and implementation defaults.
 
@@ -53,10 +53,9 @@ Put an **Object Mode / Edit Mode** dropdown above the viewport's vertical tool
 rail, with the current mode shown. **Tab** switches modes when the Mine
 viewport has focus; leave normal Tab navigation in forms and panels alone.
 Going from Object to Edit with one visible editable mining job selects that
-job. If more than two editable jobs are visible, use the last selected job.
-Returning to Object Mode remembers the selection. The rule for exactly two
-visible jobs and the fallback when there is no remembered visible job still
-need confirmation.
+job. With two or more, use the last selected visible job. If there is no
+eligible remembered job, leave Edit Mode without an active draft until the
+operator chooses one. Returning to Object Mode remembers the selection.
 
 Creating or editing a draft does not start a turtle; review and confirmation
 remain separate.
