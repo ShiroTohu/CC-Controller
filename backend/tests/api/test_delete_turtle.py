@@ -4,6 +4,7 @@ from app.models.computers import Computer as ComputerModel
 from app.models.exploration import ExplorationJob, ExplorationVisit
 from app.models.blocks import Block as BlockModel
 from app.models.auth import OneTimeToken
+from app.models.mining import MineAction, MineActionStatus, MineJob, MineJobStatus
 
 
 def test_delete_turtle_cleans_planning_but_preserves_map(client, session):
@@ -54,3 +55,51 @@ def test_delete_gps_removes_only_that_host_and_its_layout(client, session):
     assert session.get(ComputerModel,72) is not None
     assert session.get(GPSHost,72) is not None
     assert len(session.exec(select(BlockModel)).all())==1
+
+
+def test_delete_turtle_waits_for_mine_and_cleans_finished_records(client, session):
+    session.add(Computer(id=71, type="turtle", x=5, y=63, z=8))
+    session.commit()
+    job = MineJob(
+        computer_id=71,
+        owner_id=1,
+        confirmed_by_id=1,
+        org_id=1,
+        world_id=1,
+        dimension="minecraft:overworld",
+        home_x=5,
+        home_y=63,
+        home_z=8,
+        plan_json="{}",
+        status=MineJobStatus.CANCELLING,
+    )
+    session.add(job)
+    session.flush()
+    job_id = job.id
+    session.add(
+        MineAction(
+            job_id=job_id, sequence=1, request_json="{}", status=MineActionStatus.UNCERTAIN
+        )
+    )
+    session.commit()
+
+    url = "/api/v1/computers/71?world_id=1&dimension=minecraft:overworld"
+    rejected = client.delete(url)
+    assert rejected.status_code == 409 and "reserved for Mine" in rejected.text
+    session.expire_all()
+    assert session.get(ComputerModel, 71) is not None
+    job = session.get(MineJob, job_id)
+    assert job.status == MineJobStatus.CANCELLING
+    action = session.get(MineAction, (job_id, 1))
+    assert action.status == MineActionStatus.UNCERTAIN
+
+    job.status = MineJobStatus.CANCELLED
+    action.status = MineActionStatus.FAILED
+    session.commit()
+
+    removed = client.delete(url)
+    assert removed.status_code == 204, removed.text
+    session.expire_all()
+    assert session.get(ComputerModel, 71) is None
+    assert session.get(MineJob, job_id) is None
+    assert session.get(MineAction, (job_id, 1)) is None

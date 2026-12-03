@@ -64,6 +64,7 @@ def initialize_schema(target):
     from app.models import blocks, computers, turtle_logs  # noqa: F401
     from app.models import exploration  # noqa: F401 - register planning tables
     from app.models import explorer_folder  # noqa: F401 - register personal folders
+    from app.models import gps_host  # noqa: F401 - register GPS host rows before import
     from app.models import minecraft_profile  # noqa: F401 - register private skin cache
     from app.models import mining  # noqa: F401 - register new Mine tables before import
     from app.models import terrain  # noqa: F401 - register persisted section revisions
