@@ -1,17 +1,30 @@
 export const viewportModes = ['colors', 'textures', 'lighting', 'skybox'] as const
 export type ViewportMode = (typeof viewportModes)[number]
 
+export const skyPhases = ['dawn', 'day', 'dusk', 'night'] as const
+type SkyPhase = (typeof skyPhases)[number]
+export type SkyColors = Record<SkyPhase, { horizon: string; zenith: string }>
+
+export const defaultSkyColors: SkyColors = {
+  dawn: { horizon: '#ba928a', zenith: '#1d3559' },
+  day: { horizon: '#beddfa', zenith: '#4b8ee0' },
+  dusk: { horizon: '#ba928a', zenith: '#1d3559' },
+  night: { horizon: '#516583', zenith: '#172743' }
+}
+
 export interface ViewportAppearanceSettings {
   mode: ViewportMode
   timeSource: 'live' | 'fixed'
   fixedTime: string
+  skyColors: SkyColors
 }
 
 const DEFAULT_TIME = '12:00'
 const defaults: ViewportAppearanceSettings = {
   mode: 'textures',
   timeSource: 'live',
-  fixedTime: DEFAULT_TIME
+  fixedTime: DEFAULT_TIME,
+  skyColors: defaultSkyColors
 }
 
 export function isViewportMode(value: unknown): value is ViewportMode {
@@ -22,13 +35,26 @@ export function isFixedTime(value: unknown): value is string {
   return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
 }
 
+function isSkyColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+}
+
 export function parseViewportAppearance(raw: string | null): ViewportAppearanceSettings {
   try {
     const value = raw ? JSON.parse(raw) : null
+    const skyColors = { ...defaultSkyColors }
+    for (const phase of skyPhases) {
+      const { horizon, zenith } = value?.skyColors?.[phase] ?? {}
+      skyColors[phase] = {
+        horizon: isSkyColor(horizon) ? horizon.toLowerCase() : defaultSkyColors[phase].horizon,
+        zenith: isSkyColor(zenith) ? zenith.toLowerCase() : defaultSkyColors[phase].zenith
+      }
+    }
     return {
       mode: isViewportMode(value?.mode) ? value.mode : defaults.mode,
       timeSource: value?.timeSource === 'fixed' ? 'fixed' : defaults.timeSource,
-      fixedTime: isFixedTime(value?.fixedTime) ? value.fixedTime : DEFAULT_TIME
+      fixedTime: isFixedTime(value?.fixedTime) ? value.fixedTime : DEFAULT_TIME,
+      skyColors
     }
   } catch {
     return defaults
@@ -42,6 +68,24 @@ export function viewportLightTime(
   if (settings.timeSource === 'live') return liveHours ?? 12
   const [hours, minutes] = settings.fixedTime.split(':').map(Number)
   return hours + minutes / 60
+}
+
+const skyKeyframes = [
+  [4, 'night'],
+  [6, 'dawn'],
+  [8, 'day'],
+  [16, 'day'],
+  [18, 'dusk'],
+  [20, 'night']
+] as const
+
+export function skyColorBlend(hours: number): { from: SkyPhase; to: SkyPhase; weight: number } {
+  const next = skyKeyframes.findIndex(([hour]) => hours < hour)
+  if (next <= 0) return { from: 'night', to: 'night', weight: 0 }
+  const [start, from] = skyKeyframes[next - 1]
+  const [end, to] = skyKeyframes[next]
+  const progress = (hours - start) / (end - start)
+  return { from, to, weight: progress * progress * (3 - 2 * progress) }
 }
 
 export function daylightAt(hours: number): {

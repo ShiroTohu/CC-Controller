@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Box3, OrthographicCamera, Vector3 } from 'three'
 import type { PerspectiveCamera } from 'three'
@@ -10,7 +10,7 @@ import { BlockHover } from './BlockHover'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { ViewportLighting } from './ViewportLighting'
 import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
-import { viewportLightTime } from '../lib/viewportAppearance'
+import { daylightAt, viewportLightTime } from '../lib/viewportAppearance'
 import { Turtle } from './Turtle'
 import { DeviceExplorer } from './DeviceExplorer'
 import { TurtleLogPanel } from './TurtleLogPanel'
@@ -85,7 +85,7 @@ export function WorldCamera({
       const orbit = controls.current
       if (!orbit) return
       let current = get().camera as NavigationCamera
-      if (['begin', 'projection', 'axis', 'frame', 'restore'].includes(request.type)) {
+      if (['begin', 'projection', 'axis', 'frame', 'restore', 'look'].includes(request.type)) {
         transition.current = null
         stopCameraInertia(current, orbit)
       }
@@ -93,6 +93,13 @@ export function WorldCamera({
       if (request.type === 'pan')
         panCamera(current, orbit, request.dx, request.dy, get().size.height)
       if (request.type === 'orbit') orbitCamera(current, orbit, request.yaw, request.pitch)
+      if (request.type === 'look') {
+        const distance = Math.max(1, current.position.distanceTo(orbit.target))
+        const direction = new Vector3(...request.direction).normalize()
+        orbit.target.copy(current.position).addScaledVector(direction, distance)
+        current.up.set(0, 1, 0)
+        orbit.update()
+      }
       if (
         request.type === 'projection' ||
         (request.type === 'axis' && !(current instanceof OrthographicCamera)) ||
@@ -276,6 +283,18 @@ function Map({
     appearance.settings,
     world.status === 'live' ? liveGameTime : null
   )
+  const lookAtSky = useCallback(() => {
+    const { sun } = daylightAt(lightingTime)
+    const side = sun[1] < 0 ? -1 : 1
+    navigate({
+      type: 'look',
+      direction: [sun[0] * side, Math.max(0.04, sun[1] * side), sun[2] * side]
+    })
+  }, [lightingTime, navigate])
+  const viewportAppearance = useMemo(
+    () => ({ ...appearance, lookAtSky: workspaceView === 'viewport' ? lookAtSky : undefined }),
+    [appearance, workspaceView, lookAtSky]
+  )
   const selection = useDeviceSelection(world.computers)
   const selectedId = selection.singleId
   const setSelectedId = selection.selectOne
@@ -324,7 +343,11 @@ function Map({
               far: VIEW_DISTANCE * 2
             }}
           >
-            <ViewportLighting mode={appearance.settings.mode} hours={lightingTime} />
+            <ViewportLighting
+              mode={appearance.settings.mode}
+              hours={lightingTime}
+              skyColors={appearance.settings.skyColors}
+            />
             <WorldGrid />
             <TerrainBlocks blocks={world.blocks} textured={appearance.settings.mode !== 'colors'} />
             <BlockHover blocks={world.blocks} computers={world.computers} tooltip={blockTooltip} />
@@ -433,7 +456,7 @@ function Map({
     </ResizableWorldLayout>
   )
   return (
-    <ViewportAppearanceContext.Provider value={appearance}>
+    <ViewportAppearanceContext.Provider value={viewportAppearance}>
       {content}
     </ViewportAppearanceContext.Provider>
   )

@@ -5,6 +5,7 @@ import type { ViewportAppearanceSettings } from '../lib/viewportAppearance'
 interface ViewportAppearance {
   settings: ViewportAppearanceSettings
   update: (changes: Partial<ViewportAppearanceSettings>) => void
+  lookAtSky?: () => void
 }
 
 export const ViewportAppearanceContext = createContext<ViewportAppearance | null>(null)

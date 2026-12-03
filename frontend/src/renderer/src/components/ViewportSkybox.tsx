@@ -22,16 +22,17 @@ const skyFragmentShader = /* glsl */ `
   uniform sampler2D moonTexture;
   varying vec3 skyDirection;
 
-  vec3 celestialGlow(sampler2D art, vec3 direction, vec3 center, float halfSize) {
+  vec4 celestialPixel(sampler2D art, vec3 direction, vec3 center, float halfSize) {
     float facing = dot(direction, center);
-    if (facing <= 0.0) return vec3(0.0);
+    if (facing <= 0.0) return vec4(0.0);
     vec3 right = normalize(cross(center, vec3(0.0, 1.0, 0.0)));
     vec3 up = cross(right, center);
     vec2 uv = vec2(dot(direction, right), dot(direction, up)) / (2.0 * facing * halfSize) + 0.5;
-    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec3(0.0);
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec4(0.0);
     vec4 pixel = texture2D(art, uv);
     // Minecraft packs may use opaque black where another texture uses alpha.
-    return pixel.rgb * pixel.a;
+    float brightness = max(pixel.r, max(pixel.g, pixel.b));
+    return vec4(pixel.rgb, pixel.a * smoothstep(0.0, 0.22, brightness));
   }
 
   void main() {
@@ -39,10 +40,10 @@ const skyFragmentShader = /* glsl */ `
     float elevation = pow(max(direction.y, 0.0), 0.6);
     vec3 sky = mix(horizon, zenith, elevation);
     float aboveHorizon = smoothstep(0.0, 0.04, direction.y);
-    sky += (1.0 - sky) * aboveHorizon * (
-      celestialGlow(sunTexture, direction, sunDirection, 0.16) +
-      celestialGlow(moonTexture, direction, -sunDirection, 0.11)
-    );
+    vec4 sun = celestialPixel(sunTexture, direction, sunDirection, 0.16);
+    vec4 moon = celestialPixel(moonTexture, direction, -sunDirection, 0.11);
+    sky = mix(sky, sun.rgb, sun.a * aboveHorizon);
+    sky = mix(sky, moon.rgb, moon.a * aboveHorizon);
     gl_FragColor = vec4(sky, 1.0);
     #include <colorspace_fragment>
   }

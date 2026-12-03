@@ -10,6 +10,7 @@ export type CameraNavigationRequest =
   | { type: 'pan'; dx: number; dy: number }
   | { type: 'projection' }
   | { type: 'axis'; direction: CompassDirection }
+  | { type: 'look'; direction: [number, number, number] }
   | { type: 'orbit'; yaw: number; pitch: number }
   | { type: 'dolly'; dy: number }
   | { type: 'frame'; selected: boolean }
