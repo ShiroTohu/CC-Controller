@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BlockData } from './BlockData'
 import { MiningFootprint } from './MiningAreaFields'
+import { MiningAccessReview } from './MiningAccessReview'
 import type {
   MiningConfirmation,
   MiningDraftForReview,
@@ -60,7 +61,8 @@ export function MiningJobsPanel({
   live,
   selectedId,
   world,
-  dimension
+  dimension,
+  scope
 }: {
   service: ReturnType<typeof useMiningJobs>
   draft?: MiningDraftForReview
@@ -70,9 +72,16 @@ export function MiningJobsPanel({
   selectedId: number | null
   world: string
   dimension: string
+  scope: string
 }): React.JSX.Element {
   const [chosenId, setChosenId] = useState<number | null | undefined>(undefined)
-  const [review, setReview] = useState<MiningConfirmation | null>(null)
+  const [reviewSnapshot, setReview] = useState<{
+    request: MiningConfirmation
+    scope: string
+    id: number
+  } | null>(null)
+  const nextReviewId = useRef(0)
+  const review = reviewSnapshot?.request
   const reviewElement = useRef<HTMLElement>(null)
   const selection = draft?.kind === 'mine' ? draft.selection : undefined
   const mineError = useMemo(
@@ -115,6 +124,7 @@ export function MiningJobsPanel({
   const reviewChanged =
     review &&
     (previewOpen ||
+      reviewSnapshot.scope !== scope ||
       review.kind !== draft?.kind ||
       review.computer_id !== assignedId ||
       (review.kind === 'mine' ? review.selection !== selection : review.plan !== quarry))
@@ -183,11 +193,14 @@ export function MiningJobsPanel({
             onClick={() => {
               if (available && candidate && home) {
                 const assigned = { computer_id: candidate.computer_id, expected_home: home }
-                setReview(
-                  draft.kind === 'quarry'
-                    ? { ...assigned, kind: 'quarry', plan: draft.plan }
-                    : { ...assigned, kind: 'mine', selection: draft.selection }
-                )
+                setReview({
+                  request:
+                    draft.kind === 'quarry'
+                      ? { ...assigned, kind: 'quarry', plan: draft.plan }
+                      : { ...assigned, kind: 'mine', selection: draft.selection },
+                  scope,
+                  id: ++nextReviewId.current
+                })
               }
             }}
           >
@@ -214,7 +227,7 @@ export function MiningJobsPanel({
                 only.
               </p>
               <p>Fluids, turtles, other devices, containers and protected blocks may not be dug.</p>
-              <p>Access tunnels: Off. The server rechecks live blocks and gear before work.</p>
+              <p>The server rechecks live blocks and gear before work.</p>
               {review.kind === 'quarry' ? (
                 <QuarryReview plan={review.plan} />
               ) : (
@@ -226,7 +239,18 @@ export function MiningJobsPanel({
               {homeChanged && (
                 <p role="alert">The turtle moved or its pose is missing. Review its new home.</p>
               )}
-              <div className="mining-actions">
+              {review.kind === 'mine' && available && !reviewChanged && !homeChanged ? (
+                <MiningAccessReview
+                  key={reviewSnapshot.id}
+                  review={review}
+                  scope={scope}
+                  disabled={pending}
+                  onConfirm={(confirmed_access) => {
+                    setReview(null)
+                    void start({ ...review, confirmed_access })
+                  }}
+                />
+              ) : (
                 <button
                   type="button"
                   disabled={!available || !!reviewChanged || !!homeChanged || pending}
@@ -237,6 +261,8 @@ export function MiningJobsPanel({
                 >
                   Confirm and start
                 </button>
+              )}
+              <div className="mining-actions">
                 <button type="button" onClick={() => setReview(null)}>
                   Back to draft
                 </button>
@@ -323,6 +349,7 @@ function QuarryReview({ plan }: { plan: QuarryPlan }): React.JSX.Element {
         The server verifies reachable entry and return through safe space. No entry estimate is
         available in this preview; the turtle will pause if safe access or return is blocked.
       </p>
+      <p>Access tunnels are off for Quarry.</p>
       <p>
         Quarry uses block types. Natural and player-placed blocks of the same type are
         indistinguishable. Unmapped cells inside the footprint are checked live.

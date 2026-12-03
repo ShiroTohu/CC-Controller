@@ -161,7 +161,8 @@ export function MiningDraftPanel({
         Include unmapped blocks in cubes
       </label>
       <small>
-        Kept coordinates override cubes and paint. Access tunnels are off and unavailable for Mine.
+        Kept coordinates override cubes and paint. Access tunnels default off and require a separate
+        approval during job review.
       </small>
     </section>
   )

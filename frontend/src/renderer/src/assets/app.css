@@ -2124,7 +2124,9 @@ button.turtle-file-row {
   gap: 5px;
 }
 .mining-search-results,
-.mining-scout {
+.mining-scout,
+.mining-access-review,
+.mining-route-estimates {
   display: grid;
   gap: 6px;
 }
@@ -2151,6 +2153,15 @@ button.turtle-file-row {
   display: flex;
   align-items: center;
   gap: 5px;
+}
+.mining-jobs label.mining-access-opt-in {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.mining-corridor-cells {
+  max-height: 12rem;
+  overflow-y: auto;
 }
 .mining-jobs {
   border-top: 1px solid var(--border);

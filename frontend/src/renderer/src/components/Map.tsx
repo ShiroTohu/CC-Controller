@@ -706,7 +706,9 @@ function Map({
                     }
                   />
                   <small>
-                    Access corridors are unavailable until separate route approval is supported.
+                    {area.kind === 'search'
+                      ? 'Optional access corridors are reviewed separately after adding exact targets to Mine.'
+                      : 'Access tunnels are off for Quarry.'}
                   </small>
                   {area.kind === 'search' ? (
                     <MiningSearchPanel
@@ -765,6 +767,7 @@ function Map({
                   selectedId={selectedId}
                   world={worldName}
                   dimension={dimension}
+                  scope={scope}
                 />
               )}
             </>

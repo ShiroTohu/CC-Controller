@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import type { MinePoint, MineSelection } from '../lib/mineSelection'
 import type { QuarryPlan } from '../lib/miningArea'
+import type { AccessCorridor } from '../lib/miningAccess'
 
 export interface MiningCandidate {
   computer_id: number
@@ -30,7 +31,10 @@ export type MiningDraftForReview =
 export type MiningConfirmation = {
   computer_id: number
   expected_home: MinePoint
-} & ({ kind: 'mine'; selection: MineSelection } | { kind: 'quarry'; plan: QuarryPlan })
+} & (
+  | { kind: 'mine'; selection: MineSelection; confirmed_access?: AccessCorridor }
+  | { kind: 'quarry'; plan: QuarryPlan }
+)
 
 const pollInterval = 3000
 

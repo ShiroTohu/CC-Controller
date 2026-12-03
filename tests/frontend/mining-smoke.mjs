@@ -43,6 +43,12 @@ function installFixture() {
     static OPEN = 1;
     readyState = 1;
     constructor() {
+      window.moveMiningTurtle = (x) => {
+        turtle.x = x;
+        this.onmessage?.({
+          data: JSON.stringify({ message: "computer", data: turtle }),
+        });
+      };
       queueMicrotask(() => {
         this.onopen?.();
         this.onmessage?.({
@@ -92,6 +98,32 @@ function installFixture() {
         { computer_id: 8, ready: false, reason: "Controller update required" },
       ]);
     if (route === "/mining/jobs" && !body) return Response.json(saved);
+    if (route === "/mining/access-preview") {
+      const previews = requests.filter((request) => request.route === route);
+      if (previews.length === 1)
+        await new Promise((resolve) => {
+          window.finishStaleAccess = resolve;
+        });
+      return Response.json({
+        air_only: { ore_targets: 2, moves: 15, host_rock_digs: 0 },
+        with_corridor: { ore_targets: 3, moves: 8, host_rock_digs: 1 },
+        corridor: {
+          cells: [
+            { x: 1, y: 63, z: 0, block_type: "minecraft:air" },
+            {
+              x: 2,
+              y: 63,
+              z: 0,
+              block_type:
+                previews.length === 1
+                  ? "minecraft:deepslate"
+                  : "minecraft:stone",
+            },
+          ],
+          dig_budget: 1,
+        },
+      });
+    }
     if (route === "/mining/search/scan") {
       const scans = requests.filter((request) => request.route === route);
       if (scans.length === 1)
@@ -347,6 +379,11 @@ const openDetails = (prefix) =>
   );
   if (!summary.parentElement.open) summary.click();
 })()`);
+const allowAccess = `document.querySelector('.mining-access-opt-in input')`;
+const toggleUnmapped = () =>
+  evaluate(
+    `[...document.querySelectorAll('.mining-draft label')].find(row => row.innerText.includes('Include unmapped blocks')).querySelector('input').click()`,
+  );
 
 try {
   await send("Page.enable");
@@ -546,6 +583,9 @@ try {
   );
   await click("Add selected targets to Mine draft");
   await text("Painted blocks (3)");
+  await click("Keep blocks");
+  await brush([18, 0.5, -18]);
+  await text("Kept blocks (1)");
   await field("Named turtle", 7, "select");
   await click("Review Mine job");
   await openDetails("Painted coordinates");
@@ -555,6 +595,91 @@ try {
   assert.equal(
     (await mutations()).filter((row) => row.route === "/mining/jobs").length,
     1,
+  );
+  assert.equal(await evaluate(`${allowAccess}.checked`), false);
+  await evaluate(`${allowAccess}.click()`);
+  assert.ok(
+    !(await mutations()).some((row) => row.route === "/mining/access-preview"),
+  );
+  await click("Preview access routes");
+  await wait("typeof window.finishStaleAccess === 'function'");
+  await toggleUnmapped();
+  await text("The draft or assignment changed. Review it again.");
+  await click("Review current draft again");
+  assert.equal(await evaluate(`${allowAccess}.checked`), false);
+  await evaluate(`${allowAccess}.click()`);
+  await click("Preview access routes");
+  await text("2 targets · 15 moves · host-rock digs: 0");
+  await text("3 targets · 8 moves · host-rock digs: 1");
+  await evaluate(
+    "new Promise(resolve => { window.finishStaleAccess(); requestAnimationFrame(() => requestAnimationFrame(resolve)); })",
+    true,
+  );
+  await text("(2, 63, 0) · minecraft:stone");
+  assert.equal(
+    await evaluate(`document.body.innerText.includes("minecraft:deepslate")`),
+    false,
+  );
+  await click("Approve corridor");
+  await text("This exact corridor is approved");
+  await evaluate("window.moveMiningTurtle(1)");
+  await text("The turtle moved or its pose is missing.");
+  await evaluate("window.moveMiningTurtle(0)");
+  await wait(`${allowAccess} && !${allowAccess}.checked`);
+  assert.equal(
+    await evaluate(`!!${btn("Confirm and start with approved corridor")}`),
+    false,
+  );
+  await evaluate(`${allowAccess}.click()`);
+  await click("Preview access routes");
+  await text("Exact corridor: 2 cells · access dig budget: 1");
+  await click("Approve corridor");
+  assert.equal(
+    (await mutations()).filter((row) => row.route === "/mining/jobs").length,
+    1,
+  );
+  await click("Confirm and start with approved corridor");
+  const searchedMine = (await mutations())
+    .filter((row) => row.route === "/mining/jobs")
+    .at(-1);
+  assert.deepEqual(searchedMine.body, {
+    computer_id: 7,
+    expected_home: { x: 0, y: 63, z: 0 },
+    selection: {
+      cuboids: [],
+      painted: [
+        { x: -3, y: -5, z: -3, block_type: "minecraft:iron_ore" },
+        { x: -2, y: -5, z: -3, block_type: "minecraft:iron_ore" },
+        { x: 1, y: -5, z: 1, block_type: "minecraft:iron_ore" },
+      ],
+      keep: [{ x: 18, y: 63, z: -18 }],
+      include_unmapped: false,
+    },
+    confirmed_access: {
+      cells: [
+        { x: 1, y: 63, z: 0, block_type: "minecraft:air" },
+        { x: 2, y: 63, z: 0, block_type: "minecraft:stone" },
+      ],
+      dig_budget: 1,
+    },
+  });
+  const { confirmed_access: approved, ...reviewRequest } = searchedMine.body;
+  assert.equal(approved.dig_budget, 1);
+  assert.deepEqual(
+    (await mutations())
+      .filter((row) => row.route === "/mining/access-preview")
+      .at(-1).body,
+    reviewRequest,
+  );
+  await wait(
+    `document.querySelector('[aria-label="Mine job 102"]')?.textContent.includes("Running")`,
+  );
+  await click(
+    "Cancel",
+    `document.querySelector('[aria-label="Mine job 102"]')`,
+  );
+  await wait(
+    `document.querySelector('[aria-label="Mine job 102"]')?.textContent.includes("Cancelled")`,
   );
 
   // A nonrectangular connected selection stays exact through Quarry confirmation.
@@ -590,7 +715,7 @@ try {
   );
   await click("Confirm and start");
   await wait(
-    `document.querySelector('[aria-label="Quarry job 102"]')?.textContent.includes("Running")`,
+    `document.querySelector('[aria-label="Quarry job 103"]')?.textContent.includes("Running")`,
   );
   const quarry = (await mutations()).find(
     (row) => row.route === "/mining/quarry/jobs",
@@ -613,7 +738,7 @@ try {
     },
   });
   assert.deepEqual(
-    (await mutations()).find((row) => row.route === "/mining/jobs/102/control")
+    (await mutations()).find((row) => row.route === "/mining/jobs/103/control")
       .body,
     { action: "resume" },
   );
@@ -625,7 +750,7 @@ try {
     ),
   );
   console.log(
-    "Mining browser smoke passed: Mine, pinned Search/Quarry footprints, paged exact targets, stationary scout, and job controls",
+    "Mining browser smoke passed: Mine, pinned Search/Quarry footprints, paged exact targets, scout, separate corridor approval, and job controls",
   );
 } catch (error) {
   console.error(
