@@ -78,6 +78,9 @@ local function valid_journal(record)
         or marker.journal_id ~= record.id
         or type(marker.started) ~= "boolean"
     ) then return false end
+    local fence = record.fence
+    if fence and (type(fence) ~= "table" or type(fence.job_token) ~= "string"
+        or not positive(fence.sequence)) then return false end
     return not record.result or same_receipt(record.result, marker)
 end
 
@@ -112,10 +115,12 @@ function mining.new(options)
     local receipt, result = record.receipt, record.result
     local active, run_id, stopped_run, acknowledged, rechecked = false, nil, nil, false, nil
 
-    local function save(marker, outcome)
-        local next_record = { version = 2, id = record.id, receipt = marker, result = outcome }
+    local function save(marker, outcome, fence)
+        local next_record = { version = 2, id = record.id, receipt = marker,
+            result = outcome, fence = fence or record.fence }
         if not pcall(save_journal, next_record) then journal_ok = false; return false end
         record, receipt, result = next_record, marker, outcome
+        journal_ok = true
         acknowledged, rechecked = false, nil
         return true
     end
@@ -205,6 +210,11 @@ function mining.new(options)
             and positive(command.sequence)
     end
 
+    local function fenced(command)
+        local fence = record.fence
+        return fence and fence.job_token == command.job_token and fence.sequence >= command.sequence
+    end
+
     local function prepare(command)
         if not bound(command) or not (same_receipt(command.previous, receipt)
             or (command.previous == nil and receipt == nil)) then return false end
@@ -231,7 +241,7 @@ function mining.new(options)
 
     local function execute(command, connection, available)
         if not (bound(command) and command.execute == true and same_receipt(command, receipt)
-            and not receipt.started and not result) then return end
+            and not receipt.started and not result and not fenced(command)) then return end
         -- Store the start fence before touching any native operation.
         receipt.started = true
         if not save(receipt, nil) then return end
@@ -265,10 +275,18 @@ function mining.new(options)
             if not pcall(write, reservation_path, next_reservation) then journal_ok = false; return end
             reservation = next_reservation
         end
+        local fence = state.quiesce
+        if type(fence) == "table" and fence.job_token == state.job_token and positive(fence.sequence)
+            and options.available() and not fenced(fence) then
+            -- Fence delayed execute packets before a fresh browser probe can
+            -- report this specific action as quiescent.
+            save(receipt, record.result, fence)
+        end
         if type(state.action) == "table" then
             local action = state.action
             if action.execute == true then
-                if bound(action) and same_receipt(action, receipt) and not receipt.started and not result then
+                if bound(action) and same_receipt(action, receipt) and not receipt.started
+                    and not result and not fenced(action) then
                     options.dispatch(action)
                 end
             elseif active and options.available() then prepare(action) end
@@ -308,8 +326,10 @@ function mining.new(options)
                 report = rechecked
             end
         end
+        local fence = record.fence
+        local quiescent = available and options.available()
         return {
-            pose = pose(), available = available and options.available(), fuel = bot.getFuelLevel(),
+            pose = pose(), available = quiescent, fuel = bot.getFuelLevel(),
             left = left, right = right, left_locked = locks.left or false, right_locked = locks.right or false,
             free_slots = free, bound_job = reservation and reservation.job_id,
             stop_job = stopped_run and reservation and reservation.job_id, stop_run = stopped_run,
@@ -318,6 +338,8 @@ function mining.new(options)
                 job_token = receipt.job_token, action_token = receipt.action_token,
                 journal_id = receipt.journal_id },
             result = report, boot_id = boot_id,
+            quiescent_for = journal_ok and quiescent and fence
+                and (fence.job_token .. ":" .. fence.sequence) or nil,
         }
     end
 

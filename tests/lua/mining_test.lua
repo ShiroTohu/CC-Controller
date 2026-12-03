@@ -157,6 +157,16 @@ changed_host.access = true
 executor.execute(arm(changed_host), connection, true)
 assert(digs == 2 and executor.tick().result.status == "blocked", "Access requires the exact live host ID")
 
+world, crash = "minecraft:stone", false
+local delayed = arm(command(12, "dig", world))
+state({ quiesce = { job_token = job_token, sequence = delayed.sequence } })
+assert(executor.tick().quiescent_for == job_token .. ":12")
+executor.execute(delayed, connection, true)
+start()
+state({ action = delayed })
+executor.execute(delayed, connection, true)
+assert(digs == 2, "An explicit quiescence fence rejects delayed execution even across reboot")
+
 executor.on_state({ active = false })
 assert(reserved == nil and not executor.reserved())
 print("Mine Lua: durable result retry, uncertain reinspection, exact native checks, and local stop passed")

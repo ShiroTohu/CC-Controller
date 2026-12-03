@@ -574,7 +574,7 @@ def mine_recovery(session, scope, job_id):
         "kind": issued.kind,
         "action_token": issued.action_token,
         "target": issued.target,
-        "evidence": action.result_json,
+        "evidence": loads(action.result_json) if action.result_json else None,
     }
 
 
@@ -590,7 +590,11 @@ def abandon_uncertain_action(session, scope, job_id, data: ResolveMineAction, ti
         or job.status not in (MineJobStatus.PAUSED, MineJobStatus.CANCELLING)
     ):
         raise HTTPException(409, "Mine recovery evidence changed")
-    if tick.journal_protocol != 2 or not tick.available:
+    if (
+        tick.journal_protocol != 2
+        or not tick.available
+        or tick.quiescent_for != f"{job.protocol_id}:{action.sequence}"
+    ):
         raise HTTPException(
             409, "The updated controller must be quiescent to resolve an action"
         )
@@ -599,6 +603,8 @@ def abandon_uncertain_action(session, scope, job_id, data: ResolveMineAction, ti
         raise HTTPException(409, "Mine recovery evidence changed")
     state = MineRuntime.model_validate_json(job.runtime_json)
     state.pose = tick.pose
+    if issued.kind == "move":
+        state.return_obstructions.add(issued.target.cell())
     if issued.kind == "dig":
         if issued.access:
             if issued.target.cell() not in state.charged_access:
@@ -1251,6 +1257,7 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
             )
         outstanding = journal is not None and journal.status in OPEN_ACTION
         reconcile = None
+        quiesce = None
         if outstanding:
             if journal.status == MineActionStatus.PENDING and (
                 (not journal.armed and job.status != MineJobStatus.RUNNING)
@@ -1269,6 +1276,8 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
                     else None,
                     "armed": journal.armed,
                 }
+            if journal.status == MineActionStatus.UNCERTAIN:
+                quiesce = {"job_token": job.protocol_id, "sequence": journal.sequence}
         if (
             tick.stop_job == job.id
             and tick.stop_run == state.run_id
@@ -1313,6 +1322,7 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
             if instruction
             else None,
             "reconcile": reconcile,
+            "quiesce": quiesce,
         }
         # Acknowledge a durable result using its own job/sequence, even if the
         # same transaction scheduled the next action.

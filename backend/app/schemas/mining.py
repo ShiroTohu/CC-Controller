@@ -253,6 +253,9 @@ class MineTick(BaseModel):
     )
     journal_protocol: Literal[2] | None = None
     journal_id: JournalID | None = None
+    quiescent_for: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{32}:[0-9]{1,10}$"
+    )
 
 
 class MineInstruction(MineReceipt):

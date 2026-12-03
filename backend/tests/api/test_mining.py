@@ -478,6 +478,11 @@ def test_armed_dig_with_lost_journal_requires_quiescent_operator_abandonment(
         recovery_path = f"{JOBS}/{job}/reconcile"
         evidence = client.get(recovery_path + SCOPE).json()
         assert evidence["target"] == TARGET
+        assert rebooted["quiesce"] == {
+            "job_token": evidence["job_token"],
+            "sequence": evidence["sequence"],
+        }
+        fence = f"{evidence['job_token']}:{evidence['sequence']}"
         decision = {
             key: evidence[key] for key in ("job_token", "action_token", "sequence")
         } | {"abandon": True}
@@ -490,6 +495,7 @@ def test_armed_dig_with_lost_journal_requires_quiescent_operator_abandonment(
             journal_id="987:654",
             receipt=None,
             available=False,
+            quiescent_for=fence,
         )
         assert blocked.status_code == 409 and "quiescent" in blocked.text
         assert (
@@ -501,6 +507,7 @@ def test_armed_dig_with_lost_journal_requires_quiescent_operator_abandonment(
                 decision,
                 journal_id="987:654",
                 receipt=None,
+                quiescent_for=fence,
             ).status_code
             == 200
         )
