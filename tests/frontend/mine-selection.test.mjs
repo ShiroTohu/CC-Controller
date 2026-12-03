@@ -3,12 +3,25 @@ import test from 'node:test'
 import {
   applyMineBrush,
   assessMineSelection,
+  createMineSelection,
   cubeBoundsError,
   cubePolicyError,
   cubeSize,
   emptyMineSelection,
-  newMineCuboid
+  emptyMiningDraftStore,
+  miningDraftStorageKey,
+  miningEditDraftId,
+  newMineCuboid,
+  restoreMiningDraftStore,
+  undoMiningDraftGeometry,
+  withMiningDraftShapes
 } from '../../frontend/src/renderer/src/lib/mineSelection.ts'
+import {
+  boxToMesh,
+  extrudeMiningElement,
+  fillMiningFace,
+  validateMiningGeometry
+} from '../../frontend/src/renderer/src/lib/miningGeometry.ts'
 
 const point = (x, y = 63, z = -1) => ({ x, y, z })
 const block = (x, name) => ({ ...point(x), name, direction: null })
@@ -69,4 +82,116 @@ test('paint preserves sampled type, Keep overrides inclusion, and erasing Keep r
   assert.equal(selection.keep.length, 0)
   ;({ selection } = applyMineBrush(selection, 'paint', picked))
   assert.equal(selection.painted.length, 0)
+})
+
+const draft = (id, shapes = []) => ({
+  id, name: `Mining job ${id}`, shapes, painted: [], keep: [], include_unmapped: true
+})
+const box = (x1, x2) => ({ kind: 'box', lower: point(x1), upper: point(x2) })
+const shape = (id, geometry, block_types = null) => ({ id, geometry, block_types })
+
+test('Mine compilation preserves box and mesh policies, Paint, Keep, and bounds to the current revision', () => {
+  const current = {
+    ...draft('a', [
+      shape('box', box(-2, -1), ['mod:stone']),
+      shape('mesh', boxToMesh(box(-1, 1)), ['mod:dirt'])
+    ]),
+    painted: [{ ...point(4), block_type: 'mod:ore' }],
+    keep: [point(0)],
+    include_unmapped: false
+  }
+  const result = validateMiningGeometry(current.shapes, current.keep)
+  const { selection, error } = createMineSelection(current, result)
+  assert.equal(error, '')
+  assert.deepEqual(selection, {
+    cuboids: [cube(-2, -1, ['mod:stone'])],
+    run_shapes: [{
+      runs: [{ y: 63, z: -1, min_x: -1, max_x: 1 }],
+      block_types: ['mod:dirt']
+    }],
+    painted: current.painted,
+    keep: current.keep,
+    include_unmapped: false
+  })
+  assert.deepEqual(result.areaRuns, [
+    { y: 63, z: -1, min_x: -2, max_x: -1 },
+    { y: 63, z: -1, min_x: 1, max_x: 1 }
+  ])
+  assert.deepEqual(assessMineSelection(selection, [
+    block(-2, 'mod:stone'), block(-1, 'mod:dirt'), block(0, 'mod:dirt'), block(4, 'mod:stale')
+  ]), { error: '', volume: 4, mapped: 2, unmapped: 1 })
+  assert.equal(createMineSelection({ ...current, shapes: [...current.shapes] }, result).selection, null)
+  assert.equal(createMineSelection({ ...current, keep: [] }, result).selection, null)
+})
+
+test('Edit remembers only eligible drafts and treats exactly two like three or more', () => {
+  const a = draft('a')
+  const b = draft('b')
+  const c = draft('c')
+  assert.equal(miningEditDraftId([], 'a'), null)
+  assert.equal(miningEditDraftId([a], 'b'), 'a')
+  for (const drafts of [[a, b], [a, b, c]]) {
+    assert.equal(miningEditDraftId(drafts, 'b'), 'b')
+    assert.equal(miningEditDraftId(drafts, 'confirmed-or-missing'), null)
+    assert.equal(miningEditDraftId(drafts, null), null)
+  }
+})
+
+test('storage keys isolate controller, account, world and dimension and restore validates siblings', () => {
+  const scope = { controller: 'http://controller', accountId: 12, worldId: 7, dimension: 'minecraft:nether' }
+  const key = miningDraftStorageKey(scope)
+  for (const change of [
+    { controller: 'https://controller' }, { accountId: 13 }, { worldId: 8 }, { dimension: 'minecraft:overworld' }
+  ]) assert.notEqual(miningDraftStorageKey({ ...scope, ...change }), key)
+  assert.equal(miningDraftStorageKey({ ...scope, accountId: '12', worldId: '7' }), key)
+  const saved = {
+    ...draft('a', [shape('stable', box(-2, 2), ['mod:ore'])]),
+    painted: [{ ...point(-2), block_type: 'mod:ore' }],
+    keep: [point(2)],
+    include_unmapped: false
+  }
+  const store = restoreMiningDraftStore(JSON.stringify({
+    version: 1,
+    drafts: [saved, { ...saved, id: 'bad', painted: [{ ...point(0), block_type: 'invalid' }] }],
+    rememberedId: 'bad'
+  }))
+  assert.deepEqual(JSON.parse(JSON.stringify(store.drafts)), [saved])
+  assert.equal(store.rememberedId, null)
+  assert.deepEqual(restoreMiningDraftStore('{"version":0}'), emptyMiningDraftStore())
+  assert.deepEqual(restoreMiningDraftStore('{malformed'), emptyMiningDraftStore())
+})
+
+test('E then F persists only one topology snapshot and can undo an open fill after reload', () => {
+  const wire = {
+    kind: 'mesh',
+    vertices: [point(0), point(1)],
+    faces: [],
+    wires: [[0, 1]]
+  }
+  const original = draft('draft', [shape('stable-shape', wire, ['mod:old'])])
+  const extended = extrudeMiningElement(wire, { kind: 'vertex', index: 1 }, { x: 0, y: 1, z: 0 })
+  assert.equal(extended.ok, true, extended.error)
+  let current = withMiningDraftShapes(original, [shape('stable-shape', extended.geometry, ['mod:old'])])
+  const fill = fillMiningFace(current.shapes[0].geometry, [0, 1, 2])
+  assert.equal(fill.ok, true, fill.error)
+  assert.equal(fill.incomplete, true)
+  current = withMiningDraftShapes(current, [shape('stable-shape', fill.geometry, ['mod:changed'])])
+  assert.deepEqual(current.shapes[0].geometry.wires, [])
+  const store = restoreMiningDraftStore(JSON.stringify({
+    version: 1,
+    drafts: [current],
+    rememberedId: current.id
+  }))
+  const loaded = store.drafts[0]
+  assert.equal(store.rememberedId, original.id)
+  const incomplete = validateMiningGeometry(loaded.shapes, loaded.keep)
+  assert.equal(incomplete.status, 'incomplete')
+  assert.equal(incomplete.unionRuns, undefined)
+  assert.equal(createMineSelection(loaded, incomplete).selection, null)
+  const undone = undoMiningDraftGeometry(loaded)
+  assert.equal(undone.shapes[0].id, 'stable-shape')
+  assert.deepEqual(undone.shapes[0].geometry.wires, [[0, 1], [1, 2]])
+  assert.deepEqual(undone.shapes[0].block_types, ['mod:old'])
+  assert.equal(validateMiningGeometry(undone.shapes).status, 'incomplete')
+  assert.equal(undoMiningDraftGeometry(undone), undone)
 })

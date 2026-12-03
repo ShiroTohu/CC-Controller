@@ -1,5 +1,14 @@
 import { blockIndex, indexedBlock } from './blockStore.ts'
 import type { BlockData } from '../components/BlockData'
+import type {
+  MiningEdge,
+  MiningFace,
+  MiningGeometry,
+  MiningGeometryResult,
+  MiningRun,
+  MiningShape,
+  MiningTriangle
+} from './miningGeometry.ts'
 
 export const MINE_AXES = ['x', 'y', 'z'] as const
 export const MINE_LIMITS = { cubes: 32, volume: 16_384, points: 256 }
@@ -25,11 +34,40 @@ export interface PaintedBlock extends MinePoint {
   block_type: string
 }
 
-export interface MineSelection {
-  cuboids: MineCuboid[]
+export interface MineTargets {
   painted: PaintedBlock[]
   keep: MinePoint[]
   include_unmapped: boolean
+}
+
+export interface MineRunShape {
+  runs: readonly MiningRun[]
+  block_types: string[] | null
+}
+
+export interface MineSelection extends MineTargets {
+  cuboids: MineCuboid[]
+  run_shapes?: MineRunShape[]
+}
+
+export interface MiningDraft extends MineTargets {
+  id: string
+  name: string
+  shapes: MiningShape[]
+  previousShapes?: MiningShape[]
+}
+
+export interface MiningDraftScope {
+  controller: string
+  accountId: string | number
+  worldId: string | number
+  dimension: string
+}
+
+export interface MiningDraftStore {
+  version: 1
+  drafts: MiningDraft[]
+  rememberedId: string | null
 }
 
 export type MineBrush = 'paint' | 'keep' | 'eyedropper'
@@ -85,18 +123,21 @@ export function cubeBoundsError(cube: MineCuboid): string {
 }
 
 export function cubePolicyError(cube: MineCuboid): string {
-  const types = cube.block_types
+  return blockTypesError(cube.block_types)
+}
+
+export function blockTypesError(types: string[] | null): string {
   if (types !== null && (!types.length || types.length > MINE_LIMITS.points))
     return `Select between 1 and ${MINE_LIMITS.points} block types, or choose All permitted blocks.`
   if (types?.some((name) => !validBlockId(name))) return 'Use valid namespaced block IDs.'
   return ''
 }
 
-export function applyMineBrush(
-  selection: MineSelection,
+export function applyMineBrush<Selection extends MineTargets>(
+  selection: Selection,
   brush: 'paint' | 'keep',
   block: BlockData
-): { selection: MineSelection; error: string } {
+): { selection: Selection; error: string } {
   if (!validMinePoint(block) || (brush === 'paint' && !validBlockId(block.name)))
     return { selection, error: 'This block cannot be included in a mining draft.' }
   const key = minePointKey(block)
@@ -123,21 +164,75 @@ export function applyMineBrush(
   }
 }
 
+/** Compile the Mine wire format from the active draft's committed geometry result. */
+export function createMineSelection(
+  draft: MiningDraft,
+  geometry: MiningGeometryResult
+): { selection: MineSelection; error: '' } | { selection: null; error: string } {
+  if (geometry.status !== 'valid') return { selection: null, error: geometry.error }
+  if (geometry.mineError) return { selection: null, error: geometry.mineError }
+  if (
+    geometry.sourceShapes !== draft.shapes ||
+    (geometry.sourceKeep !== draft.keep && (geometry.sourceKeep.length || draft.keep.length))
+  )
+    return { selection: null, error: 'Review the current shape geometry first.' }
+  const { painted, keep, include_unmapped } = draft
+  const kept = new Set(keep.map(minePointKey))
+  if (!geometry.areaRuns.length && painted.every((point) => kept.has(minePointKey(point))))
+    return { selection: null, error: 'Add a shape or paint at least one cell that isn’t kept.' }
+  const cuboids: MineCuboid[] = []
+  const run_shapes: MineRunShape[] = []
+  for (const { id, geometry: shape, block_types } of draft.shapes) {
+    const runs = geometry.byShapeId.get(id)
+    const error = blockTypesError(block_types)
+    if (error) return { selection: null, error }
+    if (!runs?.length) return { selection: null, error: 'Review the current shape geometry first.' }
+    if (shape.kind === 'box') cuboids.push({ lower: shape.lower, upper: shape.upper, block_types })
+    else run_shapes.push({ runs, block_types })
+  }
+  return {
+    selection: {
+      cuboids,
+      painted,
+      keep,
+      include_unmapped,
+      ...(run_shapes.length ? { run_shapes } : {})
+    },
+    error: ''
+  }
+}
+
 /** Estimate draft coverage using only the loaded map. The server owns the actual terrain snapshot. */
 export function assessMineSelection(
   selection: MineSelection,
   blocks: BlockData[]
 ): { error: string; volume: number; mapped: number; unmapped: number } {
-  const { cuboids, painted, keep } = selection
+  const { cuboids, painted, keep, run_shapes = [] } = selection
   const invalid = { volume: 0, mapped: 0, unmapped: 0 }
-  if (cuboids.length > MINE_LIMITS.cubes)
-    return { ...invalid, error: `Use at most ${MINE_LIMITS.cubes} cubes.` }
+  if (cuboids.length + run_shapes.length > MINE_LIMITS.cubes)
+    return {
+      ...invalid,
+      error: `Use at most ${MINE_LIMITS.cubes} ${run_shapes.length ? 'shapes' : 'cubes'}.`
+    }
   const union = new Set<string>()
   const targets = new Set<string>()
   const matching = new Set<string>()
   const unmapped = new Set<string>()
   const kept = new Set(keep.map(minePointKey))
   const terrain = blockIndex(blocks)
+  const includeCell = (point: MinePoint, types: Set<string> | null): void => {
+    const key = minePointKey(point)
+    union.add(key)
+    if (kept.has(key)) return
+    targets.add(key)
+    const block = indexedBlock(terrain, point)
+    if (!block) unmapped.add(key)
+    else if (!types || types.has(block.name)) matching.add(key)
+  }
+  const combinedError = {
+    ...invalid,
+    error: `Combined ${run_shapes.length ? 'shapes' : 'cubes'} can cover at most ${MINE_LIMITS.volume.toLocaleString()} cells.`
+  }
   for (const cube of cuboids) {
     const error = cubeBoundsError(cube) || cubePolicyError(cube)
     if (error) return { ...invalid, error }
@@ -145,20 +240,34 @@ export function assessMineSelection(
     for (let x = cube.lower.x; x <= cube.upper.x; x++)
       for (let y = cube.lower.y; y <= cube.upper.y; y++)
         for (let z = cube.lower.z; z <= cube.upper.z; z++) {
-          const point = { x, y, z }
-          const key = minePointKey(point)
-          union.add(key)
-          if (union.size > MINE_LIMITS.volume)
-            return {
-              ...invalid,
-              error: `Combined cubes can cover at most ${MINE_LIMITS.volume.toLocaleString()} cells.`
-            }
-          if (kept.has(key)) continue
-          targets.add(key)
-          const block = indexedBlock(terrain, point)
-          if (!block) unmapped.add(key)
-          else if (!types || types.has(block.name)) matching.add(key)
+          includeCell({ x, y, z }, types)
+          if (union.size > MINE_LIMITS.volume) return combinedError
         }
+  }
+  let runCount = 0
+  for (const { runs, block_types } of run_shapes) {
+    const error = blockTypesError(block_types)
+    if (error) return { ...invalid, error }
+    runCount += runs.length
+    if (runCount > MINE_LIMITS.volume || !runs.length)
+      return { ...invalid, error: 'Use between 1 and 16,384 exact Mine shape runs.' }
+    let size = 0
+    for (const { y, z, min_x, max_x } of runs) {
+      if (
+        min_x > max_x ||
+        !validMinePoint({ x: min_x, y, z }) ||
+        !validMinePoint({ x: max_x, y, z })
+      )
+        return { ...invalid, error: 'Use valid exact Mine run coordinates.' }
+      size += max_x - min_x + 1
+      if (size > MINE_LIMITS.volume) return combinedError
+    }
+    const types = block_types && new Set(block_types)
+    for (const { y, z, min_x, max_x } of runs)
+      for (let x = min_x; x <= max_x; x++) {
+        includeCell({ x, y, z }, types)
+        if (union.size > MINE_LIMITS.volume) return combinedError
+      }
   }
   for (const point of painted) {
     const key = minePointKey(point)
@@ -170,6 +279,229 @@ export function assessMineSelection(
     volume: union.size,
     mapped: matching.size,
     unmapped: unmapped.size,
-    error: targets.size ? '' : 'Add a cube or paint at least one cell that isn’t kept.'
+    error: targets.size ? '' : 'Add a shape or paint at least one cell that isn’t kept.'
   }
+}
+
+export function miningDraftStorageKey(scope: MiningDraftScope): string {
+  return `mining-drafts:${JSON.stringify([
+    scope.controller,
+    String(scope.accountId),
+    String(scope.worldId),
+    scope.dimension
+  ])}`
+}
+
+/** Exactly two follows the same remembered-selection rule as any larger list. */
+export function miningEditDraftId(
+  visible: readonly { id: string }[],
+  rememberedId: string | null
+): string | null {
+  if (visible.length === 1) return visible[0].id
+  return visible.some(({ id }) => id === rememberedId) ? rememberedId : null
+}
+
+export function emptyMiningDraftStore(): MiningDraftStore {
+  return { version: 1, drafts: [], rememberedId: null }
+}
+
+export function withMiningDraftShapes(draft: MiningDraft, shapes: MiningShape[]): MiningDraft {
+  return { ...draft, shapes, previousShapes: draft.shapes }
+}
+
+export function undoMiningDraftGeometry(draft: MiningDraft): MiningDraft {
+  if (!draft.previousShapes) return draft
+  const { previousShapes, ...rest } = draft
+  return { ...rest, shapes: previousShapes }
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function restorePoint(value: unknown, vertex = false): MinePoint | undefined {
+  if (!record(value)) return undefined
+  const { x, y, z } = value
+  if (typeof x !== 'number' || typeof y !== 'number' || typeof z !== 'number') return undefined
+  const point = { x, y, z }
+  return MINE_AXES.every(
+    (axis) =>
+      Number.isInteger(point[axis]) &&
+      point[axis] >= MINE_BOUNDS[axis].min &&
+      point[axis] <= MINE_BOUNDS[axis].max + Number(vertex)
+  )
+    ? point
+    : undefined
+}
+
+function validIndices(value: unknown, count: number, min: number, max: number): value is number[] {
+  return (
+    Array.isArray(value) &&
+    value.length >= min &&
+    value.length <= max &&
+    value.every((index) => Number.isInteger(index) && index >= 0 && index < count)
+  )
+}
+
+function restoreGeometry(value: unknown): MiningGeometry | undefined {
+  if (!record(value)) return undefined
+  if (value.kind === 'box') {
+    const lower = restorePoint(value.lower)
+    const upper = restorePoint(value.upper)
+    if (lower && upper && MINE_AXES.every((axis) => lower[axis] <= upper[axis]))
+      return { kind: 'box', lower, upper }
+    return undefined
+  }
+  if (
+    value.kind !== 'mesh' ||
+    !Array.isArray(value.vertices) ||
+    !value.vertices.length ||
+    value.vertices.length > 128 ||
+    !Array.isArray(value.faces) ||
+    value.faces.length > 256
+  )
+    return undefined
+  const vertices: MinePoint[] = []
+  for (const vertex of value.vertices) {
+    const point = restorePoint(vertex, true)
+    if (!point) return undefined
+    vertices.push(point)
+  }
+  const faces: MiningFace[] = []
+  let triangles = 0
+  for (const face of value.faces) {
+    if (!record(face) || !validIndices(face.vertices, vertices.length, 3, vertices.length))
+      return undefined
+    triangles += face.vertices.length - 2
+    if (triangles > 256) return undefined
+    if (
+      face.triangles !== undefined &&
+      (!Array.isArray(face.triangles) ||
+        face.triangles.length !== face.vertices.length - 2 ||
+        !face.triangles.every((triangle) => validIndices(triangle, vertices.length, 3, 3)))
+    )
+      return undefined
+    faces.push({
+      vertices: face.vertices,
+      triangles: face.triangles as MiningTriangle[] | undefined
+    })
+  }
+  if (
+    value.wires !== undefined &&
+    (!Array.isArray(value.wires) ||
+      value.wires.length >= vertices.length ||
+      !value.wires.every((wire) => validIndices(wire, vertices.length, 2, 2)))
+  )
+    return undefined
+  return { kind: 'mesh', vertices, faces, wires: value.wires as MiningEdge[] | undefined }
+}
+
+function restoreShapes(value: unknown): MiningShape[] | undefined {
+  if (!Array.isArray(value) || value.length > MINE_LIMITS.cubes) return undefined
+  const shapes: MiningShape[] = []
+  const ids = new Set<string>()
+  for (const shape of value) {
+    if (
+      !record(shape) ||
+      typeof shape.id !== 'string' ||
+      !shape.id ||
+      shape.id.length > 128 ||
+      ids.has(shape.id)
+    )
+      return undefined
+    const geometry = restoreGeometry(shape.geometry)
+    const types = shape.block_types
+    if (
+      !geometry ||
+      (types !== null &&
+        (!Array.isArray(types) ||
+          !types.every((type) => typeof type === 'string') ||
+          blockTypesError(types)))
+    )
+      return undefined
+    ids.add(shape.id)
+    shapes.push({ id: shape.id, geometry, block_types: types })
+  }
+  return shapes
+}
+
+function restoreDraft(value: unknown): MiningDraft | undefined {
+  if (
+    !record(value) ||
+    typeof value.id !== 'string' ||
+    !value.id ||
+    value.id.length > 128 ||
+    typeof value.name !== 'string' ||
+    !value.name.trim() ||
+    value.name.length > 120 ||
+    !Array.isArray(value.painted) ||
+    value.painted.length > MINE_LIMITS.points ||
+    !Array.isArray(value.keep) ||
+    value.keep.length > MINE_LIMITS.points ||
+    typeof value.include_unmapped !== 'boolean'
+  )
+    return undefined
+  const shapes = restoreShapes(value.shapes)
+  if (!shapes) return undefined
+  const previousShapes = restoreShapes(value.previousShapes)
+  const painted: PaintedBlock[] = []
+  const keep: MinePoint[] = []
+  for (const valueOfPoint of value.painted) {
+    const point = restorePoint(valueOfPoint)
+    if (
+      !point ||
+      !record(valueOfPoint) ||
+      typeof valueOfPoint.block_type !== 'string' ||
+      !validBlockId(valueOfPoint.block_type)
+    )
+      return undefined
+    painted.push({ ...point, block_type: valueOfPoint.block_type })
+  }
+  for (const valueOfPoint of value.keep) {
+    const point = restorePoint(valueOfPoint)
+    if (!point) return undefined
+    keep.push(point)
+  }
+  if (
+    new Set(painted.map(minePointKey)).size !== painted.length ||
+    new Set(keep.map(minePointKey)).size !== keep.length
+  )
+    return undefined
+  return {
+    id: value.id,
+    name: value.name,
+    shapes,
+    previousShapes,
+    painted,
+    keep,
+    include_unmapped: value.include_unmapped
+  }
+}
+
+export const MINING_DRAFT_STORAGE_LIMIT = 4_000_000
+
+/** Validate stored input before exposing it; validate topology/runs when a draft becomes active. */
+export function restoreMiningDraftStore(raw: string | null): MiningDraftStore {
+  if (!raw || raw.length > MINING_DRAFT_STORAGE_LIMIT) return emptyMiningDraftStore()
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    return emptyMiningDraftStore()
+  }
+  if (!record(value) || value.version !== 1 || !Array.isArray(value.drafts))
+    return emptyMiningDraftStore()
+  const drafts: MiningDraft[] = []
+  const ids = new Set<string>()
+  for (const saved of value.drafts) {
+    const draft = restoreDraft(saved)
+    if (!draft || ids.has(draft.id)) continue
+    drafts.push(draft)
+    ids.add(draft.id)
+  }
+  const rememberedId =
+    typeof value.rememberedId === 'string' && ids.has(value.rememberedId)
+      ? value.rememberedId
+      : null
+  return { version: 1, drafts, rememberedId }
 }
