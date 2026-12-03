@@ -31,8 +31,10 @@ keep their persisted plans, progress, and controls.
   scope change. Persist committed geometry, names, policies, Paint, Keep,
   and the unmapped choice; keep tools and previews transient. Drop transient
   state and stale request results on draft/scope switch, logout, or leaving
-  the viewport. Failed confirmation keeps the draft; successful confirmation
-  retires that editable entry and displays the server job separately.
+  the viewport. Failed confirmation keeps the draft. A successful save
+  can retire only the exact submitted draft ID and revision in its original
+  scope; leave newer edits and other drafts intact. Display the saved server
+  job separately.
 - In Mine Edit only, show the contextual red **Add cube / Scale / Loop Cut**
   group. Reuse existing cube move, per-axis resize, and delete behavior; Scale
   opens the active box's anchored grid resize, with axis-aligned bounds fields
@@ -54,21 +56,27 @@ keep their persisted plans, progress, and controls.
 
 Keep policy and geometry independent. A draft holds ordered shapes with stable
 IDs, each a cuboid with inclusive cell `lower`/`upper` or a mesh with indexed
-grid vertices and ordered face boundaries, plus the existing `block_types`
-policy. Retain `painted`, `keep`, and `include_unmapped` at draft level.
+grid vertices, ordered face boundaries, and persisted wire edges, plus the
+existing `block_types` policy. Retain `painted`, `keep`, and `include_unmapped`
+at draft level.
 Store geometry, not a second cached cell selection. A pure shared module
 (`lib/miningGeometry.ts`, with `lib/mineSelection.ts` retaining policy/brush
 behavior) owns box conversion, mesh edits, exact voxelization, and canonical
-runs. On commit it returns either exact results or a displayable validation
-error; never publish a partial mask. Use the same results in Blocks and
-payloads. Preview operations work on a disposable copy.
+runs. An intentionally incomplete edit can commit to the draft and persist
+across reload (e.g. a wire or unfinished shell). Only a valid current
+revision publishes exact runs. For incomplete, invalid, or pending
+geometry, expose its status, clear any old Blocks mask, and disable all
+confirm actions and new Search/scan or Quarry entry requests. Use validated
+results in Blocks and payloads. Preview operations work on a disposable copy.
 
 Client handoff: expose `MiningRun` in the wire shape below; use a discriminated
 box/mesh geometry type and a validated result containing runs by shape ID and
-merged union runs. Keep selection IDs and candidate geometry separate from
-that result. Mount the viewport editor against the active draft ID; panel and
-network code consume the committed result, never Three objects or hit tests.
-Pass explicit invalid/pending state to all review actions.
+merged union runs. Derive exact Search/Quarry runs by subtracting Keep from
+that union; use those runs for their Blocks preview and payloads. Keep
+selection IDs and candidate geometry separate from the validated result.
+Mount the viewport editor against the active draft ID; panel and network code
+consume the committed result, never Three objects or hit tests. Pass explicit
+incomplete/invalid/pending state to all review actions.
 
 **Coordinate convention.** In grid coordinates, cell `(x,y,z)` occupies
 `[x,x+1] × [y,y+1] × [z,z+1]`, and its center is
@@ -123,14 +131,22 @@ as a commit, and use the same commit/cancel gestures as Loop Cut:
   draft so an incomplete edit is recoverable. Reject a duplicate face,
   repeated point, nonplanar fill, or crossing boundary. No multi-vertex E or
   arbitrary face inference.
+- Provide an **Undo last geometry edit** action for the active draft so a
+  committed F, extrusion, or split can be undone without rebuilding the
+  shape. One previous geometry edit is enough; avoid a full edit history
+  or rolling back unrelated name, policy, Paint, or Keep changes.
 
 **Validation and voxelization.** A confirmable custom shape is one consistently
 oriented, closed, connected, non-self-intersecting shell with nonzero volume.
 Reject loose wires, duplicate vertices at the same location, degenerate faces,
 non-manifold edges or vertex fans, and triangle pairs that intersect outside
-their shared topological vertex/edge (including coplanar overlap). Triangulate
-simple planar faces deterministically, including concave faces; preserve
-triangle diagonals when deforming a face. Check boundary membership first,
+their shared topological vertex/edge (including coplanar overlap). Choose
+explicit indexed triangle topology per face when triangulating the mesh,
+persist it with the face, and preserve those diagonals once selected for
+editing or deformed. Triangulate simple planar faces deterministically,
+including concave faces. The viewport fill and voxelization use the same
+indexed triangles; the red outline uses face boundaries without triangle
+seams. Check boundary membership first,
 then use a parity test with deterministic edge/vertex handling (or a
 winding/solid-angle test on the checked shell). Include centers on faces,
 edges, or vertices, once. Numerics must distinguish an on-surface center
@@ -162,14 +178,15 @@ bounded interval intersection. No mesh runs through backend triangulation.
 | Existing endpoint / model | Additive exact-shape form |
 | --- | --- |
 | `POST /mining/jobs`, `POST /mining/access-preview` (`MineSelection`) | Keep legacy `cuboids`. Optionally add `run_shapes: [{runs, block_types}]` for custom shapes. Combined maximum 32 box/run shapes and 16,384 unique shape cells, with at most 16,384 per shape. Validate total union by merging intervals before cell expansion; never union shape policies into one filter. Keep old box-only bodies valid. |
-| `POST /mining/search` (`SearchSelection`), `POST /mining/scan` (`selection`) | Supply `runs` in place of `chunks/min_y/max_y`; keep `ore_types` and the existing wrappers. Exactly one geometry variant. Cap at 65,536 union cells and the common run limit. |
+| `POST /mining/search` (`SearchSelection`), `POST /mining/search/scan` (`selection`; full API path `/api/v1/mining/search/scan`) | Supply `runs` in place of `chunks/min_y/max_y`; keep `ore_types` and the existing wrappers. Exactly one geometry variant. Cap at 65,536 union cells and the common run limit. |
 | `POST /mining/quarry/entry`, `POST /mining/quarry/jobs` (`plan`) | Same `runs` alternative and caps inside `plan`; retain `block_policy`, `computer_id`, and `expected_home` in their existing locations. |
 
-For Search and Quarry, merge the same committed shapes into one exact union.
-Mine-only per-shape filters, Paint, Keep, and unmapped selection do not
-modify the Search/Quarry union; label that distinction in the panel so a
-painted cell or Mine Keep marker cannot be mistaken for a Quarry exclusion.
-Quarry continues to use its own explicit type include/exclude policy.
+For Search and Quarry, merge the same committed shapes into one exact union
+and subtract all Keep coordinates before generating canonical runs and
+checking final payload limits. Keep exclusions also override Mine shapes and
+Paint. Mine-only per-shape filters, Paint, and unmapped selection do not
+modify the Search/Quarry union. Quarry continues to use its own explicit
+type include/exclude policy. An empty post-Keep union cannot be submitted.
 Expose Search and Quarry beside Mine in the Mining panel for the selected
 draft. Preserve Search's explicit transfer of chosen ore coordinates into
 that draft's Mine Paint targets, with current observation validation and
@@ -177,8 +194,15 @@ limits. A transfer does not confirm a job or approve an access route.
 Use the same immutable result for a Quarry preview and confirmation, or for
 Search pagination and scan. Invalidate results when region, relevant policy,
 assignment/home, or scope changes; an earlier active request cannot install
-results on the new revision. Keep old chunk payloads and persisted Quarry
-plans readable with the same cursor order. Keep job data in existing JSON;
+results on the new revision. In `useMiningJobs`, capture the active
+confirmation operation, auth/scope, and submitted draft ID/revision at the
+job POST. Before sending the separate automatic Resume, verify all are still
+current; a scope switch, logout, replaced operation, or changed draft must
+suppress that Resume. Ignore stale UI results and retire only the matching
+submitted draft version. The server may already have saved the job paused;
+surface it through the correct scope's job list for deliberate Resume.
+Keep old chunk payloads and persisted Quarry plans readable with the same
+cursor order. Keep job data in existing JSON;
 no backfill or change to the action protocol for Mine/Quarry.
 
 **Mine.** Replace cuboid-only membership checks with policy-bearing shape
@@ -196,15 +220,25 @@ of unvalidated input.
 
 **Search.** All map, candidate-page, and vein inputs use exact membership;
 batch exact run predicates and apply global sort/page order after batch
-merging. Keep same-type six-neighbor grouping, 256-coordinate results, scoped
+merging. Read all batches for a survey/candidate response from one consistent
+snapshot (e.g. explicit read transaction on SQLite, repeatable-read on
+PostgreSQL), or fence against a stable terrain revision with bounded retry.
+An ordered merge or final hash alone can still mix different terrain states.
+Keep same-type six-neighbor grouping, 256-coordinate results, scoped
 latest observations, and source/coverage semantics (absent blocks are
 unobserved). Include canonical geometry and existing visibility inputs in
 the revision token. Stationary scans compute the minimum Chebyshev radius
 against exact intervals, and fence only selected sections in range. For an
-exact command, send the canonical runs clipped to the scout's maximum radius
-and preserve ore priority and the 64-row result cap. Match returned rows
-against the original exact selection, pose/range and section fences before
-storing them. Keep the legacy `stationary_scan: 1` registration and add an
+exact command, encode only selected cells within radius 16 of the expected
+scout pose into a fixed-size hex bitmask; never send exact runs on the scout
+WebSocket. The mask contains 35,937 bits in 4,493 bytes (8,986 hex characters).
+With `(dx,dy,dz)` relative to the expected pose, use the zero-based index
+`((dy+16)*33+(dz+16))*33+(dx+16)` (X fastest), low bit first within each byte;
+zero the unused high bits in the last byte. Send selected ore types and keep
+the existing radius, fuel, pose, expiry, request lifetime, ore priority, and
+64-row result guards. Match returned rows against the original exact selection,
+pose/range and section fences before storing them. Keep the legacy
+`stationary_scan: 1` registration and add an
 optional `stationary_scan_runs: 1` capability for exact commands; older scouts
 continue serving legacy scans, and exact scans on them return a controller
 update message. Keep map Search available independently.
@@ -235,7 +269,7 @@ scripts and final wiring.
 | Milestone | Ownership and handoff |
 | --- | --- |
 | **A — Geometry and scoped draft state** | `lib/miningGeometry.ts`, `lib/mineSelection.ts`, `hooks/useMiningDraft.ts`, `tests/frontend/mining-geometry.test.mjs`, `tests/frontend/mine-selection.test.mjs`. Export pure edit/validation/run functions; expose scoped draft CRUD, selected ID and remembered selection, staged preview actions, and stable selection inputs to UI. No network or Three dependency in geometry. |
-| **B — Viewport tools and overlays** | `components/MiningViewport.tsx`, `ViewportToolbar.tsx`, `ViewportMenus.tsx`, `ViewportIconMenu.tsx`, `lib/chunkSelection.ts` (tool type), `lib/blenderMouseNavigation.ts` / `lib/cameraNavigation.ts` if event arbitration requires changes, and `assets/app.css` / `assets/viewport-appearance.css`. Own mode/tool controls, gestures, focus and scene overlay; provide component props to integration. Do not retire Chunk select until integration. |
+| **B — Viewport tools and overlays** | `components/{MiningViewport,ViewportToolbar,ViewportMenus,ViewportIconMenu,ViewportOrientation}.tsx`, `lib/chunkSelection.ts` (tool type), `lib/blenderMouseNavigation.ts` / `lib/cameraNavigation.ts` if event arbitration requires changes, and `assets/app.css` / `assets/viewport-appearance.css`. Own mode/tool controls, gestures, focus and scene overlay; provide component props to integration. Do not retire Chunk select until integration. |
 | **C — Mine, Search and Quarry server regions** | New `backend/app/schemas/mining_region.py`, existing schemas `mining.py`, `mining_search.py`, `mining_quarry.py`; services `mining.py`, `mining_search.py`, `mining_quarry.py`, `mine_runtime.py`; `api/v1/endpoints/mining.py` if needed. Own matching `backend/tests/{api,unit}/test_mining*.py` except scan tests, and a region unit test. Deliver canonical run validator, membership/interval API, legacy/new job compatibility and query/cursor/reservation behavior. |
 | **D — Stationary scan end to end** | `backend/app/{schemas,services}/mining_scan.py`, `api/v1/endpoints/mining_scan.py`, `schemas/telemetry.py`, `websockets/{computer,stationary_scan}.py`, `computers/main/controller/{stationary_scan,websocket}.lua`, `backend/tests/api/test_mining_scan.py` and `tests/lua/{stationary_scan,manual_heartbeat}_test.lua`. Consume C's membership API; tests cover both controller capabilities, selecting/merging exact rows and fencing. |
 | **E — Panel integration and removal gate** | `components/{Map,MiningDraftPanel,MiningJobsPanel,MiningSearchPanel,MiningAreaFields,ChunkSelection,ChunkContextMenu}.tsx`, `hooks/useMiningJobs.ts`, `lib/miningArea.ts`, `tests/frontend/{mining,viewport-menus}-smoke.mjs` and legacy area tests as needed. Connect A/B to Mine review, Search survey/scan and Quarry entry/review/confirm. After both new paths verify, E takes over B's tool/menu files for the removal-only patch: remove standalone Chunk select menu item, overlay, context actions, and obsolete draft controls; keep any helpers still in use. Chunk alignment is optional and may be deferred. |
@@ -267,18 +301,33 @@ in-game verification gaps.
   On a seven-block axis two cuts produce thicknesses `2,2,3`; test all axes,
   screen-space tolerance, one-block and custom-shape rejection, wheel
   suppression, cancellation, exact union and inherited policy. Test snapped
-  face and edge extrusion, ordered vertex fill and incomplete single-vertex
-  extrusion. Shape/Blocks toggling must yield identical submitted payload.
+  face and edge extrusion, ordered vertex fill and one-step Undo. Reload an
+  incomplete wire draft and a deformed face; check persisted wire/triangle
+  topology, no stale mask or confirm while incomplete, and Shape/Blocks
+  toggling with identical submitted payload when valid.
 - **End to end:** Place ores inside and immediately outside a stepped,
   concave, or disconnected region. Compare displayed Blocks coordinates,
   Search map and scan coverage/candidates, and actual Quarry sweep coordinates
   (top down, with differing layer widths and nonzero entry offset). Transfer
-  an exact chosen ore result into Mine without starting work. Include
+  an exact chosen ore result into Mine without starting work. Verify an
+  in-shape Keep cell is absent from map/scan coverage and Quarry's cursor and
+  dig targets. Change scope, log out, edit/switch the draft, or replace the
+  active operation while the job POST is pending: no automatic Resume, no
+  retirement of a different draft/revision, and the saved job is available
+  paused. Include
   Mine overlapping policies, Keep override, stale Paint, frozen mapped vs.
   conditional unmapped, access reservation, rejected unapproved dig, protected
   block, return/recovery and legacy job resume. API rejection cases include
   invalid limits/order/overlaps/types, stale pages, cross-account or
   cross-world/dimension paths, and old-controller exact scan rejection.
+- **Search and scanner boundaries:** Mutate terrain between exact Search
+  batches; a response must reflect one snapshot, or retry/reject on a revision
+  change. Serialize the largest clipped checkerboard/pathological exact scan
+  with maximal supported ore types as the real WebSocket command; check it
+  fits 128 KiB and carries no runs. Exercise the actual register, dispatch,
+  sample, acknowledgement, and merge path. Verify mask ordering at the first
+  and last bits, negative offsets, and byte boundaries, plus legacy scans,
+  stale pose or expiry rejection, and the result row cap.
 - **Commands** (from repo root unless shown otherwise):
 
   ```sh

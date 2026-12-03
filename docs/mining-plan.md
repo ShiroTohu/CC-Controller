@@ -99,10 +99,11 @@ the camera, viewport appearance, or job targets.
 ### Use cubes for Search and Quarry
 
 Move **Search** and **Quarry** into the Mining panel and use the same cube
-drafts for their boundaries. Search surveys those volumes; Quarry keeps its
-top-down sweep. Retire the standalone **Chunk select** tool once both new
-entry points are usable. An optional **Snap to chunk boundaries** control
-could preserve exact 16×16 alignment if it proves useful in practice.
+drafts for their boundaries. Both exclude exact **Keep blocks** coordinates.
+Search surveys those volumes; Quarry keeps its top-down sweep. Retire the
+standalone **Chunk select** tool once both new entry points are usable. An
+optional **Snap to chunk boundaries** control could preserve exact 16×16
+alignment if it proves useful in practice.
 
 ## First release: Mine
 
