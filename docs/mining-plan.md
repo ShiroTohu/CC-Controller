@@ -63,12 +63,17 @@ remain separate.
 In Edit Mode, switch between **Vertex select**, **Edge select**, and **Face
 select**. Select an element and press **E** to preview an extrusion. While
 extruding, press **X**, **Y**, or **Z** to constrain movement to that world axis.
-The preview and resulting mining volume stay aligned to whole blocks.
+Snap vertex positions and movement to the block grid. A face can extend its
+full footprint. When extruding an edge, the faces attached to it stretch with
+the edge.
 Proposed: reuse Loop Cut's left-click to commit and **Escape** or **right-click**
 to cancel.
 
-A mining job needs a solid volume. The rule for which blocks a vertex or
-edge extrusion adds is still open; a face can extend its full footprint.
+In **Vertex select**, select several vertices and press **F** to fill the
+boundary with a face. Filling a face edits the draft geometry. Before a job
+can be confirmed, the geometry must describe a solid mining volume. How
+single-vertex extrusion changes that geometry, and which cells count along
+sloped faces, remain open.
 
 ### Use cubes for Search and Quarry
 
