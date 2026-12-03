@@ -7,19 +7,31 @@ import {
   IconCubePlus,
   IconZoomIn,
   IconArrowsMove,
+  IconDeviceGamepad3,
   IconPerspective
 } from '@tabler/icons-react'
 import type { CameraNavigationRequest } from '../lib/cameraNavigation'
+import type { ViewportTool } from '../lib/chunkSelection'
 
 /** Camera navigation on the right; reserved editing tools on the left. */
 export function ViewportIconMenu({
   placement = 'gizmo',
   onNavigate,
-  orthographic = false
+  orthographic = false,
+  tool = 'cursor',
+  onToolChange,
+  onManualControl,
+  manualActive = false,
+  manualDisabled = false
 }: {
   placement?: 'gizmo' | 'left'
   onNavigate?: (request: CameraNavigationRequest) => void
   orthographic?: boolean
+  tool?: ViewportTool
+  onToolChange?: (tool: ViewportTool) => void
+  onManualControl?: () => void
+  manualActive?: boolean
+  manualDisabled?: boolean
 }): React.JSX.Element {
   const [focused, setFocused] = useState(0)
   const root = useRef<HTMLDivElement>(null)
@@ -96,7 +108,9 @@ export function ViewportIconMenu({
       onClick={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
-        const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+        const buttons = Array.from(
+          event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+        )
         const index = buttons.indexOf(event.target as HTMLButtonElement)
         if (index < 0) return
         const next =
@@ -121,9 +135,18 @@ export function ViewportIconMenu({
           type="button"
           aria-label={label}
           aria-disabled={
-            placement === 'left' ? (index === 0 ? undefined : true) : !enabled || undefined
+            placement === 'left'
+              ? !(index === 0 || (index === 1 && onToolChange)) || undefined
+              : !enabled || undefined
           }
-          aria-pressed={placement === 'left' ? index === 0 : index === 2 ? orthographic : undefined}
+          aria-pressed={
+            placement === 'left'
+              ? !manualActive &&
+                ((index === 0 && tool === 'cursor') || (index === 1 && tool === 'chunk-select'))
+              : index === 2
+                ? orthographic
+                : undefined
+          }
           data-navigation-tool={
             placement === 'gizmo' ? ['zoom', 'pan', 'projection'][index] : undefined
           }
@@ -136,7 +159,9 @@ export function ViewportIconMenu({
                 ][index]
               : index === 0
                 ? 'Cursor — default tool'
-                : `${label} — not implemented yet`
+                : index === 1 && onToolChange
+                  ? 'Chunk select — left-drag to toggle; Shift-click to fill; right-click for options'
+                  : `${label} — not implemented yet`
           }
           tabIndex={focused === index ? 0 : -1}
           onFocus={() => setFocused(index)}
@@ -172,6 +197,10 @@ export function ViewportIconMenu({
           onPointerCancel={finishDrag}
           onLostPointerCapture={finishDrag}
           onClick={(event) => {
+            if (placement === 'left' && index <= 1) {
+              onToolChange?.(index === 0 ? 'cursor' : 'chunk-select')
+              return
+            }
             if (!enabled) return
             if (index === 2) onNavigate?.({ type: 'projection' })
             else if (index === 0 && event.detail === 0) {
@@ -198,6 +227,26 @@ export function ViewportIconMenu({
           <Icon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
         </button>
       ))}
+      {placement === 'left' && onManualControl && (
+        <div className="viewport-turtle-tools" role="group" aria-label="Turtle tools">
+          <button
+            type="button"
+            aria-label="Manual control"
+            title={
+              manualActive
+                ? 'Exit manual control — program stays stopped'
+                : manualDisabled
+                  ? 'Manual control needs an online turtle, control permission, and an updated controller'
+                  : 'Manual control — W/S move, A/D turn, Space up, Shift down'
+            }
+            aria-pressed={manualActive}
+            disabled={manualDisabled && !manualActive}
+            onClick={onManualControl}
+          >
+            <IconDeviceGamepad3 size={20} aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </div>
   )
 }

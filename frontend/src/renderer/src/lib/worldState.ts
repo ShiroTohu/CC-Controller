@@ -25,10 +25,11 @@ export interface ComputerData {
   equipment_equip?: boolean
   owner_id?: number
   program_control?: boolean
+  manual_control?: boolean
   filesystem?: boolean
   file_read?: boolean
   file_edit?: boolean
-  program_status?: 'idle' | 'exploring' | 'pausing' | 'busy' | null
+  program_status?: 'idle' | 'exploring' | 'pausing' | 'busy' | 'manual' | null
   online: boolean
   last_online: string
   game_time?: number

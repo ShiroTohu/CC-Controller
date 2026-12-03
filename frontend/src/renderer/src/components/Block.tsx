@@ -7,6 +7,9 @@ import type { TerrainChunk } from '../lib/terrainMeshing'
 import { useResourcePackAtlas } from '../hooks/useResourcePacks'
 import { applyTerrainAtlas, terrainFaceTile, updateFluidFrames } from '../lib/terrainAtlas'
 import type { TerrainAtlas } from '../lib/terrainAtlas'
+import { filterBlockTypes } from '../lib/blockTypeFilter'
+
+const noBlockTypes: readonly string[] = []
 
 // Generate a consistent color based on a string (name)
 // Cache colors to avoid recalculating for same block names
@@ -46,10 +49,39 @@ const Block = memo(function Block({ name, x, y, z }: BlockData): React.JSX.Eleme
 
 export const TerrainBlocks = memo(function TerrainBlocks({
   blocks,
+  selectedTypes = noBlockTypes,
+  fadedCells,
   textured = true,
   animateFluids = true
 }: {
   blocks: BlockData[]
+  selectedTypes?: readonly string[]
+  fadedCells?: ReadonlySet<string>
+  textured?: boolean
+  animateFluids?: boolean
+}) {
+  const { solid, faded } = useMemo(
+    () => filterBlockTypes(blocks, selectedTypes, fadedCells),
+    [blocks, selectedTypes, fadedCells]
+  )
+  return (
+    <>
+      <TerrainLayer blocks={solid} textured={textured} animateFluids={animateFluids} />
+      {!!faded.length && (
+        <TerrainLayer blocks={faded} textured={textured} animateFluids={animateFluids} faded />
+      )}
+    </>
+  )
+})
+
+const TerrainLayer = memo(function TerrainLayer({
+  blocks,
+  faded = false,
+  textured = true,
+  animateFluids = true
+}: {
+  blocks: BlockData[]
+  faded?: boolean
   textured?: boolean
   animateFluids?: boolean
 }) {
@@ -65,16 +97,21 @@ export const TerrainBlocks = memo(function TerrainBlocks({
       updateFluidFrames(atlas, fluidFrames, animateFluids ? clock.elapsedTime * 20 : 0)
   })
   const materials = useMemo(() => {
-    const solid = new MeshStandardMaterial({ vertexColors: true })
+    const solid = new MeshStandardMaterial({
+      vertexColors: true,
+      transparent: faded,
+      opacity: faded ? 0.1 : 1,
+      depthWrite: !faded
+    })
     if (!atlas) return [solid]
     applyTerrainAtlas(solid, atlas, fluidFrames)
-    if (!atlas.blendedTiles.size) return [solid]
+    if (faded || !atlas.blendedTiles.size) return [solid]
     const blended = solid.clone()
     blended.transparent = true
     blended.depthWrite = false
     applyTerrainAtlas(blended, atlas, fluidFrames)
     return [solid, blended]
-  }, [atlas, fluidFrames])
+  }, [atlas, faded, fluidFrames])
   useEffect(() => () => materials.forEach((material) => material.dispose()), [materials])
   const blockGroups = useMemo(() => {
     const groups = terrainChunks(blocks, previous.current)
@@ -86,7 +123,13 @@ export const TerrainBlocks = memo(function TerrainBlocks({
   return (
     <>
       {Array.from(blockGroups.entries()).map(([key, chunk]) => (
-        <TerrainChunkMesh key={key} chunk={chunk} materials={materials} atlas={atlas} />
+        <TerrainChunkMesh
+          key={key}
+          chunk={chunk}
+          materials={materials}
+          atlas={atlas}
+          faded={faded}
+        />
       ))}
     </>
   )
@@ -95,11 +138,13 @@ export const TerrainBlocks = memo(function TerrainBlocks({
 const TerrainChunkMesh = memo(function TerrainChunkMesh({
   chunk,
   materials,
-  atlas
+  atlas,
+  faded
 }: {
   chunk: TerrainChunk
   materials: MeshStandardMaterial[]
   atlas: TerrainAtlas | null
+  faded: boolean
 }) {
   const geometry = useMemo(() => {
     const data = meshTerrain(
@@ -149,12 +194,13 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
     }
     return {
       viewportKind: 'blocks',
+      blockPickable: !faded,
       terrainChunk: true,
       blocks: chunk.blocks,
       cellBounds,
       blockLookup: new Map(chunk.blocks.map((block) => [`${block.x},${block.y},${block.z}`, block]))
     }
-  }, [chunk])
+  }, [chunk, faded])
   return (
     <mesh
       geometry={geometry}

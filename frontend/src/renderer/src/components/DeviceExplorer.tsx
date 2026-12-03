@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { IconWorld } from '@tabler/icons-react'
+import { IconBackpack, IconCube, IconFilter, IconWorld } from '@tabler/icons-react'
 import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
 import { WorldSettings } from './WorldSettings'
 import type { ReactNode } from 'react'
@@ -7,6 +7,7 @@ import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import { DevicePanelSplit } from './DevicePanelSplit'
 import { TurtlePreview } from './TurtlePreview'
+import { TurtleInventory } from './TurtleInventory'
 import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
@@ -21,6 +22,8 @@ import { CopyInput } from './CopyInput'
 import { GpsSetupModal } from './GpsSetupModal'
 import { GroupProgramControls } from './GroupProgramControls'
 import { MoveToFolderMenu } from './MoveToFolderMenu'
+import { BlockTypeFilter } from './BlockTypeFilter'
+import type { BlockData } from './BlockData'
 
 function SelectedDeviceDiagnostics({
   computer,
@@ -141,10 +144,14 @@ export function DeviceExplorer({
   signedIn = true,
   accountContent,
   canControl,
+  ownerId,
   worldId = 0,
   dimension = 'minecraft:overworld',
   worlds,
-  onWorldChange
+  onWorldChange,
+  blocks,
+  selectedBlockTypes,
+  onBlockTypesChange
 }: {
   computers: ComputerData[]
   status: StreamStatus
@@ -156,10 +163,14 @@ export function DeviceExplorer({
   signedIn?: boolean
   accountContent?: ReactNode
   canControl?: (computer: ComputerData) => boolean
+  ownerId?: number
   worldId?: number
   dimension?: string
   worlds?: Account['worlds']
   onWorldChange?: (id: number) => void
+  blocks?: BlockData[]
+  selectedBlockTypes?: string[]
+  onBlockTypesChange?: (names: string[]) => void
 }): React.JSX.Element {
   const devices = useMemo(() => [...computers].sort((a, b) => a.id - b.id), [computers])
   const selected = devices.find((computer) => computer.id === selectedId)
@@ -167,14 +178,23 @@ export function DeviceExplorer({
   const selectedDevices = devices.filter((row) => selection.includes(row.id))
   const [search, setSearch] = useState('')
   const [worldPanelOpen, setWorldPanelOpen] = useState(false)
-  const [showWorldSettings, setShowWorldSettings] = useState(false)
+  const [detailsView, setDetailsView] = useState<'device' | 'world' | 'filter' | 'inventory'>(
+    'device'
+  )
+  const selectedTurtle = selected?.type === 'turtle' ? selected : undefined
+  const turtleSelected = selectedTurtle !== undefined
+  const hasBlockFilter = blocks && selectedBlockTypes && onBlockTypesChange
   const hasViewport = useContext(ViewportAppearanceContext) !== null
   const [enrollment, setEnrollment] = useState<{ worldId: number; dimension: string } | null>(null)
   const [gps, setGps] = useState<{ worldId: number; dimension: string } | null>(null)
   useEffect(() => {
     setEnrollment(null)
     setGps(null)
+    setDetailsView('device')
   }, [worldId, dimension, signedIn])
+  useEffect(() => {
+    if (!turtleSelected) setDetailsView((view) => (view === 'inventory' ? 'device' : view))
+  }, [turtleSelected])
   const folders = useExplorerFolders(worldId, dimension)
   const [editingFolder, setEditingFolder] = useState<{ id: number; name: string } | null>(null)
   const [folderError, setFolderError] = useState('')
@@ -249,6 +269,24 @@ export function DeviceExplorer({
     }
   }
 
+  const detailsPanels = {
+    device: null,
+    world: <WorldSettings />,
+    inventory: selectedTurtle && (
+      <TurtleInventory
+        key={selectedTurtle.id}
+        computer={selectedTurtle}
+        status={status}
+        canLock={ownerId !== undefined && selectedTurtle.owner_id === ownerId}
+        worldId={worldId}
+        dimension={dimension}
+      />
+    ),
+    filter: blocks && selectedBlockTypes && onBlockTypesChange && (
+      <BlockTypeFilter blocks={blocks} selected={selectedBlockTypes} onChange={onBlockTypesChange} />
+    )
+  }
+
   return (
     <aside
       id="device-explorer"
@@ -258,20 +296,57 @@ export function DeviceExplorer({
     >
       <DevicePanelSplit
         inert={worldPanelOpen}
+        diagnosticsNavigation={hasViewport && (
+          <nav className="device-selector-rail" aria-label="Device panel navigation">
+            <div role="group" aria-label="World and filtering">
+              <button
+                type="button"
+                aria-label="World settings"
+                title="World settings"
+                aria-pressed={detailsView === 'world'}
+                onClick={() => setDetailsView('world')}
+              >
+                <IconWorld size={18} aria-hidden="true" />
+              </button>
+              {hasBlockFilter && (
+                <button
+                  type="button"
+                  aria-label="Filter blocks"
+                  title="Filter blocks"
+                  aria-pressed={detailsView === 'filter'}
+                  onClick={() => setDetailsView('filter')}
+                >
+                  <IconFilter size={18} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <div role="group" aria-label="Device details">
+              <button
+                type="button"
+                aria-label="Device details"
+                title="Device details"
+                aria-pressed={detailsView === 'device'}
+                onClick={() => setDetailsView('device')}
+              >
+                <IconCube size={18} aria-hidden="true" />
+              </button>
+              {selectedTurtle && (
+                <button
+                  type="button"
+                  aria-label="Turtle inventory"
+                  title="Turtle inventory"
+                  aria-pressed={detailsView === 'inventory'}
+                  onClick={() => setDetailsView('inventory')}
+                >
+                  <IconBackpack size={18} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </nav>
+        )}
         explorer={
           <>
             <div className="device-explorer-controls">
-              {hasViewport && (
-                <button
-                  type="button"
-                  aria-label="World settings"
-                  aria-pressed={showWorldSettings}
-                  title="World settings"
-                  onClick={() => setShowWorldSettings((open) => !open)}
-                >
-                  <IconWorld size={18} aria-hidden="true" />
-                </button>
-              )}
               <ExplorerViewMenu />
               <ExplorerAddMenu
                 disabled={worldId <= 0 || folders.loading || creatingFolder || !!editingFolder}
@@ -370,7 +445,7 @@ export function DeviceExplorer({
             />
           </>
         }
-        diagnostics={showWorldSettings ? <WorldSettings /> : (
+        diagnostics={detailsPanels[detailsView] ?? (
           <>
             {!!selectedDevices.length && (
               <MoveToFolderMenu

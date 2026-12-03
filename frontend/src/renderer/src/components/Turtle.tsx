@@ -68,12 +68,14 @@ export function Turtle({
   computer,
   live,
   selected,
+  interactive = true,
   onSelect,
   onFocus
 }: {
   computer: ComputerData
   live: boolean
   selected: boolean
+  interactive?: boolean
   onSelect: (modifiers?: SelectionModifiers) => void
   onFocus: () => void
 }): React.JSX.Element {
@@ -110,10 +112,14 @@ export function Turtle({
     <group
       userData={{ viewportKind: 'turtle' }}
       position={[computer.x, computer.y, computer.z]}
-      onClick={(event) => {
-        event.stopPropagation()
-        onSelect({ ctrlKey: event.ctrlKey, metaKey: event.metaKey })
-      }}
+      onClick={
+        interactive
+          ? (event) => {
+              event.stopPropagation()
+              onSelect({ ctrlKey: event.ctrlKey, metaKey: event.metaKey })
+            }
+          : undefined
+      }
     >
       <group ref={heading} rotation={[0, initialYaw.current, 0]}>
         <TurtleModel />
@@ -123,6 +129,8 @@ export function Turtle({
           type="button"
           className={`turtle-label ${selected ? 'selected' : ''}`}
           aria-pressed={selected}
+          disabled={!interactive}
+          style={interactive ? undefined : { pointerEvents: 'none' }}
           title="Click to select — Ctrl/Cmd-click to toggle selection — Double-click to focus"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
