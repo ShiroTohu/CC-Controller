@@ -2,20 +2,25 @@
 
 from collections.abc import Iterator, Mapping
 from functools import cached_property
-from itertools import product
 from types import MappingProxyType
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.exploration import WorldPoint
+from app.schemas.mining_region import (
+    MAX_MINING_RUNS,
+    Cell as Cell,
+    Interval,
+    MiningRunRegion,
+    merge_intervals,
+)
 
 MAX_EXPLICIT_TARGETS = 256
 MAX_CUBOID_CELLS = 16_384
 MAX_CUBOIDS = 32
 MAX_TARGET_CELLS = MAX_CUBOID_CELLS + MAX_EXPLICIT_TARGETS
 
-Cell = tuple[int, int, int]
 BlockType = Annotated[
     str, Field(strict=True, max_length=100, pattern=r"^[a-z0-9_.-]+:[a-z0-9_./-]+$")
 ]
@@ -65,33 +70,68 @@ class MineCuboid(BaseModel):
     def matches_type(self, block_type: str) -> bool:
         return self.block_types is None or block_type in self.block_types
 
-    def cells(self) -> Iterator[Cell]:
-        return product(
-            *(
-                range(lower, upper + 1)
-                for lower, upper in zip(self.lower.cell(), self.upper.cell())
-            )
-        )
+    def intervals(self) -> Iterator[Interval]:
+        for y in range(self.lower.y, self.upper.y + 1):
+            for z in range(self.lower.z, self.upper.z + 1):
+                yield y, z, self.lower.x, self.upper.x
+
+
+class MineRunShape(MiningRunRegion):
+    cell_limit: ClassVar[int] = MAX_CUBOID_CELLS
+
+    block_types: tuple[BlockType, ...] | None = Field(
+        default=None, min_length=1, max_length=MAX_EXPLICIT_TARGETS
+    )
+
+    def matches_type(self, block_type: str) -> bool:
+        return self.block_types is None or block_type in self.block_types
 
 
 class MineSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     cuboids: tuple[MineCuboid, ...] = Field(default=(), max_length=MAX_CUBOIDS)
+    run_shapes: tuple[MineRunShape, ...] = Field(
+        default=(), max_length=MAX_CUBOIDS, exclude_if=lambda shapes: not shapes
+    )
     painted: tuple[MineBlock, ...] = Field(default=(), max_length=MAX_EXPLICIT_TARGETS)
     keep: tuple[MinePoint, ...] = Field(default=(), max_length=MAX_EXPLICIT_TARGETS)
     include_unmapped: bool = Field(default=True, strict=True)
 
     @cached_property
-    def cuboid_cells(self) -> frozenset[Cell]:
-        cells = set()
-        for cuboid in self.cuboids:
-            # Each cuboid has already passed its own constant-time volume check.
-            for cell in cuboid.cells():
-                cells.add(cell)
-                if len(cells) > MAX_CUBOID_CELLS:
-                    raise ValueError(f"Cuboid union exceeds {MAX_CUBOID_CELLS} cells")
-        return frozenset(cells)
+    def shapes(self) -> tuple[MineCuboid | MineRunShape, ...]:
+        return self.cuboids + self.run_shapes
+
+    def matches_shape_policy(
+        self, cell: Cell, live_type: str, admitted_type: str | None = None
+    ) -> bool:
+        return any(
+            shape.contains(cell)
+            and shape.matches_type(live_type)
+            and (admitted_type is None or shape.matches_type(admitted_type))
+            for shape in self.shapes
+        )
+
+    @cached_property
+    def _shape_union(self) -> tuple[Interval, ...]:
+        intervals = []
+        volume = 0
+        for y, z, lower, upper in merge_intervals(
+            shape.intervals() for shape in self.shapes
+        ):
+            volume += upper - lower + 1
+            if volume > MAX_CUBOID_CELLS:
+                raise ValueError(f"Shape union exceeds {MAX_CUBOID_CELLS} cells")
+            intervals.append((y, z, lower, upper))
+        return tuple(intervals)
+
+    @cached_property
+    def shape_cells(self) -> frozenset[Cell]:
+        return frozenset(
+            (x, y, z)
+            for y, z, lower, upper in self._shape_union
+            for x in range(lower, upper + 1)
+        )
 
     @cached_property
     def painted_types(self) -> Mapping[Cell, str]:
@@ -106,10 +146,37 @@ class MineSelection(BaseModel):
     def kept_cells(self) -> frozenset[Cell]:
         return frozenset(point.cell() for point in self.keep)
 
+    @model_validator(mode="before")
+    @classmethod
+    def bound_wire_shape_counts(cls, data):
+        if not isinstance(data, Mapping):
+            return data
+        cuboids, shapes = data.get("cuboids", ()), data.get("run_shapes", ())
+        if isinstance(cuboids, (list, tuple)) and isinstance(shapes, (list, tuple)):
+            if len(cuboids) + len(shapes) > MAX_CUBOIDS:
+                raise ValueError(f"Mine selection exceeds {MAX_CUBOIDS} shapes")
+            run_count = 0
+            for shape in shapes:
+                runs = shape.get("runs") if isinstance(shape, Mapping) else None
+                if isinstance(runs, (list, tuple)):
+                    run_count += len(runs)
+            if run_count > MAX_MINING_RUNS:
+                raise ValueError(f"Mine selection exceeds {MAX_MINING_RUNS} runs")
+        return data
+
     @model_validator(mode="after")
     def validate_targets(self):
-        included_cells = self.cuboid_cells | self.painted_types.keys()
-        if not included_cells - self.kept_cells:
+        if len(self.shapes) > MAX_CUBOIDS:
+            raise ValueError(f"Mine selection exceeds {MAX_CUBOIDS} shapes")
+        if sum(len(shape.runs) for shape in self.run_shapes) > MAX_MINING_RUNS:
+            raise ValueError(f"Mine selection exceeds {MAX_MINING_RUNS} runs")
+        volume = sum(upper - lower + 1 for _, _, lower, upper in self._shape_union)
+        kept_shape_cells = sum(
+            any(shape.contains(cell) for shape in self.shapes)
+            for cell in self.kept_cells
+        )
+        painted_targets = self.painted_types.keys() - self.kept_cells
+        if volume == kept_shape_cells and not painted_targets:
             raise ValueError("Mine requires at least one non-kept target cell")
         return self
 
@@ -119,7 +186,7 @@ class MinePlan(BaseModel):
 
     selection: MineSelection
     # Server-owned confirmation snapshot. The observed type preserves which
-    # individual cuboid policies admitted a cell through overlapping boxes.
+    # individual shape policies admitted a cell through overlapping shapes.
     admitted: tuple[MineBlock, ...] = Field(default=(), max_length=MAX_CUBOID_CELLS)
 
     @cached_property
@@ -130,28 +197,28 @@ class MinePlan(BaseModel):
 
     @cached_property
     def target_cells(self) -> frozenset[Cell]:
-        cube_cells = (
-            self.selection.cuboid_cells
+        shape_cells = (
+            self.selection.shape_cells
             if self.selection.include_unmapped
             else self.admitted_types.keys()
         )
         return frozenset(
-            (cube_cells | self.selection.painted_types.keys())
+            (shape_cells | self.selection.painted_types.keys())
             - self.selection.kept_cells
         )
 
     @model_validator(mode="after")
     def validate_admitted_cells(self):
         if self.selection.include_unmapped and self.admitted:
-            raise ValueError("Conditional cuboids do not take a frozen snapshot")
+            raise ValueError("Conditional shapes do not take a frozen snapshot")
         if len(self.admitted) != len(self.admitted_types):
             raise ValueError("Duplicate admitted cells")
         for cell, block_type in self.admitted_types.items():
-            if cell in self.selection.kept_cells or not any(
-                cube.contains(cell) and cube.matches_type(block_type)
-                for cube in self.selection.cuboids
+            if (
+                cell in self.selection.kept_cells
+                or not self.selection.matches_shape_policy(cell, block_type)
             ):
-                raise ValueError(f"Admitted cell {cell} is outside its cuboid policy")
+                raise ValueError(f"Admitted cell {cell} is outside its shape policy")
         if not self.target_cells:
             raise ValueError("Mine has no admitted target cells")
         return self
