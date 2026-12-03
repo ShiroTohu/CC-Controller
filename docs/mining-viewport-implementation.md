@@ -201,9 +201,10 @@ Reuse exact membership for reservation checks. Avoid a giant bounding-box
 query, unbounded SQL expression/parameter lists, and large eager expansion
 of unvalidated input.
 
-**Search.** All map, candidate-page, and vein inputs use exact membership;
-batch exact run predicates and apply global sort/page order after batch
-merging. Keep same-type six-neighbor grouping, 256-coordinate results, scoped
+**Search.** All map, candidate-page, and vein inputs use exact membership.
+Pass exact runs as one bound JSON rowset so each survey or candidate page
+reads one database statement snapshot, with global sort/page order. Keep
+same-type six-neighbor grouping, 256-coordinate results, scoped
 latest observations, and source/coverage semantics (absent blocks are
 unobserved). Include canonical geometry and existing visibility inputs in
 the revision token. Stationary scans compute the minimum Chebyshev radius

@@ -1,6 +1,9 @@
+from sqlite3 import SQLITE_LIMIT_VARIABLE_NUMBER
+
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy import event
 
 from app.models.auth import Organisation, User, World
 from app.models.blocks import Block
@@ -149,7 +152,7 @@ def test_search_requires_explicit_ids_and_bounds_the_candidate_query(session, sc
             query_search_candidates(session, scope, selection, limit=limit)
 
 
-def test_exact_search_merges_batches_with_scope_order_and_geometry_revision(
+def test_exact_search_reads_one_snapshot_with_scope_order_and_geometry_revision(
     session, scope
 ):
     scope.org.share_map = True
@@ -165,11 +168,30 @@ def test_exact_search_merges_batches_with_scope_order_and_geometry_revision(
     observation(session, (1, -1, 95), IRON, world_id=2)
     observation(session, (2, -1, 95), IRON, dimension="minecraft:the_nether")
     observation(session, (3, -1, 95), IRON, org_id=2, owner_id=3, world_id=3)
-    page = query_search_candidates(session, scope, selection, limit=2)
-    assert [block.cell() for block in page.candidates] == [first_sorted, first_wire]
-    tail = query_search_candidates(session, scope, selection, after=page.next_after)
-    assert [block.cell() for block in tail.candidates] == [across_batch]
-    summary = search_page(session, scope, selection, 0)
+    connection = session.connection()
+    sqlite = connection.connection.driver_connection
+    previous_limit = sqlite.setlimit(SQLITE_LIMIT_VARIABLE_NUMBER, 300)
+    statements = []
+
+    def count_terrain_reads(conn, cursor, statement, parameters, context, executemany):
+        if "FROM block" in statement:
+            statements.append(statement)
+
+    # This region exceeded the old batch size and has more coordinate binds
+    # than SQLite's test limit. Each result must still come from one SELECT.
+    event.listen(connection, "before_cursor_execute", count_terrain_reads)
+    try:
+        page = query_search_candidates(session, scope, selection, limit=2)
+        assert [block.cell() for block in page.candidates] == [first_sorted, first_wire]
+        assert len(statements) == 1
+        tail = query_search_candidates(session, scope, selection, after=page.next_after)
+        assert [block.cell() for block in tail.candidates] == [across_batch]
+        assert len(statements) == 2
+        summary = search_page(session, scope, selection, 0)
+        assert len(statements) == 3
+    finally:
+        event.remove(connection, "before_cursor_execute", count_terrain_reads)
+        sqlite.setlimit(SQLITE_LIMIT_VARIABLE_NUMBER, previous_limit)
     assert summary.observed_cells == 4
     assert summary.volume == 143
     assert [[block.cell() for block in vein.blocks] for vein in summary.veins] == [
