@@ -15,7 +15,9 @@ class StationaryScanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     computer_id: int = Field(strict=True, ge=1, le=2**31 - 1)
-    selection: SearchSelection
+    selection: SearchSelection = Field(
+        description="Canonical runs or legacy chunks with inclusive Y bounds"
+    )
 
 
 class ScanPose(MinePoint):

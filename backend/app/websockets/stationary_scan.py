@@ -93,7 +93,7 @@ class StationaryScan:
             raise HTTPException(
                 409, "Update the turtle controller to enable Geo Scanner Search"
             )
-        if "runs" in arguments["selection"] and computer_id not in self._supports_runs:
+        if "mask" in arguments["selection"] and computer_id not in self._supports_runs:
             raise HTTPException(
                 409, "Update the turtle controller to scan exact Search areas"
             )

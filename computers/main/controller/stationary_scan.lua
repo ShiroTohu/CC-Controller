@@ -1,29 +1,29 @@
 -- One authenticated Search request; no movement, equipment swap or inferred air.
 local stationary = {}
 local geoscanner = require("controller/geoscanner")
+local max_radius = 16
+local mask_side = 2 * max_radius + 1
+local mask_length = 2 * math.ceil(mask_side ^ 3 / 8)
 
 local function same(a, b)
     return type(b) == "table" and a.x == b.x and a.y == b.y and a.z == b.z and a.direction == b.direction
 end
 
 local function membership(selection)
-    if type(selection.runs) == "table" then
-        if selection.chunks ~= nil or selection.min_y ~= nil or selection.max_y ~= nil then return end
-        local intervals = {}
-        for _, run in ipairs(selection.runs) do
-            local key = run.y .. "," .. run.z
-            local line = intervals[key] or {}
-            line[#line + 1] = run
-            intervals[key] = line
-        end
-        return function(row)
-            local line = intervals[row.y .. "," .. row.z]
-            if not line then return false end
-            for _, run in ipairs(line) do
-                if row.x < run.min_x then return false end
-                if row.x <= run.max_x then return true end
-            end
-            return false
+    local mask = selection.mask
+    if mask ~= nil then
+        if selection.chunks ~= nil or selection.min_y ~= nil or selection.max_y ~= nil
+            or type(mask) ~= "string" or #mask ~= mask_length or mask:find("[^%x]")
+            or tonumber(mask:sub(-2), 16) > 1 then return end
+        return function(row, snapshot)
+            local center = snapshot.center
+            local dx, dy, dz = row.x - center.x, row.y - center.y, row.z - center.z
+            if math.max(math.abs(dx), math.abs(dy), math.abs(dz)) > snapshot.radius then return false end
+            -- X varies fastest; byte bit 0 is the lowest index in the byte.
+            local index = ((dy + max_radius) * mask_side + dz + max_radius) * mask_side + dx + max_radius
+            local hex = 2 * math.floor(index / 8) + 1
+            local byte = tonumber(mask:sub(hex, hex + 1), 16)
+            return math.floor(byte / 2 ^ (index % 8)) % 2 == 1
         end
     end
     if type(selection.chunks) ~= "table" or type(selection.min_y) ~= "number"
@@ -36,13 +36,13 @@ local function membership(selection)
     end
 end
 
-local function subset(rows, contains, selection, maximum)
+local function subset(snapshot, contains, selection, maximum)
     local ores = {}
     for _, name in ipairs(selection.ore_types) do ores[name] = true end
     local matches, other = {}, {}
     -- Rows are nearest first within each priority.
-    for _, row in ipairs(rows) do
-        if contains(row) then
+    for _, row in ipairs(snapshot.rows) do
+        if contains(row, snapshot) then
             local bucket = ores[row.name] and matches or other
             if #bucket < maximum then bucket[#bucket + 1] = row end
         end
@@ -82,7 +82,7 @@ function stationary.new(services, radius)
         end
         local reserve = command.fuel_reserve
         local budget = type(fuel) == "number" and type(reserve) == "number" and math.max(0, fuel - reserve) or 0
-        if type(command.min_radius) ~= "number" or command.min_radius < 1 or command.min_radius > 16
+        if type(command.min_radius) ~= "number" or command.min_radius < 1 or command.min_radius > max_radius
             or type(command.max_rows) ~= "number" or command.max_rows < 1 or command.max_rows > 64
             or type(command.selection) ~= "table" or type(command.selection.ore_types) ~= "table" then
             return finish(rejection("error"))
@@ -97,7 +97,7 @@ function stationary.new(services, radius)
             if wait then result.cooldown_ms = math.ceil(math.min(3600000, wait)) end
             return finish(result)
         end
-        local observations = subset(snapshot.rows, contains, command.selection, command.max_rows)
+        local observations = subset(snapshot, contains, command.selection, command.max_rows)
         return finish({
             request_id = id, status = "ok", pose = command.expected, radius = snapshot.radius,
             observations = #observations > 0 and observations or nil,
