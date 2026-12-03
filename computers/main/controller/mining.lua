@@ -113,7 +113,7 @@ function mining.new(options)
         journal_ok = pcall(save_journal, record)
     end
     local receipt, result = record.receipt, record.result
-    local active, run_id, stopped_run, acknowledged, rechecked = false, nil, nil, false, nil
+    local active, run_id, stopped_run, acknowledged = false, nil, nil, false
 
     local function save(marker, outcome, fence)
         local next_record = { version = 2, id = record.id, receipt = marker,
@@ -121,7 +121,7 @@ function mining.new(options)
         if not pcall(save_journal, next_record) then journal_ok = false; return false end
         record, receipt, result = next_record, marker, outcome
         journal_ok = true
-        acknowledged, rechecked = false, nil
+        acknowledged = false
         return true
     end
 
@@ -230,18 +230,20 @@ function mining.new(options)
         return save(marker, nil)
     end
 
-    local function save_result(marker, status, observed, hazard)
+    local function save_result(marker, status, observed, hazard, stopped_proof)
         return save(marker, {
             job_id = marker.job_id, sequence = marker.sequence, job_token = marker.job_token,
             action_token = marker.action_token, journal_id = marker.journal_id,
             pose = pose(), status = status,
             observed = observed, hazard = hazard or false,
+            -- "stopped" is only returned before the requested native call.
+            unexecuted = status == "stopped" and (stopped_proof or "before_native") or nil,
         })
     end
 
     local function execute(command, connection, available)
         if not (bound(command) and command.execute == true and same_receipt(command, receipt)
-            and not receipt.started and not result and not fenced(command)) then return end
+            and not receipt.started and not record.result and not fenced(command)) then return end
         -- Store the start fence before touching any native operation.
         receipt.started = true
         if not save(receipt, nil) then return end
@@ -253,7 +255,7 @@ function mining.new(options)
     local function on_state(state)
         if type(state) ~= "table" then return end
         if state.ack and same_receipt(state.ack, receipt) then
-            result, rechecked, acknowledged = nil, nil, true
+            result, acknowledged = nil, true
         end
         active = state.active == true
         if run_id ~= state.run_id then stopped_run = nil end
@@ -280,23 +282,26 @@ function mining.new(options)
             and options.available() and not fenced(fence) then
             -- Fence delayed execute packets before a fresh browser probe can
             -- report this specific action as quiescent.
-            save(receipt, record.result, fence)
+            save(receipt, result or record.result, fence)
         end
         if type(state.action) == "table" then
             local action = state.action
             if action.execute == true then
                 if bound(action) and same_receipt(action, receipt) and not receipt.started
-                    and not result and not fenced(action) then
+                    and not record.result and not fenced(action) then
                     options.dispatch(action)
                 end
             elseif active and options.available() then prepare(action) end
         end
         local recovery = state.reconcile
-        if type(recovery) == "table" and recovery.armed == false and bound(recovery)
-            and options.available() and (same_receipt(recovery, receipt) or prepare(recovery))
-            and not receipt.started and not result then
-            -- Only the server's still-unarmed action can be fenced as absent.
-            save_result(receipt, "stopped")
+        if type(recovery) == "table" and bound(recovery) and options.available()
+            and (same_receipt(recovery, receipt) or (recovery.armed == false and prepare(recovery)))
+            and not receipt.started and not record.result
+            and (recovery.armed == false or fenced(recovery)) then
+            -- A missing receipt is only evidence for a server-unarmed action.
+            -- For an armed action require the exact prepared receipt and a
+            -- durable fence against any delayed execute packet.
+            save_result(receipt, "stopped", nil, nil, "fenced_before_start")
         end
     end
 
@@ -307,23 +312,25 @@ function mining.new(options)
         local left, right = equipped("left"), equipped("right")
         local locks = equipment.locks() or {}
         local free = free_slots()
-        local report = result or rechecked
         -- A reboot between native execution and its durable result is never
-        -- a reason to retry a dig. Report a fresh observation independently.
+        -- a reason to retry a dig. Keep the fresh evidence until exact ack.
         if receipt and receipt.started and receipt.kind == "dig"
-            and (not result or result.status == "uncertain") and not acknowledged and not rechecked
+            and (not result or (result.status == "uncertain" and not result.rechecked)) and not acknowledged
             and active and available
             and reservation and reservation.job_token == receipt.job_token and same(current, receipt.expected) then
             local method = operations(current, receipt.target)
             if method then
                 local observed, hazard = inspect(method)
-                rechecked = {
-                    job_id = receipt.job_id, sequence = receipt.sequence, pose = pose(),
-                    job_token = receipt.job_token, action_token = receipt.action_token,
-                    journal_id = receipt.journal_id,
-                    status = "uncertain", observed = observed, hazard = hazard or false,
-                }
-                report = rechecked
+                if observed then
+                    local evidence = {
+                        job_id = receipt.job_id, sequence = receipt.sequence, pose = pose(),
+                        job_token = receipt.job_token, action_token = receipt.action_token,
+                        journal_id = receipt.journal_id,
+                        status = "uncertain", observed = observed, hazard = hazard or false,
+                        rechecked = true,
+                    }
+                    if not save(receipt, evidence) then result = evidence end
+                end
             end
         end
         local fence = record.fence
@@ -337,7 +344,7 @@ function mining.new(options)
             receipt = receipt and { job_id = receipt.job_id, sequence = receipt.sequence,
                 job_token = receipt.job_token, action_token = receipt.action_token,
                 journal_id = receipt.journal_id },
-            result = report, boot_id = boot_id,
+            result = result, boot_id = boot_id,
             quiescent_for = journal_ok and quiescent and fence
                 and (fence.job_token .. ":" .. fence.sequence) or nil,
         }

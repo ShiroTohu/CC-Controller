@@ -8,7 +8,16 @@ from app.models.computers import Computer
 from app.models.mining import MineAction, MineActionStatus, MineJob
 from app.services.mine_planner import HEADINGS, neighbors
 from app.services.mine_runtime import MineRuntime
-from tests.api.test_mining import JOBS, SCOPE, mine_post, register, result, tick
+from tests.api.test_mining import (
+    JOBS,
+    SCOPE,
+    mine_post,
+    raw_tick,
+    receipt,
+    register,
+    result,
+    tick,
+)
 from tests.api.test_mining import configured as configured
 from tests.auth_helpers import device_connect
 
@@ -115,6 +124,10 @@ def dig_access(client, executor, socket, plan):
     job, control = start(client, executor, socket, plan, corridor)
     check = tick(socket, pose=POSE, bound_job=job)["action"]
     assert check["kind"] == "inspect" and check["target"] == point(HOST)
+    return job, control, finish_access_survey(socket, job, check)
+
+
+def finish_access_survey(socket, job, check):
     state = tick(
         socket, pose=POSE, bound_job=job, result=result(check, STONE) | {"pose": POSE}
     )
@@ -130,7 +143,68 @@ def dig_access(client, executor, socket, plan):
     else:
         pytest.fail("Bounded air survey did not reach the approved host")
     assert dig["kind"] == "dig" and dig["access"] and dig["block_type"] == STONE
-    return job, control, dig
+    return dig
+
+
+def test_armed_access_abort_refunds_only_with_exact_unexecuted_receipt(client, session):
+    terrain(session, {HOST: STONE, REMOTE: ORE})
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket, **POSE)
+        job, control, dig = dig_access(client, executor, socket, draft(REMOTE))
+        assert (
+            client.post(control + SCOPE, json={"action": "pause"}).json()["status"]
+            == "paused"
+        )
+        recovery = raw_tick(socket, pose=POSE, bound_job=job)
+        assert (
+            recovery["reconcile"]["armed"]
+            and recovery["reconcile"]["action_token"] == dig["action_token"]
+        )
+        evidence = result(dig, None, "stopped") | {
+            "pose": POSE,
+            "unexecuted": "fenced_before_start",
+        }
+        fence = f"{dig['job_token']}:{dig['sequence']}"
+        for proof in (None, receipt(dig) | {"action_token": "f" * 32}):
+            waiting = raw_tick(
+                socket,
+                pose=POSE,
+                bound_job=job,
+                receipt=proof,
+                quiescent_for=fence,
+                result=evidence,
+            )
+            assert (
+                waiting["active"] and waiting["action"] is None and "ack" not in waiting
+            )
+            assert "access 1/1" in client.get(JOBS + SCOPE).json()[0]["reason"]
+        unfenced = raw_tick(
+            socket, pose=POSE, bound_job=job, receipt=receipt(dig), result=evidence
+        )
+        assert unfenced["active"] and "ack" not in unfenced
+        settled = raw_tick(
+            socket,
+            pose=POSE,
+            bound_job=job,
+            receipt=receipt(dig),
+            quiescent_for=fence,
+            result=evidence,
+        )
+        assert settled["ack"]["sequence"] == dig["sequence"] and not settled["active"]
+        assert "access 0/1" in client.get(JOBS + SCOPE).json()[0]["reason"]
+        assert (
+            mine_post(
+                client, executor, socket, control, {"action": "resume"}, pose=POSE
+            ).status_code
+            == 200
+        )
+        check = tick(socket, pose=POSE, bound_job=job)["action"]
+        assert check["kind"] == "inspect" and check["target"] == point(HOST)
+        retry = finish_access_survey(socket, job, check)
+        assert retry["action_token"] != dig["action_token"]
+        blocked = result(retry, AIR, "blocked") | {"pose": POSE}
+        assert not tick(socket, pose=POSE, bound_job=job, result=blocked)["active"]
+        assert "access 1/1" in client.get(JOBS + SCOPE).json()[0]["reason"]
 
 
 def run_no_dig_survey(socket, identifier, state, world, *, fuel=100):

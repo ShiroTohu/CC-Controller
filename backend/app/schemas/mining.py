@@ -223,6 +223,8 @@ class MineResult(MineReceipt):
     observed: BlockType | None = None
     # Waterlogged or flowing blocks are never safe route cells.
     hazard: bool = Field(default=False, strict=True)
+    unexecuted: Literal["before_native", "fenced_before_start"] | None = None
+    rechecked: bool = Field(default=False, strict=True)
 
 
 class MineTick(BaseModel):

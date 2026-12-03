@@ -290,7 +290,10 @@ def test_inventory_return_uses_only_inspected_air(client, configured):
         assert summary["status"] == "servicing" and summary["mined"] == 0
 
 
-def test_blocked_return_reinspects_the_old_trail_after_resume(client, configured):
+@pytest.mark.parametrize("status", ["blocked", "stopped"])
+def test_blocked_return_reinspects_the_old_trail_after_resume(
+    client, configured, status
+):
     with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
         register(socket)
         job = mine_post(
@@ -328,8 +331,21 @@ def test_blocked_return_reinspects_the_old_trail_after_resume(client, configured
             socket,
             bound_job=job,
             pose=away,
-            result=result(step, "minecraft:stone", "blocked") | {"pose": away},
+            result=result(step, "minecraft:stone", status)
+            | {
+                "pose": away,
+                "unexecuted": "before_native" if status == "stopped" else None,
+            },
         )["active"]
+        assert (
+            mine_post(
+                client, executor, socket, path, {"action": "resume"}, pose=away
+            ).status_code
+            == 200
+        )
+        no_fuel = tick(socket, bound_job=job, pose=away, fuel=0)
+        assert not no_fuel["active"] and no_fuel["action"] is None
+        assert "Insufficient fuel" in client.get(JOBS + SCOPE).json()[0]["reason"]
         for terrain in ("minecraft:stone", "minecraft:air"):
             assert (
                 mine_post(
@@ -347,6 +363,7 @@ def test_blocked_return_reinspects_the_old_trail_after_resume(client, configured
                 check["kind"] == "inspect"
                 and check["return_check"]
                 and check["target"] == HOME
+                and check["expected"] == away
             )
             response = tick(
                 socket,
@@ -366,6 +383,24 @@ def test_blocked_return_reinspects_the_old_trail_after_resume(client, configured
             result=result(move, "minecraft:air") | {"pose": home_pose},
         )
         assert client.get(JOBS + SCOPE).json()[0]["status"] == "running"
+
+
+def test_stale_uncertain_packet_does_not_replace_read_only_evidence(client, configured):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        job, _, inspect = begin(client, executor, socket)
+        dig = tick(socket, bound_job=job, result=result(inspect, "minecraft:stone"))[
+            "action"
+        ]
+        stale = result(dig, None, "uncertain")
+        raw_tick(socket, bound_job=job, result=stale)
+        evidence = stale | {"observed": "minecraft:air", "rechecked": True}
+        for report in (evidence, stale, evidence):
+            state = raw_tick(socket, bound_job=job, result=report)
+            assert state["active"] and state["action"] is None and "ack" not in state
+            persisted = client.get(f"{JOBS}/{job}/reconcile" + SCOPE).json()
+            assert persisted["evidence"]["observed"] == "minecraft:air"
+            assert persisted["evidence"]["rechecked"] is True
 
 
 def test_unconfigured_server_cannot_start_mining(client):

@@ -27,12 +27,14 @@ textutils = { serializeJSON = copy, unserializeJSON = copy }
 local pose = { x = -4, y = 63, z = 0, direction = "north" }
 local world, lock, loader, connection = "minecraft:stone", true, "test:loader", 1
 local digs, moves, reserved, crash = 0, 0, nil, false
+local inspect_hook
 local bot = {
     getEquippedLeft = function() return { name = "minecraft:diamond_pickaxe" } end,
     getEquippedRight = function() return { name = loader } end,
     getItemCount = function() return 0 end,
     getFuelLevel = function() return 100 end,
     inspect = function()
+        if inspect_hook then inspect_hook() end
         if not world then return false, "No block to inspect" end
         return true, { name = world, state = { waterlogged = world == "minecraft:tuff" } }
     end,
@@ -132,13 +134,22 @@ assert(digs == 1, "A checked action must be adjacent and faceable")
 crash = true
 local uncertain = command(9, "dig", world)
 executor.execute(arm(uncertain), connection, true)
-assert(digs == 2 and executor.tick().result.status == "uncertain")
-files["/.controller-mine-action.json"].result = nil -- failure before result could be saved
+local original = files["/.controller-mine-action.json"].result
+assert(digs == 2 and original.status == "uncertain" and original.observed == nil)
+local fresh = executor.tick().result
+assert(fresh.rechecked and fresh.observed == "minecraft:air")
+world = "minecraft:granite"
+assert(executor.tick().result.observed == fresh.observed, "The next tick must keep the read-back")
 start()
 state({ action = uncertain })
 executor.execute(uncertain, connection, true)
 local recheck = executor.tick().result
-assert(digs == 2 and recheck.status == "uncertain" and recheck.observed == "minecraft:air")
+assert(digs == 2 and recheck.rechecked and recheck.observed == "minecraft:air")
+state({ ack = { job_id = 3, sequence = 9, job_token = job_token, journal_id = recheck.journal_id,
+    action_token = string.rep("0", 32) } })
+assert(executor.tick().result.observed == "minecraft:air", "Wrong acknowledgements cannot clear evidence")
+state({ ack = recheck })
+assert(executor.tick().result == nil)
 
 local unreceived = command(10, "dig", "minecraft:stone")
 unreceived.armed = false
@@ -159,13 +170,35 @@ assert(digs == 2 and executor.tick().result.status == "blocked", "Access require
 
 world, crash = "minecraft:stone", false
 local delayed = arm(command(12, "dig", world))
-state({ quiesce = { job_token = job_token, sequence = delayed.sequence } })
+delayed.armed = true
+state({ quiesce = { job_token = job_token, sequence = delayed.sequence }, reconcile = delayed })
 assert(executor.tick().quiescent_for == job_token .. ":12")
+assert(executor.tick().result.unexecuted and not files["/.controller-mine-action.json"].receipt.started)
 executor.execute(delayed, connection, true)
 start()
 state({ action = delayed })
 executor.execute(delayed, connection, true)
 assert(digs == 2, "An explicit quiescence fence rejects delayed execution even across reboot")
+
+local missing = command(13, "dig", world)
+missing.armed = true
+state({ quiesce = { job_token = job_token, sequence = 13 }, reconcile = missing })
+assert(executor.tick().result.sequence == 12, "An armed action with no receipt must stay unresolved")
+
+world = "minecraft:stone"
+for index, stop in ipairs({
+    function() executor.stop() end,
+    function() connection = connection + 1 end,
+}) do
+    run = string.rep(tostring(index), 32)
+    state()
+    local returning = arm(command(13 + index, "move"))
+    inspect_hook = stop
+    executor.execute(returning, connection, true)
+    inspect_hook = nil
+    local stopped_return = executor.tick().result
+    assert(moves == 0 and stopped_return.status == "stopped" and stopped_return.observed == world)
+end
 
 executor.on_state({ active = false })
 assert(reserved == nil and not executor.reserved())

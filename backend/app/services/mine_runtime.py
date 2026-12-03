@@ -29,6 +29,7 @@ from app.schemas.mining import (
     MinePose,
     MineProgress,
     MineReceipt,
+    MineResult,
     MineTick,
     ResolveMineAction,
 )
@@ -512,15 +513,14 @@ def control_mine(session, scope, job_id, action, tick):
         if _loader(tick) != (state.loader_side, state.loader_item):
             raise HTTPException(409, "Confirmed chunk loader or lock changed")
         home = _home(job)
-        # Backfill the immediately preceding blocked move from old journals.
-        if (
-            latest
-            and latest.result_json
-            and loads(latest.result_json).get("status") == "blocked"
-        ):
-            issued = MineInstruction.model_validate_json(latest.request_json)
-            if issued.kind == "move":
-                state.return_obstructions.add(issued.target.cell())
+        # Preserve the last obstruction for jobs written by older servers.
+        if latest and latest.result_json:
+            recorded = loads(latest.result_json)
+            if recorded.get("status") in ("blocked", "stopped"):
+                issued = MineInstruction.model_validate_json(latest.request_json)
+                _remember_return_obstruction(
+                    state, issued, MineResult.model_validate(recorded)
+                )
         occupied = _occupied(
             session, job.org_id, job.world_id, job.dimension, job.computer_id
         )
@@ -738,13 +738,31 @@ def _settle_quarry_target(job, plan, progress, instruction, result):
         _pause(job, "Checked Quarry action blocked; confirm Resume to replan")
 
 
+def _remember_return_obstruction(state, instruction, result):
+    if instruction.kind != "move" or result.pose != instruction.expected:
+        return
+    if result.status == "blocked" or (
+        result.status == "stopped"
+        and result.observed is not None
+        and (result.hazard or result.observed not in AIR)
+    ):
+        state.return_obstructions.add(instruction.target.cell())
+
+
 def _settle(session, device, job, journal, state, plan, progress, result):
     instruction = MineInstruction.model_validate_json(journal.request_json)
     named_target = instruction.target
     observations = []
     recorded = result.model_dump_json()
-    if journal.status == MineActionStatus.UNCERTAIN and journal.result_json == recorded:
-        return observations
+    if journal.status == MineActionStatus.UNCERTAIN and journal.result_json:
+        if journal.result_json == recorded:
+            return observations
+        if (
+            result.status == "uncertain"
+            and not result.rechecked
+            and loads(journal.result_json).get("rechecked")
+        ):
+            return observations
     at_expected_pose = _expected_result(instruction, result) == result.pose
     if result.status == "uncertain" or (
         not at_expected_pose and result.status != "stopped"
@@ -762,7 +780,14 @@ def _settle(session, device, job, journal, state, plan, progress, result):
         )
         journal.result_json = recorded
         state.pose = result.pose
+        _remember_return_obstruction(state, instruction, result)
         if result.status == "stopped":
+            if (
+                instruction.access
+                and result.unexecuted
+                and named_target.cell() in state.charged_access
+            ):
+                state.charged_access.remove(named_target.cell())
             _pause(job, "Turtle stopped before executing the action")
         elif instruction.return_check:
             if result.status != "ok" or result.observed not in AIR or result.hazard:
@@ -796,8 +821,6 @@ def _settle(session, device, job, journal, state, plan, progress, result):
             _skip(progress, named_target, "Live block changed or the dig was blocked")
             _pause(job, "Live dig was blocked; confirm Resume to continue")
         elif result.status == "blocked":
-            if instruction.kind == "move":
-                state.return_obstructions.add(named_target.cell())
             _pause(job, "Checked route blocked; confirm Resume to replan")
     can_place_observation = result.pose == instruction.expected or (
         instruction.kind == "move" and at_expected_pose
@@ -1245,6 +1268,20 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
             and journal.status in OPEN_ACTION
             and _matches_receipt(issued, result)
             and (
+                not result.unexecuted
+                or (
+                    result.status == "stopped"
+                    and tick.journal_ok
+                    and tick.journal_id == issued.journal_id
+                    and _matches_receipt(issued, tick.receipt)
+                    and (
+                        result.unexecuted == "before_native"
+                        or not journal.armed
+                        or tick.quiescent_for == f"{job.protocol_id}:{journal.sequence}"
+                    )
+                )
+            )
+            and (
                 journal.armed
                 or (
                     journal.status == MineActionStatus.UNCERTAIN
@@ -1260,7 +1297,7 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
         quiesce = None
         if outstanding:
             if journal.status == MineActionStatus.PENDING and (
-                (not journal.armed and job.status != MineJobStatus.RUNNING)
+                job.status != MineJobStatus.RUNNING
                 or issued.expires_at_ms + 10_000 < time() * 1000
             ):
                 _invalidate(session, job, "Outstanding action needs reconciliation")
