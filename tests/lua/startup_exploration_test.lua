@@ -16,6 +16,7 @@ package.loaded["controller/turtle"] = {
         connection_token = function() return connection end,
         set_manual_handler = function() end,
         set_mining_handlers = function() end,
+        set_stationary_scan_handler = function() end,
         set_program_handler = function(handler, status, equip_handler)
             remote, state, equip = handler, status, equip_handler
         end,

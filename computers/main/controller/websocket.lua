@@ -16,6 +16,7 @@ local server_exploration = false
 local program_handler, program_status, equip_handler
 local manual_handler
 local mine_tick, mine_state
+local stationary_scan_handler
 local program_results, program_order = {}, {}
 local connection_generation = 0
 function network.connection_token() return registered and connection_generation or nil end
@@ -25,6 +26,7 @@ function network.set_program_handler(handler, status, equip)
 end
 function network.set_manual_handler(handler) manual_handler = handler end
 function network.set_mining_handlers(tick, state) mine_tick, mine_state = tick, state end
+function network.set_stationary_scan_handler(handler) stationary_scan_handler = handler end
 
 function network.connected() return registered and not network.enrollment_required end
 function network.set_server_exploration(active)
@@ -271,7 +273,7 @@ function network.run()
                 local last_refill = os.epoch("utc")
                 local blocked = {}
                 local equip_revision, equipping = 0, false
-                local waiting_for_manual = false
+                local waiting_for_action = false
                 local mine_enabled, last_mine_tick, mine_active = false, 0, false
                 local function observe_throttle(info)
                     local kind = info.kind or "frame"
@@ -306,6 +308,7 @@ function network.run()
                     data.program_control = program_handler and 1 or nil
                     data.manual_control = manual_handler and 1 or nil
                     data.mining_control = mine_tick and 1 or nil
+                    data.stationary_scan = stationary_scan_handler and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1
                     data.file_edit = filesystem.editor and 1 or nil
@@ -313,7 +316,7 @@ function network.run()
                     send("register", data)
                     parallel.waitForAny(function()
                         -- CC drops websocket events for the receiver while it
-                        -- waits for the independent manual action worker.
+                        -- waits for a manual or stationary scan action.
                         while true do
                             local event, target, raw = os.pullEvent()
                             if target == url and event == "websocket_message" then
@@ -322,7 +325,7 @@ function network.run()
                                     if message.message == "heartbeat" then
                                         last_ack = os.epoch("utc")
                                         logger.last_ack = last_ack
-                                    elseif message.message == "throttled" and waiting_for_manual then
+                                    elseif message.message == "throttled" and waiting_for_action then
                                         if observe_throttle(message.data or {}) then return end
                                     end
                                 end
@@ -371,9 +374,9 @@ function network.run()
                                     end
                                 elseif message.message == "manual_control" then
                                     if registered and manual_handler then
-                                        waiting_for_manual = true
+                                        waiting_for_action = true
                                         local result = manual_handler(message.data)
-                                        waiting_for_manual = false
+                                        waiting_for_action = false
                                         if result then
                                             local now = os.epoch("utc")
                                             if now >= math.max(blocked.position or 0, blocked.frame or 0) then
@@ -382,6 +385,16 @@ function network.run()
                                             else dirty = true end
                                             send("manual_result", result)
                                         end
+                                    end
+                                elseif message.message == "stationary_scan" then
+                                    local command = message.data
+                                    if registered and stationary_scan_handler and type(command) == "table"
+                                        and type(command.request_id) == "string" and #command.request_id == 32
+                                        and command.request_id:match("^[a-f0-9]+$") then
+                                        waiting_for_action = true
+                                        local result = stationary_scan_handler(command)
+                                        waiting_for_action = false
+                                        send("stationary_scan_result", result)
                                     end
                                 elseif message.message == "mine_state" then
                                     if registered and mine_state and type(message.data) == "table" then

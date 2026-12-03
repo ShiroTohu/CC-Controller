@@ -7,6 +7,7 @@ local busy, stopping, quitting = false, false, false
 local program = "Idle"
 local active_action, active_connection
 local active_equipment
+local active_stationary_scan
 local mine, active_mine
 local manual_sequence, active_manual = 0, nil
 local manual = require("controller/manual").new({
@@ -35,7 +36,7 @@ network.set_manual_handler(manual.handle)
 
 local function launch(action, connection, set_home)
     if busy or quitting or manual.active() or mine.active() then return false end
-    if mine.reserved() and (action == "scan" or action == "equip") then return false end
+    if mine.reserved() and (action == "scan" or action == "equip" or action == "stationary_scan") then return false end
     busy, stopping, active_action = true, false, action
     active_connection = connection
     os.queueEvent("controller_action", action, set_home)
@@ -62,6 +63,22 @@ mine = require("controller/mining").new({
 })
 network.set_mining_handlers(mine.tick, mine.on_state)
 
+local stationary_scan = require("controller/stationary_scan").new({
+    now = function() return os.epoch("utc") end,
+    pose = controller.position.get,
+    fuel = function() return turtle.getFuelLevel() end,
+}, (require("controller/config").planner or {}).geo_radius)
+network.set_stationary_scan_handler(function(command)
+    if not launch("stationary_scan", network.connection_token()) then
+        return { request_id = command.request_id, status = "busy" }
+    end
+    active_stationary_scan = command
+    while true do
+        local _, request_id, result = os.pullEvent("controller_stationary_scan_done")
+        if request_id == command.request_id then return result end
+    end
+end)
+
 network.set_program_handler(function(action)
     if quitting or manual.active() then return "busy" end
     if action == "pause" then
@@ -74,7 +91,7 @@ network.set_program_handler(function(action)
 end, function()
     if manual.active() then return "manual" end
     if not busy then return "idle" end
-    if active_action == "mine" then return "idle" end
+    if active_action == "mine" or active_action == "stationary_scan" then return "idle" end
     if active_action == "scan" then return stopping and "pausing" or "exploring" end
     return "busy"
 end, function(command)
@@ -131,7 +148,8 @@ end
 local function worker()
     while true do
         local _, action, set_home = os.pullEvent("controller_action")
-        program = action == "scan" and "World explorer" or action == "mine" and "Mine" or action
+        program = action == "scan" and "World explorer" or action == "mine" and "Mine"
+            or action == "stationary_scan" and "Geo Scanner" or action
         local ok, success, reason = pcall(function()
             if action == "scan" then
                 if active_connection and network.connection_token() ~= active_connection then
@@ -153,6 +171,11 @@ local function worker()
                 if active_connection ~= network.connection_token()
                     or active_equipment.expires_at_ms <= os.epoch("utc") then return "expired" end
                 return equipment.equip(active_equipment)
+            elseif action == "stationary_scan" then
+                return stationary_scan(active_stationary_scan, function()
+                    return not stopping and not quitting and not mine.reserved()
+                        and active_connection == network.connection_token()
+                end)
             else
                 if active_manual and (active_connection ~= network.connection_token() or not manual.active()) then
                     return false, "Manual control expired before execution"
@@ -164,11 +187,17 @@ local function worker()
         if not ok then logger.error(success) end
         local completed = active_manual
         local completed_equipment = active_equipment
+        local completed_scan = active_stationary_scan
         busy, program, active_action, active_connection = false, "Idle", nil, nil
-        active_manual, active_equipment = nil, nil
+        active_manual, active_equipment, active_stationary_scan = nil, nil, nil
         if completed then os.queueEvent("controller_manual_done", completed, ok, success, reason) end
         if completed_equipment then
             os.queueEvent("controller_equipment_done", completed_equipment.request_id, ok and success or "error")
+        end
+        if completed_scan then
+            local id = completed_scan.request_id
+            os.queueEvent("controller_stationary_scan_done", id,
+                ok and success or { request_id = id, status = "error" })
         end
     end
 end
