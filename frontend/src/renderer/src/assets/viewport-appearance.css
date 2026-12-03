@@ -91,10 +91,87 @@
   grid-template-columns: subgrid;
 }
 
-.world-sky-colors input[type='color'] {
+.world-sky-swatch {
   height: 26px;
-  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
   cursor: pointer;
+}
+
+.world-sky-picker {
+  box-sizing: border-box;
+  width: min(240px, var(--radix-popover-content-available-width));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--fg);
+  background: var(--panel-bg);
+  box-shadow: 0 6px 20px #0006;
+  z-index: 90;
+  font:
+    12px/1.4 system-ui,
+    sans-serif;
+}
+
+.world-sky-picker-area,
+.world-sky-picker-track {
+  position: relative;
+  width: 100%;
+  border-radius: 4px;
+  touch-action: none;
+}
+
+.world-sky-picker-area {
+  height: 125px;
+}
+
+.world-sky-picker-track {
+  height: 18px;
+}
+
+.world-sky-picker-thumb {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px black;
+}
+
+.world-sky-picker-track .world-sky-picker-thumb {
+  top: 50%;
+}
+
+.world-sky-picker-thumb[data-focus-visible] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.world-sky-picker-rgb {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.world-sky-picker-field {
+  display: grid;
+  gap: 3px;
+}
+
+.world-sky-picker input,
+.world-sky-picker button {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--fg);
+  background: var(--input-bg);
+  font: inherit;
 }
 
 .world-lighting-settings .world-fluid-animation {

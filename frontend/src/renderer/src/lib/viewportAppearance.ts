@@ -2,8 +2,9 @@ export const viewportModes = ['colors', 'textures', 'lighting', 'skybox'] as con
 export type ViewportMode = (typeof viewportModes)[number]
 
 export const skyPhases = ['dawn', 'day', 'dusk', 'night'] as const
-type SkyPhase = (typeof skyPhases)[number]
+export type SkyPhase = (typeof skyPhases)[number]
 export type SkyColors = Record<SkyPhase, { horizon: string; zenith: string }>
+export const skyPreviewHours: Record<SkyPhase, number> = { dawn: 6, day: 12, dusk: 18, night: 0 }
 
 export const defaultSkyColors: SkyColors = {
   dawn: { horizon: '#ba928a', zenith: '#1d3559' },

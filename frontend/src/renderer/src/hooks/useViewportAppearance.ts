@@ -1,11 +1,16 @@
 import { createContext, useCallback, useMemo, useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import { parseViewportAppearance } from '../lib/viewportAppearance'
-import type { ViewportAppearanceSettings } from '../lib/viewportAppearance'
+import type { SkyPhase, ViewportAppearanceSettings } from '../lib/viewportAppearance'
+
+type SkyPreview = { phase: SkyPhase; position: 'horizon' | 'zenith' }
 
 interface ViewportAppearance {
   settings: ViewportAppearanceSettings
   update: (changes: Partial<ViewportAppearanceSettings>) => void
   lookAtSky?: () => void
+  skyPreview: SkyPreview | null
+  setSkyPreview: Dispatch<SetStateAction<SkyPreview | null>>
 }
 
 export const ViewportAppearanceContext = createContext<ViewportAppearance | null>(null)
@@ -24,6 +29,7 @@ export function useViewportAppearance(
     }
   }, [key])
   const [current, setCurrent] = useState<{ key: string; settings: ViewportAppearanceSettings }>()
+  const [skyPreview, setSkyPreview] = useState<SkyPreview | null>(null)
   const settings = current?.key === key ? current.settings : saved
   const update = useCallback(
     (changes: Partial<ViewportAppearanceSettings>): void => {
@@ -37,5 +43,8 @@ export function useViewportAppearance(
     },
     [key, settings]
   )
-  return useMemo(() => ({ settings, update }), [settings, update])
+  return useMemo(
+    () => ({ settings, update, skyPreview, setSkyPreview }),
+    [settings, update, skyPreview]
+  )
 }

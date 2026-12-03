@@ -1,11 +1,14 @@
-import { useContext } from 'react'
+import { useContext, useEffect } from 'react'
 import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
 import { defaultSkyColors, isFixedTime, skyPhases } from '../lib/viewportAppearance'
+import { SkyColorPicker } from './SkyColorPicker'
 
 const phaseLabels = { dawn: 'Dawn', day: 'Day', dusk: 'Dusk', night: 'Night' }
 
 export function WorldLightingSettings(): React.JSX.Element | null {
   const viewport = useContext(ViewportAppearanceContext)
+  const setSkyPreview = viewport?.setSkyPreview
+  useEffect(() => () => setSkyPreview?.(null), [setSkyPreview])
   if (!viewport) return null
   const { mode, timeSource, fixedTime, skyColors, animateFluids } = viewport.settings
 
@@ -56,16 +59,26 @@ export function WorldLightingSettings(): React.JSX.Element | null {
           <div className="world-sky-color-row" key={phase}>
             <span>{phaseLabels[phase]}</span>
             {(['horizon', 'zenith'] as const).map((position) => (
-              <input
+              <SkyColorPicker
                 key={position}
-                type="color"
-                aria-label={`${phaseLabels[phase]} ${position === 'horizon' ? 'horizon' : 'overhead'} color`}
-                value={skyColors[phase][position]}
-                onChange={(event) =>
+                label={`${phaseLabels[phase]} ${position === 'horizon' ? 'horizon' : 'overhead'} color`}
+                color={skyColors[phase][position]}
+                open={
+                  viewport.skyPreview?.phase === phase && viewport.skyPreview.position === position
+                }
+                onOpenChange={(open) =>
+                  viewport.setSkyPreview((current) => {
+                    if (open) return { phase, position }
+                    return current?.phase === phase && current.position === position
+                      ? null
+                      : current
+                  })
+                }
+                onColorChange={(color) =>
                   viewport.update({
                     skyColors: {
                       ...skyColors,
-                      [phase]: { ...skyColors[phase], [position]: event.currentTarget.value }
+                      [phase]: { ...skyColors[phase], [position]: color }
                     }
                   })
                 }
@@ -74,7 +87,7 @@ export function WorldLightingSettings(): React.JSX.Element | null {
           </div>
         ))}
       </div>
-      <p>Colors blend throughout the day in Skybox mode.</p>
+      <p>Opening a picker previews that time of day. Your lighting time stays the same.</p>
       <button type="button" onClick={() => viewport.update({ skyColors: defaultSkyColors })}>
         Reset sky colors
       </button>

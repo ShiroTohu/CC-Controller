@@ -10,7 +10,7 @@ import { BlockHover } from './BlockHover'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { ViewportLighting } from './ViewportLighting'
 import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
-import { daylightAt, viewportLightTime } from '../lib/viewportAppearance'
+import { daylightAt, skyPreviewHours, viewportLightTime } from '../lib/viewportAppearance'
 import { Turtle } from './Turtle'
 import { DeviceExplorer } from './DeviceExplorer'
 import { TurtleLogPanel } from './TurtleLogPanel'
@@ -283,6 +283,7 @@ function Map({
     appearance.settings,
     world.status === 'live' ? liveGameTime : null
   )
+  const previewTime = appearance.skyPreview ? skyPreviewHours[appearance.skyPreview.phase] : null
   const lookAtSky = useCallback(() => {
     const { sun } = daylightAt(lightingTime)
     const side = sun[1] < 0 ? -1 : 1
@@ -344,8 +345,8 @@ function Map({
             }}
           >
             <ViewportLighting
-              mode={appearance.settings.mode}
-              hours={lightingTime}
+              mode={previewTime === null ? appearance.settings.mode : 'skybox'}
+              hours={previewTime ?? lightingTime}
               skyColors={appearance.settings.skyColors}
             />
             <WorldGrid />
