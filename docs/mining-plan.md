@@ -8,7 +8,9 @@ Shulker packing and temporary tool swaps are not implemented.
 ## Mining viewport follow-up
 
 These are design notes for the next UI changes. The current preview still uses
-the first-release controls below.
+the first-release controls below. See the
+[viewport implementation plan](mining-viewport-implementation.md) for delivery,
+contracts, and implementation defaults.
 
 - **Cube overlays:** Draw mining cubes with a red outline and a translucent red
   fill. Add parallel diagonal hatch lines in the same red as the outline.
