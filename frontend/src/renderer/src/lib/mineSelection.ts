@@ -1,6 +1,7 @@
 import { blockIndex, indexedBlock } from './blockStore.ts'
 import type { BlockData } from '../components/BlockData'
 import type {
+  MiningBox,
   MiningEdge,
   MiningFace,
   MiningGeometry,
@@ -309,10 +310,48 @@ export function withMiningDraftShapes(draft: MiningDraft, shapes: MiningShape[])
   return { ...draft, shapes, previousShapes: draft.shapes }
 }
 
+/** A Loop Cut retains the source ID on its first slab. Rejoining must not drop a child's restriction. */
+export function miningDraftUndoConflict(draft: MiningDraft): boolean {
+  if (!draft.previousShapes) return false
+  const previous = new Map(draft.previousShapes.map((shape) => [shape.id, shape]))
+  const children = draft.shapes.filter(
+    (shape): shape is MiningShape & { geometry: MiningBox; block_types: string[] } =>
+      !previous.has(shape.id) && shape.geometry.kind === 'box' && shape.block_types !== null
+  )
+  if (!children.length) return false
+  return draft.shapes.some((shape) => {
+    const original = previous.get(shape.id)?.geometry
+    const first = shape.geometry
+    if (original?.kind !== 'box' || first.kind !== 'box') return false
+    const axes = MINE_AXES.filter((axis) => first.upper[axis] !== original.upper[axis])
+    if (axes.length !== 1 || MINE_AXES.some((axis) => first.lower[axis] !== original.lower[axis]))
+      return false
+    const [cut] = axes
+    return children.some(
+      ({ geometry, block_types }) =>
+        geometry.lower[cut] > first.upper[cut] &&
+        geometry.upper[cut] <= original.upper[cut] &&
+        MINE_AXES.every(
+          (axis) =>
+            axis === cut ||
+            (geometry.lower[axis] === original.lower[axis] &&
+              geometry.upper[axis] === original.upper[axis])
+        ) &&
+        (shape.block_types === null ||
+          shape.block_types.some((type) => !block_types.includes(type)))
+    )
+  })
+}
+
 export function undoMiningDraftGeometry(draft: MiningDraft): MiningDraft {
-  if (!draft.previousShapes) return draft
+  if (!draft.previousShapes || miningDraftUndoConflict(draft)) return draft
   const { previousShapes, ...rest } = draft
-  return { ...rest, shapes: previousShapes }
+  const current = new Map(draft.shapes.map((shape) => [shape.id, shape]))
+  const shapes = previousShapes.map((previous) => {
+    const live = current.get(previous.id)
+    return live ? { ...previous, block_types: live.block_types } : previous
+  })
+  return { ...rest, shapes }
 }
 
 function record(value: unknown): value is Record<string, unknown> {
