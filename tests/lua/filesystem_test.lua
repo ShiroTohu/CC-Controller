@@ -100,3 +100,62 @@ assert(#chunks == 1 and chunks[1].data_hex == "" and chunks[1].size == 0)
 fs.open = function() return {read=function() error("removed disk") end,close=function()closed=closed+1 end} end
 assert(read()[1].status == "unavailable")
 print("File reads passed: credential denial, bounded snapshots/chunks, empty files, expiry and closing handles on errors")
+
+local disk = { [""] = true, ["/"] = true, ["/rom"] = true, ["/disk"] = true, ["/startup.lua"] = "protected" }
+local fail_replace = false
+fs = {
+    combine = function(path) return path:sub(2) end,
+    exists = function(path) return disk[path] ~= nil end,
+    isDir = function(path) return disk[path] == true end,
+    isReadOnly = function(path) return path:sub(1, 5) == "/rom/" end,
+    getDrive = function(path) return path == "/disk" and "disk" or "hdd" end,
+    makeDir = function(path) disk[path] = true end,
+    move = function(from, to)
+        assert(disk[from] ~= nil and disk[to] == nil)
+        if fail_replace and from:match("%.tmp$") then error("disk write failed") end
+        disk[to], disk[from] = disk[from], nil
+    end,
+    delete = function(path) disk[path] = nil end,
+    open = function(path, mode)
+        if mode == "rb" then
+            return { read = function(limit) return disk[path]:sub(1, limit) end, close = function() end }
+        end
+        assert(mode == "wb")
+        disk[path] = ""
+        return { write = function(content) disk[path] = content end, close = function() end }
+    end,
+}
+local editor = browser.editor()
+local function edit(action, path, extra)
+    local command = { request_id = string.rep("b", 32), expires_at_ms = 2000, action = action, path = path }
+    for key, value in pairs(extra or {}) do command[key] = value end
+    local result = editor(command)
+    return result and result.status
+end
+assert(edit("create_folder", "/", { name = "work" }) == "ok")
+assert(edit("create_file", "/work", { name = "new.lua" }) == "ok")
+assert(edit("create_file", "/work", { name = "new.lua" }) == "exists")
+assert(edit("rename", "/work/new.lua", { name = "edit.lua" }) == "ok")
+assert(disk["/work/edit.lua"] == "" and not disk["/work/new.lua"])
+assert(edit("rename", "/startup.lua", { name = "moved" }) == "forbidden")
+assert(edit("rename", "/disk", { name = "disk-copy" }) == "forbidden")
+assert(edit("create_file", "/work", { name = "CREDENTIALS.json" }) == "forbidden")
+assert(edit("create_file", "/work", { name = "../x" }) == "forbidden")
+assert(edit("create_file", "/missing", { name = "x" }) == "missing")
+
+local path = "/work/edit.lua"
+local first = { offset = 0, content = string.rep("78", 2048), previous = "", final = false }
+local last = { offset = 2048, content = "e29883", previous = "", final = true }
+assert(edit("save", path, first) == nil and disk[path] == "")
+assert(edit("save", path, last) == "ok" and disk[path] == string.rep("x", 2048) .. decode(last.content))
+assert(edit("save", path, { offset = 0, content = "61", previous = "", final = true }) == "conflict")
+assert(edit("save", path, first) == nil)
+assert(edit("save", path, { offset = 4096, content = "", previous = "", final = true }) == "unavailable")
+disk[path] = "original"
+fail_replace = true
+assert(edit("save", path, { offset = 0, content = "61", previous = "6f726967696e616c", final = true }) == "unavailable")
+assert(disk[path] == "original" and not disk["/work/.cc-editor-" .. string.rep("b", 32) .. ".tmp"])
+assert(edit("delete", "/work") == "forbidden" and disk[path] == "original")
+assert(edit("delete", "/startup.lua") == "forbidden" and disk["/startup.lua"] == "protected")
+assert(edit("delete", path) == "ok" and disk[path] == nil)
+print("File edits passed: create, rename, delete, protected paths, chunk assembly, stale saves and rollback")

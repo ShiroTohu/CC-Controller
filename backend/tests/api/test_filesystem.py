@@ -14,7 +14,7 @@ from tests.conftest import TEST_HASH, TEST_PASSWORD
 URL = "/api/v1/computers/77/directory?world_id=1&dimension=minecraft:overworld"
 
 
-def register(socket, supported=True, readable=False):
+def register(socket, supported=True, readable=False, editable=False):
     socket.send_json(
         {
             "message": "register",
@@ -25,6 +25,7 @@ def register(socket, supported=True, readable=False):
                 "direction": "north",
                 **({"filesystem": 1} if supported else {}),
                 **({"file_read": 1} if readable else {}),
+                **({"file_edit": 1} if editable else {}),
             },
         }
     )
@@ -104,7 +105,12 @@ def test_offline_legacy_scope_and_csrf(client, session):
 
 
 @pytest.mark.parametrize(
-    "endpoint, body", [("directory", {}), ("file", {"path": "/main.lua"})]
+    "endpoint, body",
+    [
+        ("directory", {}),
+        ("file", {"path": "/main.lua"}),
+        ("file/edit", {"action": "create_file", "path": "/", "name": "new.lua"}),
+    ],
 )
 def test_shared_control_does_not_grant_filesystem_access(
     client, session, endpoint, body
@@ -143,6 +149,100 @@ def test_shared_control_does_not_grant_filesystem_access(
 
 def test_login_required(anonymous_client):
     assert anonymous_client.post(URL, json={}).status_code == 401
+
+
+def test_file_edits_use_live_capability_and_bounded_save_frames(client):
+    url = URL.replace("/directory?", "/file/edit?")
+    previous = "é" * 32768
+    content = "☃" * 21000
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as workers:
+        register(socket, readable=True)
+        create = {"action": "create_file", "path": "/", "name": "new.lua"}
+        assert client.post(url, json=create).status_code == 409
+        register(socket, readable=True, editable=True)
+        request = workers.submit(client.post, url, json=create)
+        command = socket.receive_json()
+        assert command["message"] == "file_edit"
+        assert {key: command["data"][key] for key in create} == create
+        socket.send_json(
+            {
+                "message": "file_edit_result",
+                "data": {"request_id": command["data"]["request_id"], "status": "ok"},
+            }
+        )
+        assert request.result(timeout=6).status_code == 204
+
+        request = workers.submit(
+            client.post,
+            url,
+            json={
+                "action": "save",
+                "path": "/new.lua",
+                "content": content,
+                "previous": previous,
+            },
+        )
+        frames = []
+        for offset in range(0, 65536, 2048):
+            packet = socket.receive_json()
+            assert packet["message"] == "file_edit"
+            frame = packet["data"]
+            assert frame["offset"] == offset and frame["path"] == "/new.lua"
+            assert len(frame["content"]) <= 4096 and len(frame["previous"]) <= 4096
+            assert frame["final"] is (offset == 65536 - 2048)
+            frames.append(frame)
+        request_id = frames[0]["request_id"]
+        assert all(frame["request_id"] == request_id for frame in frames)
+        assert (
+            b"".join(bytes.fromhex(f["previous"]) for f in frames).decode() == previous
+        )
+        assert b"".join(bytes.fromhex(f["content"]) for f in frames).decode() == content
+        socket.send_json(
+            {
+                "message": "file_edit_result",
+                "data": {"request_id": request_id, "status": "conflict"},
+            }
+        )
+        response = request.result(timeout=6)
+        assert response.status_code == 409 and "since it was opened" in response.text
+        request = workers.submit(
+            client.post, url, json={"action": "delete", "path": "/new.lua"}
+        )
+        command = socket.receive_json()
+        assert command["message"] == "file_edit"
+        assert command["data"]["action"] == "delete"
+        assert command["data"]["path"] == "/new.lua" and "name" not in command["data"]
+        socket.send_json(
+            {
+                "message": "file_edit_result",
+                "data": {"request_id": command["data"]["request_id"], "status": "ok"},
+            }
+        )
+        assert request.result(timeout=6).status_code == 204
+
+
+@pytest.mark.parametrize(
+    ("edit", "status"),
+    [
+        ({"action": "create_file", "path": "/", "name": "dir/file"}, 422),
+        ({"action": "create_file", "path": "/", "name": "main.lua "}, 422),
+        ({"action": "create_file", "path": "/", "name": "credent?ials.json"}, 422),
+        ({"action": "create_file", "path": "/disk", "name": "CREDENTIALS.json"}, 403),
+        ({"action": "rename", "path": "/controller", "name": "other"}, 403),
+        ({"action": "rename", "path": "/notes.lua", "name": "MAIN.LUA"}, 403),
+        ({"action": "delete", "path": "/"}, 422),
+        ({"action": "delete", "path": "/startup.lua"}, 403),
+        (
+            {"action": "save", "path": "/a", "content": "💾" * 16385, "previous": ""},
+            422,
+        ),
+    ],
+)
+def test_file_edits_reject_invalid_or_protected_paths(client, edit, status):
+    with device_connect(client, 77) as socket:
+        register(socket, editable=True)
+        response = client.post(URL.replace("/directory?", "/file/edit?"), json=edit)
+        assert response.status_code == status
 
 
 @pytest.mark.parametrize(

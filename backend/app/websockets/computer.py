@@ -17,7 +17,7 @@ from app.core.database import get_engine
 from app.core.logging import get_logger
 from app.core.observability import observed
 from app.schemas.program import ProgramResultMessage
-from app.schemas.filesystem import DirectoryResult, FileChunk
+from app.schemas.filesystem import DirectoryResult, FileChunk, FileEditResult
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.services.observations import store_observation
@@ -60,6 +60,7 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 "program_control",
                 "filesystem",
                 "file_read",
+                "file_edit",
                 "game_time",
             }
         }
@@ -185,6 +186,9 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     computer_manager.set_file_read(
                         id, websocket, registration.file_read == 1
                     )
+                    computer_manager.set_file_edit(
+                        id, websocket, registration.file_edit == 1
+                    )
                     computer_manager.set_filesystem(
                         id, websocket, registration.filesystem == 1
                     )
@@ -247,6 +251,10 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                 elif kind == "file_result":
                     computer_manager.acknowledge_file(
                         id, websocket, FileChunk.model_validate(data)
+                    )
+                elif kind == "file_edit_result":
+                    computer_manager.acknowledge_file_edit(
+                        id, websocket, FileEditResult.model_validate(data)
                     )
                 elif kind == "directory_result":
                     result = DirectoryResult.model_validate(data)

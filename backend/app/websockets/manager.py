@@ -7,6 +7,7 @@ from typing import Dict
 from fastapi import HTTPException, WebSocket
 from starlette.websockets import WebSocketDisconnect
 from app.core.logging import get_logger
+from app.schemas.filesystem import NamedFileEdit, SaveFile
 
 logger = get_logger(__name__)
 PROGRAM_ACK_SECONDS = 5
@@ -27,6 +28,105 @@ class ComputerConnectionManager:
         self._directory_pending = {}
         self._file_read = set()
         self._file_pending = {}
+        self._file_edit = set()
+        self._file_edit_pending = {}
+
+    def set_file_edit(self, computer_id, websocket, supported):
+        if self.get_connection(computer_id) is websocket:
+            if supported:
+                self._file_edit.add(computer_id)
+            else:
+                self._file_edit.discard(computer_id)
+
+    def acknowledge_file_edit(self, computer_id, websocket, result):
+        pending = self._file_edit_pending.get(computer_id)
+        if pending and self.get_connection(computer_id) is websocket:
+            connection, request_id, future = pending
+            if (
+                connection is websocket
+                and result.request_id == request_id
+                and not future.done()
+            ):
+                future.set_result(result.status)
+
+    async def request_file_edit(self, computer_id, edit):
+        websocket = self.get_connection(computer_id)
+        if websocket is None:
+            raise HTTPException(409, "Turtle is offline; changes are not queued")
+        if computer_id not in self._file_edit:
+            raise HTTPException(409, "Update the turtle controller to edit files")
+        if computer_id in self._file_edit_pending:
+            raise HTTPException(409, "Another file change is in progress")
+        request_id = uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        pending = (websocket, request_id, future)
+        self._file_edit_pending[computer_id] = pending
+        command = {
+            "request_id": request_id,
+            "action": edit.action,
+            "path": edit.path,
+            "expires_at_ms": int((time() + DIRECTORY_ACK_SECONDS) * 1000),
+        }
+        try:
+            async with asyncio.timeout(DIRECTORY_ACK_SECONDS):
+                if isinstance(edit, SaveFile):
+                    content = edit.content.encode("utf-8")
+                    previous = edit.previous.encode("utf-8")
+                    size = max(len(content), len(previous))
+                    # Keep each frame below 16 KiB, including both versions of the text.
+                    for offset in range(0, max(1, size), 2048):
+                        if (
+                            self.get_connection(computer_id) is not websocket
+                            or future.done()
+                        ):
+                            break
+                        end = offset + 2048
+                        await websocket.send_json(
+                            {
+                                "message": "file_edit",
+                                "data": {
+                                    **command,
+                                    "offset": offset,
+                                    "content": content[offset:end].hex(),
+                                    "previous": previous[offset:end].hex(),
+                                    "final": end >= size,
+                                },
+                            }
+                        )
+                else:
+                    if isinstance(edit, NamedFileEdit):
+                        command["name"] = edit.name
+                    await websocket.send_json({"message": "file_edit", "data": command})
+                status = await future
+            if status is None or self.get_connection(computer_id) is not websocket:
+                raise HTTPException(
+                    503, "Turtle connection changed; refresh to check the result"
+                )
+            if status == "forbidden":
+                raise HTTPException(403, "This path cannot be changed")
+            if status != "ok":
+                raise HTTPException(
+                    409,
+                    {
+                        "expired": "File change expired; try again",
+                        "exists": "That name is already in use",
+                        "missing": "File or parent folder no longer exists",
+                        "conflict": "The file changed on the turtle since it was opened",
+                    }.get(status, "The turtle could not change this file"),
+                )
+        except TimeoutError:
+            raise HTTPException(
+                504, "Turtle did not confirm the change; refresh to check the result"
+            )
+        except (OSError, RuntimeError, WebSocketDisconnect):
+            raise HTTPException(
+                503, "Turtle connection unavailable; refresh to check the result"
+            )
+        finally:
+            if self._file_edit_pending.get(computer_id) is pending:
+                self._file_edit_pending.pop(computer_id, None)
+            if not future.done():
+                future.cancel()
 
     def set_file_read(self, computer_id, websocket, supported):
         if self.get_connection(computer_id) is websocket:
@@ -139,9 +239,14 @@ class ComputerConnectionManager:
         return {
             "filesystem": computer_id in self._filesystem,
             "file_read": computer_id in self._file_read,
+            "file_edit": computer_id in self._file_edit,
         }
 
     def _cancel_directory(self, computer_id):
+        self._file_edit.discard(computer_id)
+        editing = self._file_edit_pending.pop(computer_id, None)
+        if editing and not editing[2].done():
+            editing[2].set_result(None)
         self._file_read.discard(computer_id)
         reading = self._file_pending.pop(computer_id, None)
         if reading and not reading[2].done():

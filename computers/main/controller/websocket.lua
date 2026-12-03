@@ -224,6 +224,8 @@ function network.run()
                     data.program_control = program_handler and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1
+                    data.file_edit = filesystem.editor and 1 or nil
+                    local edit_file
                     send("register", data)
                     parallel.waitForAny(function()
                         while true do
@@ -247,6 +249,12 @@ function network.run()
                                         filesystem.read(message.data, function(result)
                                             send("file_result", result, { unicode_strings = true })
                                         end)
+                                    end
+                                elseif message.message == "file_edit" then
+                                    if registered and filesystem.editor then
+                                        edit_file = edit_file or filesystem.editor()
+                                        local result = edit_file(message.data)
+                                        if result then send("file_edit_result", result) end
                                     end
                                 elseif message.message == "directory_list" then
                                     if registered then

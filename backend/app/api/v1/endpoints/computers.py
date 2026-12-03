@@ -23,8 +23,11 @@ from app.schemas.program import (
 from app.schemas.filesystem import (
     DirectoryQuery,
     DirectoryResult,
+    FileEdit,
     FileQuery,
     FileResponse,
+    NamedFileEdit,
+    protected_path,
 )
 from app.schemas.telemetry import EquipmentEquipRequest, EquipmentLockRequest
 from app.websockets.manager import computer_manager
@@ -144,6 +147,27 @@ async def read_file(
     if row is None or row.owner_id != scope.user.id:
         raise HTTPException(403, "Turtle access changed while loading the file")
     return result
+
+
+@router.post("/{computer_id}/file/edit", status_code=204)
+async def edit_file(
+    computer_id: int, data: FileEdit, session: SessionDep, scope: RequestScope
+):
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "Turtle not found")
+    if row.owner_id != scope.user.id:
+        raise HTTPException(403, "Only the turtle owner can edit its files")
+    if row.type != "turtle":
+        raise HTTPException(409, "File editing is only supported on turtles")
+    destination = data.destination if isinstance(data, NamedFileEdit) else data.path
+    if protected_path(data.path) or protected_path(destination):
+        raise HTTPException(403, "Controller and read-only system files cannot be changed")
+    rate_limits.consume(("file-edit-user", scope.user.id), 30, burst=8)
+    rate_limits.consume(("file-edit-device", row.id), 30, burst=8)
+    await computer_manager.request_file_edit(row.id, data)
+    audit(session, "turtle_file_" + data.action, scope.user, row.id)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/{computer_id}/directory", response_model=DirectoryResult)
