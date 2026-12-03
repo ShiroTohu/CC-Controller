@@ -9,6 +9,10 @@ from app.schemas.filesystem import FILE_LIMIT
 FILE_EDIT_ROUTE = re.compile(r"/api/v1/computers/[0-9]+/file/edit/?")
 # Saving sends the old and new text. JSON may spend six bytes escaping one byte.
 FILE_EDIT_BODY_LIMIT = 2 * FILE_LIMIT * 6 + 4096
+STATIONARY_SCAN_ROUTE = re.compile(r"/api/v1/mining/search/scan/?")
+# A browser scan can submit 16,384 runs and 256 ore types. The controller
+# receives a separate, compact representation.
+STATIONARY_SCAN_BODY_LIMIT = 2 * 1024 * 1024
 
 
 class RequestBodyLimit:
@@ -18,10 +22,16 @@ class RequestBodyLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
             return await self.app(scope, receive, send)
-        file_edit = scope["method"] == "POST" and FILE_EDIT_ROUTE.fullmatch(
-            scope["path"]
-        )
-        limit = FILE_EDIT_BODY_LIMIT if file_edit else 16384
+        path = scope["path"]
+        if scope["method"] == "POST" and FILE_EDIT_ROUTE.fullmatch(path):
+            limit, detail = FILE_EDIT_BODY_LIMIT, "File edit request is too large"
+        elif scope["method"] == "POST" and STATIONARY_SCAN_ROUTE.fullmatch(path):
+            limit, detail = (
+                STATIONARY_SCAN_BODY_LIMIT,
+                "Stationary scan request exceeds 2 MiB",
+            )
+        else:
+            limit, detail = 16384, "Request exceeds 16 KiB"
         body = bytearray()
         try:
             async with asyncio.timeout(10):
@@ -31,11 +41,6 @@ class RequestBodyLimit:
                         return
                     chunk = event.get("body", b"")
                     if len(body) + len(chunk) > limit:
-                        detail = (
-                            "File edit request is too large"
-                            if file_edit
-                            else "Request exceeds 16 KiB"
-                        )
                         return await JSONResponse({"detail": detail}, status_code=413)(
                             scope, receive, send
                         )
