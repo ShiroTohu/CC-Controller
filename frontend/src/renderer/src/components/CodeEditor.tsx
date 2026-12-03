@@ -26,17 +26,26 @@ const extensions = [
   )
 ]
 
-/** Local scratchpad or read-only turtle preview; never uploads or executes. */
 export default function CodeEditor({
   code,
   onChange,
   path,
-  onCloseFile
+  onCloseFile,
+  onSave,
+  dirty,
+  saving,
+  opening,
+  saveError
 }: {
   code: string
   onChange: (code: string) => void
   path?: string
   onCloseFile?: () => void
+  onSave?: () => void
+  dirty?: boolean
+  saving?: boolean
+  opening?: boolean
+  saveError?: string
 }): React.JSX.Element {
   const { theme } = useTheme()
   const editorTheme = useMemo(
@@ -73,6 +82,7 @@ export default function CodeEditor({
     [theme]
   )
   const filename = path || 'untitled.lua'
+  const readOnly = !!path && (!onSave || !!opening)
   return (
     <div className="code-editor-root">
       <header className="code-editor-header">
@@ -81,19 +91,35 @@ export default function CodeEditor({
           {filename}
         </strong>
         <span>
-          {path ? 'Turtle file · read-only' : 'Local scratchpad · not saved or sent to a turtle'}
+          {path
+            ? onSave
+              ? dirty
+                ? 'Turtle file · unsaved changes'
+                : 'Turtle file'
+              : 'Turtle file · read-only'
+            : 'Local scratchpad · not saved or sent to a turtle'}
         </span>
+        {onSave && (
+          <button type="button" onClick={onSave} disabled={!dirty || saving || opening}>
+            {saving ? 'Saving…' : 'Save'}
+          </button>
+        )}
         {path && (
-          <button type="button" onClick={onCloseFile}>
+          <button type="button" onClick={onCloseFile} disabled={saving}>
             Back to scratchpad
           </button>
         )}
       </header>
+      {saveError && (
+        <p className="turtle-files-message" role="alert">
+          {saveError}
+        </p>
+      )}
       <div className="code-editor-host">
         <CodeMirror
           value={code}
-          readOnly={!!path}
-          editable={!path}
+          readOnly={readOnly}
+          editable={!readOnly}
           autoFocus={!!path}
           onChange={onChange}
           height="100%"

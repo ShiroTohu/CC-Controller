@@ -304,8 +304,11 @@ function Map({
           active={workspaceView === 'code-editor'}
           source={fileSource}
           onOpenFile={(path) => void turtleFile.open(path)}
+          onRename={turtleFile.rename}
+          onDelete={turtleFile.deleted}
           openedPath={turtleFile.file?.path}
           openingFile={turtleFile.loading}
+          savingFile={turtleFile.saving}
           fileError={turtleFile.error}
         />
       }
@@ -387,6 +390,11 @@ function Map({
           onLoadingChange={setEditorLoading}
           file={turtleFile.file}
           onCloseFile={turtleFile.close}
+          onChangeFile={turtleFile.change}
+          onSaveFile={() => void turtleFile.save()}
+          savingFile={turtleFile.saving}
+          openingFile={turtleFile.loading}
+          saveError={turtleFile.saveError}
         />
         <ViewportLoading
           loading={

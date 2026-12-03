@@ -33,20 +33,24 @@ Kanagawa theme. Tab leaves the editor rather than trapping keyboard focus.
   divider to resize; keyboard Left/Right arrows also work (Shift for larger
   steps). Double-click the divider or press Home to reset. Width is kept during
   view switches and clamped on smaller windows to leave space for the editor.
-  Select a turtle in the device explorer to list its live filesystem. Expand folders on demand; **Load
-  more** pages through larger directories, and **Refresh** reloads from the root.
-  Folder buttons support keyboard Tab and Enter/Space. This panel uses the same
-  Kanagawa colors as the editor.
+  Select a turtle in the device explorer to list its live filesystem. Expand
+  folders on demand; **Load more** pages through larger directories, and
+  **Refresh** reloads from the root. **Add file** and **Create folder** open an
+  inline name field: Enter confirms, Escape cancels. The right-click menu offers
+  the same actions for a folder, plus **Rename** for an entry. **Delete file**
+  removes the open file from the toolbar, or the clicked file from the context
+  menu, after confirmation. **Hide system files** appears below the separator.
 - File browsing is **owner-only**, even when turtle visibility or control is
   shared. Offline, unselected, and older-controller states explain what is needed.
   Changing turtles/worlds or losing the connection clears the displayed files;
   late replies from the previous selection are ignored. Nothing is persisted in
   browser storage, server tables, or telemetry broadcasts.
 - Listings expose **names and file/directory types only**. Click a file (or press
-  Enter/Space on its row) to fetch its contents into a focused, **read-only**
-  CodeMirror preview. Its path appears in the editor header and its row is
+  Enter/Space on its row) to open it in CodeMirror. Changes stay in the editor
+  until you click **Save**. A save is rejected if the file changed on the turtle
+  since you opened it. Its path appears in the editor header and its row is
   highlighted. **Back to scratchpad** returns to the same local editor instance,
-  preserving unsaved text and undo history. Reads never overwrite the scratchpad.
+  preserving unsaved text and undo history.
   Failed reads leave the previous document intact and display an error. Changing
   turtles/worlds, losing the connection, logout, or account changes clear the
   preview; late replies cannot reopen an old turtle's file.
@@ -55,14 +59,15 @@ Kanagawa theme. Tab leaves the editor rather than trapping keyboard focus.
 - File previews support **UTF-8 text up to 64 KiB**, including empty files.
   Binary/non-UTF-8 files and larger files report an error. `credentials.json`
   (case-insensitive, in any directory) is denied by both backend and turtle so
-  controller enrollment secrets cannot be exposed through the editor. Previews
-  are memory-only and are never broadcast, saved in server tables, or cached by
-  the browser. No file saving, device upload, deletion, or execution is provided.
-  File → Save As / Import still manage **world backups**, not editor files.
+  controller enrollment secrets cannot be exposed through the editor. Controller
+  files and the ROM remain read-only. Open files and unsaved edits are kept in
+  memory. Saving does not execute the file. File → Save As / Import still
+  manage **world backups**.
 
 Deploy the updated backend and rebuild the frontend. Manually update the turtle
-controller (including `controller/filesystem.lua`) to enable file browsing; old
-controllers keep working without it. No database migration is needed. The
+controller (including `controller/filesystem.lua`) to enable file editing. Older
+controllers can still browse and open files if they support those operations.
+No database migration is needed. The
 application stack is not automatically restarted by this change.
 
 The authenticated, CSRF-protected endpoint is
@@ -86,12 +91,17 @@ request/connection identity, path, offsets and total size before returning any
 text, and sets `Cache-Control: no-store`. Reads expire/time out after five seconds;
 one read may be pending per turtle and requests are never queued while offline.
 
+`POST /api/v1/computers/{id}/file/edit` uses the same world/dimension scope and
+owner check. Turtles that advertise `file_edit: 1` accept create, rename, delete,
+and save requests; save text travels in bounded WebSocket frames. Only one edit
+is in flight per turtle, and file contents are never stored on the server.
+
 `tests/frontend/code-editor-smoke.mjs` uses synthetic data to check replacement
 of the viewport, editing/history, view/world switching, theme/mobile layout,
 retained canvas identity, and clearing account drafts on logout.
 `tests/frontend/file-tree-smoke.mjs` checks lazy folders, paging, keyboard access,
-refresh/retry, click/keyboard file opening, focus, preview errors, late responses,
-owner/offline states, Strict Mode, mobile sizing,
-and editor retention. Backend and mocked Lua protocol tests cover authorization,
-validation, credential protection, expiry, disconnects, and bounded listings/reads. Actual in-game
-CC:Tweaked behavior still needs verification.
+refresh/retry, file opening, inline create/rename, save conflicts, deletion, late
+responses, owner/offline states, and mobile sizing. Backend and mocked Lua
+protocol tests cover authorization, validation, credential protection, expiry,
+disconnects, and bounded reads and saves. Actual in-game CC:Tweaked behavior
+still needs verification.

@@ -17,59 +17,90 @@
       import { useTurtleFile } from '../src/hooks/useTurtleFile'
       import '../src/assets/app.css'
       const fixture = (window.fileFixture = { requests: [], held: [], hold: false, fail: false })
+      const disks = new Map()
+      function files(device) {
+        if (!disks.has(device)) {
+          const paths = [
+            '/controller',
+            '/empty',
+            '/<img onerror=alert(1)>',
+            `/turtle-${device}.lua`,
+            '/settings.JSON',
+            '/README.md',
+            '/startup',
+            '/startup.lua',
+            '/position.json',
+            '/credentials.json',
+            '/.controller-version.json',
+            ...Array.from({ length: 5 }, (_, i) => `/file-${i}.lua`),
+            '/last.lua',
+            '/controller/main.lua'
+          ]
+          disks.set(
+            device,
+            new Map(
+              paths.map((path) => [
+                path,
+                ['/controller', '/empty'].includes(path)
+                  ? null
+                  : `-- Turtle ${device}: ${path}\nprint("hello")\n`
+              ])
+            )
+          )
+        }
+        return disks.get(device)
+      }
+      const json = (data, status = 200) =>
+        new Response(JSON.stringify(data), {
+          status,
+          headers: { 'Content-Type': 'application/json' }
+        })
       window.fetch = async (url, options) => {
         const body = JSON.parse(options.body)
         fixture.requests.push({ url, body })
         const device = Number(url.match(/computers\/(\d+)/)[1])
         const failure = fixture.fail
         if (fixture.hold) await new Promise((resolve) => fixture.held.push(resolve))
+        const disk = files(device)
+        if (url.includes('/file/edit?')) {
+          if (body.action === 'save') {
+            if (fixture.saveConflict || disk.get(body.path) !== body.previous) {
+              return json({ detail: 'The file changed on the turtle since it was opened' }, 409)
+            }
+            disk.set(body.path, body.content)
+          } else if (body.action === 'delete') {
+            disk.delete(body.path)
+          } else if (body.action === 'rename') {
+            const destination = body.path.slice(0, body.path.lastIndexOf('/') + 1) + body.name
+            if (disk.has(destination)) return json({ detail: 'That name is already in use' }, 409)
+            for (const [path, content] of [...disk]) {
+              if (path !== body.path && !path.startsWith(body.path + '/')) continue
+              disk.delete(path)
+              disk.set(destination + path.slice(body.path.length), content)
+            }
+          } else {
+            const path = (body.path === '/' ? '' : body.path) + '/' + body.name
+            if (disk.has(path)) return json({ detail: 'That name is already in use' }, 409)
+            disk.set(path, body.action === 'create_folder' ? null : '')
+          }
+          return new Response(null, { status: 204 })
+        }
         if (url.includes('/file?'))
-          return new Response(
-            JSON.stringify(
-              failure
-                ? { detail: 'Cannot open this file' }
-                : {
-                    path: body.path,
-                    content: `-- Turtle ${device}: ${body.path}\nprint("hello")\n`
-                  }
-            ),
-            { status: failure ? 503 : 200, headers: { 'Content-Type': 'application/json' } }
-          )
-        const entries =
-          body.path === '/'
-            ? body.offset
-              ? [{ name: 'last.lua', directory: false }]
-              : [
-                  { name: 'controller', directory: true },
-                  { name: 'empty', directory: true },
-                  { name: '<img onerror=alert(1)>', directory: false },
-                  { name: `turtle-${device}.lua`, directory: false },
-                  { name: 'settings.JSON', directory: false },
-                  { name: 'README.md', directory: false },
-                  { name: 'startup', directory: false },
-                  { name: 'startup.lua', directory: false },
-                  { name: 'position.json', directory: false },
-                  { name: 'credentials.json', directory: false },
-                  { name: '.controller-version.json', directory: false },
-                  ...Array.from({ length: 5 }, (_, i) => ({
-                    name: `file-${i}.lua`,
-                    directory: false
-                  }))
-                ]
-            : body.path === '/controller'
-              ? [{ name: 'main.lua', directory: false }]
-              : []
-        return new Response(
-          JSON.stringify(
-            failure
-              ? { detail: 'Turtle disconnected; refresh to retry' }
-              : {
-                  entries,
-                  next_offset: body.path === '/' && !body.offset ? 16 : null
-                }
-          ),
-          { status: failure ? 503 : 200, headers: { 'Content-Type': 'application/json' } }
-        )
+          return failure
+            ? json({ detail: 'Cannot open this file' }, 503)
+            : json({ path: body.path, content: disk.get(body.path) })
+        if (failure) return json({ detail: 'Turtle disconnected; refresh to retry' }, 503)
+        const parent = body.path === '/' ? '' : body.path
+        const listing = [...disk].flatMap(([path, content]) => {
+          const slash = path.lastIndexOf('/')
+          return path.slice(0, slash) === parent
+            ? [{ name: path.slice(slash + 1), directory: content === null }]
+            : []
+        })
+        return json({
+          entries: listing.slice(body.offset, body.offset + 16),
+          next_offset: listing.length > body.offset + 16 ? body.offset + 16 : null
+        })
       }
       function Fixture() {
         useTheme()
@@ -87,7 +118,8 @@
             type: 'turtle',
             online: true,
             filesystem: true,
-            file_read: true
+            file_read: true,
+            file_edit: true
           }
         })
         fixture.setActive = setActive
@@ -101,8 +133,11 @@
               active,
               source,
               onOpenFile: opened.open,
+              onRename: opened.rename,
+              onDelete: opened.deleted,
               openedPath: opened.file?.path,
               openingFile: opened.loading,
+              savingFile: opened.saving,
               fileError: opened.error
             })
           },
@@ -115,7 +150,12 @@
               code,
               onChange: setCode,
               file: opened.file,
-              onCloseFile: opened.close
+              onCloseFile: opened.close,
+              onChangeFile: opened.change,
+              onSaveFile: opened.save,
+              savingFile: opened.saving,
+              openingFile: opened.loading,
+              saveError: opened.saveError
             })
           ),
           React.createElement(

@@ -22,7 +22,12 @@ export function WorkspaceEditor({
   onChange,
   onLoadingChange,
   file,
-  onCloseFile
+  onCloseFile,
+  onChangeFile,
+  onSaveFile,
+  savingFile,
+  openingFile,
+  saveError
 }: {
   active: boolean
   code: string
@@ -30,6 +35,11 @@ export function WorkspaceEditor({
   onLoadingChange?: (loading: boolean) => void
   file?: OpenTurtleFile
   onCloseFile?: () => void
+  onChangeFile?: (content: string) => void
+  onSaveFile?: () => void
+  savingFile?: boolean
+  openingFile?: boolean
+  saveError?: string
 }): React.JSX.Element {
   const [opened, setOpened] = useState(active)
   useEffect(() => {
@@ -51,11 +61,16 @@ export function WorkspaceEditor({
           {file && (
             <div className="code-editor-document">
               <CodeEditor
-                key={file.path}
+                key={file.id}
                 path={file.path}
                 code={file.content}
-                onChange={() => {}}
+                onChange={onChangeFile ?? (() => {})}
                 onCloseFile={onCloseFile}
+                onSave={file.editable ? onSaveFile : undefined}
+                dirty={file.content !== file.savedContent}
+                saving={savingFile}
+                opening={openingFile}
+                saveError={saveError}
               />
             </div>
           )}

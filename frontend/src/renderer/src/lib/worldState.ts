@@ -27,6 +27,7 @@ export interface ComputerData {
   program_control?: boolean
   filesystem?: boolean
   file_read?: boolean
+  file_edit?: boolean
   program_status?: 'idle' | 'exploring' | 'pausing' | 'busy' | null
   online: boolean
   last_online: string
