@@ -46,8 +46,9 @@ it uses the same worker and persisted job as the local keys. See
 - **X:** pause locally between completed native actions. It never starts another
   step after cancellation; the server is notified when reachable.
 - **Q:** exit after safely stopping the worker. **E:** re-enroll while idle.
-- Each instruction is either a six-neighbor **survey** or a **move to one adjacent
-  cell** followed by a survey. No executable Lua, arbitrary commands, or long route
+- Each instruction is either a **survey** or a **move to one adjacent cell**.
+  The executor surveys with an equipped Geo Scanner or checks the six neighboring
+  cells when scanner coverage is unavailable. No executable Lua, arbitrary commands, or long route
   queues are accepted. Expected pose/run/sequence must match before execution.
 - The turtle re-inspects before movement, never digs/attacks/places blocks, and
   avoids inspected solids, leaves, water, and lava. Entity-like failures get at
@@ -69,7 +70,7 @@ remain "running" until the next R; the executor nevertheless stays stopped.
 
 - `ExplorationJob` stores the current run, cached response, home, status, and bounded
   temporary edge exclusions. `ExplorationVisit` stores known-air/survey information
-  in SQLite. Ordinary scoped block observations remain in the existing block table.
+  in the database. Ordinary scoped block observations remain in the existing block table.
 - Map data is loaded lazily in **16×16×16 chunks** with a bounded LRU cache per
   request. A bounded number of planners run off the API event loop concurrently.
   There is no full-world map retained in turtle RAM or a process-global map cache.
@@ -126,19 +127,34 @@ Minecraft tick rate does not speed up the server's real-time rate-limit clock.
 
 ## Boundaries and verification
 
-An equipped Advanced Peripherals **Geo Scanner** supplements close inspection.
+An equipped Advanced Peripherals **Geo Scanner** supplies open and occupied
+space to the planner, letting the turtle move toward the edge of known terrain
+without turning to inspect every side after each step. It still checks the
+destination immediately before moving.
 The turtle scans at the start and again after moving at least the last scan radius
 (at least four blocks) away from its previous scan center. The default radius
 cap is 16, the standard Advanced Peripherals maximum; the turtle uses a smaller
 radius if the scanner or fuel budget requires it. The planner reserves fuel for
 the known route home.
 
-Scanner data fills previously unobserved blocks, including buried blocks. A
+The planner keeps compact coverage from recent scans in the current run; it
+discards that coverage on a GPS correction or when starting a new run.
+Scanner data also fills previously unobserved blocks, including buried blocks. A
 background upload respects the observation rate limit and leaves the planner
 capacity for nearby inspections. It uploads the closest blocks first and gives
-each new scan priority over the previous scan's remaining blocks. Scans don't
-mark omitted positions as air or overwrite newer close-range observations.
+each new scan priority over the previous scan's remaining blocks. The planning
+mask recognizes air only inside a valid scanner sweep; background map uploads
+don't write air or overwrite newer close-range observations.
 Without a scanner, exploration still maps surfaces next to reachable air.
+
+The server writes each accepted scanner or survey batch in one transaction.
+Changed terrain advances the relevant 16×16×16 section revisions in that same
+transaction. The viewport loads terrain near its focus (or the turtle under
+manual control) first, then fills in the rest of the map in the background.
+Moving the camera keeps loaded terrain in view. Nearby edits arrive through a
+live section subscription; a paged revision index checks the rest of the map.
+Reconnecting keeps the cached terrain and fetches geometry only where the server
+revision changed. Older clients can still use the full-world stream.
 
 With an Ender Modem equipped or available for a reversible inventory swap, the
 controller checks GPS at startup and after every 64 successful moves. If GPS

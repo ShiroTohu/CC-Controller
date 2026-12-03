@@ -3,7 +3,7 @@ from app.core.security import digest
 from app.models.auth import DeviceCredential
 from app.models.blocks import Block
 from app.models.computers import Computer
-from app.models.exploration import ExplorationJob, ExplorationVisit
+from app.models.exploration import ExplorationJob, ExplorationScan, ExplorationVisit
 from sqlmodel import select
 
 
@@ -138,6 +138,35 @@ def test_rpc_reports_root_fuel_without_changing_pose_fencing(client, session):
     assert imported["command"]["kind"] == "survey"
     session.expire_all()
     assert session.get(Computer, 81).fuel == "unlimited"
+
+
+def test_geo_sweep_routes_through_unvisited_air_without_local_surveys(client, session):
+    headers = device(session)
+    command = ready(client, headers)["command"]
+    assert command["kind"] == "survey" and command["geo_route"]
+    radius, side = 3, 7
+    mask = bytearray((side**3 + 7) // 8)
+    for index in range(side**3):
+        x, y, z = index // side**2, index // side % side, index % side
+        if x < radius or y != radius or z != radius:
+            mask[index // 8] |= 1 << (index % 8)
+    result = {
+        "command_id": command["id"],
+        "success": True,
+        "geo": {"radius": radius, "occupied": mask.hex()},
+    }
+    moved = call(client, headers, payload("step", 2, result=result))
+    assert moved["command"]["target"] == {"x": 1, "y": 63, "z": 0}
+    assert moved["command"]["frontier"] == {"x": 3, "y": 63, "z": 0}
+    cell = {**moved["command"]["target"], "direction": "east"}
+    report = payload("step", 3, pose=cell, result={"command_id": 2, "success": True})
+    forward = call(client, headers, report)
+    assert forward["command"]["kind"] == "move"
+    assert forward["command"]["target"] == {"x": 2, "y": 63, "z": 0}
+    assert forward["command"]["frontier"] == moved["command"]["frontier"]
+    assert session.exec(select(ExplorationScan)).one().occupied == mask
+    call(client, headers, payload(run="different-coordinate-frame", pose=cell))
+    assert session.exec(select(ExplorationScan)).all() == []
 
 
 def test_authenticated_idempotent_steps_and_pause_resume(client, session, monkeypatch):

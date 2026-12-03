@@ -154,7 +154,10 @@ def preview_import(session, user, backup):
 
 def restore_world(session, user, request, before_write):
     policy(session)  # Initialize defaults before acquiring the restore transaction.
+    from app.services.device_service import lock_terrain_writes
+
     try:
+        lock_terrain_writes(session, user.org_id)
         connection = session.connection()
         if (
             connection.dialect.name == "sqlite"

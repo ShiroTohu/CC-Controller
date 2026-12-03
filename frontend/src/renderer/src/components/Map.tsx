@@ -20,6 +20,8 @@ import { CompassCamera } from './ViewportCompass'
 import { ViewportToolbar } from './ViewportToolbar'
 import { ViewportOrientation } from './ViewportOrientation'
 import { useWorldStream } from '../hooks/useWorldStream'
+import { sectionAt, sectionKey } from '../lib/terrainChunks'
+import type { Section } from '../lib/terrainChunks'
 import type { ComputerData, WorldState } from '../lib/worldState'
 import type { Account } from '../lib/api'
 import { createCompassTransition } from '../lib/compass'
@@ -53,15 +55,17 @@ export function WorldCamera({
   navigation,
   onProjectionChange,
   selectedIds = [],
-  active = true
+  active = true,
+  onTerrainSection
 }: {
-  world: WorldState
+  world: WorldState & { terrainAnchor?: Section | null }
   focus: { x: number; y: number; z: number; request: number } | null
   view: { direction: CompassDirection; toggleOpposite?: boolean } | null
   navigation?: RefObject<((request: CameraNavigationRequest) => void) | null>
   onProjectionChange?: (orthographic: boolean) => void
   selectedIds?: number[]
   active?: boolean
+  onTerrainSection?: (section: Section) => void
 }): React.JSX.Element {
   const controls = useRef<OrbitControlsImpl>(null)
   const transition = useRef<{
@@ -70,6 +74,7 @@ export function WorldCamera({
     duration: number
   } | null>(null)
   const framed = useRef(false)
+  const lastTerrainSection = useRef<string | null>(null)
   const lastFocus = useRef(focus)
   const camera = useThree((state) => state.camera)
   const perspective = useRef(camera as PerspectiveCamera)
@@ -169,7 +174,7 @@ export function WorldCamera({
     if (!world.ready || !controls.current || (framed.current && lastFocus.current === focus)) return
     const target = focus ||
       world.computers.find((row) => row.type === 'turtle') ||
-      world.blocks[0] || { x: 0, y: SEA_LEVEL, z: 0 }
+      world.blocks[0] || world.terrainAnchor || { x: 0, y: SEA_LEVEL, z: 0 }
     if (focus) {
       transition.current = {
         advance: createTurtleFocus(camera, controls.current, focus),
@@ -185,7 +190,7 @@ export function WorldCamera({
     framed.current = true
     lastFocus.current = focus
     // Frame once per initial snapshot or explicit Focus request, never on movement.
-  }, [world.ready, world.computers, world.blocks, focus, camera])
+  }, [world.ready, world.computers, world.blocks, world.terrainAnchor, focus, camera])
 
   useEffect(() => {
     if (view && view !== lastView.current && controls.current) {
@@ -204,11 +209,21 @@ export function WorldCamera({
   }, [view, camera])
 
   useFrame((_, delta) => {
-    const active = transition.current
-    if (!active) return
-    active.elapsed += delta
-    active.advance(active.elapsed / active.duration)
-    if (active.elapsed >= active.duration) transition.current = null
+    const moving = transition.current
+    if (moving) {
+      moving.elapsed += delta
+      moving.advance(moving.elapsed / moving.duration)
+      if (moving.elapsed >= moving.duration) transition.current = null
+    }
+    if (!active) lastTerrainSection.current = null
+    if (active && framed.current && controls.current && onTerrainSection) {
+      const section = sectionAt(controls.current.target)
+      const key = sectionKey(section)
+      if (key !== lastTerrainSection.current) {
+        lastTerrainSection.current = key
+        onTerrainSection(section)
+      }
+    }
   })
 
   return (
@@ -276,7 +291,8 @@ function Map({
     direction: CompassDirection
     toggleOpposite?: boolean
   } | null>(null)
-  const world = useWorldStream(worldId, dimension)
+  const [terrainSection, setTerrainSection] = useState<Section | null>(null)
+  const world = useWorldStream(worldId, dimension, terrainSection)
   const appearance = useViewportAppearance(window.location.origin, controlUserId, worldId)
   const [liveGameTime, setLiveGameTime] = useState<number | null>(null)
   const lightingTime = viewportLightTime(
@@ -374,6 +390,7 @@ function Map({
               onProjectionChange={setOrthographic}
               selectedIds={selection.ids}
               active={workspaceView === 'viewport'}
+              onTerrainSection={setTerrainSection}
             />
             <CompassCamera compass={compass} />
             <ViewportStatisticsSampler onChange={setStatistics} />

@@ -1,5 +1,5 @@
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.schemas.block import BlockCreate
 from app.schemas.telemetry import PositionMessage
 
@@ -14,11 +14,27 @@ class ImportedVisit(WorldPoint):
     scanned: bool = False
 
 
+class GeoSweep(BaseModel):
+    """One occupied bit per cell, in x/y/z order with z varying fastest."""
+
+    model_config = ConfigDict(extra="forbid")
+    radius: int = Field(strict=True, ge=1, le=16)
+    occupied: str = Field(min_length=8, max_length=8986, pattern=r"^[0-9a-f]+$")
+
+    @model_validator(mode="after")
+    def check_volume(self):
+        side = self.radius * 2 + 1
+        if len(self.occupied) != 2 * ((side**3 + 7) // 8):
+            raise ValueError("Geo Scanner occupancy size does not match its radius")
+        return self
+
+
 class ExplorationResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     command_id: int = Field(strict=True, ge=0)
     success: bool = Field(strict=True)
     observations: list[BlockCreate] = Field(default_factory=list, max_length=6)
+    geo: GeoSweep | None = None
 
 
 class GeoScanBatch(BaseModel):

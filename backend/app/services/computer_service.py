@@ -102,8 +102,15 @@ class ComputerService:
         row = self.get_computer_by_id(computer_id)
         can_manage_device(self.scope.user, row)
         from app.models.gps_host import GPSHost
-        from app.models.exploration import ExplorationJob, ExplorationVisit
+        from app.models.exploration import (
+            ExplorationJob,
+            ExplorationScan,
+            ExplorationVisit,
+        )
         self.session.exec(delete(ExplorationVisit).where(ExplorationVisit.computer_id == computer_id))
+        self.session.exec(
+            delete(ExplorationScan).where(ExplorationScan.computer_id == computer_id)
+        )
         self.session.exec(delete(ExplorationJob).where(ExplorationJob.computer_id == computer_id))
         self.session.exec(delete(OneTimeToken).where(OneTimeToken.computer_id == computer_id))
         self.session.exec(delete(GPSHost).where(GPSHost.computer_id == computer_id))

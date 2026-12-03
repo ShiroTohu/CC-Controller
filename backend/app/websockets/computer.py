@@ -8,6 +8,7 @@ from time import monotonic
 
 from fastapi import APIRouter, HTTPException
 from fastapi.websockets import WebSocket, WebSocketDisconnect
+from starlette.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
@@ -20,7 +21,8 @@ from app.schemas.program import ProgramResultMessage
 from app.schemas.filesystem import DirectoryResult, FileChunk, FileEditResult
 from app.models.blocks import Block
 from app.models.computers import Computer
-from app.services.observations import store_observation
+from app.services.observations import store_observations
+from app.schemas.block import BlockCreate
 from app.schemas.telemetry import LogMessage, RegisterMessage, TurtleTelemetry
 from app.services.telemetry_service import append_log, serialize, serialize_computer
 from app.websockets.events import client_events
@@ -108,11 +110,20 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
 
 @observed("telemetry.block.store", trace_span=False)
 def save_block(data: dict, computer: Computer):
+    blocks = save_observations([BlockCreate.model_validate(data)], computer)
+    return blocks[0] if blocks else None
+
+
+def save_observations(observations, computer, *, skip_occupied=False):
     with Session(get_engine()) as session:
-        block = store_observation(session, computer, data)
+        blocks = [
+            serialize(block)
+            for block in store_observations(
+                session, computer, observations, skip_occupied=skip_occupied
+            )
+        ]
         session.commit()
-        session.refresh(block)
-        return serialize(block)
+        return blocks
 
 
 @router.websocket("/computer/ws")
@@ -265,7 +276,9 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         id, websocket, result.request_id, result.status
                     )
                 elif kind == "block":
-                    await client_events.publish("block", save_block(data, device))
+                    block = await run_in_threadpool(save_block, data, device)
+                    if block is not None:
+                        await client_events.publish("block", block)
                 elif kind == "log":
                     with Session(get_engine()) as session:
                         if session.get(Computer, id) is None:

@@ -47,3 +47,35 @@ class ExplorationVisit(SQLModel, table=True):
     world_id: int
     dimension: str
     scanned: bool = False
+
+
+class ExplorationScan(SQLModel, table=True):
+    """Compact coverage for the current run; scoped by its authenticated job."""
+
+    computer_id: int = Field(
+        primary_key=True, foreign_key="computer.id", ondelete="CASCADE"
+    )
+    sequence: int = Field(primary_key=True)
+    x: int
+    y: int
+    z: int
+    radius: int
+    occupied: bytes
+
+    def covers(self, point, margin=0):
+        x, y, z = point
+        return (
+            max(abs(x - self.x), abs(y - self.y), abs(z - self.z)) + margin
+            <= self.radius
+        )
+
+    def blocks(self, point):
+        x, y, z = point
+        side = self.radius * 2 + 1
+        offset = (
+            ((x - self.x + self.radius) * side + (y - self.y + self.radius)) * side
+            + z
+            - self.z
+            + self.radius
+        )
+        return bool(self.occupied[offset // 8] & (1 << (offset % 8)))

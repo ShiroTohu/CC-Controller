@@ -43,10 +43,13 @@ end
 function geoscanner.new(configured_radius)
     local cap = math.max(1, math.min(maximum_radius, math.floor(tonumber(configured_radius) or maximum_radius)))
     local last, next_attempt = nil, 0
+    local cooling_until = 0
     return function(origin, fuel, budget, now)
-        if now < next_attempt then return nil end
         if last and math.max(math.abs(origin.x - last.x), math.abs(origin.y - last.y),
             math.abs(origin.z - last.z)) < math.max(4, last.radius) then return nil end
+        if now < next_attempt then
+            return nil, cooling_until > now and next_attempt - now or nil
+        end
         next_attempt = now + 2000
         local ok, scanner = pcall(equipped_scanner)
         if not ok or not scanner then return nil end
@@ -55,32 +58,51 @@ function geoscanner.new(configured_radius)
         if type(cooldown) == "function" then
             local checked, remaining = pcall(cooldown)
             if checked and type(remaining) == "number" and remaining > 0 then
-                next_attempt = math.max(next_attempt, now + remaining)
-                return nil
+                cooling_until = now + remaining
+                next_attempt = math.max(next_attempt, cooling_until)
+                return nil, next_attempt - now
             end
         end
         local radius = radius_for(estimate, cap, fuel, budget)
         if not radius then return nil end
-        local scanned, blocks = pcall(scan, radius)
-        if not scanned or type(blocks) ~= "table" then return nil end
+        local scanned, blocks, reason = pcall(scan, radius)
+        if not scanned or type(blocks) ~= "table" then
+            if tostring(reason or blocks):lower():find("cooldown", 1, true) then
+                cooling_until = next_attempt
+                return nil, next_attempt - now
+            end
+            return nil
+        end
 
         -- The scanner iterates across the volume, starting at its far corner.
         -- Upload nearby blocks first in case the turtle moves before this scan drains.
-        local by_distance, seen = {}, {}
+        local by_distance, seen, occupancy = {}, {}, {}
+        local complete, origin_found = true, false
+        local side = radius * 2 + 1
         for _, block in ipairs(blocks) do
-            if type(block) == "table" and offset(block.x, radius) and offset(block.y, radius)
-                and offset(block.z, radius) and (block.x ~= 0 or block.y ~= 0 or block.z ~= 0)
-                and type(block.name) == "string" and #block.name <= 100
-                and block.name:match("^[a-z0-9_.%-]+:[a-z0-9_./%-]+$") and not air[block.name] then
-                local x, y, z = origin.x + block.x, origin.y + block.y, origin.z + block.z
-                local key = x .. "," .. y .. "," .. z
-                if not seen[key] and math.abs(x) <= 30000000 and math.abs(z) <= 30000000
-                    and y >= -64 and y <= 320 then
-                    seen[key] = true
-                    local distance = math.abs(block.x) + math.abs(block.y) + math.abs(block.z)
-                    local nearby = by_distance[distance] or {}
-                    by_distance[distance] = nearby
-                    nearby[#nearby + 1] = { x = x, y = y, z = z, name = block.name }
+            if type(block) ~= "table" or block.notOnShip
+                or not offset(block.x, radius) or not offset(block.y, radius) or not offset(block.z, radius)
+                or type(block.name) ~= "string" then
+                complete = false
+            elseif not air[block.name] then
+                local dx, dy, dz = block.x, block.y, block.z
+                if dx == 0 and dy == 0 and dz == 0 then
+                    origin_found = true -- Exclude the turtle's own cell from the obstacle mask.
+                else
+                    local index = ((dx + radius) * side + dy + radius) * side + dz + radius
+                    if not seen[index] then
+                        seen[index] = true
+                        local byte = math.floor(index / 8) + 1
+                        occupancy[byte] = (occupancy[byte] or 0) + 2 ^ (index % 8)
+                        local x, y, z = origin.x + dx, origin.y + dy, origin.z + dz
+                        if math.abs(x) <= 30000000 and math.abs(z) <= 30000000 and y >= -64 and y <= 320
+                            and #block.name <= 100 and block.name:match("^[a-z0-9_.%-]+:[a-z0-9_./%-]+$") then
+                            local distance = math.abs(dx) + math.abs(dy) + math.abs(dz)
+                            local nearby = by_distance[distance] or {}
+                            by_distance[distance] = nearby
+                            nearby[#nearby + 1] = { x = x, y = y, z = z, name = block.name }
+                        end
+                    end
                 end
             end
         end
@@ -90,7 +112,16 @@ function geoscanner.new(configured_radius)
         end
         local center = { x = origin.x, y = origin.y, z = origin.z }
         last = { x = center.x, y = center.y, z = center.z, radius = radius }
-        return { center = center, radius = radius, rows = rows }
+        cooling_until = next_attempt
+        local snapshot = { center = center, radius = radius, rows = rows }
+        if complete and origin_found then
+            local encoded = {}
+            for i = 1, math.ceil(side ^ 3 / 8) do
+                encoded[i] = string.format("%02x", occupancy[i] or 0)
+            end
+            snapshot.occupied = table.concat(encoded)
+        end
+        return snapshot
     end
 end
 

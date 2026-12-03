@@ -5,9 +5,12 @@ from contextlib import suppress
 from fastapi import APIRouter
 from fastapi import HTTPException
 from fastapi.websockets import WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.services.telemetry_service import snapshot, device_snapshot, map_snapshot
+from app.services.terrain import initial_anchor, stream_versions
+from app.schemas.terrain import ChunkWatch
 from app.websockets.events import StreamContext, client_events
 from app.core.security import check_origin, find_session
 from app.core.database import get_engine
@@ -24,6 +27,7 @@ async def client_websocket_endpoint(
     world_id: int | None = None,
     dimension: str = "minecraft:overworld",
     progressive: bool = False,
+    terrain: bool = False,
 ):
     try:
         check_origin(websocket.headers.get("origin"))
@@ -63,10 +67,25 @@ async def client_websocket_endpoint(
         return
     # Subscribe BEFORE yielding to a snapshot worker. The bounded queue keeps
     # intervening observations, replayed after the snapshot so none are lost.
-    queue = client_events.subscribe(websocket, None, context)
+    queue = client_events.subscribe(websocket, None, context, chunked=terrain)
+    watch = None
 
     async def write():
-        if progressive:
+        if terrain:
+            devices = await run_in_threadpool(device_snapshot, scope)
+            anchor = (
+                None
+                if devices["computers"]
+                else await run_in_threadpool(initial_anchor, scope)
+            )
+            await client_events.send(
+                websocket,
+                {
+                    "message": "devices",
+                    "data": {**devices, "terrain": True, "anchor": anchor},
+                },
+            )
+        elif progressive:
             devices = await run_in_threadpool(device_snapshot, scope)
             if await client_events.send(
                 websocket, {"message": "devices", "data": devices}
@@ -85,20 +104,62 @@ async def client_websocket_endpoint(
     writer = asyncio.create_task(write())
 
     async def receive():
+        nonlocal watch
         while True:
-            # This stream deliberately does not execute commands from clients.
-            await websocket.receive_text()
+            raw = await websocket.receive_text()
+            if terrain:
+                try:
+                    watch = ChunkWatch.model_validate_json(raw)
+                except ValidationError:
+                    client_events.stop(websocket, 1008, "Invalid terrain subscription")
+                    await asyncio.Future()  # The writer sends the close reason.
 
     reader = asyncio.create_task(receive())
 
     async def watch_session():
         while True:
             await asyncio.sleep(2)
-            if context.scope() is None:
+            if await run_in_threadpool(context.scope) is None:
                 client_events.stop(websocket)
                 return
 
     watchdog = asyncio.create_task(watch_session())
+
+    async def watch_terrain():
+        last_watch, last_versions = None, {}
+        while True:
+            await asyncio.sleep(0.75)
+            current = watch
+            if current is None:
+                continue
+            versions = await run_in_threadpool(
+                stream_versions, context, {chunk.key() for chunk in current.chunks}
+            )
+            if versions is None:
+                client_events.stop(websocket)
+                return
+            if watch is not current:
+                continue
+            previous = last_versions if current is last_watch else {}
+            changes = [
+                {"x": x, "y": y, "z": z, "revision": revision}
+                for (x, y, z), revision in versions.items()
+                if previous.get((x, y, z)) != revision
+            ]
+            if changes:
+                client_events.enqueue(
+                    websocket,
+                    {
+                        "message": "terrain",
+                        "data": {"generation": current.generation, "chunks": changes},
+                    },
+                )
+            last_watch, last_versions = current, versions
+
+    terrain_watcher = asyncio.create_task(watch_terrain()) if terrain else None
+    tasks = [reader, writer, watchdog]
+    if terrain_watcher:
+        tasks.append(terrain_watcher)
     try:
         done, _ = await asyncio.wait(
             [writer, reader], return_when=asyncio.FIRST_COMPLETED
@@ -109,7 +170,7 @@ async def client_websocket_endpoint(
         pass
     finally:
         client_events.clients.pop(websocket, None)
-        for task in (reader, writer, watchdog):
+        for task in tasks:
             task.cancel()
             with suppress(
                 asyncio.CancelledError,

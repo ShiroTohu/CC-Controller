@@ -5,10 +5,10 @@ import itertools
 from collections import OrderedDict
 from time import monotonic
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 from app.models.blocks import Block
 from app.models.computers import Computer
-from app.models.exploration import ExplorationVisit
+from app.models.exploration import ExplorationScan, ExplorationVisit
 from app.services.access import Scope
 
 AIR = {"minecraft:air", "minecraft:cave_air", "minecraft:void_air"}
@@ -52,6 +52,15 @@ class WorldMap:
         self.settings = settings
         self.deadline = monotonic() + settings.exploration_search_seconds
         self.chunks = OrderedDict()
+        self.computer_id = computer_id
+        self.has_scans = (
+            session.exec(
+                select(ExplorationScan.sequence)
+                .where(ExplorationScan.computer_id == computer_id)
+                .limit(1)
+            ).first()
+            is not None
+        )
         self.occupied = {
             (row.x, row.y, row.z)
             for row in session.exec(
@@ -90,20 +99,41 @@ class WorldMap:
                         scanned.add(cell)
                 else:
                     cells[cell] = "air" if row.name in AIR else row.name
-        self.chunks[key] = (cells, scanned)
+        scans = []
+        if self.has_scans:
+            query = select(ExplorationScan).where(
+                ExplorationScan.computer_id == self.computer_id
+            )
+            for axis, lower in zip(
+                (ExplorationScan.x, ExplorationScan.y, ExplorationScan.z), key
+            ):
+                query = query.where(axis.between(lower * 16 - 16, lower * 16 + 31))
+            scans = self.session.exec(
+                query.order_by(ExplorationScan.sequence.desc())
+            ).all()
+        chunk = cells, scanned, scans
+        self.chunks[key] = chunk
         if len(self.chunks) > self.settings.exploration_cache_chunks:
             self.chunks.popitem(last=False)
-        return cells, scanned
+        return chunk
 
     def get(self, value):
         if value == self.current:
             return "air"
         if value in self.occupied:
             return "computer"
-        return self.chunk(value)[0].get(value)
+        cells, _, scans = self.chunk(value)
+        known = cells.get(value)
+        if known not in (None, "air"):
+            return known
+        for scan in scans:
+            if scan.covers(value):
+                return "occupied" if scan.blocks(value) else "air"
+        return known
 
     def scanned(self, value):
-        return value in self.chunk(value)[1]
+        _, inspected, scans = self.chunk(value)
+        return value in inspected or any(scan.covers(value, margin=1) for scan in scans)
 
 
 def search(world: WorldMap, start, goal=None, *, home=None, avoided=None):

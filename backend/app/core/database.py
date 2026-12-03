@@ -1,6 +1,7 @@
 """Database configuration and session management."""
 
 from typing import Annotated
+from sqlalchemy import make_url
 from sqlmodel import SQLModel, create_engine, Session
 from fastapi import Depends
 
@@ -9,10 +10,14 @@ from app.core.config import get_settings
 settings = get_settings()
 
 # Create engine
+database_url = make_url(settings.database_url)
+if database_url.drivername in {"postgres", "postgresql"}:
+    database_url = database_url.set(drivername="postgresql+psycopg")
 engine = create_engine(
-    settings.database_url,
+    database_url,
     connect_args=settings.database_connect_args,
     echo=settings.debug,
+    pool_pre_ping=True,
 )
 
 # Engine override for testing
@@ -37,16 +42,32 @@ def clear_engine_override():
 
 
 def create_db_and_tables():
-    """Create database tables."""
+    """Initialize the configured database, importing a Compose legacy volume once."""
+    from app.core.terrain_revisions import initialize_terrain_revisions
+
+    target = get_engine()
+    initialize_schema(target)
+    source = settings.legacy_sqlite_path
+    if source and source.is_file() and target.dialect.name == "postgresql":
+        from app.core.sqlite_to_postgres import import_sqlite
+
+        import_sqlite(source, target)
+    initialize_terrain_revisions(target)
+
+
+def initialize_schema(target):
+    """Create database tables and upgrade schemas from earlier releases."""
     from app.models import auth  # noqa: F401 - register identity tables
+    from app.models import blocks, computers, turtle_logs  # noqa: F401
     from app.models import exploration  # noqa: F401 - register planning tables
     from app.models import explorer_folder  # noqa: F401 - register personal folders
     from app.models import minecraft_profile  # noqa: F401 - register private skin cache
+    from app.models import terrain  # noqa: F401 - register persisted section revisions
     from app.core.migrations import migrate_computer_fuel, migrate_ownership
 
-    migrate_ownership(get_engine())
-    SQLModel.metadata.create_all(get_engine())
-    migrate_computer_fuel(get_engine())
+    migrate_ownership(target)
+    SQLModel.metadata.create_all(target)
+    migrate_computer_fuel(target)
 
 
 def get_session():

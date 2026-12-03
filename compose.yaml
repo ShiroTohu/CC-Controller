@@ -1,4 +1,18 @@
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: cc_controller
+      POSTGRES_USER: cc_controller
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cc-controller-local}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cc_controller -d cc_controller"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   backend:
     build:
       context: .
@@ -6,7 +20,9 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      DATABASE_URL: sqlite:////data/database.db
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://cc_controller@postgres/cc_controller}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-cc-controller-local}
+      LEGACY_SQLITE_PATH: /data/database.db
       COMPUTERS_FOLDER_PATH: /app/computers
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:5173}
       SECURE_COOKIES: ${SECURE_COOKIES:-false}
@@ -27,13 +43,16 @@ services:
       - ./backend/app:/app/backend/app:ro
       - ./backend/tests:/app/backend/tests:ro
       - ./computers:/app/computers:ro
-      - backend-data:/data
+      - backend-data:/data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5)"]
       interval: 5s
       timeout: 5s
       retries: 10
-      start_period: 10s
+      start_period: ${BACKEND_START_PERIOD:-5m}
 
   frontend:
     build:
@@ -52,3 +71,4 @@ services:
 
 volumes:
   backend-data:
+  postgres-data:

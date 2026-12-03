@@ -79,7 +79,23 @@ The frontend runs in a browser rather than launching Electron inside Docker. Fro
 source and backend Python changes reload automatically; Lua files are served directly
 from `computers/`. Rebuild after changing dependencies or Dockerfiles.
 
-SQLite data persists in the `backend-data` Docker volume across container restarts.
+The Compose stack uses PostgreSQL and stores its data in the `postgres-data`
+volume. A fresh install has no SQLite data to import.
+
+When upgrading an existing SQLite installation, use the same Compose project name
+so the backend can find the old `backend-data` volume. Stop any other instances
+writing to that SQLite database before upgrading. On its first PostgreSQL startup,
+the backend copies and verifies the existing SQLite tables in one transaction,
+preserving IDs, accounts, enrollment credentials, and exploration history.
+Orphaned links that should have cascaded after a parent was deleted are omitted
+from the import. The SQLite volume is mounted read-only and retained. A populated
+PostgreSQL database without a completed import marker is rejected instead of
+being overwritten.
+
+Set `POSTGRES_PASSWORD` in `.env` before creating the PostgreSQL volume if this
+stack is deployed beyond local development. To use an existing PostgreSQL service,
+set `DATABASE_URL` to a `postgresql+psycopg://` URL; the default Compose PostgreSQL
+service does not expose its database port to the host.
 The services are bound to localhost for local development only. For Minecraft on
 another computer, deliberately configure network access and update the hardcoded
 addresses in `computers/installer/install.lua` and

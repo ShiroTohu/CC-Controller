@@ -1,19 +1,45 @@
-import { startTransition, useEffect, useReducer, useState } from 'react'
+import { startTransition, useEffect, useReducer, useRef, useState } from 'react'
 import { initialWorld, worldBatchReducer } from '../lib/worldState'
-import type { WorldEvent } from '../lib/worldState'
+import type { WorldEvent, WorldState } from '../lib/worldState'
+import { terrainChunks } from '../lib/terrainChunks'
+import type { Section } from '../lib/terrainChunks'
+import type { BlockData } from '../components/BlockData'
 
 export type StreamStatus = 'connecting' | 'syncing' | 'live' | 'reconnecting'
 
-export function useWorldStream(worldId: number, dimension: string) {
+export function useWorldStream(
+  worldId: number,
+  dimension: string,
+  section: Section | null = null
+): WorldState & { status: StreamStatus; terrainAnchor: Section | null } {
   const [world, dispatch] = useReducer(worldBatchReducer, initialWorld)
   const [status, setStatus] = useState<StreamStatus>('connecting')
+  const [terrainBlocks, setTerrainBlocks] = useState<BlockData[] | null>(null)
+  const [terrainAnchor, setTerrainAnchor] = useState<Section | null>(null)
+  const center = useRef<Section | null>(null)
+  const moveWatch = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    center.current = section
+    moveWatch.current?.()
+  }, [section])
 
   useEffect(() => {
     dispatch([{ message: 'reset', data: {} }])
+    setTerrainBlocks(null)
+    setTerrainAnchor(null)
     let stopped = false
     let socket: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
     let attempts = 0
+    let chunked = false
+    const scope = new URLSearchParams({ world_id: String(worldId), dimension }).toString()
+    const terrain = terrainChunks(scope, (blocks) => {
+      if (!stopped) startTransition(() => setTerrainBlocks(blocks))
+    })
+    moveWatch.current = () => {
+      if (chunked) terrain.watch(center.current, socket)
+    }
     let pending: WorldEvent[] = []
     let batchTimer: ReturnType<typeof setTimeout> | undefined
     const clearBatch = () => {
@@ -33,9 +59,7 @@ export function useWorldStream(worldId: number, dimension: string) {
         window.location.protocol === 'file:'
           ? 'ws://localhost:8000/client/ws'
           : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/client/ws`
-      socket = new WebSocket(
-        url + `?world_id=${worldId}&dimension=${encodeURIComponent(dimension)}&progressive=true`
-      )
+      socket = new WebSocket(`${url}?${scope}&progressive=true&terrain=true`)
       socket.onopen = () => {
         if (!stopped) setStatus('syncing')
       }
@@ -48,6 +72,18 @@ export function useWorldStream(worldId: number, dimension: string) {
             if (!Array.isArray(event.data.computers) || !Array.isArray(event.data.logs)) return
             clearBatch()
             dispatch([event])
+            if (event.data.terrain === true) {
+              chunked = true
+              attempts = 0
+              setTerrainAnchor(event.data.anchor)
+              setTerrainBlocks((blocks) => blocks ?? [])
+              setStatus('live')
+              terrain.watch(center.current, socket)
+            }
+            return
+          }
+          if (event.message === 'terrain' && chunked) {
+            if (Array.isArray(event.data.chunks)) terrain.change(event.data)
             return
           }
           if (event.message === 'snapshot') {
@@ -85,7 +121,14 @@ export function useWorldStream(worldId: number, dimension: string) {
         accepting = false
         if (stopped) return
         clearBatch()
-        if ([4003, 4401, 4403].includes(event.code)) dispatch([{ message: 'reset', data: {} }])
+        terrain.disconnect()
+        chunked = false
+        if ([4003, 4401, 4403].includes(event.code)) {
+          terrain.clear()
+          setTerrainBlocks(null)
+          setTerrainAnchor(null)
+          dispatch([{ message: 'reset', data: {} }])
+        }
         if (event.code === 4401) {
           window.dispatchEvent(new Event('cc-auth-expired'))
           return
@@ -100,11 +143,19 @@ export function useWorldStream(worldId: number, dimension: string) {
     connect()
     return () => {
       stopped = true
+      moveWatch.current = null
+      terrain.clear()
       clearBatch()
       if (retry) clearTimeout(retry)
       socket?.close()
     }
   }, [worldId, dimension])
 
-  return { ...world, status }
+  return {
+    ...world,
+    blocks: terrainBlocks ?? world.blocks,
+    ready: world.ready || terrainBlocks !== null,
+    status,
+    terrainAnchor
+  }
 }

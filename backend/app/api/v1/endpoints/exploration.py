@@ -28,8 +28,7 @@ async def exploration_control(data: ExplorationRequest, request: Request):
             update_computer, response["computer_id"], {**pose, "fuel": data.fuel}
         )
         await client_events.publish("computer", computer)
-        for block in observations:
-            await client_events.publish("block", block)
+        await client_events.publish_batch("block", observations)
     if change:
         status, reason = change
         entry = await run_in_threadpool(
@@ -50,8 +49,7 @@ async def exploration_scan(data: GeoScanBatch, request: Request):
         )
     except IntegrityError:
         raise HTTPException(503, "Terrain changed during scan upload; retry the batch")
-    for block in blocks:
-        await client_events.publish("block", block)
+    await client_events.publish_batch("block", blocks)
     return {"accepted": count}
 
 

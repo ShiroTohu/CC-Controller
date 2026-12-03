@@ -1,0 +1,103 @@
+from app.models.auth import Organisation, User
+from app.services.access import get_scope
+from app.services.terrain import chunk_index, read_chunks
+from app.schemas.terrain import ChunkRead
+from app.websockets.events import client_events
+
+
+CHUNK = {"x": -1, "y": 4, "z": -2}
+BLOCK = {"x": -16, "y": 64, "z": -17, "name": "minecraft:stone"}
+
+
+def fetch(client, known=None):
+    response = client.post(
+        "/api/v1/blocks/chunks", json={"chunks": [{**CHUNK, "revision": known}]}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["chunks"]
+
+
+def test_chunk_versions_follow_changes_and_deletions(client):
+    cold = fetch(client)[0]
+    assert cold["blocks"] == [] and fetch(client, cold["revision"]) == []
+    assert client.post("/api/v1/blocks/", json=BLOCK).status_code == 201
+    loaded = fetch(client, cold["revision"])[0]
+    assert loaded["blocks"] == [{**BLOCK, "direction": None}]
+    assert fetch(client, loaded["revision"]) == []
+    path = "/api/v1/blocks/-16/64/-17"
+    assert client.put(path, json={"name": BLOCK["name"]}).status_code == 200
+    assert fetch(client, loaded["revision"]) == []
+    assert client.delete(path).status_code == 204
+    removed = fetch(client, loaded["revision"])[0]
+    assert removed["blocks"] == []
+    assert removed["revision"] != loaded["revision"]
+
+
+def test_private_observation_does_not_advance_other_members_revision(client, session):
+    org = session.get(Organisation, 1)
+    org.share_map = False
+    member = User(org_id=1, username="viewer", password_hash="fixture", role="member")
+    session.add_all([org, member])
+    session.commit()
+    private = get_scope(session, member, 1)
+    request = ChunkRead(**CHUNK)
+    before = read_chunks(session, private, [request])[0]
+    assert client.post("/api/v1/blocks/", json=BLOCK).status_code == 201
+    assert read_chunks(session, private, [request])[0] == before
+    assert chunk_index(session, private, None) == {"chunks": [], "next": None}
+    org.share_map = True
+    session.add(org)
+    session.commit()
+    shared = read_chunks(session, get_scope(session, member, 1), [request])[0]
+    assert shared["revision"] != before["revision"]
+    assert shared["blocks"][0]["name"] == BLOCK["name"]
+
+
+def test_chunk_index_pages_across_the_map_and_keeps_deletion_revisions(
+    client, monkeypatch
+):
+    monkeypatch.setattr("app.services.terrain.INDEX_PAGE_SIZE", 2)
+    for x in (-32, -16, 1600):
+        assert client.post("/api/v1/blocks/", json={**BLOCK, "x": x}).status_code == 201
+    path = "/api/v1/blocks/chunk-index"
+    first = client.get(path).json()
+    assert [chunk["x"] for chunk in first["chunks"]] == [-2, -1]
+    assert first["next"] == "-1,4,-2"
+    far = client.get(path, params={"after": first["next"]}).json()
+    assert far["next"] is None and [chunk["x"] for chunk in far["chunks"]] == [100]
+
+    assert client.delete("/api/v1/blocks/1600/64/-17").status_code == 204
+    changed = client.get(path, params={"after": first["next"]}).json()
+    assert changed["chunks"][0]["revision"] != far["chunks"][0]["revision"]
+    response = client.post("/api/v1/blocks/chunks", json={"chunks": far["chunks"]})
+    assert response.status_code == 200 and response.json()["chunks"][0]["blocks"] == []
+
+
+def test_terrain_stream_sends_section_versions_instead_of_blocks(client):
+    with client.websocket_connect("/client/ws?world_id=1&terrain=true") as stream:
+        initial = stream.receive_json()
+        assert initial["message"] == "devices"
+        assert initial["data"]["terrain"] and "blocks" not in initial["data"]
+        stream.send_json({"generation": 1, "chunks": [CHUNK]})
+        first = stream.receive_json()
+        assert first["message"] == "terrain"
+        assert first["data"]["generation"] == 1
+        assert client.post("/api/v1/blocks/", json=BLOCK).status_code == 201
+        client.portal.call(
+            client_events.publish_batch,
+            "block",
+            [
+                {
+                    **BLOCK,
+                    "org_id": 1,
+                    "owner_id": 1,
+                    "world_id": 1,
+                    "dimension": "minecraft:overworld",
+                }
+            ],
+        )
+        after = stream.receive_json()
+        assert after["message"] == "terrain"
+        changed = after["data"]["chunks"]
+        assert len(changed) == 1 and changed != first["data"]["chunks"]
+        assert {axis: changed[0][axis] for axis in CHUNK} == CHUNK

@@ -3,7 +3,7 @@ from app.models.computers import Computer
 from app.models.blocks import Block
 from app.models.turtle_logs import TurtleLog
 from app.services import telemetry_service
-from app.websockets.events import ClientEvents
+from app.websockets.events import ClientEvents, StreamClosed
 from sqlmodel import select
 from tests.auth_helpers import device_connect
 
@@ -104,7 +104,7 @@ def test_slow_client_queue_is_bounded():
             await events.publish("computer", {})
         assert socket not in events.clients
         assert queue.qsize() == 1
-        assert queue.get_nowait() is None
+        assert queue.get_nowait() == StreamClosed(1013, "World update backlog exceeded")
     asyncio.run(exercise())
 
 

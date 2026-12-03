@@ -9,13 +9,14 @@ end
 local function simulation(options)
     options = options or {}
     local current = {x=0,y=63,z=0,direction="north"}
-    local now, moves, calls, scans, suppressed, connected = 0, 0, {}, {}, false, true
+    local now, moves, turns, calls, scans, suppressed, connected = 0, 0, 0, {}, {}, false, true
     local directions = {"north","east","south","west"}
     local offsets = {north={0,0,-1},east={1,0,0},south={0,0,1},west={-1,0,0}}
     local bot = {getFuelLevel=function() return 1000 end}
     for name, shift in pairs({turnRight=1,turnLeft=-1}) do
         bot[name] = function()
             for i,direction in ipairs(directions) do if current.direction == direction then current.direction = directions[(i-1+shift)%4+1]; break end end
+            turns = turns + 1
             now = now + 400; return true
         end
     end
@@ -70,12 +71,13 @@ local function simulation(options)
             local target = {x=current.x + 1,y=63,z=0}
             if options.invalid then kind="lua" end
             if options.nonadjacent then target.x=10 end
-            reply.command={id=request.sequence,kind=kind,expected=copy(current),target=target,geo_fuel=options.geo_fuel}
+            reply.command={id=request.sequence,kind=kind,expected=copy(current),target=target,
+                geo_fuel=options.geo_fuel,geo_route=options.geo_route}
             return reply
         end,
     }
     return { services=services, calls=calls, scans=scans, moves=function() return moves end,
-        suppressed=function() return suppressed end, now=function() return now end }
+        turns=function() return turns end, suppressed=function() return suppressed end, now=function() return now end }
 end
 
 local normal = simulation()
@@ -94,13 +96,26 @@ peripheral = {
     getType = function(side) return side == "left" and "geoScanner" or nil end,
     wrap = function() return {
         cost = function() return 0 end,
-        scan = function() return { { x=0, y=2, z=0, name="minecraft:stone" } } end,
+        scan = function() return {
+            { x=0, y=0, z=0, name="computercraft:turtle_advanced" },
+            { x=0, y=2, z=0, name="minecraft:stone" },
+        } end,
     } end,
 }
-local scanning = simulation({geo_fuel=0,moves_needed=20})
+local scanning = simulation({geo_fuel=0,geo_route=true,moves_needed=20})
 executor.run(function() return false end,scanning.services)
 assert(#scanning.scans == 2 and scanning.scans[1].center.x == 0 and scanning.scans[2].center.x == 16)
-assert(#scanning.calls[2].result.observations == 6, "Keep immediate observations in the planner acknowledgement")
+assert(scanning.turns() == 1, "Only turn east to move; do not spin to survey while using Geo Scanner")
+assert(#scanning.calls[2].result.geo.occupied == 8986 and not scanning.calls[2].result.observations)
+assert(not scanning.calls[3].result.geo and not scanning.calls[3].result.observations)
+local blocked_scan = simulation({geo_fuel=0,geo_route=true,solid=true})
+executor.run(function() return false end,blocked_scan.services)
+assert(blocked_scan.moves() == 0 and blocked_scan.turns() == 1)
+assert(blocked_scan.calls[3].result.observations[1].name == "minecraft:oak_log",
+    "A real obstruction takes precedence over the scan and is reported without spinning")
+local older_backend = simulation({geo_fuel=0})
+executor.run(function() return false end,older_backend.services)
+assert(#older_backend.calls[2].result.observations == 6 and not older_backend.calls[2].result.geo)
 peripheral = nil
 local invalid = simulation({invalid=true})
 executor.run(function() return false end,invalid.services)

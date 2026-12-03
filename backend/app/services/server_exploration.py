@@ -10,12 +10,12 @@ import weakref
 from time import time
 
 from fastapi import HTTPException
-from sqlmodel import Session
+from sqlmodel import Session, delete, select
 from app.core.config import get_settings
 from app.core.database import get_engine
 from app.core.rate_limits import block_upload_burst, rate_limits
 from app.core.security import policy
-from app.models.exploration import ExplorationJob, ExplorationVisit
+from app.models.exploration import ExplorationJob, ExplorationScan, ExplorationVisit
 from app.schemas.exploration import ExplorationRequest, GeoScanBatch
 from app.services.access import get_scope
 from app.services.device_service import authenticate_device
@@ -28,13 +28,14 @@ from app.services.exploration_planner import (
     point,
     search,
 )
-from app.services.observations import store_observation
+from app.services.observations import store_observations
 from app.services.telemetry_service import serialize
 from app.core.observability import observed
 
 _locks = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
 _planning_slots = threading.BoundedSemaphore(get_settings().exploration_parallel_plans)
+MAX_SCAN_HISTORY = 128
 
 
 def device_lock(computer_id):
@@ -110,15 +111,12 @@ def acknowledge(session, job, computer, request):
         rate_limits.consume_many(
             observation_limits(computer, policy(session).blocks_per_minute, count)
         )
-    observations = []
-    for row in result.observations:
-        try:
-            observations.append(
-                serialize(store_observation(session, computer, row.model_dump()))
-            )
-        except HTTPException as error:
-            if error.detail != "A computer occupies these block coordinates":
-                raise
+    observations = [
+        serialize(block)
+        for block in store_observations(
+            session, computer, result.observations, skip_occupied=True
+        )
+    ]
     required = {
         (current[0] + dx, current[1] + dy, current[2] + dz)
         for dx, dy, dz in (
@@ -133,7 +131,32 @@ def acknowledge(session, job, computer, request):
         and abs(current[2] + dz) <= 30000000
         and -64 <= current[1] + dy <= 320
     }
-    record_visit(session, job, current, observed == required)
+    record_visit(session, job, current, observed == required, preserve=True)
+    if result.geo:
+        session.add(
+            ExplorationScan(
+                computer_id=computer.id,
+                sequence=result.command_id,
+                **coordinates(current),
+                radius=result.geo.radius,
+                occupied=bytes.fromhex(result.geo.occupied),
+            )
+        )
+        session.flush()
+        old = session.exec(
+            select(ExplorationScan.sequence)
+            .where(ExplorationScan.computer_id == computer.id)
+            .order_by(ExplorationScan.sequence.desc())
+            .offset(MAX_SCAN_HISTORY)
+            .limit(1)
+        ).first()
+        if old is not None:
+            session.exec(
+                delete(ExplorationScan).where(
+                    ExplorationScan.computer_id == computer.id,
+                    ExplorationScan.sequence <= old,
+                )
+            )
     if current != origin:
         job.steps += 1
     elif command["kind"] == "move" and not result.success:
@@ -172,10 +195,19 @@ def plan(session, job, computer, owner, request):
         for key, until in json.loads(job.avoided_json).items()
         if until > time()
     }
-    if not world.scanned(current):
+    needs_survey = not job.return_mode and not world.scanned(current)
+    if needs_survey and not world.has_scans:
         job.status, job.reason = "running", "Exploring"
         return {"kind": "survey"}
     route_home = search(world, current, home, avoided=avoided)
+    if needs_survey:
+        job.status, job.reason = "running", "Exploring"
+        budget = (
+            geo_fuel_budget(request.fuel, len(route_home))
+            if route_home is not None
+            else 0
+        )
+        return {"kind": "survey", "geo_fuel": budget}
     if route_home is None:
         job.status, job.reason = (
             "paused",
@@ -205,7 +237,15 @@ def plan(session, job, computer, owner, request):
             "Returning home before fuel reserve is exhausted",
         )
     else:
-        route = search(world, current, home=home, avoided=avoided)
+        route = None
+        if world.has_scans and request.result and not request.result.geo:
+            previous = json.loads(job.response_json).get("command") or {}
+            if previous.get("frontier"):
+                route = search(
+                    world, current, point(previous["frontier"]), avoided=avoided
+                )
+        if not route:
+            route = search(world, current, home=home, avoided=avoided)
         if route is None:
             if current == home:
                 job.status, job.reason = (
@@ -224,27 +264,34 @@ def plan(session, job, computer, owner, request):
     if not route:
         return {"kind": "survey"}
     command = {"kind": "move", "target": coordinates(route[0])}
-    if job.status == "running" and isinstance(request.fuel, int):
-        command["geo_fuel"] = max(
-            0,
-            request.fuel
-            - len(route_home)
-            - get_settings().exploration_fuel_reserve
-            - 2,
-        )
+    if job.status == "running":
+        command["geo_fuel"] = geo_fuel_budget(request.fuel, len(route_home))
+        if world.has_scans:
+            command["frontier"] = coordinates(route[-1])
     return command
+
+
+def geo_fuel_budget(fuel, home_steps):
+    if not isinstance(fuel, int):
+        return 0
+    return max(0, fuel - home_steps - get_settings().exploration_fuel_reserve - 2)
 
 
 def reply(session, job, request, command=None):
     if command:
-        command = {**command, "id": request.sequence, "expected": pose_data(request)}
+        command = {
+            **command,
+            "id": request.sequence,
+            "expected": pose_data(request),
+            "geo_route": True,
+        }
         if job.status == "running":
             home = (job.home_x, job.home_y, job.home_z)
-            budget = 0
-            if isinstance(request.fuel, int) and point(command["expected"]) == home:
-                budget = max(
-                    0, request.fuel - get_settings().exploration_fuel_reserve - 2
-                )
+            budget = (
+                geo_fuel_budget(request.fuel, 0)
+                if point(command["expected"]) == home
+                else 0
+            )
             command.setdefault("geo_fuel", budget)
     response = {
         "computer_id": job.computer_id,
@@ -334,6 +381,11 @@ def control(authorization: str | None, request: ExplorationRequest):
                 )
             if point(pose_data(request)) == (job.home_x, job.home_y, job.home_z):
                 job.return_mode = False
+            session.exec(
+                delete(ExplorationScan).where(
+                    ExplorationScan.computer_id == computer_id
+                )
+            )
             job.run, job.sequence, job.avoided_json = request.run, -1, "{}"
         elif job is None or job.run != request.run:
             raise HTTPException(
@@ -460,17 +512,15 @@ def upload_geoscan(authorization: str | None, data: GeoScanBatch):
                 *observation_limits(computer, limit, count),
             ]
         )
-        observations = []
-        for row in data.observations[:count]:
-            try:
-                block = store_observation(
-                    session, computer, row.model_dump(), fill_only=True
-                )
-            except HTTPException as error:
-                if error.detail != "A computer occupies these block coordinates":
-                    raise
-            else:
-                if block is not None:
-                    observations.append(serialize(block))
+        observations = [
+            serialize(block)
+            for block in store_observations(
+                session,
+                computer,
+                data.observations[:count],
+                fill_only=True,
+                skip_occupied=True,
+            )
+        ]
         session.commit()
         return count, observations

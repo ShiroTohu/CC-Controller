@@ -12,7 +12,8 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "sqlite:///database.db"
-    database_connect_args: dict = {"check_same_thread": False}
+    database_connect_args: dict = Field(default_factory=dict)
+    legacy_sqlite_path: Path | None = None
 
     # API
     api_v1_prefix: str = "/api/v1"

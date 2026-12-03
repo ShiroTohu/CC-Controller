@@ -8,7 +8,7 @@ from app.models.blocks import Block
 from app.models.computers import Computer
 from app.schemas.block import BlockCreate, BlockUpdate
 from app.services.access import Scope
-from app.services.device_service import check_block_quota
+from app.services.device_service import check_block_quota, lock_terrain_writes
 
 
 class BlockService:
@@ -32,6 +32,7 @@ class BlockService:
 
     def create_block(self, data: BlockCreate):
         config = policy(self.session)
+        lock_terrain_writes(self.session, self.scope.user.org_id)
         rate_limits.consume(
             ("blocks-user", self.scope.user.id),
             config.blocks_per_minute * 5,
@@ -60,6 +61,7 @@ class BlockService:
         return row
 
     def update_block(self, x, y, z, data: BlockUpdate):
+        lock_terrain_writes(self.session, self.scope.user.org_id)
         row = self.get_block_by_position(x, y, z, owned=True)
         if row is None:
             raise HTTPException(404, "Block not found")
@@ -73,6 +75,7 @@ class BlockService:
         return row
 
     def delete_block(self, x, y, z):
+        lock_terrain_writes(self.session, self.scope.user.org_id)
         row = self.get_block_by_position(x, y, z, owned=True)
         if row is None:
             raise HTTPException(404, "Block not found")

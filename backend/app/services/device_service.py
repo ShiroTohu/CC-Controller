@@ -3,7 +3,7 @@
 import secrets
 from contextlib import suppress
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlmodel import Session, select
 
 from app.core.database import get_engine
@@ -138,7 +138,15 @@ def ingestion_limit(session: Session, computer: Computer, kind: str):
         rate_limits.consume(("telemetry-org", computer.org_id), 12000, burst=240)
 
 
-def check_block_quota(session: Session, owner_id: int, org_id: int):
+def lock_terrain_writes(session: Session, org_id: int):
+    if session.get_bind().dialect.name == "postgresql":
+        # Serialize quota checks and terrain writes for the same organisation.
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(17371, :org_id)"), {"org_id": org_id}
+        )
+
+
+def check_block_quota(session: Session, owner_id: int, org_id: int, *, count: int = 1):
     config = policy(session)
     owned = session.exec(
         select(func.count()).select_from(Block).where(Block.owner_id == owner_id)
@@ -146,7 +154,7 @@ def check_block_quota(session: Session, owner_id: int, org_id: int):
     total = session.exec(
         select(func.count()).select_from(Block).where(Block.org_id == org_id)
     ).one()
-    if owned >= config.blocks_per_user or total >= config.blocks_per_org:
+    if owned + count > config.blocks_per_user or total + count > config.blocks_per_org:
         raise HTTPException(409, "Terrain storage quota reached")
 
 

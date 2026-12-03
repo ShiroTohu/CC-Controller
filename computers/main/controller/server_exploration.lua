@@ -1,4 +1,4 @@
--- Thin executor: one command and at most six observations. World search/storage live on the server.
+-- Thin executor: one command, up to six inspections and an optional Geo Scanner sweep.
 local executor = {}
 local geoscanner = require("controller/geoscanner")
 local headings = { north = 1, east = 2, south = 3, west = 4 }
@@ -28,13 +28,14 @@ function executor.run(stopping, services, set_home)
     if not scope then logger.warning("Enroll the turtle before server exploration"); return end
     local run
     local sequence, last, pending, executed = 0, nil, nil, -1
-    local scan
+    local scan, geo_routing
     local last_reason
     local function begin_run()
         run_counter = run_counter + 1
         run = tostring(os.getComputerID()) .. ":" .. tostring(epoch()) .. ":" .. run_counter
         sequence, last, pending, executed = 0, nil, nil, -1
         scan = geoscanner.new(settings.geo_radius)
+        geo_routing = false
     end
     local function alive() return not stopping() and network.connected() and network.identity() == scope end
     local function wait(seconds)
@@ -100,17 +101,7 @@ function executor.run(stopping, services, set_home)
         if command.id ~= last.sequence or command.id <= executed or not point(command.expected)
             or not same(command.expected, pose.get()) then error("Instruction does not match current pose/sequence; paused", 0) end
         if command.kind ~= "survey" and command.kind ~= "move" then error("Unsupported planner instruction; paused", 0) end
-        if last.status == "running" and type(command.geo_fuel) == "number"
-            and network.queue_geoscan and alive() then
-            local budget = math.max(0, command.geo_fuel)
-            local snapshot = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
-            if snapshot and #snapshot.rows > 0 and alive() then
-                network.queue_geoscan(run, snapshot)
-                logger.info(string.format("Geo Scanner radius %d: %d blocks found",
-                    snapshot.radius, #snapshot.rows))
-            end
-        end
-        local moved = true
+        local moved, obstruction = true, nil
         if command.kind == "move" then
             local current, target = pose.get(), command.target
             if not point(target) or math.abs(target.x-current.x) + math.abs(target.y-current.y) + math.abs(target.z-current.z) ~= 1 then
@@ -132,7 +123,12 @@ function executor.run(stopping, services, set_home)
                 if not alive() then return false, {} end
                 local fuel = bot.getFuelLevel()
                 if type(fuel) == "number" and fuel < 1 then error("Out of fuel; paused before movement", 0) end
-                if bot[inspect]() then break end -- No digging or entry into inspected liquids/blocks.
+                local found, block = bot[inspect]()
+                if found then
+                    obstruction = { x = target.x, y = target.y, z = target.z, name = block.name,
+                        direction = block.state and block.state.facing or nil }
+                    break -- No digging or entry into inspected liquids/blocks.
+                end
                 if not alive() then return false, {} end
                 local success, _, corrected = bot[action]()
                 if corrected then return false, {}, true end
@@ -141,8 +137,28 @@ function executor.run(stopping, services, set_home)
             end
             if not moved then logger.warning("Step obstructed; reporting to server for rerouting") end
         end
+        local snapshot
+        if last.status == "running" and type(command.geo_fuel) == "number" and alive() then
+            -- A translation can cost one fuel and add one step to the route home.
+            local spent = command.kind == "move" and moved and 2 or 0
+            local budget = math.max(0, command.geo_fuel - spent)
+            local cooldown
+            snapshot, cooldown = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
+            if not snapshot and command.geo_route and command.kind == "survey"
+                and cooldown and cooldown <= 5000 and wait(cooldown / 1000) and alive() then
+                snapshot = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
+            end
+        end
+        if command.geo_route and snapshot and snapshot.occupied then
+            geo_routing = true
+            return moved, obstruction and { obstruction } or {}, false, snapshot
+        end
+        if command.geo_route and geo_routing and command.kind == "move" then
+            -- If the server runs out of scan coverage it sends a separate survey.
+            return moved, obstruction and { obstruction } or {}, false, snapshot
+        end
         local scanned, rows = survey()
-        return moved and scanned, rows
+        return moved and scanned, rows, false, snapshot
     end
     local function work()
         local deadline = epoch() + timeout * 1000
@@ -189,7 +205,8 @@ function executor.run(stopping, services, set_home)
             legacy, batch = nil, nil -- No world map is retained during execution.
         end
         while response and response.command and alive() do
-            local success, rows, corrected = execute(response.command)
+            local command = response.command
+            local success, rows, corrected, snapshot = execute(command)
             if corrected then
                 -- The old command's expected pose is no longer authoritative.
                 -- Starting a new run preserves the job's home and surveyed cells.
@@ -197,13 +214,23 @@ function executor.run(stopping, services, set_home)
                 begin_run()
                 response = request(data("start"))
             else
-                executed = response.command.id
+                executed = command.id
                 pending = { command_id = executed, success = success }
                 if #rows > 0 then pending.observations = rows end
+                if command.geo_route and snapshot and snapshot.occupied then
+                    pending.geo = { radius = snapshot.radius, occupied = snapshot.occupied }
+                end
                 if not alive() then break end
                 local body = data("step"); body.result = pending
                 response = request(body)
-                if response then pending = nil end
+                if response then
+                    pending = nil
+                    if snapshot and #snapshot.rows > 0 and network.queue_geoscan and alive() then
+                        network.queue_geoscan(run, snapshot)
+                        logger.info(string.format("Geo Scanner radius %d: %d blocks found",
+                            snapshot.radius, #snapshot.rows))
+                    end
+                end
             end
         end
     end
