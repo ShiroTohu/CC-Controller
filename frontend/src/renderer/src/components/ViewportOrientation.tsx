@@ -26,6 +26,7 @@ export function ViewportOrientation({
   orthographic = false,
   tool,
   onToolChange,
+  onAddCube,
   onManualControl,
   manualActive,
   manualDisabled
@@ -42,6 +43,7 @@ export function ViewportOrientation({
   orthographic?: boolean
   tool?: ViewportTool
   onToolChange?: (tool: ViewportTool) => void
+  onAddCube?: () => void
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -128,6 +130,7 @@ export function ViewportOrientation({
         placement="left"
         tool={tool}
         onToolChange={onToolChange}
+        onAddCube={onAddCube}
         onManualControl={onManualControl}
         manualActive={manualActive}
         manualDisabled={manualDisabled}

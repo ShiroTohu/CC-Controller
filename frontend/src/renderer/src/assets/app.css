@@ -2066,6 +2066,94 @@ button.turtle-file-row {
   background: var(--selection);
   color: var(--accent);
 }
+.mining-draft,
+.mining-jobs,
+.mining-cube-editor {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.mining-draft p,
+.mining-jobs p,
+.mining-items {
+  margin: 0;
+}
+.mining-draft summary,
+.mining-jobs summary {
+  cursor: pointer;
+}
+.mining-items {
+  padding: 4px 0 4px 20px;
+}
+.mining-items > li + li {
+  margin-top: 5px;
+}
+.mining-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.mining-actions > button[aria-pressed='true'] {
+  background: var(--selection);
+  color: var(--accent);
+}
+.mining-cube-editor,
+.mining-review,
+.mining-job {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.mining-cube-editor label:not(.block-type-filter label),
+.mining-jobs label {
+  display: grid;
+  gap: 3px;
+}
+.mining-axes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.mining-cube-editor input:not([type='checkbox']),
+.mining-cube-editor select,
+.mining-jobs select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  background: var(--input-bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px;
+  font: inherit;
+}
+.mining-cube-editor .block-type-filter ul {
+  margin: 0;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.mining-check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.mining-jobs {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.mining-review,
+.mining-job {
+  display: grid;
+  gap: 6px;
+}
+.mining-jobs [role='alert'],
+.mining-draft [role='alert'] {
+  color: var(--error);
+}
 .block-type-filter,
 .turtle-inventory {
   display: flex;
