@@ -13,9 +13,9 @@ the first-release controls below.
 - **Cube overlays:** Draw mining cubes with a red outline and a translucent red
   fill. Keep the terrain inside legible.
 - **Contextual mining tools:** Keep **Mine** available on the viewport toolbar.
-  When Mine is active, show a red tool group with **Add cube**, **Scale**, and
-  **Loop Cut**, like the contextual turtle controls. Hide that group when the
-  operator leaves Mine.
+  In Mine's **Edit Mode**, show a red tool group with **Add cube**, **Scale**,
+  and **Loop Cut**, like the contextual turtle controls. Hide that group in
+  Object Mode and outside Mine.
 - **Block-type eyedropper:** Show an eyedropper icon instead of the visible
   **Eyedropper** label. Keep a tooltip and accessible name. The button still
   samples a block type for the active cube's filter.
@@ -36,29 +36,30 @@ the first-release controls below.
 
 ### Object Mode and Edit Mode
 
-Give **Mine** two Blender-style modes for working on the draft. Proposed split:
+Use the mode switch to separate working with a mining job from editing its
+targets:
 
-- **Object Mode:** Add and select whole cubes, then move, scale, or remove them.
-- **Edit Mode:** Work on the active cube's faces and edges. **Loop Cut** and its
-  **Ctrl+R** shortcut belong here. Face extrusion would also belong here if
+- **Object Mode (normal mode):** Show a **New mining job** button. Clicking it
+  creates an empty draft and switches directly into Edit Mode.
+- **Edit Mode:** Add, move, scale, or remove cubes and use **Loop Cut** on
+  their edges. **Paint blocks** and **Keep blocks** edit exact world
+  coordinates in the same draft. Face extrusion would also belong here if
   added.
 
-Show the current mode near the mining tools and provide a visible way to switch.
-**Tab** is a proposed shortcut while the Mine viewport has focus; leave normal
-keyboard navigation in forms and panels alone. **Paint blocks** and **Keep
-blocks** still mark world coordinates in the job draft and don't require
-entering a cube's Edit Mode.
+Show the current mode and a visible way to leave or return to the draft editor.
+Creating or editing a draft does not start a turtle; review and confirmation
+remain separate. **Tab** is still a proposed shortcut for an existing draft
+when the Mine viewport has focus; leave normal keyboard navigation in forms
+and panels alone.
 
-### Proposed: use cubes for Search and Quarry
+### Use cubes for Search and Quarry
 
-Working direction: retire the standalone **Chunk select** tool once **Search**
-and **Quarry** can be opened from the Mining panel and accept the same cube
-drafts. Search would survey those volumes; Quarry would keep its top-down
-sweep. Chunk painting still has an advantage for quickly selecting large,
-irregular footprints, so keep the existing entry points until their replacements
-are usable. An optional **Snap to chunk boundaries** control could preserve
-exact 16×16 alignment when desired. Cube extrusion was discussed; its controls
-and behavior are still open.
+Move **Search** and **Quarry** into the Mining panel and use the same cube
+drafts for their boundaries. Search surveys those volumes; Quarry keeps its
+top-down sweep. Retire the standalone **Chunk select** tool once both new
+entry points are usable. An optional **Snap to chunk boundaries** control
+could preserve exact 16×16 alignment if it proves useful in practice. Cube
+extrusion was discussed; its controls and behavior are still open.
 
 ## First release: Mine
 
