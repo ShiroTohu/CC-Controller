@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import type { MinePoint, MineSelection } from '../lib/mineSelection'
 import type { QuarryPlan } from '../lib/miningArea'
@@ -44,6 +44,11 @@ export type MiningConfirmation = {
   | { kind: 'quarry'; plan: QuarryPlan }
 )
 
+export interface QuarryEntry {
+  entry: MinePoint | null
+  reason: string | null
+}
+
 const pollInterval = 3000
 
 function messageOf(error: unknown): string {
@@ -62,7 +67,11 @@ export function useMiningJobs(
   pending: boolean
   refreshing: boolean
   refresh: () => void
-  start: (confirmation: MiningConfirmation) => Promise<void>
+  previewQuarryEntry: (
+    review: Extract<MiningConfirmation, { kind: 'quarry' }>,
+    isCurrent: () => boolean
+  ) => Promise<QuarryEntry | undefined>
+  start: (confirmation: MiningConfirmation) => Promise<boolean>
   control: (job: MiningJob, action: MiningAction) => Promise<void>
   abandon: (job: MiningJob, recovery: MiningRecoveryAction) => Promise<void>
 } {
@@ -76,6 +85,38 @@ export function useMiningJobs(
   const [reload, setReload] = useState(0)
   const mutating = useRef(false)
   const requestVersion = useRef(0)
+  const quarryProbes = useRef(new Map<number, Promise<void>>())
+
+  const previewQuarryEntry = useCallback(
+    async (
+      { computer_id, expected_home, plan }: Extract<MiningConfirmation, { kind: 'quarry' }>,
+      isCurrent: () => boolean
+    ): Promise<QuarryEntry | undefined> => {
+      const probes = quarryProbes.current
+      const previous = probes.get(computer_id)
+      // A discarded review can still hold the server's readiness check.
+      const result = Promise.resolve(previous).then(() => {
+        if (isCurrent())
+          return api<QuarryEntry>(`/mining/quarry/entry?${scope}`, 'POST', {
+            computer_id,
+            expected_home,
+            plan
+          })
+        return undefined
+      })
+      const settled = result.then(
+        () => undefined,
+        () => undefined
+      )
+      probes.set(computer_id, settled)
+      try {
+        return await result
+      } finally {
+        if (probes.get(computer_id) === settled) probes.delete(computer_id)
+      }
+    },
+    [scope]
+  )
 
   useEffect(() => {
     if (!open || pending) return
@@ -127,8 +168,9 @@ export function useMiningJobs(
     setPending(false)
     setReload((value) => value + 1)
   }
-  const start = async ({ kind, ...confirmation }: MiningConfirmation): Promise<void> => {
-    if (!beginMutation()) return
+  const start = async ({ kind, ...confirmation }: MiningConfirmation): Promise<boolean> => {
+    if (kind === 'quarry' && quarryProbes.current.has(confirmation.computer_id)) return false
+    if (!beginMutation()) return false
     try {
       const path = kind === 'quarry' ? '/mining/quarry/jobs' : '/mining/jobs'
       const saved = await api<MiningJob>(`${path}?${scope}`, 'POST', confirmation)
@@ -140,10 +182,12 @@ export function useMiningJobs(
           `Job #${saved.id} was saved, but starting it was not confirmed: ${messageOf(error)} Check its latest status before using Resume.`
         )
       }
+      return true
     } catch (error) {
       setActionError(
         `Job creation was not confirmed: ${messageOf(error)} Check Mining jobs before submitting again.`
       )
+      return false
     } finally {
       endMutation()
     }
@@ -186,6 +230,7 @@ export function useMiningJobs(
     pending,
     refreshing,
     refresh: (): void => setReload((value) => value + 1),
+    previewQuarryEntry,
     start,
     control,
     abandon
