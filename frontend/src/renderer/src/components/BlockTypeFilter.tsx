@@ -16,11 +16,13 @@ const sortOptions: { value: BlockTypeSort; label: string }[] = [
 export function BlockTypeFilter({
   blocks,
   selected,
-  onChange
+  onChange,
+  policy = false
 }: {
   blocks: BlockData[]
   selected: string[]
   onChange: (names: string[]) => void
+  policy?: boolean
 }): React.JSX.Element {
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<BlockTypeSort>('count-desc')
@@ -30,10 +32,15 @@ export function BlockTypeFilter({
   const query = search.trim().toLowerCase()
   const matches = sorted.filter(([name]) => name.toLowerCase().includes(query))
   return (
-    <section className="block-type-filter" aria-label="Block type filter">
-      <header>
-        <strong>Block filter</strong>
-      </header>
+    <section
+      className="block-type-filter"
+      aria-label={policy ? 'Cube block types' : 'Block type filter'}
+    >
+      {!policy && (
+        <header>
+          <strong>Block filter</strong>
+        </header>
+      )}
       <input
         type="search"
         aria-label="Search block types"
@@ -93,11 +100,15 @@ export function BlockTypeFilter({
           Select all types
         </button>
         <button type="button" onClick={() => onChange([])} disabled={!selected.length}>
-          Show all blocks
+          {policy ? 'Clear selected types' : 'Show all blocks'}
         </button>
       </div>
       <small role="status">
-        {selected.length ? `${selected.length} types selected` : 'All blocks fully visible'}
+        {selected.length
+          ? `${selected.length} types selected`
+          : policy
+            ? 'No types selected'
+            : 'All blocks fully visible'}
       </small>
       <ul aria-label="World block types">
         {matches.map(([name, count]) => (

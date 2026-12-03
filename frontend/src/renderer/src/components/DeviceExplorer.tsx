@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { IconBackpack, IconCube, IconFilter, IconWorld } from '@tabler/icons-react'
+import { IconBackpack, IconCube, IconFilter, IconPick, IconWorld } from '@tabler/icons-react'
 import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
 import { WorldSettings } from './WorldSettings'
 import type { ReactNode } from 'react'
@@ -151,7 +151,10 @@ export function DeviceExplorer({
   onWorldChange,
   blocks,
   selectedBlockTypes,
-  onBlockTypesChange
+  onBlockTypesChange,
+  miningOpen = false,
+  miningPanel,
+  onMiningChange
 }: {
   computers: ComputerData[]
   status: StreamStatus
@@ -171,6 +174,9 @@ export function DeviceExplorer({
   blocks?: BlockData[]
   selectedBlockTypes?: string[]
   onBlockTypesChange?: (names: string[]) => void
+  miningOpen?: boolean
+  miningPanel?: ReactNode
+  onMiningChange?: (open: boolean) => void
 }): React.JSX.Element {
   const devices = useMemo(() => [...computers].sort((a, b) => a.id - b.id), [computers])
   const selected = devices.find((computer) => computer.id === selectedId)
@@ -181,6 +187,10 @@ export function DeviceExplorer({
   const [detailsView, setDetailsView] = useState<'device' | 'world' | 'filter' | 'inventory'>(
     'device'
   )
+  const showDetails = (panel: typeof detailsView): void => {
+    setDetailsView(panel)
+    if (miningOpen) onMiningChange?.(false)
+  }
   const selectedTurtle = selected?.type === 'turtle' ? selected : undefined
   const turtleSelected = selectedTurtle !== undefined
   const hasBlockFilter = blocks && selectedBlockTypes && onBlockTypesChange
@@ -303,8 +313,8 @@ export function DeviceExplorer({
                 type="button"
                 aria-label="World settings"
                 title="World settings"
-                aria-pressed={detailsView === 'world'}
-                onClick={() => setDetailsView('world')}
+                aria-pressed={!miningOpen && detailsView === 'world'}
+                onClick={() => showDetails('world')}
               >
                 <IconWorld size={18} aria-hidden="true" />
               </button>
@@ -313,10 +323,21 @@ export function DeviceExplorer({
                   type="button"
                   aria-label="Filter blocks"
                   title="Filter blocks"
-                  aria-pressed={detailsView === 'filter'}
-                  onClick={() => setDetailsView('filter')}
+                  aria-pressed={!miningOpen && detailsView === 'filter'}
+                  onClick={() => showDetails('filter')}
                 >
                   <IconFilter size={18} aria-hidden="true" />
+                </button>
+              )}
+              {onMiningChange && (
+                <button
+                  type="button"
+                  aria-label="Mining"
+                  title="Mining"
+                  aria-pressed={miningOpen}
+                  onClick={() => onMiningChange(true)}
+                >
+                  <IconPick size={18} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -325,8 +346,8 @@ export function DeviceExplorer({
                 type="button"
                 aria-label="Device details"
                 title="Device details"
-                aria-pressed={detailsView === 'device'}
-                onClick={() => setDetailsView('device')}
+                aria-pressed={!miningOpen && detailsView === 'device'}
+                onClick={() => showDetails('device')}
               >
                 <IconCube size={18} aria-hidden="true" />
               </button>
@@ -335,8 +356,8 @@ export function DeviceExplorer({
                   type="button"
                   aria-label="Turtle inventory"
                   title="Turtle inventory"
-                  aria-pressed={detailsView === 'inventory'}
-                  onClick={() => setDetailsView('inventory')}
+                  aria-pressed={!miningOpen && detailsView === 'inventory'}
+                  onClick={() => showDetails('inventory')}
                 >
                   <IconBackpack size={18} aria-hidden="true" />
                 </button>
@@ -445,7 +466,7 @@ export function DeviceExplorer({
             />
           </>
         }
-        diagnostics={detailsPanels[detailsView] ?? (
+        diagnostics={(miningOpen ? miningPanel : detailsPanels[detailsView]) ?? (
           <>
             {!!selectedDevices.length && (
               <MoveToFolderMenu

@@ -20,6 +20,7 @@ export function ViewportIconMenu({
   orthographic = false,
   tool = 'cursor',
   onToolChange,
+  onAddCube,
   onManualControl,
   manualActive = false,
   manualDisabled = false
@@ -29,6 +30,7 @@ export function ViewportIconMenu({
   orthographic?: boolean
   tool?: ViewportTool
   onToolChange?: (tool: ViewportTool) => void
+  onAddCube?: () => void
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -129,104 +131,116 @@ export function ViewportIconMenu({
         buttons[next].focus()
       }}
     >
-      {tools.map(({ label, icon: Icon }, index) => (
-        <button
-          key={index}
-          type="button"
-          aria-label={label}
-          aria-disabled={
-            placement === 'left'
-              ? !(index === 0 || (index === 1 && onToolChange)) || undefined
-              : !enabled || undefined
-          }
-          aria-pressed={
-            placement === 'left'
-              ? !manualActive &&
-                ((index === 0 && tool === 'cursor') || (index === 1 && tool === 'chunk-select'))
-              : index === 2
-                ? orthographic
-                : undefined
-          }
-          data-navigation-tool={
-            placement === 'gizmo' ? ['zoom', 'pan', 'projection'][index] : undefined
-          }
-          title={
-            placement === 'gizmo'
-              ? [
-                  'Drag up/down to zoom; Enter zooms in, Shift+Enter zooms out',
-                  'Drag to pan; Shift+arrow keys pan',
-                  orthographic ? 'Switch to perspective view' : 'Switch to orthographic view'
-                ][index]
-              : index === 0
-                ? 'Cursor — default tool'
-                : index === 1 && onToolChange
-                  ? 'Chunk select — left-drag to toggle; Shift-click to fill; right-click for options'
-                  : `${label} — not implemented yet`
-          }
-          tabIndex={focused === index ? 0 : -1}
-          onFocus={() => setFocused(index)}
-          onBlur={finishDrag}
-          onPointerDown={(event) => {
-            event.stopPropagation()
-            if (!enabled || index === 2 || event.button !== 0) return
-            event.preventDefault()
-            event.currentTarget.focus({ preventScroll: true })
-            finishDrag()
-            drag.current = {
-              pointerId: event.pointerId,
-              index,
-              x: event.clientX,
-              y: event.clientY,
-              button: event.currentTarget
+      {tools.map(({ label, icon: Icon }, index) => {
+        const leftTool = (['cursor', 'chunk-select', 'mine'] as const)[index]
+        const leftAvailable =
+          index === 0 || Boolean(leftTool && onToolChange) || (index === 4 && !!onAddCube)
+        return (
+          <button
+            key={index}
+            type="button"
+            aria-label={label}
+            aria-disabled={
+              placement === 'left' ? !leftAvailable || undefined : !enabled || undefined
             }
-            event.currentTarget.setPointerCapture(event.pointerId)
-            onNavigate?.({ type: 'begin' })
-          }}
-          onPointerMove={(event) => {
-            const current = drag.current
-            if (!current || current.pointerId !== event.pointerId) return
-            event.preventDefault()
-            event.stopPropagation()
-            const dx = event.clientX - current.x,
-              dy = event.clientY - current.y
-            current.x = event.clientX
-            current.y = event.clientY
-            onNavigate?.(current.index === 0 ? { type: 'zoom', dy } : { type: 'pan', dx, dy })
-          }}
-          onPointerUp={finishDrag}
-          onPointerCancel={finishDrag}
-          onLostPointerCapture={finishDrag}
-          onClick={(event) => {
-            if (placement === 'left' && index <= 1) {
-              onToolChange?.(index === 0 ? 'cursor' : 'chunk-select')
-              return
+            aria-pressed={
+              placement === 'left'
+                ? leftTool
+                  ? !manualActive && tool === leftTool
+                  : undefined
+                : index === 2
+                  ? orthographic
+                  : undefined
             }
-            if (!enabled) return
-            if (index === 2) onNavigate?.({ type: 'projection' })
-            else if (index === 0 && event.detail === 0) {
+            data-navigation-tool={
+              placement === 'gizmo' ? ['zoom', 'pan', 'projection'][index] : undefined
+            }
+            title={
+              placement === 'gizmo'
+                ? [
+                    'Drag up/down to zoom; Enter zooms in, Shift+Enter zooms out',
+                    'Drag to pan; Shift+arrow keys pan',
+                    orthographic ? 'Switch to perspective view' : 'Switch to orthographic view'
+                  ][index]
+                : index === 0
+                  ? 'Cursor — default tool'
+                  : index === 1 && onToolChange
+                    ? 'Chunk select — left-drag to toggle; Shift-click to fill; right-click for options'
+                    : index === 2 && onToolChange
+                      ? 'Mine — open the Mining pane'
+                      : index === 4
+                        ? onAddCube
+                          ? 'Add cube — open an editable preview'
+                          : 'Add cube — requires Mine and no open preview'
+                        : `${label} — not implemented yet`
+            }
+            tabIndex={focused === index ? 0 : -1}
+            onFocus={() => setFocused(index)}
+            onBlur={finishDrag}
+            onPointerDown={(event) => {
+              event.stopPropagation()
+              if (!enabled || index === 2 || event.button !== 0) return
+              event.preventDefault()
+              event.currentTarget.focus({ preventScroll: true })
+              finishDrag()
+              drag.current = {
+                pointerId: event.pointerId,
+                index,
+                x: event.clientX,
+                y: event.clientY,
+                button: event.currentTarget
+              }
+              event.currentTarget.setPointerCapture(event.pointerId)
               onNavigate?.({ type: 'begin' })
-              onNavigate?.({ type: 'zoom', dy: event.shiftKey ? 30 : -30 })
-            }
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && drag.current) {
+            }}
+            onPointerMove={(event) => {
+              const current = drag.current
+              if (!current || current.pointerId !== event.pointerId) return
               event.preventDefault()
               event.stopPropagation()
-              finishDrag()
-              return
-            }
-            if (!enabled || index === 2 || !event.shiftKey || !event.key.startsWith('Arrow')) return
-            event.preventDefault()
-            event.stopPropagation()
-            onNavigate?.({ type: 'begin' })
-            const dx = event.key === 'ArrowLeft' ? -20 : event.key === 'ArrowRight' ? 20 : 0
-            const dy = event.key === 'ArrowUp' ? -20 : event.key === 'ArrowDown' ? 20 : 0
-            onNavigate?.(index === 0 ? { type: 'zoom', dy } : { type: 'pan', dx, dy })
-          }}
-        >
-          <Icon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
-        </button>
-      ))}
+              const dx = event.clientX - current.x,
+                dy = event.clientY - current.y
+              current.x = event.clientX
+              current.y = event.clientY
+              onNavigate?.(current.index === 0 ? { type: 'zoom', dy } : { type: 'pan', dx, dy })
+            }}
+            onPointerUp={finishDrag}
+            onPointerCancel={finishDrag}
+            onLostPointerCapture={finishDrag}
+            onClick={(event) => {
+              if (placement === 'left') {
+                if (leftTool) onToolChange?.(leftTool)
+                else if (index === 4) onAddCube?.()
+                return
+              }
+              if (!enabled) return
+              if (index === 2) onNavigate?.({ type: 'projection' })
+              else if (index === 0 && event.detail === 0) {
+                onNavigate?.({ type: 'begin' })
+                onNavigate?.({ type: 'zoom', dy: event.shiftKey ? 30 : -30 })
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && drag.current) {
+                event.preventDefault()
+                event.stopPropagation()
+                finishDrag()
+                return
+              }
+              if (!enabled || index === 2 || !event.shiftKey || !event.key.startsWith('Arrow'))
+                return
+              event.preventDefault()
+              event.stopPropagation()
+              onNavigate?.({ type: 'begin' })
+              const dx = event.key === 'ArrowLeft' ? -20 : event.key === 'ArrowRight' ? 20 : 0
+              const dy = event.key === 'ArrowUp' ? -20 : event.key === 'ArrowDown' ? 20 : 0
+              onNavigate?.(index === 0 ? { type: 'zoom', dy } : { type: 'pan', dx, dy })
+            }}
+          >
+            <Icon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
+          </button>
+        )
+      })}
       {placement === 'left' && onManualControl && (
         <div className="viewport-turtle-tools" role="group" aria-label="Turtle tools">
           <button

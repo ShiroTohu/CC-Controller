@@ -1,0 +1,325 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { BlockData } from './BlockData'
+import type { MineConfirmation, useMiningJobs } from '../hooks/useMiningJobs'
+import { deviceName } from '../lib/devicePresentation'
+import {
+  assessMineSelection,
+  formatMinePoint,
+  minePointKey,
+  validMinePoint
+} from '../lib/mineSelection'
+import type { MinePoint, MineSelection } from '../lib/mineSelection'
+import type { ComputerData } from '../lib/worldState'
+
+const turtleName = (computer: ComputerData | undefined, id: number): string =>
+  computer ? `${deviceName(computer)} (#${id})` : `Turtle #${id}`
+
+function TurtleReadiness({
+  computer,
+  live
+}: {
+  computer?: ComputerData
+  live: boolean
+}): React.JSX.Element {
+  const gear = live ? computer?.equipped : undefined
+  const inventory = live ? computer?.inventory : undefined
+  const fuel = live ? computer?.fuel : undefined
+  const locks = live ? computer?.equipment_locks : undefined
+  return (
+    <ul className="mining-items">
+      <li>Fuel: {typeof fuel === 'number' ? fuel.toLocaleString() : (fuel ?? 'Unknown')}</li>
+      <li>
+        Free inventory slots:{' '}
+        {inventory ? Math.max(0, 16 - Object.keys(inventory).length) : 'Unknown'}
+      </li>
+      {(['left', 'right'] as const).map((side) => (
+        <li key={side}>
+          {side === 'left' ? 'Left' : 'Right'}: {gear ? (gear[side] ?? 'Empty') : 'Unknown'}
+          {' · '}
+          {locks?.[side] === undefined ? 'Lock unknown' : locks[side] ? 'Locked' : 'Unlocked'}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function MiningJobsPanel({
+  service,
+  selection,
+  previewOpen,
+  blocks,
+  turtles,
+  live,
+  selectedId,
+  world,
+  dimension
+}: {
+  service: ReturnType<typeof useMiningJobs>
+  selection: MineSelection
+  previewOpen: boolean
+  blocks: BlockData[]
+  turtles: ComputerData[]
+  live: boolean
+  selectedId: number | null
+  world: string
+  dimension: string
+}): React.JSX.Element {
+  const [chosenId, setChosenId] = useState<number | null | undefined>(undefined)
+  const [review, setReview] = useState<MineConfirmation | null>(null)
+  const reviewElement = useRef<HTMLElement>(null)
+  const assessment = useMemo(() => assessMineSelection(selection, blocks), [selection, blocks])
+  const {
+    jobs,
+    candidates,
+    jobError,
+    candidateError,
+    actionError,
+    pending,
+    refreshing,
+    refresh,
+    start,
+    control
+  } = service
+  const preferred = candidates?.find((row) => row.computer_id === selectedId && row.ready)
+  const assignedId = chosenId === undefined ? preferred?.computer_id : chosenId
+  const candidate = candidates?.find((row) => row.computer_id === assignedId)
+  const turtle = turtles.find((row) => row.id === assignedId)
+  const home = turtle ? { x: turtle.x, y: turtle.y, z: turtle.z } : null
+  const haveLivePose = live && turtle?.online && home && validMinePoint(home)
+  const available = !!(candidate?.ready && !candidateError && haveLivePose)
+  const reviewChanged =
+    review && (previewOpen || review.selection !== selection || review.computer_id !== assignedId)
+  const homeChanged = review && (!home || minePointKey(review.expected_home) !== minePointKey(home))
+  const sortedJobs = useMemo(() => (jobs ?? []).slice().sort((a, b) => b.id - a.id), [jobs])
+  useEffect(() => {
+    if (review) reviewElement.current?.focus()
+  }, [review])
+
+  return (
+    <section className="mining-jobs" aria-label="Mining assignment and jobs">
+      <header>
+        <strong>Assign a turtle</strong>
+      </header>
+      {candidateError && <p role="alert">Could not check turtle eligibility: {candidateError}</p>}
+      {!candidates && !candidateError && <p>Checking turtle eligibility…</p>}
+      {candidates?.length === 0 && <p>No mining candidates in this world and dimension.</p>}
+      {!!candidates?.length && (
+        <label>
+          Named turtle
+          <select
+            value={assignedId ?? ''}
+            disabled={pending}
+            onChange={(event) => {
+              const value = event.currentTarget.value
+              setChosenId(value ? Number(value) : null)
+              setReview(null)
+            }}
+          >
+            <option value="">Choose a turtle</option>
+            {candidates.map((row) => (
+              <option key={row.computer_id} value={row.computer_id}>
+                {turtleName(
+                  turtles.find((item) => item.id === row.computer_id),
+                  row.computer_id
+                )}
+                {' · '}
+                {row.ready ? 'Ready' : 'Blocked'}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {candidate && (
+        <>
+          <p>
+            {candidate.ready
+              ? haveLivePose
+                ? 'Eligible to review.'
+                : 'Waiting for a valid live position.'
+              : candidate.reason || 'This turtle is not eligible to mine.'}
+          </p>
+          <p>Current home: {haveLivePose && home ? formatMinePoint(home) : 'Unknown'}</p>
+          <TurtleReadiness computer={turtle} live={live && !!turtle?.online} />
+        </>
+      )}
+      {previewOpen && <small>Save or discard the open cube preview before review.</small>}
+      {assessment.error && <small>{assessment.error}</small>}
+      <button
+        type="button"
+        disabled={!available || !!assessment.error || previewOpen || pending}
+        onClick={() => {
+          if (available && candidate && home)
+            setReview({ computer_id: candidate.computer_id, expected_home: home, selection })
+        }}
+      >
+        {review ? 'Review current draft again' : 'Review Mine job'}
+      </button>
+      {review && (
+        <section
+          ref={reviewElement}
+          tabIndex={-1}
+          className="mining-review"
+          aria-label="Review Mine job"
+        >
+          <strong>Confirm Mine job</strong>
+          <p>
+            {turtleName(
+              turtles.find((item) => item.id === review.computer_id),
+              review.computer_id
+            )}
+            {' · '}
+            {world} · {dimension}
+          </p>
+          <p>
+            Home: {formatMinePoint(review.expected_home)}. Return through verified safe space only.
+          </p>
+          <p>Fluids, turtles, other devices, containers and protected blocks may not be dug.</p>
+          <p>Access tunnels: Off. The server rechecks live blocks and gear before work.</p>
+          <MineReviewSelection selection={review.selection} blocks={blocks} />
+          {reviewChanged && <p role="alert">The draft or assignment changed. Review it again.</p>}
+          {homeChanged && (
+            <p role="alert">The turtle moved or its pose is missing. Review its new home.</p>
+          )}
+          <div className="mining-actions">
+            <button
+              type="button"
+              disabled={!available || !!reviewChanged || !!homeChanged || pending}
+              onClick={() => {
+                setReview(null)
+                void start(review)
+              }}
+            >
+              Confirm and start
+            </button>
+            <button type="button" onClick={() => setReview(null)}>
+              Back to draft
+            </button>
+          </div>
+        </section>
+      )}
+      <header>
+        <strong>Mining jobs</strong>
+      </header>
+      <div className="mining-actions">
+        <button type="button" disabled={pending || refreshing} onClick={refresh}>
+          Refresh mining data
+        </button>
+        {pending && <span role="status">Waiting for the server…</span>}
+      </div>
+      {actionError && <p role="alert">{actionError}</p>}
+      {jobError && <p role="alert">Could not refresh mining jobs: {jobError}</p>}
+      {jobs === null && !jobError && <p>Loading mining jobs…</p>}
+      {jobs?.length === 0 && <p>No mining jobs in this world and dimension.</p>}
+      {sortedJobs.map((job) => {
+        const device = turtles.find((row) => row.id === job.computer_id)
+        const state = job.status.toLowerCase()
+        const running = state === 'running' || state === 'servicing'
+        const paused = state === 'paused'
+        return (
+          <article key={job.id} className="mining-job" aria-label={`Mine job ${job.id}`}>
+            <strong>
+              Job #{job.id} · {turtleName(device, job.computer_id)}
+            </strong>
+            <p>
+              {state.charAt(0).toUpperCase() + state.slice(1)}
+              {job.reason && ` · ${job.reason}`}
+            </p>
+            <p>
+              Home {formatMinePoint(job.home)} · {job.mined} mined · {job.skipped} skipped ·{' '}
+              {Math.max(0, job.total - job.mined - job.skipped)} unresolved of {job.total}
+            </p>
+            {device && live && device.online && <p>Current position: {formatMinePoint(device)}</p>}
+            <details>
+              <summary>Fuel, inventory and gear</summary>
+              <TurtleReadiness computer={device} live={live && !!device?.online} />
+            </details>
+            {(running || paused) && (
+              <div className="mining-actions">
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => void control(job, running ? 'pause' : 'resume')}
+                >
+                  {running ? 'Pause' : 'Resume'}
+                </button>
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => void control(job, 'cancel')}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </article>
+        )
+      })}
+    </section>
+  )
+}
+
+function MineReviewSelection({
+  selection,
+  blocks
+}: {
+  selection: MineSelection
+  blocks: BlockData[]
+}): React.JSX.Element {
+  const coverage = useMemo(() => assessMineSelection(selection, blocks), [selection, blocks])
+  return (
+    <>
+      <p>
+        {coverage.volume.toLocaleString()} cells in the cube union ·{' '}
+        {coverage.mapped.toLocaleString()} matching targets in the loaded map, subject to
+        protection.
+      </p>
+      {selection.include_unmapped ? (
+        <p>
+          {coverage.unmapped.toLocaleString()} cube cells have no observation in the loaded map.
+          Their contents are conditional on live type and protection checks.
+        </p>
+      ) : (
+        <p>
+          Unmapped cube cells are excluded. Only the server’s map observations at confirmation can
+          admit cube cells.
+        </p>
+      )}
+      {!!selection.cuboids.length && (
+        <ol className="mining-items" aria-label="Confirmed cube bounds and policies">
+          {selection.cuboids.map((cube, index) => (
+            <li key={index}>
+              {formatMinePoint(cube.lower)} through {formatMinePoint(cube.upper)} ·{' '}
+              {cube.block_types?.join(', ') ?? 'All permitted blocks'}
+            </li>
+          ))}
+        </ol>
+      )}
+      <ReviewPoints label="Painted coordinates" points={selection.painted} />
+      <ReviewPoints label="Kept coordinates" points={selection.keep} />
+    </>
+  )
+}
+
+function ReviewPoints({
+  label,
+  points
+}: {
+  label: string
+  points: (MinePoint & { block_type?: string })[]
+}): React.JSX.Element {
+  return (
+    <details>
+      <summary>
+        {label} ({points.length})
+      </summary>
+      <ul className="mining-items">
+        {points.map((point) => (
+          <li key={minePointKey(point)}>
+            {formatMinePoint(point)}
+            {point.block_type && ` · ${point.block_type}`}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}
