@@ -14,27 +14,59 @@ import {
   validBlockId
 } from '../lib/mineSelection'
 import type { MineCuboid } from '../lib/mineSelection'
+import { areaVolumeError, pinMiningArea } from '../lib/miningArea'
+import type { PinnedMiningArea } from '../lib/miningArea'
 
 export function MiningDraftPanel({
   draft,
   blocks,
   viewportTypes,
   viewportActive,
-  onAddCube
+  onAddCube,
+  area,
+  onOpenArea,
+  previewOpen = false
 }: {
   draft: ReturnType<typeof useMiningDraft>
   blocks: BlockData[]
   viewportTypes: string[]
   viewportActive: boolean
   onAddCube: () => void
+  area?: PinnedMiningArea
+  onOpenArea?: (kind: 'search' | 'quarry', area: PinnedMiningArea) => void
+  previewOpen?: boolean
 }): React.JSX.Element {
   const { selection, editor, brush } = draft
+  const areaError = area ? areaVolumeError(area.region) : ''
+  const canOpenArea = area && !areaError && !editor && !previewOpen
   return (
     <section className="mining-draft" aria-label="Mine draft">
       <header>
         <strong>Mining</strong>
       </header>
       <p>Build a draft of the blocks a turtle may mine. Draft edits only change the preview.</p>
+      {onOpenArea && (
+        <div className="mining-actions" role="group" aria-label="Use draft region">
+          {(['search', 'quarry'] as const).map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              disabled={!canOpenArea}
+              onClick={() => {
+                if (canOpenArea) onOpenArea(kind, pinMiningArea(area))
+              }}
+            >
+              {kind === 'search' ? 'Search' : 'Quarry'}
+            </button>
+          ))}
+          <small>
+            {previewOpen || editor
+              ? 'Finish or discard the open geometry preview before using this region.'
+              : areaError ||
+                'Search and Quarry use the draft shapes minus Keep blocks. Paint and shape type filters apply only to Mine.'}
+          </small>
+        </div>
+      )}
       <div className="mining-actions" role="group" aria-label="Mining tools">
         <button
           type="button"

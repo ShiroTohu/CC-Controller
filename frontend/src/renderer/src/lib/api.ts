@@ -22,32 +22,46 @@ export interface LoginOptions {
 }
 
 export class APIError extends Error {
-  constructor(
-    message: string,
-    public status: number
-  ) {
+  status: number
+
+  constructor(message: string, status: number) {
     super(message)
+    this.status = status
   }
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export function getCsrfToken(): string | undefined {
   const cookies = document.cookie.split('; ')
-  const csrf = (
+  const token = (
     cookies.find((row) => row.startsWith('__Host-cc_csrf=')) ||
     cookies.find((row) => row.startsWith('cc_csrf='))
   )?.split('=')[1]
+  return token ? decodeURIComponent(token) : undefined
+}
+
+export async function api<T>(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  session?: { csrfToken: string }
+): Promise<T> {
+  const csrf = session ? session.csrfToken : getCsrfToken()
   const response = await fetch(`/api/v1${path}`, {
     method,
     credentials: 'same-origin',
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {})
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {})
     },
     body: body === undefined ? undefined : JSON.stringify(body)
   })
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
-    if (response.status === 401 && path !== '/auth/login')
+    if (
+      response.status === 401 &&
+      path !== '/auth/login' &&
+      (!session || getCsrfToken() === session.csrfToken)
+    )
       window.dispatchEvent(new Event('cc-auth-expired'))
     throw new APIError(
       error.error?.message || error.detail || `Request failed (${response.status})`,
