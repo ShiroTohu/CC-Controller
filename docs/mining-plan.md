@@ -5,6 +5,43 @@ implemented. Real in-game verification is still pending.** Mining jobs are
 opt-in; see [Mine setup](../README.md#set-up-mine) for loader configuration.
 Shulker packing and temporary tool swaps are not implemented.
 
+## Mining viewport follow-up
+
+These are design notes for the next UI changes. The current preview still uses
+the first-release controls below.
+
+- **Cube overlays:** Draw mining cubes with a red outline and a translucent red
+  fill. Keep the terrain inside legible.
+- **Contextual mining tools:** Keep **Mine** available on the viewport toolbar.
+  When Mine is active, show a red tool group with **Add cube**, **Scale**, and
+  **Loop Cut**, like the contextual turtle controls. Hide that group when the
+  operator leaves Mine.
+- **Loop Cut:** Activate it from the tool group or with **Ctrl+R** while
+  editing a mining cube. Use a crosshair cursor. Target an edge when the pointer
+  is near it in the viewport; the operator doesn't have to hit the outline
+  exactly. Hovering previews the cut without changing the draft. A vertical
+  edge gives a horizontal cut, splitting the cube into upper and lower pieces.
+  An edge running along X or Z gives a vertical cut perpendicular to that edge.
+- **Multiple cuts:** Start with one midpoint cut. While targeting an edge,
+  scrolling up adds cuts and scrolling down removes them instead of zooming.
+  Space cuts as evenly as the block grid allows, keeping every resulting cube
+  at least one block thick. Left-click commits the preview; **Escape** or
+  **right-click** cancels it and restores the normal cursor. The resulting
+  cubes stay independently editable in the same draft and inherit the original
+  cube's block-type policy. Splitting preserves the selected volume without
+  gaps or duplicate cells.
+
+### Proposed: use cubes for Search and Quarry
+
+Working direction: retire the standalone **Chunk select** tool once **Search**
+and **Quarry** can be opened from the Mining panel and accept the same cube
+drafts. Search would survey those volumes; Quarry would keep its top-down
+sweep. Chunk painting still has an advantage for quickly selecting large,
+irregular footprints, so keep the existing entry points until their replacements
+are usable. An optional **Snap to chunk boundaries** control could preserve
+exact 16×16 alignment when desired. Cube extrusion was discussed; its controls
+and behavior are still open.
+
 ## First release: Mine
 
 Open **Mine** from the viewport or **Mining** directly below **Filter blocks**
