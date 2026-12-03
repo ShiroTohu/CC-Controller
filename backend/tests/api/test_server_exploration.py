@@ -215,6 +215,69 @@ def test_authenticated_idempotent_steps_and_pause_resume(client, session, monkey
     }
 
 
+def test_disconnected_pose_can_resume_with_explicit_new_home(
+    client, session, monkeypatch
+):
+    clock = [0.0]
+    monkeypatch.setattr("app.core.rate_limits.monotonic", lambda: clock[0])
+    headers = device(session)
+    ready(client, headers)
+    corrected = {**POSE, "x": 100}
+    job = session.get(ExplorationJob, 81)
+    job.return_mode = True
+    job.steps = 8
+    session.add(job)
+    session.commit()
+
+    started = call(client, headers, payload(run="after-gps", pose=corrected))
+    assert started["command"]["kind"] == "survey"
+    report = payload(
+        "step",
+        1,
+        run="after-gps",
+        pose=corrected,
+        result={
+            "command_id": 0,
+            "success": True,
+            "observations": observations(corrected),
+        },
+    )
+    stopped = call(client, headers, report)
+    assert stopped["status"] == "paused"
+    assert stopped["command"] is None
+    assert "home (0, 63, 0)" in stopped["reason"]
+    assert (
+        client.post(
+            "/api/v1/device/exploration",
+            headers=headers,
+            json=report | {"set_home": True},
+        ).status_code
+        == 422
+    )
+
+    start = payload(run="new-home", pose=corrected, set_home=True)
+    restarted = call(client, headers, start)
+    assert restarted["command"]["kind"] == "survey"
+    assert restarted["steps"] == 8 and restarted["visits"] == stopped["visits"]
+    assert call(client, headers, start) == restarted
+    assert client.get("/api/v1/exploration/81").json()["home"] == {
+        "x": 100,
+        "y": 63,
+        "z": 0,
+    }
+    assert session.get(ExplorationVisit, (81, 0, 63, 0)) is not None
+    assert (
+        client.post(
+            "/api/v1/device/exploration", headers=headers, json=report
+        ).status_code
+        == 409
+    )
+    clock[0] += 2
+    next_step = call(client, headers, report | {"run": "new-home"})
+    assert next_step["status"] == "running"
+    assert next_step["command"]["kind"] == "move"
+
+
 def test_device_bearer_required_and_revocation_enforced(client, session):
     assert client.post("/api/v1/device/exploration", json=payload()).status_code == 401
     headers = device(session)

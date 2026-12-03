@@ -1,6 +1,6 @@
 -- lua tests/lua/startup_exploration_test.lua
 -- Regression: CC:Tweaked loadfile chunks do not inherit program-level require.
-local logs, started, cancelled = {}, 0, false
+local logs, started, homes_set, cancelled = {}, 0, 0, false
 package.path = "computers/main/?.lua;" .. package.path
 local remote, state, equip
 local connection = 1
@@ -19,8 +19,9 @@ package.loaded["controller/turtle"] = {
         end,
         run = function() while true do coroutine.yield() end end },
 }
-package.loaded["controller/server_exploration"] = { run = function(stop)
+package.loaded["controller/server_exploration"] = { run = function(stop, _, set_home)
     started = started + 1
+    if set_home then homes_set = homes_set + 1 end
     assert(type(stop) == "function" and not stop())
     while not stop() do coroutine.yield() end
     cancelled = true
@@ -32,10 +33,11 @@ package.loaded["controller/equipment"] = { equip = function()
     return "accepted"
 end }
 keys = { w = 1, s = 2, a = 3, d = 4, space = 5, leftShift = 6, pageUp = 7,
-    pageDown = 8, ["end"] = 9, x = 10, q = 11, r = 12, e = 13 }
+    pageDown = 8, ["end"] = 9, x = 10, q = 11, r = 12, e = 13, h = 14 }
 local queued = {}
+local now = 1000
 os.startTimer = function() return 1 end
-os.epoch = function() return 1000 end
+os.epoch = function() return now end
 os.queueEvent = function(...) queued[#queued + 1] = { ... } end
 os.pullEvent = function(filter)
     while true do
@@ -53,7 +55,8 @@ parallel = { waitForAny = function(...)
     end
     local equip_waiter, equip_result
     for _, key in ipairs({ keys.r, keys.x, "start", "duplicate", "pause", "start_disconnect",
-        "lose_connection", "stale_start", "equip", "finish_equip", "stale_equip", keys.q }) do
+        "lose_connection", "stale_start", "equip", "finish_equip", "stale_equip",
+        keys.h, "hold_home", "expire_home", keys.h, "check_home", keys.h, keys.q, "after_quit" }) do
         if key == "start" then
             assert(state() == "idle" and remote("start") == "accepted")
             assert(state() == "exploring")
@@ -81,6 +84,15 @@ parallel = { waitForAny = function(...)
             assert(state() == "busy")
             connection = connection + 1
             queued[#queued + 1] = { "equip_complete" }
+        elseif key == "hold_home" then
+            queued[#queued + 1] = { "key", keys.h, true }
+        elseif key == "expire_home" then
+            assert(homes_set == 0, "Holding H must not confirm the new home")
+            now = now + 11000
+        elseif key == "check_home" then
+            assert(homes_set == 0, "An expired confirmation must not set home")
+        elseif key == "after_quit" then
+            queued[#queued + 1] = { "timer", 1 }
         else queued[#queued + 1] = { "key", key } end
         while #queued > 0 do
             local event = table.remove(queued, 1)
@@ -99,7 +111,8 @@ parallel = { waitForAny = function(...)
     error("Dashboard failed to quit")
 end }
 dofile("computers/main/startup.lua")
-assert(started == 3, "Only valid local/remote starts launch; duplicates and stale starts must not")
+assert(started == 4, "Only valid local/remote starts launch; duplicates and stale starts must not")
+assert(homes_set == 1, "Two fresh H presses must start with the current position as home")
 assert(remote("start") == "busy", "Remote start cannot undo a local quit")
 assert(cancelled, "X must reach the explorer's cancellation callback")
 for _, log in ipairs(logs) do assert(log[1] ~= "error", log[2]) end

@@ -82,11 +82,13 @@ local normal = simulation()
 executor.run(function() return false end,normal.services)
 assert(normal.moves() == 1 and not normal.suppressed())
 assert(#normal.calls[2].result.observations == 6)
+assert(not normal.calls[1].set_home)
 local drift = simulation({drift=true,moves_needed=2})
-executor.run(function() return false end,drift.services)
+executor.run(function() return false end,drift.services,true)
 assert(drift.moves() == 2)
+assert(drift.calls[1].set_home == true)
 assert(drift.calls[3].op == "start" and drift.calls[3].run ~= drift.calls[1].run
-    and drift.calls[3].sequence == 0 and drift.calls[3].pose.x == 5,
+    and drift.calls[3].sequence == 0 and drift.calls[3].pose.x == 5 and not drift.calls[3].set_home,
     "Discard the stale instruction and start a new run at the corrected pose")
 peripheral = {
     getType = function(side) return side == "left" and "geoScanner" or nil end,

@@ -16,7 +16,7 @@ local function same(a, b)
     return a.x == b.x and a.y == b.y and a.z == b.z and a.direction == b.direction
 end
 
-function executor.run(stopping, services)
+function executor.run(stopping, services, set_home)
     local controller = services or require("controller/turtle")
     local bot, pose, network, logger = controller.turtle or turtle, controller.position, controller.network, controller.logger
     local config = controller.config or require("controller/config")
@@ -153,7 +153,9 @@ function executor.run(stopping, services)
         end
         network.set_server_exploration(true)
         begin_run()
-        local response = request(data("start"))
+        local start = data("start")
+        if set_home then start.set_home = true end
+        local response = request(start)
         if not response or response.status == "paused" then return end
         if response.needs_import then
             local store = controller.store or require("controller/exploration_store")

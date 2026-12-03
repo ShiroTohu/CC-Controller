@@ -37,6 +37,7 @@ class ExplorationRequest(BaseModel):
     pose: PositionMessage
     fuel: int | Literal["unlimited"]
     home: WorldPoint | None = None
+    set_home: bool = Field(default=False, strict=True)
     result: ExplorationResult | None = None
     visits: list[ImportedVisit] = Field(default_factory=list, max_length=128)
     final: bool = False

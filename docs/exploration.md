@@ -38,7 +38,11 @@ it uses the same worker and persisted job as the local keys. See
 [remote controls and acknowledgement behavior](device-explorer.md#remote-explorer-controls).
 
 - **R:** start/resume the persisted server job. A new run invalidates its previous
-  instruction sequence and starts with a fresh local survey.
+   instruction sequence and starts with a fresh local survey.
+- **H twice within 10 seconds:** when the turtle is idle and connected, start
+  exploration with the current position as its new return point. Use this if the
+  old home is no longer usable. Terrain observations and exploration history
+  are kept. Requires an updated backend and turtle controller.
 - **X:** pause locally between completed native actions. It never starts another
   step after cancellation; the server is notified when reachable.
 - **Q:** exit after safely stopping the worker. **E:** re-enroll while idle.
@@ -140,6 +144,9 @@ With an Ender Modem equipped or available for a reversible inventory swap, the
 controller checks GPS at startup and after every 64 successful moves. If GPS
 reports drift, the turtle corrects X/Y/Z in `position.json`, keeps its facing,
 drops unsent observations, and requests a new plan from the corrected position.
+If the corrected position is disconnected from the old home on the map, the
+explorer pauses and displays the saved home's coordinates. Press **R** after
+restoring a path home, or use **H twice** at the position you want to return to.
 Failed fixes leave the current coordinates in place. Swaps require CC:Tweaked's
 equipped-item API and respect equipment locks. The former upgrade and selected
 inventory slot are restored. Already stored map observations are not moved.

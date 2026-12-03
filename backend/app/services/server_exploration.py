@@ -179,7 +179,8 @@ def plan(session, job, computer, owner, request):
     if route_home is None:
         job.status, job.reason = (
             "paused",
-            "No known safe route home; clear obstruction/correct pose and press R to retry",
+            f"No known safe route home ({home[0]}, {home[1]}, {home[2]}). "
+            "Press R to retry, or H twice to make the current position home.",
         )
         return None
     if (
@@ -279,6 +280,8 @@ def control(authorization: str | None, request: ExplorationRequest):
             raise HTTPException(
                 422, "Exploration pose is outside supported world height"
             )
+        if request.set_home and request.op != "start":
+            raise HTTPException(422, "Home can only be changed when starting a new run")
         # One step report carries up to six observations. Keep control capacity
         # above the configured upload throughput, including retries/imports.
         control_limit = max(600, (policy(session).blocks_per_minute + 5) // 6 * 2)
@@ -311,6 +314,12 @@ def control(authorization: str | None, request: ExplorationRequest):
                 raise HTTPException(
                     409, "Start was already processed; use a new run to resume"
                 )
+            if request.set_home:
+                if job is None or not job.legacy_imported:
+                    raise HTTPException(
+                        409, "Start exploration with R before setting a new home"
+                    )
+                job.home_x, job.home_y, job.home_z = point(pose_data(request))
             if job is None:
                 home = request.home.model_dump() if request.home else pose_data(request)
                 job = ExplorationJob(

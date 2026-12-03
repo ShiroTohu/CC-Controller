@@ -8,11 +8,11 @@ local program = "Idle"
 local active_action, active_connection
 local active_equipment
 
-local function launch(action, connection)
+local function launch(action, connection, set_home)
     if busy or quitting then return false end
     busy, stopping, active_action = true, false, action
     active_connection = connection
-    os.queueEvent("controller_action", action)
+    os.queueEvent("controller_action", action, set_home)
     return true
 end
 
@@ -45,6 +45,7 @@ local movements = {
 
 local function dashboard()
     local timer = os.startTimer(0.25)
+    local home_confirmation
     while true do
         logger.draw(controller.position.get(), program)
         if quitting and not busy then return end
@@ -52,12 +53,26 @@ local function dashboard()
         if event == "timer" and value == timer then timer = os.startTimer(0.25)
         elseif event == "mouse_scroll" then logger.scroll(-value * 3)
         elseif event == "key" then
+            if value ~= keys.h or busy then home_confirmation = nil end
             if value == keys.pageUp then logger.scroll(8)
             elseif value == keys.pageDown then logger.scroll(-8)
             elseif value == keys["end"] then logger.offset = 0
             elseif value == keys.x then stopping = true
             elseif value == keys.q then stopping, quitting = true, true
             elseif value == keys.e and not busy and not held then network.enroll()
+            elseif value == keys.h and not busy and not held and network.connected() then
+                local now = os.epoch("utc")
+                local connection = network.connection_token()
+                local pose = controller.position.get()
+                local coords = string.format("%d, %d, %d", pose.x, pose.y, pose.z)
+                if home_confirmation and now <= home_confirmation.expires
+                    and connection == home_confirmation.connection and coords == home_confirmation.coords then
+                    home_confirmation = nil
+                    launch("scan", connection, true)
+                else
+                    home_confirmation = { expires = now + 10000, connection = connection, coords = coords }
+                    logger.warning("Press H again within 10 seconds to explore with home at " .. coords .. ".")
+                end
             elseif not busy and not held and (movements[value] or value == keys.r) then
                 launch(movements[value] or "scan")
             end
@@ -67,7 +82,7 @@ end
 
 local function worker()
     while true do
-        local _, action = os.pullEvent("controller_action")
+        local _, action, set_home = os.pullEvent("controller_action")
         program = action == "scan" and "World explorer" or action
         local ok, failure = pcall(function()
             if action == "scan" then
@@ -81,7 +96,7 @@ local function worker()
                 -- shared positioning/network wrappers and cooperative cancellation.
                 require("controller/server_exploration").run(function()
                     return stopping or (active_connection ~= nil and network.connection_token() ~= active_connection)
-                end)
+                end, nil, set_home)
                 logger.info("World explorer paused/finished (R resumes)")
             elseif action == "equip" then
                 if active_connection ~= network.connection_token()
