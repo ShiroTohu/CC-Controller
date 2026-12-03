@@ -29,6 +29,7 @@ from app.websockets.events import client_events
 from app.websockets.manager import computer_manager
 from app.schemas.manual_control import ManualResult
 from app.schemas.mining import MineTick
+from app.schemas.mining_scan import StationaryScanResult
 from app.core.rate_limits import MANUAL_FRAME_LIMIT, rate_limits
 from app.core.security import audit, policy
 from app.services.device_service import (
@@ -65,6 +66,7 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 "program_control",
                 "manual_control",
                 "mining_control",
+                "stationary_scan",
                 "filesystem",
                 "file_read",
                 "file_edit",
@@ -211,6 +213,11 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     computer_manager.manual.set_supported(
                         id, websocket, registration.manual_control == 1
                     )
+                    computer_manager.stationary_scan.register(
+                        id,
+                        websocket,
+                        registration.type == "turtle" and registration.stationary_scan == 1,
+                    )
                     computer_manager.set_file_read(
                         id, websocket, registration.file_read == 1
                     )
@@ -268,6 +275,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         if session.get(Computer, id) is None:
                             raise ValueError("Register before sending telemetry")
                     computer = update_computer(id, position)
+                    computer_manager.stationary_scan.observe_pose(id, websocket, position)
                     if kind == "heartbeat":
                         deadline = monotonic() + get_settings().heartbeat_timeout
                         await websocket.send_json(
@@ -301,6 +309,10 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     result = ProgramResultMessage.model_validate(data)
                     computer_manager.acknowledge_program(
                         id, websocket, result.request_id, result.status
+                    )
+                elif kind == "stationary_scan_result":
+                    computer_manager.stationary_scan.acknowledge(
+                        id, websocket, StationaryScanResult.model_validate(data)
                     )
                 elif kind == "mine_tick":
                     if not computer_manager.supports_mining(id):

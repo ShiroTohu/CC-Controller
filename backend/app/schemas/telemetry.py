@@ -64,6 +64,7 @@ class RegisterMessage(TurtleTelemetry):
     equipment_equip: bool | None = Field(default=None, strict=True)
     manual_control: int | None = Field(default=None, strict=True, ge=1, le=1)
     mining_control: int | None = Field(default=None, strict=True, ge=1, le=1)
+    stationary_scan: int | None = Field(default=None, strict=True, ge=1, le=1)
     filesystem: int | None = Field(default=None, strict=True, ge=1, le=1)
     file_read: int | None = Field(default=None, strict=True, ge=1, le=1)
     file_edit: int | None = Field(default=None, strict=True, ge=1, le=1)
