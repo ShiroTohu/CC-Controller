@@ -50,6 +50,11 @@
   outline-offset: -2px;
 }
 
+.viewport-mining-display button {
+  width: auto;
+  padding: 0 6px;
+}
+
 .world-lighting-settings {
   display: grid;
   gap: 6px;
