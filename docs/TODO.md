@@ -2,6 +2,11 @@
 
 Items here are proposals or agreed requirements, **not implemented features**.
 
+## Turtle mining
+
+See the [mining plan](mining-plan.md) for Mine, Search, and Quarry workflows,
+server-run job recovery, and optional shulker packing.
+
 ## Interactive turtle terminal
 
 Status: **TODO — requirements agreed; security/lifecycle decisions remain open.**
