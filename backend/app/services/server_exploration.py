@@ -16,7 +16,7 @@ from app.core.database import get_engine
 from app.core.rate_limits import block_upload_burst, rate_limits
 from app.core.security import policy
 from app.models.exploration import ExplorationJob, ExplorationVisit
-from app.schemas.exploration import ExplorationRequest
+from app.schemas.exploration import ExplorationRequest, GeoScanBatch
 from app.services.access import get_scope
 from app.services.device_service import authenticate_device
 from app.services.exploration_planner import (
@@ -74,6 +74,17 @@ def record_visit(session, job, cell, scanned=False, *, preserve=False):
     session.flush()
 
 
+def observation_limits(computer, limit, count):
+    return [
+        (("blocks-" + name, identifier), rate, block_upload_burst(rate, burst), count)
+        for name, identifier, rate, burst in (
+            ("device", computer.id, limit, 10),
+            ("user", computer.owner_id, limit * 5, 30),
+            ("org", computer.org_id, limit * 20, 60),
+        )
+    ]
+
+
 def acknowledge(session, job, computer, request):
     result = request.result
     command = json.loads(job.response_json).get("command")
@@ -96,21 +107,9 @@ def acknowledge(session, job, computer, request):
         )
     count = len(result.observations)
     if count:
-        config = policy(session)
-        requests = [
-            (
-                ("blocks-" + name, identifier),
-                limit,
-                block_upload_burst(limit, burst),
-                count,
-            )
-            for name, identifier, limit, burst in (
-                ("device", computer.id, config.blocks_per_minute, 10),
-                ("user", computer.owner_id, config.blocks_per_minute * 5, 30),
-                ("org", computer.org_id, config.blocks_per_minute * 20, 60),
-            )
-        ]
-        rate_limits.consume_many(requests)
+        rate_limits.consume_many(
+            observation_limits(computer, policy(session).blocks_per_minute, count)
+        )
     observations = []
     for row in result.observations:
         try:
@@ -223,12 +222,29 @@ def plan(session, job, computer, owner, request):
             job.status, job.reason = "running", "Exploring"
     if not route:
         return {"kind": "survey"}
-    return {"kind": "move", "target": coordinates(route[0])}
+    command = {"kind": "move", "target": coordinates(route[0])}
+    if job.status == "running" and isinstance(request.fuel, int):
+        command["geo_fuel"] = max(
+            0,
+            request.fuel
+            - len(route_home)
+            - get_settings().exploration_fuel_reserve
+            - 2,
+        )
+    return command
 
 
 def reply(session, job, request, command=None):
     if command:
         command = {**command, "id": request.sequence, "expected": pose_data(request)}
+        if job.status == "running":
+            home = (job.home_x, job.home_y, job.home_z)
+            budget = 0
+            if isinstance(request.fuel, int) and point(command["expected"]) == home:
+                budget = max(
+                    0, request.fuel - get_settings().exploration_fuel_reserve - 2
+                )
+            command.setdefault("geo_fuel", budget)
     response = {
         "computer_id": job.computer_id,
         "run": job.run,
@@ -377,3 +393,75 @@ def control(authorization: str | None, request: ExplorationRequest):
             (job.status, job.reason) if previous != (job.status, job.reason) else None
         )
         return response, request.pose.model_dump(), observations, change
+
+
+def upload_geoscan(authorization: str | None, data: GeoScanBatch):
+    """Fill terrain from a previously visited scanning position, without advancing the planner."""
+    with Session(get_engine()) as session:
+        computer, _ = authenticate_device(session, authorization)
+        computer_id = computer.id
+    with device_lock(computer_id), Session(get_engine()) as session:
+        computer, _ = authenticate_device(session, authorization)
+        job = session.get(ExplorationJob, computer.id)
+        center = point(data.center.model_dump())
+        if (
+            computer.type != "turtle"
+            or not job
+            or job.run != data.run
+            or any(
+                getattr(job, key) != getattr(computer, key)
+                for key in ("owner_id", "org_id", "world_id", "dimension")
+            )
+            or session.get(ExplorationVisit, (computer.id, *center)) is None
+        ):
+            raise HTTPException(
+                409, "Geo Scanner upload no longer belongs to this exploration run"
+            )
+        cells = {point(row.model_dump()) for row in data.observations}
+        if (
+            len(cells) != len(data.observations)
+            or center in cells
+            or any(
+                max(abs(axis - origin) for axis, origin in zip(cell, center))
+                > data.radius
+                for cell in cells
+            )
+        ):
+            raise HTTPException(
+                422,
+                "Geo Scanner observations must be unique and inside the scan radius",
+            )
+        if any(
+            row.name in ("minecraft:air", "minecraft:cave_air", "minecraft:void_air")
+            or row.direction
+            for row in data.observations
+        ):
+            raise HTTPException(
+                422,
+                "Geo Scanner uploads describe solid or liquid blocks without facing",
+            )
+
+        limit = policy(session).blocks_per_minute
+        geo_rate = max(1, limit // 2)
+        burst = min(block_upload_burst(limit, 10) - 6, block_upload_burst(geo_rate, 4))
+        count = min(len(data.observations), burst)
+        rate_limits.consume_many(
+            [
+                (("geoscan-device", computer.id), geo_rate, burst, count),
+                *observation_limits(computer, limit, count),
+            ]
+        )
+        observations = []
+        for row in data.observations[:count]:
+            try:
+                block = store_observation(
+                    session, computer, row.model_dump(), fill_only=True
+                )
+            except HTTPException as error:
+                if error.detail != "A computer occupies these block coordinates":
+                    raise
+            else:
+                if block is not None:
+                    observations.append(serialize(block))
+        session.commit()
+        return count, observations

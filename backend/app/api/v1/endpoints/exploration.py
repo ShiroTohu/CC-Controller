@@ -1,14 +1,15 @@
 """Device-scoped planning RPC. Never accepts executable code or arbitrary actions."""
 
 from fastapi import APIRouter, HTTPException, Request
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 from app.core.database import get_engine
 from app.models.computers import Computer
 from app.models.exploration import ExplorationJob
-from app.schemas.exploration import ExplorationRequest
+from app.schemas.exploration import ExplorationRequest, GeoScanBatch
 from app.services.access import RequestScope
-from app.services.server_exploration import control
+from app.services.server_exploration import control, upload_geoscan
 from app.services.telemetry_service import append_log
 from app.websockets.computer import update_computer
 from app.websockets.events import client_events
@@ -39,6 +40,19 @@ async def exploration_control(data: ExplorationRequest, request: Request):
         )
         await client_events.publish("log", entry)
     return response
+
+
+@router.post("/device/exploration/scan")
+async def exploration_scan(data: GeoScanBatch, request: Request):
+    try:
+        count, blocks = await run_in_threadpool(
+            upload_geoscan, request.headers.get("authorization"), data
+        )
+    except IntegrityError:
+        raise HTTPException(503, "Terrain changed during scan upload; retry the batch")
+    for block in blocks:
+        await client_events.publish("block", block)
+    return {"accepted": count}
 
 
 @router.get("/exploration/{computer_id}")

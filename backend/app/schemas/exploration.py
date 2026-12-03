@@ -21,6 +21,14 @@ class ExplorationResult(BaseModel):
     observations: list[BlockCreate] = Field(default_factory=list, max_length=6)
 
 
+class GeoScanBatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9:._-]+$")
+    center: WorldPoint
+    radius: int = Field(strict=True, ge=1, le=16)
+    observations: list[BlockCreate] = Field(min_length=1, max_length=64)
+
+
 class ExplorationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     op: Literal["start", "step", "import", "pause"]

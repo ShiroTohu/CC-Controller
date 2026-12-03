@@ -1,8 +1,10 @@
 from app.core.config import get_settings
 from app.core.security import digest
 from app.models.auth import DeviceCredential
+from app.models.blocks import Block
 from app.models.computers import Computer
 from app.models.exploration import ExplorationJob, ExplorationVisit
+from sqlmodel import select
 
 
 POSE = {"x": 0, "y": 63, "z": 0, "direction": "north"}
@@ -60,6 +62,71 @@ def ready(client, headers):
     imported = call(client, headers, payload("import", 1, final=True))
     assert imported["command"]["kind"] == "survey"
     return imported
+
+
+def test_geo_scan_batches_fill_unknown_blocks_and_reserve_planner_capacity(
+    client, session, monkeypatch
+):
+    monkeypatch.setattr("app.core.rate_limits.monotonic", lambda: 0.0)
+    headers = device(session)
+    command = ready(client, headers)["command"]
+    assert command["geo_fuel"] == 1000 - get_settings().exploration_fuel_reserve - 2
+    session.add(
+        Block(
+            org_id=1,
+            owner_id=1,
+            world_id=1,
+            x=8,
+            y=63,
+            z=0,
+            name="minecraft:oak_stairs",
+            direction="west",
+        )
+    )
+    session.commit()
+    path = "/api/v1/device/exploration/scan"
+    center = {axis: POSE[axis] for axis in ("x", "y", "z")}
+    rows = [{**center, "x": x, "name": "minecraft:stone"} for x in range(8, 14)]
+    batch = {"run": "run-1", "center": center, "radius": 16, "observations": rows}
+    assert client.post(path, json=batch).status_code == 401
+    for invalid in [
+        {"run": "superseded"},
+        {"center": {**center, "x": 1}},
+    ]:
+        assert (
+            client.post(path, headers=headers, json=batch | invalid).status_code == 409
+        )
+    for invalid in [
+        {"observations": [rows[0], rows[0]]},
+        {"observations": [rows[0] | {"x": 17}]},
+        {"observations": [rows[0] | {"name": "minecraft:air"}]},
+    ]:
+        assert (
+            client.post(path, headers=headers, json=batch | invalid).status_code == 422
+        )
+
+    result = client.post(path, headers=headers, json=batch)
+    assert result.status_code == 200, result.text
+    assert result.json() == {"accepted": 4}
+    assert client.post(path, headers=headers, json=batch).status_code == 429
+    session.expire_all()
+    known = session.exec(select(Block).where(Block.x == 8)).one()
+    assert (known.name, known.direction) == ("minecraft:oak_stairs", "west")
+    assert list(session.exec(select(Block.x).where(Block.x > 8).order_by(Block.x))) == [
+        9,
+        10,
+        11,
+    ]
+    report = payload(
+        "step",
+        2,
+        result={
+            "command_id": command["id"],
+            "success": True,
+            "observations": observations(POSE),
+        },
+    )
+    assert call(client, headers, report)["command"] is not None
 
 
 def test_rpc_reports_root_fuel_without_changing_pose_fencing(client, session):
