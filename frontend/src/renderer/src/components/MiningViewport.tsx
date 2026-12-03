@@ -9,6 +9,10 @@ import { VIEW_DISTANCE } from './WorldGrid'
 import { createBlockPicker } from '../lib/blockPicking'
 import { cubeBoundsError, cubeSize, minePointKey } from '../lib/mineSelection'
 import type { MineBrush, MineCuboid, MinePoint, MineSelection } from '../lib/mineSelection'
+import { TERRAIN_CHUNK_SIZE as CHUNK_SIZE } from '../lib/terrainMeshing'
+import { areaVolumeError } from '../lib/miningArea'
+import type { MiningAreaVolume } from '../lib/miningArea'
+import { chunkKey } from '../lib/chunkSelection'
 
 const paintColor = '#72e3ff'
 const keepColor = '#ff86a7'
@@ -19,6 +23,7 @@ export function MiningViewport({
   editor,
   brush,
   onPick,
+  area,
   anchor
 }: {
   enabled: boolean
@@ -26,6 +31,7 @@ export function MiningViewport({
   editor?: { cube: MineCuboid; index: number | null }
   brush: MineBrush
   onPick: (block: BlockData) => void
+  area?: MiningAreaVolume
   anchor: RefObject<(() => MinePoint) | null>
 }): React.JSX.Element | null {
   const get = useThree((state) => state.get)
@@ -42,7 +48,7 @@ export function MiningViewport({
     }
   }, [anchor, get])
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || area) return
     let stroke: { pointer: number; visited: Set<string> } | null = null
     const pointer = new Vector2()
     const finish = (): void => {
@@ -101,13 +107,36 @@ export function MiningViewport({
       window.removeEventListener('blur', finish)
       finish()
     }
-  }, [brush, canvas, enabled, get, onPick, pick])
+  }, [area, brush, canvas, enabled, get, onPick, pick])
 
   const painted = useMemo(() => {
     const kept = new Set(selection.keep.map(minePointKey))
     return selection.painted.filter((block) => !kept.has(minePointKey(block)))
   }, [selection.keep, selection.painted])
   if (!enabled) return null
+  if (area) {
+    if (areaVolumeError(area)) return null
+    return (
+      <group name="Mining chunk footprint preview">
+        {area.chunks.map((chunk) => (
+          <CubeOutline
+            key={chunkKey(chunk)}
+            color="#ffd981"
+            preview
+            cube={{
+              lower: { x: chunk.x * CHUNK_SIZE, y: area.min_y, z: chunk.z * CHUNK_SIZE },
+              upper: {
+                x: (chunk.x + 1) * CHUNK_SIZE - 1,
+                y: area.max_y,
+                z: (chunk.z + 1) * CHUNK_SIZE - 1
+              },
+              block_types: null
+            }}
+          />
+        ))}
+      </group>
+    )
+  }
   return (
     <group aria-label="Mining preview">
       {selection.cuboids.map((cube, index) =>

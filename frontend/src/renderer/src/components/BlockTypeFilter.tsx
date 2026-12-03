@@ -17,12 +17,14 @@ export function BlockTypeFilter({
   blocks,
   selected,
   onChange,
-  policy = false
+  policy = false,
+  policyLabel = 'Cube block types'
 }: {
   blocks: BlockData[]
   selected: string[]
   onChange: (names: string[]) => void
   policy?: boolean
+  policyLabel?: string
 }): React.JSX.Element {
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<BlockTypeSort>('count-desc')
@@ -32,10 +34,7 @@ export function BlockTypeFilter({
   const query = search.trim().toLowerCase()
   const matches = sorted.filter(([name]) => name.toLowerCase().includes(query))
   return (
-    <section
-      className="block-type-filter"
-      aria-label={policy ? 'Cube block types' : 'Block type filter'}
-    >
+    <section className="block-type-filter" aria-label={policy ? policyLabel : 'Block type filter'}>
       {!policy && (
         <header>
           <strong>Block filter</strong>

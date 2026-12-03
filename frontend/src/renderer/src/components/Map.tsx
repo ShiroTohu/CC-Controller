@@ -13,10 +13,14 @@ import { ManualCamera } from './ManualCamera'
 import { MiningViewport } from './MiningViewport'
 import { MiningDraftPanel } from './MiningDraftPanel'
 import { MiningJobsPanel } from './MiningJobsPanel'
+import { MiningSearchPanel } from './MiningSearchPanel'
+import { MiningAreaBounds, MiningAreaTypes } from './MiningAreaFields'
 import { useMiningDraft } from '../hooks/useMiningDraft'
 import { useMiningJobs } from '../hooks/useMiningJobs'
 import { MINE_LIMITS } from '../lib/mineSelection'
 import type { MinePoint } from '../lib/mineSelection'
+import { footprintError, snapshotArea } from '../lib/miningArea'
+import type { MiningAreaVolume, QuarryPlan } from '../lib/miningArea'
 import { applyChunkBrush, MAX_SELECTED_CHUNKS } from '../lib/chunkSelection'
 import type { ChunkBrushMode, ChunkCoordinate, ViewportTool } from '../lib/chunkSelection'
 import { manualOcclusionCells } from '../lib/manualView'
@@ -61,6 +65,11 @@ import type { CameraNavigationRequest, NavigationCamera } from '../lib/cameraNav
 import { blenderMouseNavigation } from '../lib/blenderMouseNavigation'
 
 const NO_MOUSE_ACTIONS = {}
+
+type AreaDraft = { id: number; volume: MiningAreaVolume } & (
+  | { kind: 'search' }
+  | { kind: 'quarry'; policy: QuarryPlan['block_policy'] }
+)
 
 export function WorldCamera({
   world,
@@ -309,11 +318,14 @@ function Map({
   const [selectedBlockTypes, setSelectedBlockTypes] = useState<string[]>([])
   const [chunks, setChunks] = useState<ChunkCoordinate[]>([])
   const [chunkMessage, setChunkMessage] = useState('')
+  const [area, setArea] = useState<AreaDraft | null>(null)
+  const nextAreaId = useRef(0)
   useEffect(() => {
     setTool('cursor')
     setSelectedBlockTypes([])
     setChunks([])
     setChunkMessage('')
+    setArea(null)
   }, [controlUserId, worldId, dimension])
   const chooseChunk = useCallback((stroke: ChunkCoordinate[], mode: ChunkBrushMode): void => {
     if (!stroke.length) {
@@ -381,6 +393,22 @@ function Map({
   const miningOpen = !manualMode && tool === 'mine'
   const miningActive = miningOpen && workspaceView === 'viewport'
   const mining = useMiningJobs(scope, miningOpen)
+  const openArea = (kind: AreaDraft['kind']): void => {
+    if (footprintError(chunks, kind === 'quarry')) return
+    const volume = snapshotArea(chunks, cubeAnchor.current?.().y ?? SEA_LEVEL)
+    const id = ++nextAreaId.current
+    setArea(
+      kind === 'search'
+        ? { kind, id, volume }
+        : { kind, id, volume, policy: { include: [], exclude: [] } }
+    )
+    setTool('mine')
+  }
+  const quarryPlan = useMemo(
+    () => (area?.kind === 'quarry' ? { ...area.volume, block_policy: area.policy } : undefined),
+    [area]
+  )
+  const worldName = worlds.find((entry) => entry.id === worldId)?.name ?? `World #${worldId}`
   const addCubePreview = (): void => {
     draft.openCube(cubeAnchor.current?.() ?? { x: 0, y: SEA_LEVEL, z: 0 })
   }
@@ -444,6 +472,10 @@ function Map({
           className="viewport-scene"
           hidden={workspaceView !== 'viewport'}
           enabled={chunkActive}
+          onSearch={chunkActive && !footprintError(chunks) ? () => openArea('search') : undefined}
+          onQuarry={
+            chunkActive && !footprintError(chunks, true) ? () => openArea('quarry') : undefined
+          }
         >
           <Canvas
             frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
@@ -473,9 +505,14 @@ function Map({
               computers={world.computers}
               tooltip={blockTooltip}
             />
-            <ChunkSelection enabled={chunkActive} selected={chunks} onPaint={chooseChunk} />
+            <ChunkSelection
+              enabled={chunkActive}
+              selected={miningOpen ? [] : chunks}
+              onPaint={chooseChunk}
+            />
             <MiningViewport
               enabled={miningActive}
+              area={area?.volume}
               selection={draft.selection}
               editor={draft.editor}
               brush={draft.brush}
@@ -521,7 +558,10 @@ function Map({
               setTool(next)
             }}
             onAddCube={
-              miningActive && !draft.editor && draft.selection.cuboids.length < MINE_LIMITS.cubes
+              miningActive &&
+              !area &&
+              !draft.editor &&
+              draft.selection.cuboids.length < MINE_LIMITS.cubes
                 ? addCubePreview
                 : undefined
             }
@@ -637,26 +677,98 @@ function Map({
           setTool(open ? 'mine' : 'cursor')
         }}
         miningPanel={
-          <>
-            <MiningDraftPanel
-              draft={draft}
-              blocks={world.blocks}
-              viewportTypes={selectedBlockTypes}
-              viewportActive={miningActive}
-              onAddCube={addCubePreview}
-            />
-            <MiningJobsPanel
-              service={mining}
-              selection={draft.selection}
-              previewOpen={!!draft.editor}
-              blocks={world.blocks}
-              turtles={turtles}
-              live={world.status === 'live'}
-              selectedId={selectedId}
-              world={worlds.find((entry) => entry.id === worldId)?.name ?? `World #${worldId}`}
-              dimension={dimension}
-            />
-          </>
+          (miningOpen || area) && (
+            <>
+              {area ? (
+                <section
+                  key={area.id}
+                  className="mining-draft"
+                  aria-label={`${area.kind === 'search' ? 'Search' : 'Quarry'} draft`}
+                >
+                  <header>
+                    <strong>{area.kind === 'search' ? 'Search' : 'Quarry'}</strong>
+                  </header>
+                  <p>
+                    {worldName} · {dimension}
+                  </p>
+                  <div className="mining-actions">
+                    <button type="button" onClick={() => setArea(null)}>
+                      Back to Mine
+                    </button>
+                    <button type="button" onClick={() => setTool('chunk-select')}>
+                      Return to chunk select
+                    </button>
+                  </div>
+                  <MiningAreaBounds
+                    volume={area.volume}
+                    onYChange={(min_y, max_y) =>
+                      setArea({ ...area, volume: { ...area.volume, min_y, max_y } })
+                    }
+                  />
+                  <small>
+                    Access corridors are unavailable until separate route approval is supported.
+                  </small>
+                  {area.kind === 'search' ? (
+                    <MiningSearchPanel
+                      volume={area.volume}
+                      scope={scope}
+                      blocks={world.blocks}
+                      turtles={turtles}
+                      live={world.status === 'live'}
+                      draftTargets={draft.selection.painted}
+                      onTransfer={(painted) => {
+                        draft.setSelection({ ...draft.selection, painted })
+                        setArea(null)
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <p>
+                        Quarry sweeps top-down. Natural and player-placed blocks of the same type
+                        are indistinguishable.
+                      </p>
+                      {(['include', 'exclude'] as const).map((rule) => (
+                        <MiningAreaTypes
+                          key={rule}
+                          label={rule === 'include' ? 'Additional allowed types' : 'Excluded types'}
+                          blocks={world.blocks}
+                          types={area.policy[rule]}
+                          onChange={(types) =>
+                            setArea({ ...area, policy: { ...area.policy, [rule]: types } })
+                          }
+                        />
+                      ))}
+                    </>
+                  )}
+                </section>
+              ) : (
+                <MiningDraftPanel
+                  draft={draft}
+                  blocks={world.blocks}
+                  viewportTypes={selectedBlockTypes}
+                  viewportActive={miningActive}
+                  onAddCube={addCubePreview}
+                />
+              )}
+              {miningOpen && (
+                <MiningJobsPanel
+                  key={area?.id ?? 'mine'}
+                  service={mining}
+                  draft={
+                    !area
+                      ? { kind: 'mine', selection: draft.selection, previewOpen: !!draft.editor }
+                      : quarryPlan && { kind: 'quarry', plan: quarryPlan }
+                  }
+                  blocks={world.blocks}
+                  turtles={turtles}
+                  live={world.status === 'live'}
+                  selectedId={selectedId}
+                  world={worldName}
+                  dimension={dimension}
+                />
+              )}
+            </>
+          )
         }
         ownerId={controlUserId}
         blocks={world.blocks}
