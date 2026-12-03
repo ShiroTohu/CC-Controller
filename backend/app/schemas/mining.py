@@ -113,7 +113,8 @@ class MineSelection(BaseModel):
         )
 
     @cached_property
-    def _shape_union(self) -> tuple[Interval, ...]:
+    def shape_intervals(self) -> tuple[Interval, ...]:
+        """Policy-independent geometry, bounded before cell expansion."""
         intervals = []
         volume = 0
         for y, z, lower, upper in merge_intervals(
@@ -129,7 +130,7 @@ class MineSelection(BaseModel):
     def shape_cells(self) -> frozenset[Cell]:
         return frozenset(
             (x, y, z)
-            for y, z, lower, upper in self._shape_union
+            for y, z, lower, upper in self.shape_intervals
             for x in range(lower, upper + 1)
         )
 
@@ -170,7 +171,7 @@ class MineSelection(BaseModel):
             raise ValueError(f"Mine selection exceeds {MAX_CUBOIDS} shapes")
         if sum(len(shape.runs) for shape in self.run_shapes) > MAX_MINING_RUNS:
             raise ValueError(f"Mine selection exceeds {MAX_MINING_RUNS} runs")
-        volume = sum(upper - lower + 1 for _, _, lower, upper in self._shape_union)
+        volume = sum(upper - lower + 1 for _, _, lower, upper in self.shape_intervals)
         kept_shape_cells = sum(
             any(shape.contains(cell) for shape in self.shapes)
             for cell in self.kept_cells

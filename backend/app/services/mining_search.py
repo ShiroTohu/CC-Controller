@@ -5,10 +5,8 @@ from hashlib import sha256
 from json import dumps
 
 from fastapi import HTTPException
-from sqlalchemy import JSON, Integer, and_, bindparam, column, func, or_, tuple_
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import aliased
-from sqlmodel import Session, select
+from sqlalchemy import and_, or_, tuple_
+from sqlmodel import Session
 
 from app.models.blocks import Block
 from app.schemas.mining import Cell, MineBlock, MinePoint, MineSelection
@@ -24,30 +22,12 @@ from app.schemas.mining_search import (
 )
 from app.services.access import Scope
 from app.services.exploration_planner import adjacent
-from app.services.mining import NEVER_DIG, latest_mining_observations
+from app.services.mining import (
+    NEVER_DIG,
+    latest_mining_interval_observations,
+    latest_mining_observations,
+)
 from app.services.terrain import visibility_key
-
-
-def _run_rows(session: Session, selection: SearchSelection):
-    fields = ("y", "z", "min_x", "max_x")
-    payload = [run.model_dump() for run in selection.runs]
-    # Bind the whole validated region as one value. Both databases work from
-    # one statement snapshot regardless of how many intervals are selected.
-    if session.get_bind().dialect.name == "postgresql":
-        return (
-            func.jsonb_to_recordset(bindparam("mining_runs", payload, type_=JSONB))
-            .table_valued(*(column(field, Integer) for field in fields))
-            .render_derived(name="mining_region", with_types=True)
-        )
-    rows = func.json_each(bindparam("mining_runs", payload, type_=JSON)).table_valued(
-        "value"
-    )
-    return select(
-        *(
-            func.json_extract(rows.c.value, f"$.{field}").label(field)
-            for field in fields
-        )
-    ).subquery("mining_region")
 
 
 def _search_observations(
@@ -59,22 +39,10 @@ def _search_observations(
     scoped = scope.query(Block, kind="map")
     if after is not None:
         scoped = scoped.where(tuple_(Block.x, Block.y, Block.z) > tuple_(*after.cell()))
-    if selection.runs is not None:
-        runs = _run_rows(session, selection)
-        visible = aliased(Block, scoped.subquery())
-        # Keep runs on the outer side so SQLite can seek indexed block rows
-        # per interval, rather than scan the JSON list for every scoped block.
-        # A run with no match contributes only NULL, which cannot match an ID.
-        matches = select(visible).outerjoin_from(
-            runs,
-            visible,
-            and_(
-                visible.y == runs.c.y,
-                visible.z == runs.c.z,
-                visible.x.between(runs.c.min_x, runs.c.max_x),
-            ),
+    if selection.run_region is not None:
+        return latest_mining_interval_observations(
+            session, scoped, selection.run_region.intervals()
         )
-        return latest_mining_observations(matches, visible)
     chunks = [
         and_(Block.x.between(x0, x1), Block.z.between(z0, z1))
         for x0, x1, z0, z1 in (chunk.bounds() for chunk in selection.chunks)

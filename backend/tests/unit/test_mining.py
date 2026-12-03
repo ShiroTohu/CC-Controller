@@ -1,7 +1,7 @@
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import inspect
+from sqlalchemy import event, inspect
 from sqlmodel import Session, create_engine
 
 from app.core.database import initialize_schema
@@ -247,6 +247,50 @@ def test_mixed_shapes_keep_exact_holes_and_same_shape_policy(
     assert not matches(plan, 2, STONE)
     assert matches(plan, 4, STONE) == include_unmapped
     assert not matches(plan, 5, ORE)
+
+
+@pytest.mark.parametrize("include_unmapped", [False, True])
+def test_mine_reads_paint_and_shapes_in_one_observation_statement(
+    session, devices, include_unmapped
+):
+    _, owner, _, _, _ = devices
+    for x in (0, 2, 3, 5):
+        save_observation(session, x, STONE)
+    scope = get_scope(session, owner)
+    selection = MineSelection(
+        cuboids=(cuboid(0, 0),),
+        run_shapes=(
+            MineRunShape(
+                runs=tuple(
+                    MiningRun(y=-64, z=z, min_x=2, max_x=2) for z in range(-1, 100)
+                )
+            ),
+        ),
+        painted=(block(5, STONE),),
+        include_unmapped=include_unmapped,
+    )
+    connection = session.connection()
+    reads = []
+
+    def record_terrain_read(conn, cursor, statement, parameters, context, executemany):
+        if "FROM block" in statement:
+            reads.append(statement)
+
+    event.listen(connection, "before_cursor_execute", record_terrain_read)
+    try:
+        job = prepare_mine_job(
+            session, scope, 1, selection, HOME, permitted_types=PERMITTED
+        )
+    finally:
+        event.remove(connection, "before_cursor_execute", record_terrain_read)
+    assert len(reads) == 1
+
+    plan = MinePlan.model_validate_json(job.plan_json)
+    assert set(plan.admitted_types) == (
+        set() if include_unmapped else {point(0).cell(), point(2).cell()}
+    )
+    assert point(5).cell() in plan.target_cells
+    assert point(3).cell() not in plan.target_cells
 
 
 def test_rejects_unsupported_ids_and_stale_paint(session, devices):
