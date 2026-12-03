@@ -122,6 +122,12 @@ executor.execute(uncertain, connection, true)
 local recheck = executor.tick().result
 assert(digs == 2 and recheck.status == "uncertain" and recheck.observed == "minecraft:air")
 
+local unreceived = { job_id = 3, sequence = 10, boot_id = executor.tick().boot_id }
+state({ reconcile = unreceived })
+assert(executor.tick().result.status == "stopped")
+executor.execute(command(10, "dig", "minecraft:stone"), connection, true)
+assert(digs == 2, "Recovery must fence a delayed copy of a never-executed command")
+
 executor.on_state({ active = false })
 assert(reserved == nil and not executor.reserved())
 print("Mine Lua: durable result retry, uncertain reinspection, exact native checks, and local stop passed")

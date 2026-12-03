@@ -13,6 +13,7 @@ from sqlmodel import Session, select
 from app.core.config import get_settings
 from app.core.database import get_engine
 from app.core.security import policy
+from app.models.auth import User
 from app.models.computers import Computer
 from app.models.exploration import ExplorationJob
 from app.models.mining import MineAction, MineActionStatus, MineJob, MineJobStatus
@@ -27,7 +28,7 @@ from app.schemas.mining import (
     MineProgress,
     MineTick,
 )
-from app.services.access import Scope
+from app.services.access import Scope, get_scope
 from app.services.device_service import lock_terrain_writes
 from app.services.mine_planner import (
     HEADINGS,
@@ -175,6 +176,7 @@ def create_mine(
     session: Session, scope: Scope, data: CreateMine, tick: MineTick | None
 ):
     lock_mining(session, scope.user.org_id)
+    scope = _refresh_scope(session, scope)
     device = require_mining_device(session, scope, data.computer_id)
     blocker = live_blocker(tick)
     if blocker:
@@ -220,6 +222,15 @@ def create_mine(
     return summarize(job)
 
 
+def _refresh_scope(session: Session, scope: Scope) -> Scope:
+    # A live probe can yield to user/role changes while the request is in
+    # flight. The transaction making the reservation uses current authority.
+    actor = session.get(User, scope.user.id)
+    if actor is None or not actor.enabled or actor.org_id != scope.user.org_id:
+        raise HTTPException(403, "Mining access changed")
+    return get_scope(session, actor, scope.world_id, scope.dimension)
+
+
 def require_mine_job(session: Session, scope: Scope, job_id: int) -> MineJob:
     job = session.get(MineJob, job_id)
     if job is None or (job.org_id, job.world_id, job.dimension) != (
@@ -236,6 +247,7 @@ def require_mine_job(session: Session, scope: Scope, job_id: int) -> MineJob:
 
 def control_mine(session, scope, job_id, action, tick):
     lock_mining(session, scope.user.org_id)
+    scope = _refresh_scope(session, scope)
     job = require_mine_job(session, scope, job_id)
     if job.status in FINISHED:
         return summarize(job)
@@ -326,12 +338,15 @@ def _settle(session, device, job, journal, state, plan, progress, result):
     instruction = MineInstruction.model_validate_json(journal.request_json)
     named_target = instruction.target
     observations = []
+    recorded = result.model_dump_json()
+    if journal.status == MineActionStatus.UNCERTAIN and journal.result_json == recorded:
+        return observations
     at_expected_pose = _expected_result(instruction, result) == result.pose
     if result.status == "uncertain" or (
         not at_expected_pose and result.status != "stopped"
     ):
         journal.status = MineActionStatus.UNCERTAIN
-        journal.result_json = result.model_dump_json()
+        journal.result_json = recorded
         _pause(job, "Action outcome uncertain; waiting for recovery evidence")
         # The Lua journal may re-inspect a dig at the same pose, but even air
         # alone does not prove that the native action ran before a failure.
@@ -341,7 +356,7 @@ def _settle(session, device, job, journal, state, plan, progress, result):
             if result.status == "ok"
             else MineActionStatus.FAILED
         )
-        journal.result_json = result.model_dump_json()
+        journal.result_json = recorded
         state.pose = result.pose
         if result.status == "stopped":
             _pause(job, "Turtle stopped before executing the action")

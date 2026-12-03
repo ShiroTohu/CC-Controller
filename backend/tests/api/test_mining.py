@@ -7,6 +7,7 @@ from app.core.config import get_settings
 from app.models.auth import Organisation, User
 from app.models.blocks import Block
 from app.models.mining import MineAction, MineActionStatus
+from app.services.mine_runtime import recover_mines
 from tests.auth_helpers import device_connect
 from tests.conftest import TEST_HASH, TEST_PASSWORD
 
@@ -297,3 +298,58 @@ def test_shared_manual_control_does_not_allow_confirmation(client, session, conf
         assert reply.status_code == 403
         (readiness,) = client.get("/api/v1/mining/turtles" + SCOPE).json()
         assert not readiness["ready"] and "administrator" in readiness["reason"]
+
+
+def test_restart_requires_resume_and_recovers_a_persisted_native_result(
+    client, session, configured
+):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        job, path, inspect = begin(client, executor, socket)
+        dig = tick(socket, bound_job=job, result=result(inspect, "minecraft:stone"))[
+            "action"
+        ]
+        recover_mines(session.get_bind())
+        assert client.get(JOBS + SCOPE).json()[0]["status"] == "paused"
+        assert session.get(MineAction, (job, dig["sequence"])).status == (
+            MineActionStatus.UNCERTAIN
+        )
+        assert tick(socket, bound_job=job)["action"] is None
+        ack = tick(socket, bound_job=job, result=result(dig, "minecraft:air"))
+        assert ack["ack"]["sequence"] == dig["sequence"] and ack["action"] is None
+        assert client.get(JOBS + SCOPE).json()[0]["status"] == "paused"
+        assert (
+            mine_post(
+                client, executor, socket, path, {"action": "resume"}, bound_job=job
+            ).status_code
+            == 200
+        )
+        assert tick(socket, bound_job=job)["action"] is None
+        (summary,) = client.get(JOBS + SCOPE).json()
+        assert summary["status"] == "completed" and summary["mined"] == 1
+
+
+def test_expired_unreceived_action_needs_same_boot_evidence(
+    client, configured, monkeypatch
+):
+    epoch = 1000
+    monkeypatch.setattr("app.services.mine_runtime.time", lambda: epoch)
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        job, path, inspect = begin(client, executor, socket)
+        assert (
+            client.post(path + SCOPE, json={"action": "cancel"}).json()["status"]
+            == "cancelling"
+        )
+        epoch += 16
+        lost = tick(socket, bound_job=job, boot_id="987:654")
+        assert lost["active"] and lost["reconcile"] is None and lost["action"] is None
+        recovery = tick(socket, bound_job=job)["reconcile"]
+        assert recovery == {
+            "job_id": job,
+            "sequence": inspect["sequence"],
+            "boot_id": "123:456",
+        }
+        settled = tick(socket, bound_job=job, result=result(inspect, None, "stopped"))
+        assert settled["ack"]["sequence"] == inspect["sequence"]
+        assert client.get(JOBS + SCOPE).json()[0]["status"] == "cancelled"

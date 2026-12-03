@@ -1,7 +1,10 @@
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy import inspect
+from sqlmodel import Session, create_engine
 
+from app.core.database import initialize_schema
 from app.models.auth import Organisation, User, World
 from app.models.blocks import Block
 from app.models.computers import Computer
@@ -269,3 +272,17 @@ def test_job_progress_and_uncertain_action_round_trip(session, devices):
     )
     assert action.status == MineActionStatus.UNCERTAIN
     assert action.result_json is None
+
+
+def test_existing_database_gains_mining_tables_without_rewriting_accounts(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'existing.db'}")
+    Organisation.__table__.create(engine)
+    with Session(engine) as session:
+        session.add(Organisation(id=9, name="Existing account"))
+        session.commit()
+    for _ in range(2):
+        initialize_schema(engine)
+    assert {"minejob", "mineaction"}.issubset(inspect(engine).get_table_names())
+    with Session(engine) as session:
+        assert session.get(Organisation, 9).name == "Existing account"
+    engine.dispose()

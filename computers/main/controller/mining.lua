@@ -73,7 +73,7 @@ end
 function mining.new(options)
     local bot, position, equipment = options.bot, options.position, options.equipment
     local now, connected = options.now, options.connected
-    local boot_id = tostring(now()) .. ":" .. tostring(math.random(1, 2147483647))
+    local boot_id = string.format("%.0f:%d", now(), math.random(1, 2147483647))
     local receipt, receipt_ok = read(journal_path)
     local result, result_ok = read(result_path)
     local reservation, reservation_ok = read(reservation_path)
@@ -117,6 +117,12 @@ function mining.new(options)
         if found == false and data == "No block to inspect" then return "minecraft:air", false end
     end
 
+    local function free_slots()
+        local free = 0
+        for slot = 1, 16 do if bot.getItemCount(slot) == 0 then free = free + 1 end end
+        return free
+    end
+
     local function run(command, connection)
         local function alive()
             return active and run_id == command.run_id and stopped_run ~= run_id
@@ -132,6 +138,7 @@ function mining.new(options)
         end
         local inspection, translation, digging = operations(current, command.target)
         if not inspection then return "stopped" end
+        if command.kind == "dig" and free_slots() < 2 then return "stopped" end
         local observed, hazard = inspect(inspection)
         if command.kind == "inspect" then return observed and "ok" or "blocked", observed, hazard end
         if not alive() or not same(pose(), current) then return "stopped", observed, hazard end
@@ -148,9 +155,6 @@ function mining.new(options)
             or command.block_type ~= observed then
             return "blocked", observed, hazard
         end
-        local free = 0
-        for slot = 1, 16 do if bot.getItemCount(slot) == 0 then free = free + 1 end end
-        if free < 2 or not alive() or not same(pose(), current) then return "stopped", observed, hazard end
         local success = bot[digging](tool)
         local inspected, after, exposed_hazard = pcall(inspect, inspection)
         if not inspected then after, exposed_hazard = nil, nil end
@@ -220,8 +224,7 @@ function mining.new(options)
         local available = options.available()
         local left, right = equipped("left"), equipped("right")
         local locks = equipment.locks() or {}
-        local free = 0
-        for slot = 1, 16 do if bot.getItemCount(slot) == 0 then free = free + 1 end end
+        local free = free_slots()
         local report = result
         -- A reboot between native execution and its durable result is never
         -- a reason to retry a dig. Report a fresh observation independently.
