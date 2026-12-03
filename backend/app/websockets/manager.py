@@ -9,6 +9,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.core.logging import get_logger
 from app.schemas.filesystem import NamedFileEdit, SaveFile
 from app.websockets.manual_control import ManualControl
+from app.websockets.stationary_scan import StationaryScan
 
 logger = get_logger(__name__)
 PROGRAM_ACK_SECONDS = 5
@@ -24,6 +25,7 @@ class ComputerConnectionManager:
         self._program_info = {}
         self._program_pending = {}
         self.manual = ManualControl(self)
+        self.stationary_scan = StationaryScan(self)
         self._game_times = {}
         self._turtle_items = {}
         self._filesystem = set()
@@ -82,6 +84,7 @@ class ComputerConnectionManager:
             not self.manual.active(computer_id)
             and computer_id not in self.manual._pending
             and computer_id not in self._program_pending
+            and not self.stationary_scan.active(computer_id)
             and self.program_info(computer_id)["program_status"] == "idle"
         )
 
@@ -565,6 +568,8 @@ class ComputerConnectionManager:
             )
 
     async def _send_program_request(self, computer_id, websocket, program, arguments):
+        if self.stationary_scan.active(computer_id):
+            raise HTTPException(409, "Wait for the stationary Geo Scanner request to finish")
         if computer_id in self._program_pending:
             raise HTTPException(
                 409, "A program request is already awaiting acknowledgement"
@@ -619,6 +624,7 @@ class ComputerConnectionManager:
         async with self._lock:
             self._cancel_program(computer_id)
             self.manual.cancel(computer_id)
+            self.stationary_scan.disconnect(computer_id)
             self._cancel_directory(computer_id)
             self._program_info.pop(computer_id, None)
             self._game_times.pop(computer_id, None)
@@ -650,6 +656,7 @@ class ComputerConnectionManager:
                 self._mining.pop(computer_id, None)
                 self._cancel_program(computer_id)
                 self.manual.cancel(computer_id)
+                self.stationary_scan.disconnect(computer_id)
                 self._cancel_directory(computer_id)
                 logger.info(
                     f"Computer {computer_id} disconnected. Total active: {len(self._active_connections)}"

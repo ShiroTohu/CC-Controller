@@ -5,6 +5,7 @@ local now, connections, completed, acknowledgements_during_movement = 0, 0, 0, 0
 local executing, acknowledge = false, true
 local events, warnings = {}, {}
 local block_times, throttled_at = {}, nil
+local scan_result
 local url = "ws://fixture/computer/ws"
 local function emit(...) events[#events+1]={...} end
 os.epoch=function() return now end
@@ -41,7 +42,11 @@ http={websocket=function()
     connections=connections+1
     return {
         send=function(packet)
-            if packet.message=="register" then emit("websocket_message",url,{message="registered",limits={blocks_per_minute=30000,logs_per_minute=120}}) end
+            if packet.message=="register" then
+                assert(packet.data.stationary_scan == 1)
+                emit("websocket_message",url,{message="registered",limits={blocks_per_minute=30000,logs_per_minute=120}})
+            end
+            if packet.message=="stationary_scan_result" then scan_result=packet.data end
             if packet.message=="block" then
                 block_times[#block_times+1]=now
                 if not throttled_at then
@@ -69,6 +74,10 @@ network.set_manual_handler(function(command)
     executing=false;completed=completed+1
     return{request_id=command.request_id,status="ok"}
 end)
+network.set_stationary_scan_handler(function(command)
+    os.pullEvent("geo_done")
+    return { request_id = command.request_id, status = "missing" }
+end)
 local task=coroutine.create(network.run)
 assert(coroutine.resume(task))
 local function drain()
@@ -85,6 +94,12 @@ assert(acknowledgements_during_movement>=8,"Heartbeat acknowledgements must arri
 assert(package.loaded["controller/logger"].last_ack==now,"The independent listener must refresh heartbeat time")
 assert(throttled_at and #block_times>5,"Uploads resume after the backoff")
 for _,at in ipairs(block_times)do assert(at==throttled_at or at>=throttled_at+6000,"Backoff received during movement must stop subsequent upload batches")end
+local scan_id = "a1111111111111111111111111111111"
+emit("websocket_message", url, { message = "stationary_scan", data = { request_id = scan_id } }); drain()
+for _ = 1, 24 do now = now + 250; emit("timer", 1); drain() end
+assert(connections == 1 and not scan_result and package.loaded["controller/logger"].last_ack > now - 5000)
+emit("geo_done"); drain()
+assert(scan_result.request_id == scan_id and scan_result.status == "missing")
 acknowledge=false
 for _=1,90 do
     now=now+250
