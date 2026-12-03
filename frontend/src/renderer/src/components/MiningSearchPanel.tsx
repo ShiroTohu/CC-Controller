@@ -25,6 +25,7 @@ type SearchPanelProps = {
   turtles: ComputerData[]
   live: boolean
   draftTargets: PaintedBlock[]
+  transferDisabled?: boolean
 } & (
   | { volume: MiningAreaVolume; area?: never; onTransfer: (targets: PaintedBlock[]) => void }
   | {
@@ -36,7 +37,7 @@ type SearchPanelProps = {
 )
 
 export function MiningSearchPanel(props: SearchPanelProps): React.JSX.Element {
-  const { scope, blocks, turtles, live, draftTargets, area } = props
+  const { scope, blocks, turtles, live, draftTargets, area, transferDisabled } = props
   const volume = area ? area.region : props.volume
   const previewOpen = 'previewOpen' in props && props.previewOpen
   const [oreTypes, setOreTypes] = useState<string[]>([])
@@ -342,7 +343,7 @@ export function MiningSearchPanel(props: SearchPanelProps): React.JSX.Element {
           </small>
           <button
             type="button"
-            disabled={!picked.length || !!importTargets.error || !!busy}
+            disabled={transferDisabled || !picked.length || !!importTargets.error || !!busy}
             onClick={() => {
               if (props.area) props.onTransfer(importTargets.targets, props.area.draft)
               else props.onTransfer(importTargets.targets)

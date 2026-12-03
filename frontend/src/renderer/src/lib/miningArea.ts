@@ -28,7 +28,7 @@ export interface ExactMiningArea {
 
 export interface MiningDraftRevision {
   readonly id: string
-  readonly revision: number
+  readonly revision: object | number
 }
 
 export interface PinnedMiningArea {
