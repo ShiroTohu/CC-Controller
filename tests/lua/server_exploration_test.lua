@@ -9,7 +9,7 @@ end
 local function simulation(options)
     options = options or {}
     local current = {x=0,y=63,z=0,direction="north"}
-    local now, moves, calls, suppressed, connected = 0, 0, {}, false, true
+    local now, moves, calls, scans, suppressed, connected = 0, 0, {}, {}, false, true
     local directions = {"north","east","south","west"}
     local offsets = {north={0,0,-1},east={1,0,0},south={0,0,1},west={-1,0,0}}
     local bot = {getFuelLevel=function() return 1000 end}
@@ -32,6 +32,7 @@ local function simulation(options)
             local d = delta or offsets[current.direction]
             current.x,current.y,current.z = current.x+d[1],current.y+d[2],current.z+d[3]
             moves = moves + 1; now = now + 400
+            if options.drift and moves == 1 then current.x = current.x + 4; return true, nil, true end
             if options.disconnect then connected = false end
             return true
         end
@@ -45,6 +46,10 @@ local function simulation(options)
     services.network = {
         identity=function() return "device:81" end, connected=function() return connected end,
         set_server_exploration=function(active) suppressed = active end,
+        queue_geoscan=function(run, snapshot)
+            assert(calls[#calls].run == run)
+            scans[#scans + 1] = snapshot
+        end,
         exploration=function(request)
             calls[#calls + 1] = copy(request)
             if options.cancel_wait and request.op == "start" then
@@ -56,18 +61,20 @@ local function simulation(options)
             if request.op == "import" and not request.final then return reply end
             if request.op == "step" then
                 assert(request.result.command_id == request.sequence - 1)
-                if moves > 0 or (options.solid and request.sequence >= 2) then reply.status="completed"; return reply end
+                if moves >= (options.moves_needed or 1) or (options.solid and request.sequence >= 2) then
+                    reply.status="completed"; return reply
+                end
             end
             local kind = request.op == "step" and "move" or "survey"
             if options.stop_before_move and kind == "move" then options.stopping = true end
-            local target = {x=1,y=63,z=0}
+            local target = {x=current.x + 1,y=63,z=0}
             if options.invalid then kind="lua" end
             if options.nonadjacent then target.x=10 end
-            reply.command={id=request.sequence,kind=kind,expected=copy(current),target=target}
+            reply.command={id=request.sequence,kind=kind,expected=copy(current),target=target,geo_fuel=options.geo_fuel}
             return reply
         end,
     }
-    return { services=services, calls=calls, moves=function() return moves end,
+    return { services=services, calls=calls, scans=scans, moves=function() return moves end,
         suppressed=function() return suppressed end, now=function() return now end }
 end
 
@@ -75,6 +82,24 @@ local normal = simulation()
 executor.run(function() return false end,normal.services)
 assert(normal.moves() == 1 and not normal.suppressed())
 assert(#normal.calls[2].result.observations == 6)
+local drift = simulation({drift=true,moves_needed=2})
+executor.run(function() return false end,drift.services)
+assert(drift.moves() == 2)
+assert(drift.calls[3].op == "start" and drift.calls[3].run ~= drift.calls[1].run
+    and drift.calls[3].sequence == 0 and drift.calls[3].pose.x == 5,
+    "Discard the stale instruction and start a new run at the corrected pose")
+peripheral = {
+    getType = function(side) return side == "left" and "geoScanner" or nil end,
+    wrap = function() return {
+        cost = function() return 0 end,
+        scan = function() return { { x=0, y=2, z=0, name="minecraft:stone" } } end,
+    } end,
+}
+local scanning = simulation({geo_fuel=0,moves_needed=20})
+executor.run(function() return false end,scanning.services)
+assert(#scanning.scans == 2 and scanning.scans[1].center.x == 0 and scanning.scans[2].center.x == 16)
+assert(#scanning.calls[2].result.observations == 6, "Keep immediate observations in the planner acknowledgement")
+peripheral = nil
 local invalid = simulation({invalid=true})
 executor.run(function() return false end,invalid.services)
 assert(invalid.moves() == 0 and invalid.calls[#invalid.calls].op == "pause")

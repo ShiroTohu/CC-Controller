@@ -1,5 +1,6 @@
 -- Thin executor: one command and at most six observations. World search/storage live on the server.
 local executor = {}
+local geoscanner = require("controller/geoscanner")
 local headings = { north = 1, east = 2, south = 3, west = 4 }
 local deltas = { north = { 0, 0, -1 }, east = { 1, 0, 0 }, south = { 0, 0, 1 }, west = { -1, 0, 0 } }
 local run_counter = 0
@@ -25,10 +26,16 @@ function executor.run(stopping, services)
     local epoch = controller.epoch or function() return os.epoch("utc") end
     local scope = network.identity()
     if not scope then logger.warning("Enroll the turtle before server exploration"); return end
-    run_counter = run_counter + 1
-    local run = tostring(os.getComputerID()) .. ":" .. tostring(epoch()) .. ":" .. run_counter
+    local run
     local sequence, last, pending, executed = 0, nil, nil, -1
+    local scan
     local last_reason
+    local function begin_run()
+        run_counter = run_counter + 1
+        run = tostring(os.getComputerID()) .. ":" .. tostring(epoch()) .. ":" .. run_counter
+        sequence, last, pending, executed = 0, nil, nil, -1
+        scan = geoscanner.new(settings.geo_radius)
+    end
     local function alive() return not stopping() and network.connected() and network.identity() == scope end
     local function wait(seconds)
         local until_time = epoch() + seconds * 1000
@@ -93,6 +100,16 @@ function executor.run(stopping, services)
         if command.id ~= last.sequence or command.id <= executed or not point(command.expected)
             or not same(command.expected, pose.get()) then error("Instruction does not match current pose/sequence; paused", 0) end
         if command.kind ~= "survey" and command.kind ~= "move" then error("Unsupported planner instruction; paused", 0) end
+        if last.status == "running" and type(command.geo_fuel) == "number"
+            and network.queue_geoscan and alive() then
+            local budget = math.max(0, command.geo_fuel)
+            local snapshot = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
+            if snapshot and #snapshot.rows > 0 and alive() then
+                network.queue_geoscan(run, snapshot)
+                logger.info(string.format("Geo Scanner radius %d: %d blocks found",
+                    snapshot.radius, #snapshot.rows))
+            end
+        end
         local moved = true
         if command.kind == "move" then
             local current, target = pose.get(), command.target
@@ -117,7 +134,9 @@ function executor.run(stopping, services)
                 if type(fuel) == "number" and fuel < 1 then error("Out of fuel; paused before movement", 0) end
                 if bot[inspect]() then break end -- No digging or entry into inspected liquids/blocks.
                 if not alive() then return false, {} end
-                if bot[action]() then moved = true; break end
+                local success, _, corrected = bot[action]()
+                if corrected then return false, {}, true end
+                if success then moved = true; break end
                 if attempt < 3 and not wait(0.5) then return false, {} end
             end
             if not moved then logger.warning("Step obstructed; reporting to server for rerouting") end
@@ -133,6 +152,7 @@ function executor.run(stopping, services)
             pause(0.1)
         end
         network.set_server_exploration(true)
+        begin_run()
         local response = request(data("start"))
         if not response or response.status == "paused" then return end
         if response.needs_import then
@@ -167,14 +187,22 @@ function executor.run(stopping, services)
             legacy, batch = nil, nil -- No world map is retained during execution.
         end
         while response and response.command and alive() do
-            local success, rows = execute(response.command)
-            executed = response.command.id
-            pending = { command_id = executed, success = success }
-            if #rows > 0 then pending.observations = rows end
-            if not alive() then break end
-            local body = data("step"); body.result = pending
-            response = request(body)
-            if response then pending = nil end
+            local success, rows, corrected = execute(response.command)
+            if corrected then
+                -- The old command's expected pose is no longer authoritative.
+                -- Starting a new run preserves the job's home and surveyed cells.
+                if not alive() then return end
+                begin_run()
+                response = request(data("start"))
+            else
+                executed = response.command.id
+                pending = { command_id = executed, success = success }
+                if #rows > 0 then pending.observations = rows end
+                if not alive() then break end
+                local body = data("step"); body.result = pending
+                response = request(body)
+                if response then pending = nil end
+            end
         end
     end
     local ok, failure = pcall(work)

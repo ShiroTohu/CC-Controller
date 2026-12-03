@@ -1,8 +1,23 @@
 local positioning = require("controller/positioning")
 local logger = require("controller/logger")
 local network = require("controller/websocket")
+local equipment = require("controller/equipment")
 
-positioning.setup()
+local function ender_location()
+    return equipment.with_ender_modem(function() return positioning.locate(true) end)
+end
+
+local function report_gps(previous, fixed, warning)
+    if warning then logger.warning(warning) end
+    if not previous then return false end
+    logger.warning(string.format("Ender GPS corrected %d %d %d to %d %d %d; facing unchanged",
+        previous.x, previous.y, previous.z, fixed.x, fixed.y, fixed.z))
+    return true
+end
+
+positioning.on_correction(network.position_corrected)
+report_gps(positioning.setup(ender_location))
+local moves_since_gps = 0
 
 local original = {}
 for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight",
@@ -38,9 +53,17 @@ for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight"
         local started = os.epoch("utc")
         local success, reason = original[name](...)
         local duration = math.max(1, math.min(60000, os.epoch("utc") - started))
+        local corrected = false
         if success then
             -- Never update coordinates for an unsuccessful Minecraft action.
             positioning.move(name)
+            if name ~= "turnLeft" and name ~= "turnRight" then
+                moves_since_gps = moves_since_gps + 1
+                if moves_since_gps == 64 then
+                    moves_since_gps = 0
+                    corrected = report_gps(positioning.check_gps(ender_location))
+                end
+            end
             network.position_changed(name, duration)
             local position = positioning.get()
             logger.debug(string.format("%s -> %d %d %d %s", name,
@@ -49,7 +72,7 @@ for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight"
         else
             logger.warning(name .. " failed: " .. tostring(reason))
         end
-        return success, reason
+        return success, reason, corrected
     end
 end
 

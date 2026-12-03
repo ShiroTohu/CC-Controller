@@ -326,6 +326,45 @@ for _, duration in ipairs({ 800, 200 }) do
     end
     equal(position_packet.data.turn_duration_ms, duration)
 end
+local uploads = {}
+http.post = function(options)
+    assert(options.url:match("/api/v1/device/exploration/scan$"))
+    equal(options.headers.Authorization, "Bearer " .. credential_file.credential)
+    uploads[#uploads + 1] = { body = options.body, time = now }
+    local throttled = #uploads == 2
+    local response = {
+        getResponseCode = function() return throttled and 429 or 200 end,
+        getResponseHeaders = function() return { ["Retry-After"] = "6" } end,
+        readAll = function() return { accepted = 4 } end,
+        close = function() end,
+    }
+    if throttled then return nil, "Rate limited", response end
+    if #uploads == 3 then controller.network.position_corrected() end
+    return response
+end
+local function queue_scan(center)
+    local rows = {}
+    for offset = 1, 6 do
+        rows[offset] = { x=center + offset, y=63, z=0, name="minecraft:stone" }
+    end
+    controller.network.queue_geoscan("transport-test", {
+        center = { x=center, y=63, z=0 }, radius = 16, rows = rows,
+    })
+end
+queue_scan(0)
+for _ = 1, 10 do assert(coroutine.resume(task)) end
+equal(#uploads, 2)
+equal(#uploads[1].body.observations, 6)
+equal(uploads[2].body.observations[1].x, 5)
+queue_scan(16)
+for _ = 1, 30 do assert(coroutine.resume(task)) end
+equal(#uploads, 3)
+assert(uploads[3].time >= uploads[2].time + 6000, "A new snapshot must respect the active upload backoff")
+equal(uploads[3].body.observations[1].x, 17)
+equal(#uploads[3].body.observations, 4)
+-- The correction cleared the leftover snapshot, including while an upload was in flight.
+for _ = 1, 10 do assert(coroutine.resume(task)) end
+equal(#uploads, 3)
 revoke = true
 for _ = 1, 20 do assert(coroutine.resume(task)) end
 equal(connections, 2)

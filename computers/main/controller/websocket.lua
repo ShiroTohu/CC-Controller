@@ -10,6 +10,8 @@ local dirty, registered = true, false
 local turn_duration_ms
 local blocks = {}
 local observations, observation_count = {}, 0
+local geo_scan
+local geo_retry_at = 0
 local server_exploration = false
 local program_handler, program_status, equip_handler
 local program_results, program_order = {}, {}
@@ -26,10 +28,10 @@ function network.set_server_exploration(active)
     if active then observations, observation_count = {}, 0 end
 end
 
-function network.exploration(request)
+local function planner_request(request, suffix)
     if not network.has_credentials() then return nil, { status = 401, message = "Enrollment required" } end
     local ok, response, _, failure = pcall(http.post, {
-        url = config.server_url:gsub("/$", "") .. "/api/v1/device/exploration",
+        url = config.server_url:gsub("/$", "") .. "/api/v1/device/exploration" .. suffix,
         body = textutils.serializeJSON(request),
         headers = { ["Content-Type"] = "application/json", Authorization = "Bearer " .. credentials.credential },
         timeout = (config.planner or {}).request_timeout or 15,
@@ -47,6 +49,59 @@ function network.exploration(request)
     local message = decoded and type(value) == "table" and ((value.error and value.error.message) or value.detail)
     return nil, { status = status, message = type(message) == "string" and message or "Planner rejected the request",
         retry_after = math.max(1, math.min(3600, tonumber(headers["Retry-After"] or headers["retry-after"]) or 2)) }
+end
+
+function network.exploration(request)
+    local response, failure = planner_request(request, "")
+    if response and request.op == "start" and geo_scan and geo_scan.run ~= request.run then geo_scan = nil end
+    return response, failure
+end
+
+function network.queue_geoscan(run, snapshot)
+    snapshot.run, snapshot.scope = run, network.identity()
+    snapshot.next, snapshot.failures = 1, 0
+    geo_scan = snapshot
+end
+
+local function upload_geoscans()
+    local batch_size = 64
+    while true do
+        sleep(0.25)
+        local scan, now = geo_scan, os.epoch("utc")
+        if registered and scan and now >= geo_retry_at then
+            if scan.scope ~= network.identity() then
+                geo_scan = nil
+            else
+                local batch = {}
+                for index = scan.next, math.min(#scan.rows, scan.next + batch_size - 1) do
+                    batch[#batch + 1] = scan.rows[index]
+                end
+                local response, failure = planner_request({
+                    run = scan.run, center = scan.center, radius = scan.radius, observations = batch,
+                }, "/scan")
+                if failure and failure.status == 429 and scan.scope == network.identity() then
+                    geo_retry_at = os.epoch("utc") + failure.retry_after * 1000
+                end
+                -- Movement, a pose correction or re-enrollment can replace the snapshot during the RPC.
+                if geo_scan == scan then
+                    local accepted = response and response.accepted
+                    if type(accepted) == "number" and accepted % 1 == 0 and accepted >= 1 and accepted <= #batch then
+                        if accepted < #batch then batch_size = accepted end
+                        scan.next, scan.failures = scan.next + accepted, 0
+                        if scan.next > #scan.rows then geo_scan = nil end
+                    elseif not failure or failure.status ~= 429 then
+                        scan.failures = scan.failures + 1
+                        if (failure and failure.status and failure.status < 500) or scan.failures >= 3 then
+                            logger.warning("Geo Scanner upload stopped: " .. (failure and failure.message or "Invalid acknowledgement"))
+                            geo_scan = nil
+                        else
+                            geo_retry_at = os.epoch("utc") + 2000
+                        end
+                    end
+                end
+            end
+        end
+    end
 end
 
 function network.pending_blocks() return #blocks end
@@ -126,7 +181,8 @@ function network.enroll()
     file.write(textutils.serializeJSON(value))
     file.close()
     credentials, network.enrollment_required, dirty = value, false, true
-    blocks, observations, observation_count = {}, {}, 0
+    blocks, observations, observation_count, geo_scan = {}, {}, 0, nil
+    geo_retry_at = 0
     logger.info("Turtle linked successfully")
     return true
 end
@@ -134,6 +190,11 @@ end
 function network.position_changed(action, duration)
     dirty = true
     if action == "turnLeft" or action == "turnRight" then turn_duration_ms = duration end
+end
+
+function network.position_corrected()
+    blocks, observations, observation_count, geo_scan = {}, {}, 0, nil
+    network.position_changed()
 end
 
 local function telemetry_position()
@@ -359,7 +420,7 @@ function network.run()
                                 end
                             end
                         end
-                    end)
+                    end, upload_geoscans)
                 end)
                 network.close()
                 if not success then logger.warning("Disconnected; retrying automatically") end

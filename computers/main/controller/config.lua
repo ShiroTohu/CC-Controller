@@ -7,7 +7,7 @@ return {
     log_limit = 120,
     log_message_limit = 256,
     block_queue_limit = 128,
-    planner = { request_timeout = 15, retries = 3 },
+    planner = { request_timeout = 15, retries = 3, geo_radius = 16 },
     -- Legacy local-planner settings; server-led exploration no longer uses these caps.
     exploration = {
         radius = 32, depth = 384, height = 16,

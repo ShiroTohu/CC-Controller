@@ -122,10 +122,30 @@ Minecraft tick rate does not speed up the server's real-time rate-limit clock.
 
 ## Boundaries and verification
 
-Only surfaces next to reachable air can be mapped. Sealed caves, buried ores, and
-tree interiors still require a future scanner/excavation mode. Vanilla-height
-coordinates (Y −64…319), Minecraft world-border bounds, loaded/ticking chunks,
-dead-reckoned positioning, and a working connection still apply. There is no chunk
+An equipped Advanced Peripherals **Geo Scanner** supplements close inspection.
+The turtle scans at the start and again after moving at least the last scan radius
+(at least four blocks) away from its previous scan center. The default radius
+cap is 16, the standard Advanced Peripherals maximum; the turtle uses a smaller
+radius if the scanner or fuel budget requires it. The planner reserves fuel for
+the known route home.
+
+Scanner data fills previously unobserved blocks, including buried blocks. A
+background upload respects the observation rate limit and leaves the planner
+capacity for nearby inspections. It uploads the closest blocks first and gives
+each new scan priority over the previous scan's remaining blocks. Scans don't
+mark omitted positions as air or overwrite newer close-range observations.
+Without a scanner, exploration still maps surfaces next to reachable air.
+
+With an Ender Modem equipped or available for a reversible inventory swap, the
+controller checks GPS at startup and after every 64 successful moves. If GPS
+reports drift, the turtle corrects X/Y/Z in `position.json`, keeps its facing,
+drops unsent observations, and requests a new plan from the corrected position.
+Failed fixes leave the current coordinates in place. Swaps require CC:Tweaked's
+equipped-item API and respect equipment locks. The former upgrade and selected
+inventory slot are restored. Already stored map observations are not moved.
+
+Vanilla-height coordinates (Y −64…319), Minecraft world-border bounds,
+loaded/ticking chunks, and a working connection still apply. There is no chunk
 loader, automatic refueling, or guarantee of recovery through cave-ins/liquid flows.
 
 Automated tests cover server A* tree detours and caves, a finite simulated expedition
