@@ -16,6 +16,9 @@ the first-release controls below.
   When Mine is active, show a red tool group with **Add cube**, **Scale**, and
   **Loop Cut**, like the contextual turtle controls. Hide that group when the
   operator leaves Mine.
+- **Block-type eyedropper:** Show an eyedropper icon instead of the visible
+  **Eyedropper** label. Keep a tooltip and accessible name. The button still
+  samples a block type for the active cube's filter.
 - **Loop Cut:** Activate it from the tool group or with **Ctrl+R** while
   editing a mining cube. Use a crosshair cursor. Target an edge when the pointer
   is near it in the viewport; the operator doesn't have to hit the outline
