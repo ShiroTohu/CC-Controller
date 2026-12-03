@@ -1354,6 +1354,55 @@ button.turtle-file-row {
   background: var(--selection);
   color: var(--accent);
 }
+.viewport-icon-menu-left:has(.viewport-mining-mode) {
+  width: max-content;
+  align-items: flex-start;
+}
+.viewport-mining-mode {
+  padding: 4px 6px;
+  color: var(--fg);
+  background: var(--overlay-bg);
+  border: 1px solid var(--overlay-border);
+  border-radius: 4px;
+  font: inherit;
+}
+.viewport-mining-tools {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5.6px;
+  position: relative;
+}
+.viewport-mining-tools button:not(:disabled) {
+  color: #ff525f;
+  border-color: #b9424b;
+}
+.viewport-mining-tools button[aria-pressed='true'] {
+  color: #ff939a;
+  background: #471f26;
+}
+.viewport-mining-tools button:disabled {
+  opacity: 0.45;
+}
+.viewport-mining-status {
+  position: absolute;
+  left: calc(100% + 6px);
+  bottom: 0;
+  width: max-content;
+  max-width: 220px;
+  padding: 4px 6px;
+  color: var(--fg);
+  background: var(--overlay-bg);
+  border-radius: 4px;
+  pointer-events: none;
+}
+canvas[data-mining-canvas]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+canvas[data-mining-gesture] {
+  cursor: crosshair;
+}
 .viewport-icon-menu button[data-navigation-tool] {
   touch-action: none;
 }
