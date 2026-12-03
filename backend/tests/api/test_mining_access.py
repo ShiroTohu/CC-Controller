@@ -222,12 +222,28 @@ def run_no_dig_survey(socket, identifier, state, world, *, fuel=100):
     pytest.fail("Bounded live air survey did not pause")
 
 
-def test_approved_corridor_prefers_air_then_digs_one_host_and_target(client, session):
+@pytest.mark.parametrize("exact", [False, True])
+def test_approved_corridor_prefers_air_then_digs_one_host_and_target(
+    client, session, exact
+):
     world = {coordinates(HOME): AIR, HOST: STONE, REMOTE: ORE, NEAR: ORE}
     terrain(session, world)
     with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
         register(socket, **POSE)
         plan = draft(REMOTE, NEAR)
+        if exact:
+            plan["selection"] = {
+                "run_shapes": [
+                    {
+                        "runs": [
+                            {"y": y, "z": z, "min_x": x, "max_x": x}
+                            for x, y, z in (REMOTE, NEAR)
+                        ],
+                        "block_types": [ORE],
+                    }
+                ],
+                "include_unmapped": False,
+            }
         estimates = proposal(client, executor, socket, plan)
         assert estimates["air_only"] == {
             "ore_targets": 1,

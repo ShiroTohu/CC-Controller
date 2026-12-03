@@ -159,16 +159,23 @@ selection/plan, and retain the existing 256 explicit Paint/Keep limits.
 The run region exposes exact volume, interval membership by `(y,z)`, and
 bounded interval intersection. No mesh runs through backend triangulation.
 
+Backend callers use `SearchSelection.contains((x, y, z))` and `.volume`
+for either variant. With exact geometry, `.run_region` provides
+`clipped_runs(lower, upper)` for an inclusive cell box, `minimum_radius(center)`
+for the nearest selected cell in Chebyshev distance, `intersects(other)` for
+region overlap, and `intervals()` for ordered `(y, z, min_x, max_x)` spans.
+Canonical order is preserved by clipping.
+The region indexes interval starts for lookup without storing individual cells.
+
 | Existing endpoint / model | Additive exact-shape form |
 | --- | --- |
 | `POST /mining/jobs`, `POST /mining/access-preview` (`MineSelection`) | Keep legacy `cuboids`. Optionally add `run_shapes: [{runs, block_types}]` for custom shapes. Combined maximum 32 box/run shapes and 16,384 unique shape cells, with at most 16,384 per shape. Validate total union by merging intervals before cell expansion; never union shape policies into one filter. Keep old box-only bodies valid. |
-| `POST /mining/search` (`SearchSelection`), `POST /mining/scan` (`selection`) | Supply `runs` in place of `chunks/min_y/max_y`; keep `ore_types` and the existing wrappers. Exactly one geometry variant. Cap at 65,536 union cells and the common run limit. |
+| `POST /mining/search` (`SearchSelection`), `POST /mining/search/scan` (`selection`) | Supply `runs` in place of `chunks/min_y/max_y`; keep `ore_types` and the existing wrappers. Exactly one geometry variant. Cap at 65,536 union cells and the common run limit. |
 | `POST /mining/quarry/entry`, `POST /mining/quarry/jobs` (`plan`) | Same `runs` alternative and caps inside `plan`; retain `block_policy`, `computer_id`, and `expected_home` in their existing locations. |
 
-For Search and Quarry, merge the same committed shapes into one exact union.
-Mine-only per-shape filters, Paint, Keep, and unmapped selection do not
-modify the Search/Quarry union; label that distinction in the panel so a
-painted cell or Mine Keep marker cannot be mistaken for a Quarry exclusion.
+For Search and Quarry, merge the same committed shapes into one exact union
+and subtract Keep cells before sending the runs. Mine's per-shape filters,
+Paint, and unmapped selection do not modify the Search/Quarry union.
 Quarry continues to use its own explicit type include/exclude policy.
 Expose Search and Quarry beside Mine in the Mining panel for the selected
 draft. Preserve Search's explicit transfer of chosen ore coordinates into

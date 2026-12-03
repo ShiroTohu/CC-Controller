@@ -1,47 +1,41 @@
 """Search the scoped terrain map without treating absent observations as air."""
 
-from collections.abc import Set
+from collections.abc import Iterator, Set
 from hashlib import sha256
+from heapq import nsmallest
 from json import dumps
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, tuple_
-from sqlmodel import Session, select
+from sqlalchemy import and_, or_
+from sqlmodel import Session
 
 from app.models.blocks import Block
 from app.schemas.mining import Cell, MineBlock, MinePoint, MineSelection
 from app.schemas.mining_search import (
     MAX_SEARCH_PAGE_SIZE,
     SearchCandidatePage,
+    SearchPage,
+    SearchPageVein,
     SearchSelection,
     SearchSurvey,
     SearchVein,
+    SearchVeinFragment,
 )
 from app.services.access import Scope
 from app.services.exploration_planner import adjacent
-from app.services.mining import NEVER_DIG
+from app.services.mining import NEVER_DIG, latest_mining_observations, run_predicates
 from app.services.terrain import visibility_key
 
 
-def _latest_observations(
-    scope: Scope, selection: SearchSelection, after: MinePoint | None = None
-):
-    axes = Block.x, Block.y, Block.z
+def _selection_predicates(selection: SearchSelection) -> Iterator:
+    if selection.runs is not None:
+        yield from run_predicates(selection.runs)
+        return
     chunks = [
         and_(Block.x.between(x0, x1), Block.z.between(z0, z1))
         for x0, x1, z0, z1 in (chunk.bounds() for chunk in selection.chunks)
     ]
-    latest_ids = (
-        scope.query(Block, kind="map")
-        .with_only_columns(func.max(Block.id))
-        .where(Block.y.between(selection.min_y, selection.max_y), or_(*chunks))
-        .group_by(*axes)
-    )
-    if after is not None:
-        latest_ids = latest_ids.where(tuple_(*axes) > tuple_(*after.cell()))
-    # Select the latest visible row at each cell before testing ore types. This
-    # matches map snapshots and prevents resurfacing a superseded ore report.
-    return select(*axes, Block.name).where(Block.id.in_(latest_ids))
+    yield and_(Block.y.between(selection.min_y, selection.max_y), or_(*chunks))
 
 
 def query_search_candidates(
@@ -57,12 +51,20 @@ def query_search_candidates(
         raise ValueError(
             f"Search page size must be between 1 and {MAX_SEARCH_PAGE_SIZE}"
         )
-    rows = session.exec(
-        _latest_observations(scope, selection, after)
-        .where(Block.name.in_(selection.ore_types), Block.name.not_in(NEVER_DIG))
-        .order_by(Block.x, Block.y, Block.z)
-        .limit(limit + 1)
-    ).all()
+
+    def candidates():
+        for predicate in _selection_predicates(selection):
+            yield from session.exec(
+                latest_mining_observations(scope, predicate, after)
+                .where(
+                    Block.name.in_(selection.ore_types), Block.name.not_in(NEVER_DIG)
+                )
+                .order_by(Block.x, Block.y, Block.z)
+                .limit(limit + 1)
+            )
+
+    # Wire runs are in Y/Z/X order; page globally by X/Y/Z across all batches.
+    rows = nsmallest(limit + 1, candidates(), key=lambda row: row[:3])
     blocks = tuple(
         MineBlock(x=x, y=y, z=z, block_type=name) for x, y, z, name in rows[:limit]
     )
@@ -94,12 +96,15 @@ def _snapshot(session: Session, scope: Scope, selection: SearchSelection):
     ore_types = set(selection.ore_types) - NEVER_DIG
     observed = 0
     ore_by_cell: dict[Cell, str] = {}
-    for x, y, z, name in session.exec(
-        _latest_observations(scope, selection).execution_options(yield_per=256)
-    ):
-        observed += 1
-        if name in ore_types:
-            ore_by_cell[x, y, z] = name
+    for predicate in _selection_predicates(selection):
+        for x, y, z, name in session.exec(
+            latest_mining_observations(scope, predicate).execution_options(
+                yield_per=256
+            )
+        ):
+            observed += 1
+            if name in ore_types:
+                ore_by_cell[x, y, z] = name
     return observed, ore_by_cell
 
 
@@ -124,7 +129,7 @@ def search_page(
     selection: SearchSelection,
     page: int,
     revision: str | None = None,
-):
+) -> SearchPage:
     """Return at most 256 coordinates, while grouping across the whole footprint."""
     if page > 0 and revision is None:
         raise HTTPException(422, "Search revision is required after the first page")
@@ -132,6 +137,11 @@ def search_page(
     # The visible ore coordinates and types determine component and page order.
     # Use the same snapshot for both the token and the page; no durable cursor
     # state is needed. Bump the version if the grouping or page order changes.
+    geometry = (
+        ("runs", tuple(selection.run_region.intervals()))
+        if selection.run_region is not None
+        else (sorted(selection.chunk_keys), selection.min_y, selection.max_y)
+    )
     survey_key = (
         1,
         scope.user.org_id,
@@ -139,9 +149,7 @@ def search_page(
         scope.world_id,
         scope.dimension,
         visibility_key(scope),
-        sorted(selection.chunk_keys),
-        selection.min_y,
-        selection.max_y,
+        *geometry,
         sorted(set(selection.ore_types)),
         observed,
         sorted(ore_by_cell.items()),
@@ -158,16 +166,13 @@ def search_page(
         if observed
         else "not_surveyed"
     )
-    response = {
-        "volume": selection.volume,
-        "observed_cells": observed,
-        "unobserved_cells": selection.volume - observed,
-        "source": "map_observations",
-        "revision": current_revision,
-        "status": status,
-        "veins": [],
-        "next_page": None,
-    }
+    response = SearchPage(
+        volume=selection.volume,
+        observed_cells=observed,
+        unobserved_cells=selection.volume - observed,
+        revision=current_revision,
+        status=status,
+    )
     size = MAX_SEARCH_PAGE_SIZE
     current_page, used = 0, 0
     for block_type, cells in _vein_cells(ore_by_cell):
@@ -177,27 +182,31 @@ def search_page(
             if used + len(fragment) > size:
                 current_page, used = current_page + 1, 0
             if current_page > page:
-                response["next_page"] = current_page
+                response.next_page = current_page
                 return response
             used += len(fragment)
             if current_page == page:
+                blocks = tuple(
+                    MineBlock(x=x, y=y, z=z, block_type=block_type)
+                    for x, y, z in fragment
+                )
                 x, y, z = fragment[0]
-                vein = {
-                    "anchor": {"x": x, "y": y, "z": z},
-                    "block_type": block_type,
-                    "blocks": [
-                        {"x": x, "y": y, "z": z, "block_type": block_type}
-                        for x, y, z in fragment
-                    ],
-                }
+                metadata = None
                 if fragment_count > 1:
-                    x, y, z = cells[0]
-                    vein["fragment"] = {
-                        "vein_anchor": {"x": x, "y": y, "z": z},
-                        "index": index,
-                        "count": fragment_count,
-                    }
-                response["veins"].append(vein)
+                    vx, vy, vz = cells[0]
+                    metadata = SearchVeinFragment(
+                        vein_anchor=MinePoint(x=vx, y=vy, z=vz),
+                        index=index,
+                        count=fragment_count,
+                    )
+                response.veins.append(
+                    SearchPageVein(
+                        anchor=MinePoint(x=x, y=y, z=z),
+                        block_type=block_type,
+                        blocks=blocks,
+                        fragment=metadata,
+                    )
+                )
     return response
 
 

@@ -1,15 +1,18 @@
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.models.auth import Organisation, User, World
 from app.models.blocks import Block
 from app.schemas.mining import MineBlock, MinePlan
 from app.schemas.mining_quarry import MiningChunk
+from app.schemas.mining_region import MiningRun
 from app.schemas.mining_search import MAX_SEARCH_PAGE_SIZE, SearchSelection
 from app.services.access import get_scope
 from app.services.mining import matches_mine_target
 from app.services.mining_search import (
     query_search_candidates,
+    search_page,
     select_search_targets,
     survey_search,
 )
@@ -144,6 +147,38 @@ def test_search_requires_explicit_ids_and_bounds_the_candidate_query(session, sc
     for limit in (0, MAX_SEARCH_PAGE_SIZE + 1, True):
         with pytest.raises(ValueError, match="Search page size"):
             query_search_candidates(session, scope, selection, limit=limit)
+
+
+def test_exact_search_merges_batches_with_scope_order_and_geometry_revision(
+    session, scope
+):
+    scope.org.share_map = True
+    runs = tuple(MiningRun(y=-2, z=z, min_x=45, max_x=45) for z in range(96)) + (
+        MiningRun(y=-1, z=95, min_x=-1, max_x=45),
+    )
+    selection = SearchSelection(runs=runs, ore_types=(IRON,))
+    first_wire, across_batch, first_sorted = (45, -2, 95), (45, -1, 95), (-1, -1, 95)
+    for cell in (first_wire, across_batch, first_sorted, (44, -2, 95), (45, -1, 94)):
+        observation(session, cell, IRON)
+    observation(session, (0, -1, 95), IRON)
+    observation(session, (0, -1, 95), AIR, owner_id=2)
+    observation(session, (1, -1, 95), IRON, world_id=2)
+    observation(session, (2, -1, 95), IRON, dimension="minecraft:the_nether")
+    observation(session, (3, -1, 95), IRON, org_id=2, owner_id=3, world_id=3)
+    page = query_search_candidates(session, scope, selection, limit=2)
+    assert [block.cell() for block in page.candidates] == [first_sorted, first_wire]
+    tail = query_search_candidates(session, scope, selection, after=page.next_after)
+    assert [block.cell() for block in tail.candidates] == [across_batch]
+    summary = search_page(session, scope, selection, 0)
+    assert summary.observed_cells == 4
+    assert summary.volume == 143
+    assert [[block.cell() for block in vein.blocks] for vein in summary.veins] == [
+        [first_sorted],
+        [first_wire, across_batch],
+    ]
+    changed = SearchSelection(runs=runs[1:], ore_types=(IRON,))
+    with pytest.raises(HTTPException, match="409: Search survey changed"):
+        search_page(session, scope, changed, 1, summary.revision)
 
 
 def test_search_selection_freezes_exact_ore_targets_and_revalidates_live_type(
