@@ -44,6 +44,7 @@ http={websocket=function()
         send=function(packet)
             if packet.message=="register" then
                 assert(packet.data.stationary_scan == 1)
+                assert(packet.data.stationary_scan_runs == 1)
                 emit("websocket_message",url,{message="registered",limits={blocks_per_minute=30000,logs_per_minute=120}})
             end
             if packet.message=="stationary_scan_result" then scan_result=packet.data end

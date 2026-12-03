@@ -42,6 +42,7 @@ local function install(free)
                 { x = -1, y = 0, z = 0, name = "minecraft:iron_ore" },
                 { x = -1, y = 0, z = 0, name = "minecraft:iron_ore" }, -- duplicate
                 { x = 0, y = -1, z = -1, name = "minecraft:iron_ore" }, -- outside footprint
+                { x = 3, y = 0, z = 0, name = "minecraft:iron_ore" },
             }
         end,
     }
@@ -108,4 +109,29 @@ local explore = geoscanner.new(4)
 assert(explore(point(), fuel, 0, now))
 now = now + 2000
 assert(not explore(point(), fuel, 0, now), "Exploration must still suppress same-pose scans")
+
+local exact = command()
+exact.max_rows = 1
+exact.selection = {
+    runs = {
+        { y = 63, z = 0, min_x = -5, max_x = -5 },
+        { y = 63, z = 0, min_x =  1, max_x =  1 },
+        { y = 64, z = 0, min_x = -2, max_x = -2 },
+    },
+    ore_types = { "minecraft:iron_ore" },
+}
+result = scan(exact, alive)
+assert(result.status == "ok" and #result.observations == 1)
+assert(result.observations[1].name == "minecraft:iron_ore" and result.observations[1].x == 1)
+
+now = now + 2000
+local gap = command()
+gap.selection = { runs = {
+    { y = 63, z = 0, min_x = -4, max_x = -4 },
+    { y = 63, z = 0, min_x = -2, max_x = -1 },
+}, ore_types = exact.selection.ore_types }
+result = scan(gap, alive)
+assert(result.status == "ok" and #result.observations == 1)
+assert(result.observations[1].name == "minecraft:stone" and result.observations[1].x == -1)
+
 print("Lua stationary scan passed: sample, reserve, cooldown, repeat, replay, expiry, pose and exploration suppression")

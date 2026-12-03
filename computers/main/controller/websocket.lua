@@ -309,6 +309,7 @@ function network.run()
                     data.manual_control = manual_handler and 1 or nil
                     data.mining_control = mine_tick and 1 or nil
                     data.stationary_scan = stationary_scan_handler and 1 or nil
+                    data.stationary_scan_runs = stationary_scan_handler and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1
                     data.file_edit = filesystem.editor and 1 or nil

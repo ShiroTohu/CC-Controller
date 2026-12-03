@@ -6,15 +6,43 @@ local function same(a, b)
     return type(b) == "table" and a.x == b.x and a.y == b.y and a.z == b.z and a.direction == b.direction
 end
 
-local function subset(rows, selection, maximum)
-    local chunks, ores = {}, {}
+local function membership(selection)
+    if type(selection.runs) == "table" then
+        if selection.chunks ~= nil or selection.min_y ~= nil or selection.max_y ~= nil then return end
+        local intervals = {}
+        for _, run in ipairs(selection.runs) do
+            local key = run.y .. "," .. run.z
+            local line = intervals[key] or {}
+            line[#line + 1] = run
+            intervals[key] = line
+        end
+        return function(row)
+            local line = intervals[row.y .. "," .. row.z]
+            if not line then return false end
+            for _, run in ipairs(line) do
+                if row.x < run.min_x then return false end
+                if row.x <= run.max_x then return true end
+            end
+            return false
+        end
+    end
+    if type(selection.chunks) ~= "table" or type(selection.min_y) ~= "number"
+        or type(selection.max_y) ~= "number" then return end
+    local chunks = {}
     for _, chunk in ipairs(selection.chunks) do chunks[chunk.x .. "," .. chunk.z] = true end
+    return function(row)
+        local key = math.floor(row.x / 16) .. "," .. math.floor(row.z / 16)
+        return chunks[key] and row.y >= selection.min_y and row.y <= selection.max_y
+    end
+end
+
+local function subset(rows, contains, selection, maximum)
+    local ores = {}
     for _, name in ipairs(selection.ore_types) do ores[name] = true end
     local matches, other = {}, {}
     -- Rows are nearest first within each priority.
     for _, row in ipairs(rows) do
-        local key = math.floor(row.x / 16) .. "," .. math.floor(row.z / 16)
-        if chunks[key] and row.y >= selection.min_y and row.y <= selection.max_y then
+        if contains(row) then
             local bucket = ores[row.name] and matches or other
             if #bucket < maximum then bucket[#bucket + 1] = row end
         end
@@ -56,7 +84,11 @@ function stationary.new(services, radius)
         local budget = type(fuel) == "number" and type(reserve) == "number" and math.max(0, fuel - reserve) or 0
         if type(command.min_radius) ~= "number" or command.min_radius < 1 or command.min_radius > 16
             or type(command.max_rows) ~= "number" or command.max_rows < 1 or command.max_rows > 64
-            or type(command.selection) ~= "table" then return finish(rejection("error")) end
+            or type(command.selection) ~= "table" or type(command.selection.ore_types) ~= "table" then
+            return finish(rejection("error"))
+        end
+        local contains = membership(command.selection)
+        if not contains then return finish(rejection("error")) end
         local snapshot, wait, failure = scan(command.expected, fuel, budget, now, command.min_radius, check)
         stopped = check()
         if stopped then return finish(rejection(stopped)) end
@@ -65,7 +97,7 @@ function stationary.new(services, radius)
             if wait then result.cooldown_ms = math.ceil(math.min(3600000, wait)) end
             return finish(result)
         end
-        local observations = subset(snapshot.rows, command.selection, command.max_rows)
+        local observations = subset(snapshot.rows, contains, command.selection, command.max_rows)
         return finish({
             request_id = id, status = "ok", pose = command.expected, radius = snapshot.radius,
             observations = #observations > 0 and observations or nil,
