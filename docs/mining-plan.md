@@ -14,6 +14,11 @@ Mining in that pane. Whether to use that button or stack the content under the
 filter is open. The panel shows the draft, assignment and confirmation, and
 persisted job progress and controls.
 
+The viewport toolbar currently has **Mine**, **Scale**, and **Add cube**
+placeholders. Use **Mine** to enter the workflow and **Add cube** to open
+the preview. Scaling is part of resizing that preview; a standalone
+**Scale** tool is outside this milestone.
+
 - **Add cube:** Show a block-aligned 3D box that can be moved and resized
   independently on each axis before adding it to the draft. A draft can
   contain multiple editable boxes, including disconnected or overlapping ones.
@@ -118,7 +123,10 @@ off-filter blocks.
   before dependent work. Retry acknowledgements without replaying physical
   actions; re-observe an ambiguous dig and keep its outcome uncertain when
   evidence is inconclusive. **Pause** and local **X** stop dispatch;
-  **Cancel** ends the job. An already-started native action may finish.
+  **Cancel** stops dispatch immediately. If a native action is outstanding,
+  keep the turtle and confirmed dig scope reserved until the action settles
+  with a known outcome or an unknown outcome is reconciled. Only then
+  finalize cancellation and release both reservations.
   Show recovered progress on reload: state, current work, mined/skipped or
   unresolved counts, fuel, inventory/home status and blockers. Scope
   changes require fresh confirmation.
@@ -130,14 +138,17 @@ off-filter blocks.
 From **Chunk select**, choose a footprint, inclusive Y range and ore types.
 Search permitted map observations. Optionally request a Geo Scanner scan at
 the current pose of an equipped turtle (which may be a separate scout);
-respect scan cooldown, scan cost and return fuel. Search works without a
-scanner. Show the source and coverage, distinguishing **no ore observed**
-from **not surveyed**. Group adjacent ore blocks into selectable veins and
-show estimates of ore, moves and access digs. Review the exact coordinates
-and types before confirming a named miner. Use caves and passages first;
-offer a separately confirmed shared corridor when needed. Revalidate stale
-results against the live block; further discoveries do not expand the
-confirmed dig scope.
+reuse scanner support, cost and cooldown checks and preserve return fuel.
+An explicit scan never moves the turtle and does not use exploration's
+distance check between scans. Search works without a scanner. Show the source
+and coverage, distinguishing **no ore observed** from **not surveyed**. Group
+adjacent ore blocks into selectable veins. Use caves and passages first;
+when planning access, show the available air-only and shared-corridor
+options with estimates of ore, moves and host-rock digs for each. Where
+both exist, compare those estimates before the separate corridor approval.
+Review the exact coordinates and types before confirming a named miner.
+Revalidate stale results against the live block; further discoveries do not
+expand the confirmed dig scope.
 
 ### Quarry: bounded top-down sweep
 
@@ -165,26 +176,29 @@ separately from protected or unresolved cells.
 - **Simple shulker packing:** Opt in with one fixed, player-designated empty
   cell adjacent to the parked turtle, never in its approach or exit path.
   An optional permanent marker can sit immediately below the cell. Approve
-  the coordinates separately for temporary placement only. Use one supplied
-  vanilla box at a time. Reserve a pickup slot and protect fuel and equipment
-  slots; transfer only designated loot. Verify placement and the receiving
-  inventory before transferring, confirm transfer, and verify the box was
-  picked up before leaving. Record the location and operation state before
-  placement. If blocked or uncertain, stop, report where the box may be and
-  leave recovery to the player; no blind retry. Continue manual service at
-  home when packing is unavailable. Defer automatic placement-cell choice,
-  exact-cell marker swaps and a shared single-file dock with head-only
-  packing and forward or side exit. Basic packing does not depend on a dock
-  queue.
+  the exact cell separately to place the job's shulker there temporarily
+  and retrieve it only if verified at that cell. Other containers remain
+  protected.
+  Use one supplied vanilla box at a time. Reserve a pickup slot and protect
+  fuel and equipment slots; transfer only designated loot. Verify placement
+  and the receiving inventory before transferring, confirm transfer, and
+  verify the box was picked up before leaving. Record the location and
+  operation state before placement. If blocked or uncertain, pause, report
+  where the box may be and leave recovery to the player without retrying
+  blindly or touching another box. Continue manual service at home when
+  packing is unavailable. Defer automatic placement-cell choice, exact-cell
+  marker swaps and a shared single-file dock with head-only packing and
+  forward or side exit. Basic packing does not depend on a dock queue.
 
 ## Integration and release checks
 
-Implement from a baseline that includes the viewport chunk-selection and
-turtle-control work. Use these integration points:
+Implement from a baseline that includes the existing **Filter blocks**,
+viewport chunk-selection, and turtle-control work. Use these integration
+points:
 
 | Area | Repository anchor |
 | --- | --- |
-| Viewport and picking | `components/Map.tsx`, `components/BlockHover.tsx` and `lib/blockPicking.ts` under `frontend/src/renderer/src/`; reuse visible picking for Paint/eyedropper. Use `components/ChunkSelection.tsx` for brush interaction patterns and the action placeholders in `components/ChunkContextMenu.tsx` for Search/Quarry. |
+| Viewport and picking | `components/Map.tsx`, `components/ViewportIconMenu.tsx`, `components/BlockHover.tsx` and `lib/blockPicking.ts` under `frontend/src/renderer/src/`; reuse visible picking for Paint/eyedropper. Use `components/ChunkSelection.tsx` for brush interaction patterns and the action placeholders in `components/ChunkContextMenu.tsx` for Search/Quarry. |
 | Panel and gear | `DeviceExplorer.tsx`, `DevicePanelSplit.tsx`, `BlockTypeFilter.tsx` and `TurtleInventory.tsx` under `frontend/src/renderer/src/components/`; reuse live gear/lock telemetry from `computers/main/controller/websocket.lua`. Extend `controller/equipment.lua` and its `with_ender_modem` caller in `controller/turtle.lua` for the loader-side guard and optional rotation. |
 | Jobs, routing and terrain | Follow the sequencing and durability of [server-led exploration](exploration.md) in `backend/app/services/server_exploration.py` and `computers/main/controller/server_exploration.lua`; reuse known-air routing in `backend/app/services/exploration_planner.py` and scoped observations in `backend/app/services/block_service.py`. Integrate the control handoff with `computers/main/startup.lua`; advertise a separate mining controller capability. Reuse `computers/main/controller/geoscanner.lua` for optional scanning. |
 
@@ -195,21 +209,27 @@ turtle-control work. Use these integration points:
    and denial of incidental digs with tunnels off. Check named assignment,
    mining authorization, stale gear and loader guarding (including GPS),
    exclusive control, overlapping-job rejection, post-dig observation and
-   manual service.
+   manual service. Cancel mid-dig and verify jobs using the same turtle or
+   an overlapping dig scope are rejected until the action settles. If the
+   outcome is unknown, verify both reservations persist until reconciliation
+   and are released afterward.
 2. **Search:** Verify map-only use, scan coverage and empty vs unsurveyed,
    vein selection, stale discoveries, safe-air preference, and no scope
-   expansion after another scan. Exercise separately approved shared
-   corridors, wrong host type, blocked or kept cells, and budget exhaustion.
-   Apply the same corridor checks to Mine before releasing its tunnel option.
+   expansion after another scan. Verify a repeat on-demand scan at the same
+   pose after cooldown and the preview estimates when one or both access
+   options exist. Exercise separately approved shared corridors, wrong host
+   type, blocked or kept cells, and budget exhaustion. Apply the same
+   corridor checks to Mine before releasing its tunnel option.
 3. **Quarry:** Exercise negative chunk coordinates, holes, disconnected
    footprint rejection, inclusive Y, top-down order, type overrides,
    protected cells, liquids and falling blocks. Verify blocked entry and
    return handling and no out-of-volume dig.
 4. **Optional logistics/rotation:** Verify full and partial boxes, reserved
    slots, blocked or interrupted placement/transfer/pickup and cancellation
-   or restart with a box still placed. Exercise failed tool restore,
-   inventory pressure and GPS pose correction without ever touching the
-   loader side.
+   or restart with a box still placed. Verify a different or unverified
+   box in the confirmed cell is left alone for player recovery. Exercise
+   failed tool restore, inventory pressure and GPS pose correction without
+   ever touching the loader side.
 5. **In-game release verification:** Before releasing Mine, verify genuine
    chunk loading on the supported Minecraft/CC:Tweaked setup with players
    away from the work area. Run Mine with a real turtle, close the browser
