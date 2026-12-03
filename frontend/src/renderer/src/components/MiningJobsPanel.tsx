@@ -11,16 +11,17 @@ import type {
   useMiningJobs
 } from '../hooks/useMiningJobs'
 import { deviceName } from '../lib/devicePresentation'
-import { areaCellCount, areaVolumeError, assessMiningJobSelection } from '../lib/miningArea'
-import type { MiningDraftRevision, MiningJobSelection, QuarryPlan } from '../lib/miningArea'
+import { areaCellCount, areaVolumeError } from '../lib/miningArea'
+import type { MiningDraftRevision, QuarryPlan } from '../lib/miningArea'
 import {
+  assessMineSelection,
   formatMinePoint,
   MINE_LIMITS,
   minePointKey,
   validBlockId,
   validMinePoint
 } from '../lib/mineSelection'
-import type { MinePoint } from '../lib/mineSelection'
+import type { MinePoint, MineSelection } from '../lib/mineSelection'
 import type { ComputerData } from '../lib/worldState'
 
 const turtleName = (computer: ComputerData | undefined, id: number): string =>
@@ -65,6 +66,7 @@ export function MiningJobsPanel({
   world,
   dimension,
   scope,
+  isDraftCurrent,
   onConfirmed
 }: {
   service: ReturnType<typeof useMiningJobs>
@@ -76,6 +78,7 @@ export function MiningJobsPanel({
   world: string
   dimension: string
   scope: string
+  isDraftCurrent?: () => boolean
   onConfirmed?: (result: MiningConfirmed) => void
 }): React.JSX.Element {
   const [chosenId, setChosenId] = useState<number | null | undefined>(undefined)
@@ -85,7 +88,7 @@ export function MiningJobsPanel({
     id: number
     draft?: MiningDraftRevision
     name?: string
-    source: MiningJobSelection | QuarryPlan
+    source: MineSelection | QuarryPlan
   } | null>(null)
   const nextReviewId = useRef(0)
   const activeReview = useRef<object | null>(null)
@@ -93,7 +96,7 @@ export function MiningJobsPanel({
   const reviewElement = useRef<HTMLElement>(null)
   const selection = draft?.kind === 'mine' ? draft.selection : undefined
   const mineError = useMemo(
-    () => (selection ? assessMiningJobSelection(selection, blocks).error : ''),
+    () => (selection ? assessMineSelection(selection, blocks).error : ''),
     [selection, blocks]
   )
   const quarry = draft?.kind === 'quarry' ? draft.plan : undefined
@@ -142,7 +145,9 @@ export function MiningJobsPanel({
       reviewSnapshot.request.computer_id !== assignedId ||
       reviewSnapshot.draft?.id !== draft?.draft?.id ||
       reviewSnapshot.draft?.revision !== draft?.draft?.revision ||
-      reviewSnapshot.source !== (reviewSnapshot.request.kind === 'mine' ? selection : quarry))
+      (reviewSnapshot.request.kind === 'mine'
+        ? !reviewSnapshot.draft && reviewSnapshot.source !== selection
+        : reviewSnapshot.source !== quarry))
   const homeChanged = review && (!home || minePointKey(review.expected_home) !== minePointKey(home))
   useLayoutEffect(() => {
     const lease = reviewSnapshot && !reviewChanged && !homeChanged && available ? {} : null
@@ -157,7 +162,7 @@ export function MiningJobsPanel({
   const confirm = async (request: MiningConfirmation, id: number): Promise<void> => {
     const lease = activeReview.current
     if (!lease || reviewSnapshot?.id !== id) return
-    const isCurrent = (): boolean => activeReview.current === lease
+    const isCurrent = (): boolean => activeReview.current === lease && (isDraftCurrent?.() ?? true)
     const result = await start(request, { draft: reviewSnapshot.draft, isCurrent })
     if (result && isCurrent()) {
       setReview((current) => (current?.id === id ? null : current))
@@ -226,7 +231,7 @@ export function MiningJobsPanel({
             type="button"
             disabled={!available || !!draftError || previewOpen || pending}
             onClick={() => {
-              if (available && candidate && home) {
+              if (available && candidate && home && (isDraftCurrent?.() ?? true)) {
                 const assigned = { computer_id: candidate.computer_id, expected_home: home }
                 setReview({
                   request:
@@ -280,6 +285,7 @@ export function MiningJobsPanel({
                       key={reviewSnapshot.id}
                       review={review}
                       loadPreview={previewQuarryEntry}
+                      isDraftCurrent={isDraftCurrent}
                       disabled={pending}
                       onConfirm={() => void confirm(review, reviewSnapshot.id)}
                     />
@@ -420,25 +426,32 @@ function QuarryReview({ plan }: { plan: QuarryPlan }): React.JSX.Element {
 function QuarryEntryPreview({
   review,
   loadPreview,
+  isDraftCurrent,
   disabled,
   onConfirm
 }: {
   review: Extract<MiningConfirmation, { kind: 'quarry' }>
   loadPreview: ReturnType<typeof useMiningJobs>['previewQuarryEntry']
+  isDraftCurrent?: () => boolean
   disabled: boolean
   onConfirm: () => void
 }): React.JSX.Element {
   const [preview, setPreview] = useState<QuarryEntry>()
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
+  const draftGuard = useRef(isDraftCurrent)
+  useLayoutEffect(() => {
+    draftGuard.current = isDraftCurrent
+  }, [isDraftCurrent])
   useLayoutEffect(() => {
     let active = true
-    void loadPreview(review, () => active)
+    const current = (): boolean => active && (draftGuard.current?.() ?? true)
+    void loadPreview(review, current)
       .then((result) => {
-        if (active) setPreview(result)
+        if (current()) setPreview(result)
       })
       .catch((failure: unknown) => {
-        if (active) setError(failure instanceof Error ? failure.message : 'Request failed.')
+        if (current()) setError(failure instanceof Error ? failure.message : 'Request failed.')
       })
     return () => {
       active = false
@@ -487,10 +500,10 @@ function MineReviewSelection({
   selection,
   blocks
 }: {
-  selection: MiningJobSelection
+  selection: MineSelection
   blocks: BlockData[]
 }): React.JSX.Element {
-  const coverage = useMemo(() => assessMiningJobSelection(selection, blocks), [selection, blocks])
+  const coverage = useMemo(() => assessMineSelection(selection, blocks), [selection, blocks])
   const geometry = selection.run_shapes?.length ? 'shape' : 'cube'
   return (
     <>

@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, getCsrfToken } from '../lib/api.ts'
-import type { MinePoint } from '../lib/mineSelection'
+import type { MinePoint, MineSelection } from '../lib/mineSelection'
 import type {
   ChunkQuarryPlan,
   ExactQuarryPlan,
   MiningDraftRevision,
-  MiningJobSelection,
   QuarryPlan
 } from '../lib/miningArea'
 import type { AccessCorridor } from '../lib/miningAccess'
@@ -44,7 +43,7 @@ export type MiningDraftForReview = {
   previewOpen?: boolean
   geometryError?: string
 } & (
-  | { kind: 'mine'; selection: MiningJobSelection; previewOpen: boolean }
+  | { kind: 'mine'; selection: MineSelection; previewOpen: boolean }
   | { kind: 'quarry'; plan: ChunkQuarryPlan }
   | { kind: 'quarry'; plan: ExactQuarryPlan; draft: MiningDraftRevision; previewOpen: boolean }
 )
@@ -53,7 +52,7 @@ export type MiningConfirmation = {
   computer_id: number
   expected_home: MinePoint
 } & (
-  | { kind: 'mine'; selection: MiningJobSelection; confirmed_access?: AccessCorridor }
+  | { kind: 'mine'; selection: MineSelection; confirmed_access?: AccessCorridor }
   | { kind: 'quarry'; plan: QuarryPlan }
 )
 

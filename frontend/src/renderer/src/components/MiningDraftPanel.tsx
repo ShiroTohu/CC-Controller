@@ -1,7 +1,8 @@
 import { useState } from 'react'
+import { IconColorPicker } from '@tabler/icons-react'
 import { BlockTypeFilter } from './BlockTypeFilter'
 import type { BlockData } from './BlockData'
-import type { useMiningDraft } from '../hooks/useMiningDraft'
+import type { ScopedMiningDraft } from '../hooks/useMiningDraft'
 import {
   cubeBoundsError,
   cubePolicyError,
@@ -10,12 +11,23 @@ import {
   MINE_AXES,
   MINE_BOUNDS,
   MINE_LIMITS,
+  blockTypesError,
   minePointKey,
   validBlockId
 } from '../lib/mineSelection'
 import type { MineCuboid } from '../lib/mineSelection'
 import { areaVolumeError, pinMiningArea } from '../lib/miningArea'
 import type { PinnedMiningArea } from '../lib/miningArea'
+import type { MiningShape } from '../lib/miningGeometry'
+
+export interface MiningBoxEditor {
+  id: string
+  cube: MineCuboid
+  editing: boolean
+  change: (cube: MineCuboid) => void
+  save: () => void
+  close: () => void
+}
 
 export function MiningDraftPanel({
   draft,
@@ -23,29 +35,80 @@ export function MiningDraftPanel({
   viewportTypes,
   viewportActive,
   onAddCube,
+  onEditBox,
+  boxEditor,
+  brushActive,
+  onBrush,
   area,
   onOpenArea,
-  previewOpen = false
+  areaError: geometryAreaError,
+  mineError
 }: {
-  draft: ReturnType<typeof useMiningDraft>
+  draft: ScopedMiningDraft
   blocks: BlockData[]
   viewportTypes: string[]
   viewportActive: boolean
   onAddCube: () => void
+  onEditBox: (shape: MiningShape) => void
+  boxEditor?: MiningBoxEditor
+  brushActive: boolean
+  onBrush: ScopedMiningDraft['setBrush']
   area?: PinnedMiningArea
   onOpenArea?: (kind: 'search' | 'quarry', area: PinnedMiningArea) => void
-  previewOpen?: boolean
+  areaError?: string
+  mineError?: string
 }): React.JSX.Element {
-  const { selection, editor, brush } = draft
-  const areaError = area ? areaVolumeError(area.region) : ''
-  const canOpenArea = area && !areaError && !editor && !previewOpen
+  const { activeDraft, brush, previewOpen, mode } = draft
+  const areaError = area ? areaVolumeError(area.region) : geometryAreaError
+  const canOpenArea = area && !areaError && !previewOpen
+  const editable = viewportActive && mode === 'edit' && !!activeDraft
   return (
     <section className="mining-draft" aria-label="Mine draft">
       <header>
         <strong>Mining</strong>
       </header>
       <p>Build a draft of the blocks a turtle may mine. Draft edits only change the preview.</p>
-      {onOpenArea && (
+      <label>
+        Editable mining job
+        <select
+          value={draft.selectedId ?? ''}
+          disabled={!viewportActive}
+          onChange={(event) => draft.selectDraft(event.currentTarget.value || null)}
+        >
+          <option value="">Choose a draft</option>
+          {draft.drafts.map(({ id, name }) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {mode === 'object' && (
+        <button type="button" disabled={!viewportActive} onClick={() => draft.createDraft()}>
+          New mining job
+        </button>
+      )}
+      {activeDraft && (
+        <label key={`${activeDraft.id}:${activeDraft.name}`}>
+          Draft name
+          <input
+            defaultValue={activeDraft.name}
+            disabled={!viewportActive}
+            maxLength={120}
+            onBlur={(event) => {
+              draft.renameDraft(activeDraft.id, event.currentTarget.value)
+              if (!event.currentTarget.value.trim()) event.currentTarget.value = activeDraft.name
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur()
+            }}
+          />
+        </label>
+      )}
+      {draft.storageError && <p role="alert">{draft.storageError}</p>}
+      {draft.error && <p role="alert">{draft.error}</p>}
+      {mineError && <p role="status">{mineError}</p>}
+      {onOpenArea && activeDraft && (
         <div className="mining-actions" role="group" aria-label="Use draft region">
           {(['search', 'quarry'] as const).map((kind) => (
             <button
@@ -60,142 +123,169 @@ export function MiningDraftPanel({
             </button>
           ))}
           <small>
-            {previewOpen || editor
+            {previewOpen
               ? 'Finish or discard the open geometry preview before using this region.'
               : areaError ||
                 'Search and Quarry use the draft shapes minus Keep blocks. Paint and shape type filters apply only to Mine.'}
           </small>
         </div>
       )}
-      <div className="mining-actions" role="group" aria-label="Mining tools">
-        <button
-          type="button"
-          disabled={!viewportActive || !!editor || selection.cuboids.length >= MINE_LIMITS.cubes}
-          onClick={onAddCube}
-        >
-          New cube preview
-        </button>
-        <button
-          type="button"
-          aria-pressed={brush === 'paint'}
-          disabled={!viewportActive}
-          onClick={() => draft.setBrush('paint')}
-        >
-          Paint blocks
-        </button>
-        <button
-          type="button"
-          aria-pressed={brush === 'keep'}
-          disabled={!viewportActive}
-          onClick={() => draft.setBrush(brush === 'keep' ? 'paint' : 'keep')}
-        >
-          Keep blocks
-        </button>
-      </div>
-      {viewportActive ? (
-        <small>
-          {brush === 'eyedropper'
-            ? 'Click a visible mapped block to add its type to this cube.'
-            : 'Left-drag across visible blocks. Paint over a marked cell again to unmark it.'}
-        </small>
-      ) : (
-        <small>Open the viewport to add a cube or use the brush.</small>
+      {editable && activeDraft && (
+        <>
+          <div className="mining-actions" role="group" aria-label="Mining tools">
+            <button
+              type="button"
+              disabled={previewOpen || activeDraft.shapes.length >= MINE_LIMITS.cubes}
+              onClick={onAddCube}
+            >
+              New cube preview
+            </button>
+            <button
+              type="button"
+              aria-pressed={brushActive && brush === 'paint'}
+              disabled={previewOpen}
+              onClick={() => onBrush('paint')}
+            >
+              Paint blocks
+            </button>
+            <button
+              type="button"
+              aria-pressed={brushActive && brush === 'keep'}
+              disabled={previewOpen}
+              onClick={() => onBrush('keep')}
+            >
+              Keep blocks
+            </button>
+            <button
+              type="button"
+              disabled={!draft.canUndoGeometry || previewOpen}
+              onClick={draft.undoGeometry}
+            >
+              Undo last geometry edit
+            </button>
+          </div>
+          <small>
+            {brush === 'eyedropper'
+              ? 'Click a visible mapped block to sample its type.'
+              : 'Left-drag across visible blocks. Paint over a marked cell again to unmark it.'}
+          </small>
+          {boxEditor && (
+            <CubeEditor
+              key={boxEditor.id}
+              cube={boxEditor.cube}
+              editing={boxEditor.editing}
+              blocks={blocks}
+              viewportTypes={viewportTypes}
+              eyedropper={brush === 'eyedropper'}
+              viewportActive={viewportActive}
+              onChange={boxEditor.change}
+              onEyedropper={() => onBrush('eyedropper')}
+              onSave={boxEditor.save}
+              onClose={boxEditor.close}
+            />
+          )}
+          <details open>
+            <summary>Shapes ({activeDraft.shapes.length})</summary>
+            {activeDraft.shapes.length > 0 && (
+              <ol className="mining-items">
+                {activeDraft.shapes.map((shape, index) => (
+                  <li key={shape.id}>
+                    <strong>
+                      {shape.geometry.kind === 'box' ? 'Cube' : 'Custom shape'} {index + 1}
+                    </strong>
+                    {shape.geometry.kind === 'box' && (
+                      <>
+                        {' '}
+                        · {formatMinePoint(shape.geometry.lower)} through{' '}
+                        {formatMinePoint(shape.geometry.upper)}
+                      </>
+                    )}
+                    <div>{shape.block_types?.join(', ') ?? 'All permitted blocks'}</div>
+                    <div className="mining-actions">
+                      <button
+                        type="button"
+                        aria-label={`Select shape ${index + 1}`}
+                        aria-pressed={draft.editorSelection.shapeId === shape.id}
+                        disabled={previewOpen}
+                        onClick={() => draft.setEditorSelection({ shapeId: shape.id })}
+                      >
+                        Select
+                      </button>
+                      {shape.geometry.kind === 'box' && (
+                        <button
+                          type="button"
+                          aria-label={`Edit cube ${index + 1}`}
+                          disabled={previewOpen}
+                          onClick={() => onEditBox(shape)}
+                        >
+                          Edit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Remove shape ${index + 1}`}
+                        disabled={previewOpen}
+                        onClick={() => draft.deleteShape(shape.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    {shape.geometry.kind === 'mesh' &&
+                      draft.editorSelection.shapeId === shape.id &&
+                      !previewOpen && (
+                        <MeshPolicyEditor
+                          key={JSON.stringify(shape.block_types)}
+                          shape={shape}
+                          blocks={blocks}
+                          viewportTypes={viewportTypes}
+                          eyedropper={brush === 'eyedropper'}
+                          onEyedropper={() => onBrush('eyedropper')}
+                          onSave={(types) => draft.setBlockTypes(shape.id, types)}
+                        />
+                      )}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </details>
+          <details>
+            <summary>Painted blocks ({activeDraft.painted.length})</summary>
+            <ul className="mining-items">
+              {activeDraft.painted.map((block) => (
+                <li key={minePointKey(block)}>
+                  {formatMinePoint(block)} · {block.block_type}
+                </li>
+              ))}
+            </ul>
+            {!!activeDraft.painted.length && (
+              <button type="button" disabled={previewOpen} onClick={() => draft.setPainted([])}>
+                Clear painted blocks
+              </button>
+            )}
+          </details>
+          <details>
+            <summary>Kept blocks ({activeDraft.keep.length})</summary>
+            <ul className="mining-items">
+              {activeDraft.keep.map((point) => (
+                <li key={minePointKey(point)}>{formatMinePoint(point)}</li>
+              ))}
+            </ul>
+          </details>
+          <label className="mining-check">
+            <input
+              type="checkbox"
+              checked={activeDraft.include_unmapped}
+              disabled={previewOpen}
+              onChange={(event) => draft.setIncludeUnmapped(event.currentTarget.checked)}
+            />
+            Include unmapped blocks in shapes
+          </label>
+          <small>
+            Kept coordinates override shapes and paint. Access tunnels default off and require a
+            separate approval during job review.
+          </small>
+        </>
       )}
-      {draft.error && <p role="alert">{draft.error}</p>}
-      {editor && (
-        <CubeEditor
-          key={editor.index ?? 'new'}
-          cube={editor.cube}
-          editing={editor.index !== null}
-          blocks={blocks}
-          viewportTypes={viewportTypes}
-          eyedropper={brush === 'eyedropper'}
-          viewportActive={viewportActive}
-          onChange={draft.changeCube}
-          onEyedropper={() => draft.setBrush(brush === 'eyedropper' ? 'paint' : 'eyedropper')}
-          onSave={draft.saveCube}
-          onClose={draft.closeEditor}
-        />
-      )}
-      <details open>
-        <summary>Cubes ({selection.cuboids.length})</summary>
-        {selection.cuboids.length > 0 && (
-          <ol className="mining-items">
-            {selection.cuboids.map((cube, index) => (
-              <li key={index}>
-                <strong>Cube {index + 1}</strong> · {formatMinePoint(cube.lower)} through{' '}
-                {formatMinePoint(cube.upper)}
-                <div>{cube.block_types?.join(', ') ?? 'All permitted blocks'}</div>
-                <div className="mining-actions">
-                  <button
-                    type="button"
-                    aria-label={`Edit cube ${index + 1}`}
-                    disabled={!!editor}
-                    onClick={() => draft.editCube(index)}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Remove cube ${index + 1}`}
-                    disabled={!!editor}
-                    onClick={() =>
-                      draft.setSelection({
-                        ...selection,
-                        cuboids: selection.cuboids.filter((_, i) => i !== index)
-                      })
-                    }
-                  >
-                    Remove
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ol>
-        )}
-      </details>
-      <details>
-        <summary>Painted blocks ({selection.painted.length})</summary>
-        <ul className="mining-items">
-          {selection.painted.map((block) => (
-            <li key={minePointKey(block)}>
-              {formatMinePoint(block)} · {block.block_type}
-            </li>
-          ))}
-        </ul>
-        {!!selection.painted.length && (
-          <button type="button" onClick={() => draft.setSelection({ ...selection, painted: [] })}>
-            Clear painted blocks
-          </button>
-        )}
-      </details>
-      <details>
-        <summary>Kept blocks ({selection.keep.length})</summary>
-        <ul className="mining-items">
-          {selection.keep.map((point) => (
-            <li key={minePointKey(point)}>{formatMinePoint(point)}</li>
-          ))}
-        </ul>
-        {!!selection.keep.length && (
-          <button type="button" onClick={() => draft.setSelection({ ...selection, keep: [] })}>
-            Clear kept blocks
-          </button>
-        )}
-      </details>
-      <label className="mining-check">
-        <input
-          type="checkbox"
-          checked={selection.include_unmapped}
-          onChange={(event) =>
-            draft.setSelection({ ...selection, include_unmapped: event.currentTarget.checked })
-          }
-        />
-        Include unmapped blocks in cubes
-      </label>
-      <small>
-        Kept coordinates override cubes and paint. Access tunnels default off and require a separate
-        approval during job review.
-      </small>
     </section>
   )
 }
@@ -229,8 +319,6 @@ function CubeEditor({
     y: cubeSize(cube, 'y'),
     z: cubeSize(cube, 'z')
   })
-  const [typeId, setTypeId] = useState('')
-  const types = cube.block_types
   const error = cubeBoundsError(cube) || cubePolicyError(cube)
   return (
     <fieldset className="mining-cube-editor">
@@ -280,13 +368,78 @@ function CubeEditor({
           {formatMinePoint(cube.lower)} through {formatMinePoint(cube.upper)}, inclusive
         </small>
       )}
+      <ShapePolicyFields
+        types={cube.block_types}
+        onChange={(block_types) => onChange({ ...cube, block_types })}
+        blocks={blocks}
+        viewportTypes={viewportTypes}
+        eyedropper={eyedropper}
+        viewportActive={viewportActive}
+        onEyedropper={onEyedropper}
+      />
+      {error && <small role="status">{error}</small>}
+      <div className="mining-actions">
+        <button type="button" disabled={!!error} onClick={onSave}>
+          {editing ? 'Save cube changes' : 'Add cube to draft'}
+        </button>
+        <button type="button" onClick={onClose}>
+          Discard preview
+        </button>
+      </div>
+    </fieldset>
+  )
+}
+
+type ShapePolicyInputs = {
+  blocks: BlockData[]
+  viewportTypes: string[]
+  eyedropper: boolean
+  onEyedropper: () => void
+}
+
+function MeshPolicyEditor({
+  shape,
+  onSave,
+  ...fields
+}: ShapePolicyInputs & {
+  shape: MiningShape
+  onSave: (types: string[] | null) => void
+}): React.JSX.Element {
+  const [types, setTypes] = useState(shape.block_types)
+  const error = blockTypesError(types)
+  return (
+    <fieldset className="mining-cube-editor">
+      <legend>Shape block policy</legend>
+      <ShapePolicyFields {...fields} types={types} onChange={setTypes} viewportActive />
+      {error && <small role="status">{error}</small>}
+      <button type="button" disabled={!!error} onClick={() => onSave(types)}>
+        Save shape policy
+      </button>
+    </fieldset>
+  )
+}
+
+function ShapePolicyFields({
+  types,
+  onChange,
+  blocks,
+  viewportTypes,
+  eyedropper,
+  viewportActive,
+  onEyedropper
+}: ShapePolicyInputs & {
+  types: string[] | null
+  onChange: (types: string[] | null) => void
+  viewportActive: boolean
+}): React.JSX.Element {
+  const [typeId, setTypeId] = useState('')
+  return (
+    <>
       <label>
         Block policy
         <select
           value={types === null ? 'all' : 'selected'}
-          onChange={(event) =>
-            onChange({ ...cube, block_types: event.currentTarget.value === 'all' ? null : [] })
-          }
+          onChange={(event) => onChange(event.currentTarget.value === 'all' ? null : [])}
         >
           <option value="all">All permitted blocks</option>
           <option value="selected">Selected block types</option>
@@ -295,30 +448,25 @@ function CubeEditor({
       <div className="mining-actions">
         <button
           type="button"
-          onClick={() =>
-            onChange({ ...cube, block_types: viewportTypes.length ? [...viewportTypes] : null })
-          }
+          onClick={() => onChange(viewportTypes.length ? [...viewportTypes] : null)}
         >
           Copy viewport filter
         </button>
         <button
           type="button"
+          aria-label="Eyedropper"
+          title="Sample a mapped block type"
           aria-pressed={eyedropper}
           disabled={!viewportActive}
           onClick={onEyedropper}
         >
-          Eyedropper
+          <IconColorPicker aria-hidden="true" />
         </button>
       </div>
       {types !== null && (
         <>
           {!!types.length && <small>Selected types: {types.join(', ')}</small>}
-          <BlockTypeFilter
-            policy
-            blocks={blocks}
-            selected={types}
-            onChange={(block_types) => onChange({ ...cube, block_types })}
-          />
+          <BlockTypeFilter policy blocks={blocks} selected={types} onChange={onChange} />
           <label>
             Block ID
             <input
@@ -332,7 +480,7 @@ function CubeEditor({
             type="button"
             disabled={!validBlockId(typeId.trim()) || types.includes(typeId.trim())}
             onClick={() => {
-              onChange({ ...cube, block_types: [...types, typeId.trim()] })
+              onChange([...types, typeId.trim()])
               setTypeId('')
             }}
           >
@@ -340,15 +488,6 @@ function CubeEditor({
           </button>
         </>
       )}
-      {error && <small role="status">{error}</small>}
-      <div className="mining-actions">
-        <button type="button" disabled={!!error} onClick={onSave}>
-          {editing ? 'Save cube changes' : 'Add cube to draft'}
-        </button>
-        <button type="button" onClick={onClose}>
-          Discard preview
-        </button>
-      </div>
-    </fieldset>
+    </>
   )
 }

@@ -3,12 +3,12 @@ import test from 'node:test'
 import {
   areaCellCount,
   areaVolumeError,
-  assessMiningJobSelection,
   footprintError,
   mergeExactTargets,
   pinMiningArea,
   snapshotArea
 } from '../../frontend/src/renderer/src/lib/miningArea.ts'
+import { assessMineSelection } from '../../frontend/src/renderer/src/lib/mineSelection.ts'
 
 test('selection snapshots preserve negative chunks and holes without tracking later brush edits', () => {
   const chunks = []
@@ -69,17 +69,17 @@ test('Mine reviews combined cuboids and policy-bearing runs without filling gaps
     ]
   }
   const blocks = [-4, -3, -1, 0, 2].map((x) => ({ ...point(x), name: 'minecraft:iron_ore' }))
-  assert.deepEqual(assessMiningJobSelection(selection, blocks), {
+  assert.deepEqual(assessMineSelection(selection, blocks), {
     error: '',
     volume: 5,
     mapped: 2,
     unmapped: 2
   })
   assert.match(
-    assessMiningJobSelection({ ...selection, run_shapes: [{ ...selection.run_shapes[0], block_types: [] }] }, blocks).error,
+    assessMineSelection({ ...selection, run_shapes: [{ ...selection.run_shapes[0], block_types: [] }] }, blocks).error,
     /type/
   )
-  assert.equal(assessMiningJobSelection(legacy, blocks).volume, 1)
+  assert.equal(assessMineSelection(legacy, blocks).volume, 1)
 })
 
 test('Quarry needs shared edges; Search allows disconnected footprints', () => {

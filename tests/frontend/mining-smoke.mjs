@@ -5,6 +5,13 @@ const web = process.env.SMOKE_WEB || "http://127.0.0.1:15173";
 const debuggerUrl = process.env.SMOKE_DEBUGGER || "http://127.0.0.1:19222";
 
 function installFixture() {
+  document.cookie = "cc_csrf=mining-smoke-session; path=/";
+  if (!sessionStorage.getItem("mining-fixture-initialized")) {
+    localStorage.removeItem(`mining-drafts:${JSON.stringify([
+      location.origin, "1", "4", "minecraft:overworld",
+    ])}`);
+    sessionStorage.setItem("mining-fixture-initialized", "true");
+  }
   const point = { x: 0, y: 63, z: 0 };
   const turtle = {
     id: 7,
@@ -89,7 +96,12 @@ function installFixture() {
       sessionStorage.getItem("mining-requests") || "[]",
     );
     const body = options?.body && JSON.parse(options.body);
-    requests.push({ route, query: Object.fromEntries(url.searchParams), body });
+    requests.push({
+      route,
+      query: Object.fromEntries(url.searchParams),
+      body,
+      csrf: options?.headers?.["X-CSRF-Token"],
+    });
     sessionStorage.setItem("mining-requests", JSON.stringify(requests));
     const saved = JSON.parse(sessionStorage.getItem("mining-jobs") || "[]");
     if (route === "/mining/turtles")
@@ -134,24 +146,22 @@ function installFixture() {
       sessionStorage.setItem("scouted", "true");
       return Response.json({
         source: "geo_scanner",
-        surveyed_cells: 64,
+        surveyed_cells: 5,
         observed_ore: 3,
         radius: 8,
         center: { x: 3, y: 63, z: 0 },
       });
     }
     if (route === "/mining/search") {
-      const calls = requests.filter(
-        (request) => request.route === route && request.body.min_y === -5,
-      ).length;
+      const calls = requests.filter((request) => request.route === route).length;
       const base = {
-        volume: 512,
+        volume: 9,
         observed_cells: 0,
-        unobserved_cells: 512,
+        unobserved_cells: 9,
         source: "map_observations",
         revision: "map revision/1",
       };
-      if (body.min_y === -6) {
+      if (calls === 1) {
         await new Promise((resolve) => {
           window.finishStaleSearch = resolve;
         });
@@ -166,12 +176,12 @@ function installFixture() {
       }
       if (!sessionStorage.getItem("scouted"))
         return Response.json(
-          calls === 1
+          calls === 2
             ? { ...base, status: "not_surveyed", veins: [], next_page: null }
             : {
                 ...base,
-                observed_cells: 16,
-                unobserved_cells: 496,
+                observed_cells: 2,
+                unobserved_cells: 7,
                 status: "no_ore_observed",
                 veins: [],
                 next_page: null,
@@ -198,8 +208,8 @@ function installFixture() {
       return Response.json({
         ...base,
         revision,
-        observed_cells: 64,
-        unobserved_cells: 448,
+        observed_cells: 5,
+        unobserved_cells: 4,
         status: "ore_observed",
         veins: [
           {
@@ -251,7 +261,7 @@ function installFixture() {
         });
       }
       return Response.json({
-        entry: { x: -15, y: body.plan.max_y, z: -12 },
+        entry: { x: -15, y: body.plan.runs.at(-1).y, z: -12 },
         reason: null,
       });
     }
@@ -451,6 +461,30 @@ const screen = (position) =>
     return {x: left + width / 2 + (x-z) / Math.sqrt(2) * scale,
             y: top + height / 2 - (-x+2*y-z) / Math.sqrt(6) * scale};
   })()`);
+const canvas = `document.querySelector('.viewport-scene canvas')`;
+const mode = (value) =>
+  wait(`document.querySelector('[aria-label="Mining mode"]')?.value === ${JSON.stringify(value)}`);
+async function key(key, code, modifiers = 0) {
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, modifiers });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers });
+}
+async function toggleMiningMode() {
+  await evaluate(`${canvas}.focus()`);
+  await key("Tab", "Tab");
+}
+async function movePointer(position) {
+  const xy = await screen(position);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...xy });
+  return xy;
+}
+async function addBox(lower, size) {
+  await click("Add cube");
+  for (const [axis, index] of [["X", 0], ["Y", 1], ["Z", 2]]) {
+    await field(`Min ${axis}`, lower[index]);
+    await field(`Size ${axis}`, size[index]);
+  }
+  await click("Add cube to draft");
+}
 async function brush(from, to = from) {
   const start = await screen(from);
   const end = await screen(to);
@@ -479,29 +513,6 @@ async function brush(from, to = from) {
     clickCount: 1,
   });
 }
-async function chunkMenu(at) {
-  const position = await screen(at);
-  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...position });
-  await send("Input.dispatchMouseEvent", {
-    type: "mousePressed",
-    ...position,
-    button: "right",
-    buttons: 2,
-    clickCount: 1,
-  });
-  await send("Input.dispatchMouseEvent", {
-    type: "mouseReleased",
-    ...position,
-    button: "right",
-    clickCount: 1,
-  });
-  await wait(`document.querySelector('[aria-label="Chunk actions"]')`);
-}
-const menuItem = (label) =>
-  `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(label)})`;
-const chunkItemDisabled = (label) =>
-  evaluate(`${menuItem(label)}.hasAttribute('data-disabled')`);
-const selectChunkAction = (label) => evaluate(`${menuItem(label)}.click()`);
 const openDetails = (prefix) =>
   evaluate(`(() => {
   const summary = [...document.querySelectorAll('.selected-device-diagnostics summary')].find(row =>
@@ -529,6 +540,7 @@ try {
   await loadPage("Page.navigate", { url: web });
   await text("Boreal");
   await wait(`document.querySelector('.viewport-scene canvas')`);
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Chunk select"]')`), false);
   assert.equal(
     await evaluate(
       `document.querySelector('[aria-label="Filter blocks"]').nextElementSibling.getAttribute('aria-label')`,
@@ -541,6 +553,21 @@ try {
     `[...document.querySelectorAll('.block-type-filter li')].find(row => row.innerText.includes('minecraft:stone')).querySelector('input').click()`,
   );
   await click("Mine");
+  await mode("object");
+  await click("New mining job");
+  await mode("edit");
+  await text("Shapes (0)");
+  await wait(`document.querySelector('.viewport-mining-tools')?.offsetHeight > 0`);
+  await click("Blocks");
+  await click("Shape");
+  await evaluate(`document.querySelector('.mining-draft input').focus()`);
+  await key("Tab", "Tab");
+  await mode("edit");
+  await toggleMiningMode();
+  await mode("object");
+  assert.equal(await evaluate(`!!document.querySelector('.viewport-mining-tools')`), false);
+  await toggleMiningMode();
+  await mode("edit");
   await click("Add cube");
   await field("Min X", -8);
   await field("Size Y", 2);
@@ -548,28 +575,60 @@ try {
   await text("Selected types: minecraft:stone");
   await brush([29, 0.5, -18]);
   await text("Painted blocks (0)");
+  await click("Add cube to draft");
   await click("Filter blocks");
   await click("Show all blocks");
   await click("Mining");
+  await mode("object");
+  await toggleMiningMode();
+  await mode("edit");
+  await click("Select shape 1");
+  await click("Scale");
   await text("Selected types: minecraft:stone");
   await click("Eyedropper");
   await brush([29, 0.5, -18]);
   await text("Selected types: minecraft:stone, minecraft:dirt");
   await text("Painted blocks (0)");
-  await click("Add cube to draft");
+  await click("Save cube changes");
   await text("(-8, 62, -1) through (-6, 63, 1)");
+  const cutEdge = [-7, 0.5, 1.5];
+  await movePointer(cutEdge);
+  await key("r", "KeyR", 2);
+  await text("1 X cut");
+  const edge = await screen(cutEdge);
+  await send("Input.dispatchMouseEvent", {
+    type: "mouseWheel", ...edge, deltaY: -100, deltaX: 0,
+  });
+  await text("2 X cuts");
+  assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
+  await brush(cutEdge);
+  await text("Shapes (3)");
+  await text("(-8, 62, -1) through (-8, 63, 1)");
+  await click("Undo last geometry edit");
+  await text("Shapes (1)");
+  await click("Select shape 1");
+  await brush([-7, 0.5, 0]);
+  await text("E to extrude");
+  await key("e", "KeyE");
+  await key("y", "KeyY");
+  await movePointer([-7, 2.5, 0]);
+  await text("Grid move: 0, 2, 0");
+  assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
+  await brush([-7, 2.5, 0]);
+  await text("Custom shape 1");
   await click("Add cube");
   await field("Min X", 20);
   await click("Add cube to draft");
-  await text("Cubes (2)");
+  await text("Shapes (2)");
   await click("Edit cube 2");
   await field("Min Z", -2);
   await click("Save cube changes");
   await text("(20, 62, -2) through (22, 64, 0)");
   await click("Add cube");
   await click("Add cube to draft");
-  await click("Remove cube 3");
-  await text("Cubes (2)");
+  await click("Remove shape 3");
+  await text("Shapes (2)");
+  await click("Paint blocks");
   await brush([18, 0.5, -18], [29, 0.5, -18]);
   await text("Painted blocks (2)");
   await click("Keep blocks");
@@ -598,7 +657,7 @@ try {
     await evaluate(
       `!!document.querySelector('[aria-label="Review Mine job"]')`,
     ),
-    false,
+    true,
   );
   await text("Paused · Not started");
   const [create, resume] = await mutations();
@@ -608,16 +667,15 @@ try {
     selection: {
       cuboids: [
         {
-          lower: { x: -8, y: 62, z: -1 },
-          upper: { x: -6, y: 63, z: 1 },
-          block_types: ["minecraft:stone", "minecraft:dirt"],
-        },
-        {
           lower: { x: 20, y: 62, z: -2 },
           upper: { x: 22, y: 64, z: 0 },
           block_types: null,
         },
       ],
+      run_shapes: [{
+        runs: [62, 63, 64, 65].flatMap((y) => [-1, 0, 1].map((z) => ({ y, z, min_x: -8, max_x: -6 }))),
+        block_types: ["minecraft:stone", "minecraft:dirt"],
+      }],
       painted: [
         { x: 18, y: 63, z: -18, block_type: "minecraft:stone" },
         { x: 29, y: 63, z: -18, block_type: "minecraft:dirt" },
@@ -627,9 +685,17 @@ try {
     },
   });
   assert.deepEqual(resume.body, { action: "resume" });
+  assert.equal(create.csrf, "mining-smoke-session");
+  assert.equal(resume.csrf, create.csrf);
   await loadPage("Page.reload");
   await text("Boreal");
   await click("Mining");
+  await mode("object");
+  assert.equal(
+    await evaluate(`document.querySelector('.mining-draft input').value`),
+    "Mining job 1",
+    "Restored the original editable draft after a failed Resume",
+  );
   await text("Paused · Not started");
   await click("Resume");
   await text("Running");
@@ -732,42 +798,41 @@ try {
       abandon: true,
     });
 
-  // Work from actual canvas chunk selection, including a disconnected negative footprint.
-  await click("Chunk select");
-  const northwest = [-8.5, 0, -8.5];
-  const southeast = [7.5, 0, 7.5];
-  await chunkMenu(northwest);
-  assert.equal(await chunkItemDisabled("Search"), true);
-  assert.equal(await chunkItemDisabled("Quarry"), true);
-  await send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    key: "Escape",
-    code: "Escape",
-  });
-  await wait(`!document.querySelector('[aria-label="Chunk actions"]')`);
-  await brush(northwest);
-  await text("1 chunk selected");
-  await brush(southeast);
-  await text("2 chunks selected");
-  await chunkMenu(northwest);
-  assert.equal(await chunkItemDisabled("Search"), false);
-  assert.equal(await chunkItemDisabled("Quarry"), true);
-  await selectChunkAction("Search");
-  await text("Selected chunks (2)");
-  await click("Return to chunk select");
-  await brush(southeast);
-  await text("1 chunk selected");
-  await click("Mining");
-  await text("Selected chunks (2)");
-  await field("Minimum Y", -5);
-  await field("Maximum Y", -5);
-  await openDetails("Ore types");
-  await field("Block ID", "minecraft:iron_ore");
-  await click("Add block type");
-  await field("Minimum Y", -6);
+  // Search the selected named draft, including disconnected shapes and a Keep exclusion.
+  await click("New mining job");
+  await mode("edit");
+  const draftOption = (name) =>
+    evaluate(`[...document.querySelector('.mining-draft select').options].find(option => option.text === ${JSON.stringify(name)}).value`);
+  const searchDraft = await draftOption("Mining job 2");
+  const earlierDraft = await draftOption("Mining job 1");
+  await toggleMiningMode();
+  await mode("object");
+  await toggleMiningMode();
+  await mode("edit");
+  assert.equal(await evaluate(`document.querySelector('.mining-draft select').value`), searchDraft);
+  await addBox([-4, -5, -3], [4, 1, 1]);
+  await addBox([0, -5, 1], [3, 1, 1]);
+  await addBox([18, 63, -18], [3, 1, 1]);
+  await click("Keep blocks");
+  await brush([18, 0.5, -18]);
+  await text("Kept blocks (1)");
+  const chooseSearchOre = async () => {
+    await openDetails("Ore types");
+    await field("Block ID", "minecraft:iron_ore");
+    await click("Add block type");
+  };
+  await click("Search");
+  await text("Exact region · 9 selected cells");
+  await chooseSearchOre();
   await click("Search map");
   await wait("typeof window.finishStaleSearch === 'function'");
-  await field("Minimum Y", -5);
+  await click("Back to Mine");
+  await field("Editable mining job", earlierDraft, "select");
+  await text("Custom shape 1");
+  await field("Editable mining job", searchDraft, "select");
+  await text("Shapes (3)");
+  await click("Search");
+  await chooseSearchOre();
   await click("Search map");
   await text("Not surveyed");
   await evaluate(
@@ -786,7 +851,7 @@ try {
   await text("Scanner cooling down");
   await click("Scan current position");
   await text("Geo Scanner at (3, 63, 0)");
-  await text("Source: Map observations. 64 observed · 448 not surveyed");
+  await text("Source: Map observations. 5 observed · 4 not surveyed");
   await openDetails("minecraft:iron_ore vein");
   await text("Fragment 1 of 2 · 2 blocks in this fragment");
   await click("Select fragment");
@@ -819,12 +884,11 @@ try {
   assert.deepEqual(scout.body, {
     computer_id: 9,
     selection: {
-      chunks: [
-        { x: -1, z: -1 },
-        { x: 0, z: 0 },
+      runs: [
+        { y: -5, z: -3, min_x: -4, max_x: -1 },
+        { y: -5, z: 1, min_x: 0, max_x: 2 },
+        { y: 63, z: -18, min_x: 19, max_x: 20 },
       ],
-      min_y: -5,
-      max_y: -5,
       ore_types: ["minecraft:iron_ore"],
     },
   });
@@ -842,10 +906,11 @@ try {
       ["1", "map revision/2"],
     ],
   );
+  assert.ok((await mutations()).filter((row) => row.route === "/mining/search").every(
+    (row) => JSON.stringify(row.body.runs) === JSON.stringify(scout.body.selection.runs)
+  ));
   await click("Add selected targets to Mine draft");
   await text("Painted blocks (3)");
-  await click("Keep blocks");
-  await brush([18, 0.5, -18]);
   await text("Kept blocks (1)");
   await field("Named turtle", 7, "select");
   await click("Review Mine job");
@@ -908,7 +973,11 @@ try {
     computer_id: 7,
     expected_home: { x: 0, y: 63, z: 0 },
     selection: {
-      cuboids: [],
+      cuboids: [
+        { lower: { x: -4, y: -5, z: -3 }, upper: { x: -1, y: -5, z: -3 }, block_types: null },
+        { lower: { x: 0, y: -5, z: 1 }, upper: { x: 2, y: -5, z: 1 }, block_types: null },
+        { lower: { x: 18, y: 63, z: -18 }, upper: { x: 20, y: 63, z: -18 }, block_types: null },
+      ],
       painted: [
         { x: -3, y: -5, z: -3, block_type: "minecraft:iron_ore" },
         { x: -2, y: -5, z: -3, block_type: "minecraft:iron_ore" },
@@ -944,27 +1013,21 @@ try {
     `document.querySelector('[aria-label="Mine job 102"]')?.textContent.includes("Cancelled")`,
   );
 
-  // A nonrectangular connected selection stays exact through Quarry confirmation.
-  await click("Chunk select");
-  await brush([-24.5, 0, -8.5]);
-  await brush([-8.5, 0, -24.5]);
-  await text("3 chunks selected");
-  await chunkMenu(northwest);
-  assert.equal(await chunkItemDisabled("Quarry"), false);
-  await selectChunkAction("Quarry");
-  await text("Selected chunks (3)");
-  await field("Minimum Y", -6);
-  await field("Maximum Y", -5);
-  await text("1,536 cells");
+  // Quarry uses the same shaped draft region in its preview and confirmation.
+  await toggleMiningMode();
+  await mode("object");
+  await click("New mining job");
+  await mode("edit");
+  const quarryDraft = await draftOption("Mining job 2");
+  assert.notEqual(quarryDraft, searchDraft);
+  await addBox([-15, -6, -12], [3, 3, 1]);
+  await addBox([-13, -6, -11], [3, 3, 1]);
+  await click("Quarry");
+  await text("Exact region · 18 selected cells");
   await openDetails("Additional allowed types");
   const additions = `document.querySelector('fieldset[aria-label="Additional allowed types"]')`;
   await field("Block ID", "minecraft:stone", "input", additions);
   await click("Add block type", additions);
-  await openDetails("Excluded types");
-  const exclusions = `document.querySelector('fieldset[aria-label="Excluded types"]')`;
-  await field("Block ID", "minecraft:dirt", "input", exclusions);
-  await click("Add block type", exclusions);
-  await text("Excluded types (1)");
   await field("Named turtle", 7, "select");
   await click("Review Quarry job");
   await text("Avoid concurrent world edits in the work area.");
@@ -986,7 +1049,11 @@ try {
   assert.equal(await evaluate(`${btn("Confirm and start")}.disabled`), false);
   await click("Refresh mapped approach");
   await wait("typeof window.finishStaleQuarryEntry === 'function'");
-  await field("Maximum Y", -4);
+  await openDetails("Excluded types");
+  const exclusions = `document.querySelector('fieldset[aria-label="Excluded types"]')`;
+  await field("Block ID", "minecraft:dirt", "input", exclusions);
+  await click("Add block type", exclusions);
+  await text("Excluded types (1)");
   await text("The draft or assignment changed. Review it again.");
   assert.equal(
     await evaluate(
@@ -1038,6 +1105,11 @@ try {
   await wait(
     `document.querySelector('[aria-label="Quarry job 103"]')?.textContent.includes("Running")`,
   );
+  assert.deepEqual(
+    await evaluate(`[...document.querySelector('.mining-draft select').options].map(option => option.value)`),
+    ["", earlierDraft],
+    "Only the exact submitted Quarry draft is retired",
+  );
   const [refused, quarry] = await createQuarry();
   assert.equal((await createQuarry()).length, 2);
   assert.deepEqual(refused.body, quarry.body);
@@ -1045,13 +1117,10 @@ try {
     computer_id: 7,
     expected_home: { x: 1, y: 63, z: 0 },
     plan: {
-      chunks: [
-        { x: -1, z: -1 },
-        { x: -2, z: -1 },
-        { x: -1, z: -2 },
-      ],
-      min_y: -6,
-      max_y: -4,
+      runs: [-6, -5, -4].flatMap((y) => [
+        { y, z: -12, min_x: -15, max_x: -13 },
+        { y, z: -11, min_x: -13, max_x: -11 },
+      ]),
       block_policy: {
         include: ["minecraft:stone"],
         exclude: ["minecraft:dirt"],
@@ -1077,7 +1146,7 @@ try {
     ),
   );
   console.log(
-    "Mining browser smoke passed: service Resume, explicit uncertain-action recovery, revision-pinned Search, Quarry entry preview, corridor approval, and job controls",
+    "Mining browser smoke passed: scoped draft controls, Loop Cut, extrusion, exact Search/Quarry, corridor approval, and job recovery",
   );
 } catch (error) {
   console.error(
