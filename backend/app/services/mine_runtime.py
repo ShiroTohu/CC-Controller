@@ -1,7 +1,7 @@
 """Mine lifecycle and the durable, single-action turtle protocol."""
 
 from functools import lru_cache
-from json import dumps
+from json import dumps, loads
 from time import time
 from typing import Literal
 from uuid import uuid4
@@ -88,6 +88,10 @@ class MineRuntime(BaseModel):
     # Charged in the same transaction that journals an access dig, before any
     # native call. Lost results and later refills cannot grant another attempt.
     charged_access: list[Cell] = Field(default_factory=list, max_length=MAX_ACCESS_DIGS)
+    return_obstructions: set[Cell] = Field(
+        default_factory=set, max_length=MAX_SURVEY_CELLS
+    )
+    recheck_return: bool = False
 
 
 def lock_mining(session: Session, org_id: int):
@@ -143,7 +147,7 @@ def _corridor_intersects(cells: frozenset[Cell], plan: MinePlan | QuarryPlan) ->
 
 
 def _occupied(session, org_id, world_id, dimension, device_id):
-    return set(
+    devices = set(
         session.exec(
             select(Computer.x, Computer.y, Computer.z).where(
                 Computer.org_id == org_id,
@@ -153,6 +157,29 @@ def _occupied(session, org_id, world_id, dimension, device_id):
             )
         )
     )
+    homes = session.exec(
+        select(MineJob.home_x, MineJob.home_y, MineJob.home_z).where(
+            MineJob.org_id == org_id,
+            MineJob.world_id == world_id,
+            MineJob.dimension == dimension,
+            MineJob.computer_id != device_id,
+            MineJob.status.not_in(FINISHED),
+        )
+    )
+    return devices | set(homes)
+
+
+def _home(job) -> Cell:
+    return job.home_x, job.home_y, job.home_z
+
+
+def _possible_return(current, state, occupied):
+    """Formerly verified cells can propose inspections, never blind moves."""
+    seen = {
+        **state.observations,
+        **{key(cell): "minecraft:air" for cell in state.return_obstructions},
+    }
+    return routes(current, seen, occupied)
 
 
 def unfinished_mine(session: Session, computer_id: int) -> MineJob | None:
@@ -364,6 +391,17 @@ def create_mine(
     for existing in existing_jobs:
         other_plan = _plan(existing.kind, existing.plan_json)
         other_corridor = _reserved_corridor(existing)
+        homes = _home(job), _home(existing)
+        if (
+            _corridor_intersects(frozenset({homes[0]}), other_plan)
+            or _corridor_intersects(frozenset({homes[1]}), requested)
+            or homes[0] == homes[1]
+            or homes[0] in other_corridor
+            or homes[1] in corridor
+        ):
+            raise HTTPException(
+                409, "Mine home overlaps an unfinished Mine reservation"
+            )
         if (
             _overlaps(requested, other_plan)
             or _corridor_intersects(corridor, other_plan)
@@ -434,9 +472,21 @@ def control_mine(session, scope, job_id, action, tick):
         state = MineRuntime.model_validate_json(job.runtime_json)
         if _loader(tick) != (state.loader_side, state.loader_item):
             raise HTTPException(409, "Confirmed chunk loader or lock changed")
-        home = job.home_x, job.home_y, job.home_z
-        if tick.pose.cell() != home and home not in routes(
-            tick.pose.cell(), state.observations, set()
+        home = _home(job)
+        # Backfill the immediately preceding blocked move from old journals.
+        if (
+            latest
+            and latest.result_json
+            and loads(latest.result_json).get("status") == "blocked"
+        ):
+            issued = MineInstruction.model_validate_json(latest.request_json)
+            if issued.kind == "move":
+                state.return_obstructions.add(issued.target.cell())
+        occupied = _occupied(
+            session, job.org_id, job.world_id, job.dimension, job.computer_id
+        )
+        if tick.pose.cell() != home and home not in _possible_return(
+            tick.pose.cell(), state, occupied
         ):
             raise HTTPException(409, "No surveyed return route home from this pose")
         if tick.free_slots < 2 and tick.pose.cell() == home:
@@ -448,6 +498,7 @@ def control_mine(session, scope, job_id, action, tick):
         # previously paused position. This passage never digs or uses a shortcut
         # through blocks that have not already been observed as air.
         state.returning = "resume" if tick.pose.cell() != home else None
+        state.recheck_return = state.returning == "resume"
         state.run_id = uuid4().hex
         if job.kind == "quarry":
             progress = QuarryProgress.model_validate_json(job.progress_json)
@@ -661,6 +712,14 @@ def _settle(session, device, job, journal, state, plan, progress, result):
         state.pose = result.pose
         if result.status == "stopped":
             _pause(job, "Turtle stopped before executing the action")
+        elif instruction.return_check:
+            if result.status != "ok" or result.observed not in AIR or result.hazard:
+                _pause(
+                    job,
+                    "Previous return trail is still obstructed; no digging on return",
+                )
+            else:
+                state.return_obstructions.discard(named_target.cell())
         elif instruction.access:
             if result.status != "ok" or result.observed not in AIR or result.hazard:
                 _pause(
@@ -685,6 +744,8 @@ def _settle(session, device, job, journal, state, plan, progress, result):
             _skip(progress, named_target, "Live block changed or the dig was blocked")
             _pause(job, "Live dig was blocked; confirm Resume to continue")
         elif result.status == "blocked":
+            if instruction.kind == "move":
+                state.return_obstructions.add(named_target.cell())
             _pause(job, "Checked route blocked; confirm Resume to replan")
     can_place_observation = result.pose == instruction.expected or (
         instruction.kind == "move" and at_expected_pose
@@ -701,6 +762,7 @@ def _settle(session, device, job, journal, state, plan, progress, result):
         if (
             isinstance(plan, MinePlan)
             and instruction.kind == "inspect"
+            and not instruction.return_check
             and result.status == "ok"
             and cell in plan.target_cells
             and (
@@ -736,7 +798,7 @@ def _settle(session, device, job, journal, state, plan, progress, result):
 
 def _next_instruction(session, job, state, plan, progress, tick, last):
     current = state.pose.cell()
-    home = job.home_x, job.home_y, job.home_z
+    home = _home(job)
     quarry = isinstance(plan, QuarryPlan)
     if quarry:
         sweep_target = plan.cell_at(progress.cursor)
@@ -762,11 +824,16 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         _pause(job, "Quarry survey limit reached without a retained return route")
         return None
     outward = routes(current, state.observations, occupied)
-    if home not in outward:
+    return_routes = (
+        _possible_return(current, state, occupied)
+        if home not in outward and state.returning and state.recheck_return
+        else outward
+    )
+    if home not in return_routes:
         _pause(job, "Verified return route home is obstructed")
         return None
     fuel = float("inf") if tick.fuel == "unlimited" else tick.fuel
-    return_length, first = outward[home]
+    return_length, first = return_routes[home]
     if return_length > fuel:
         _pause(job, "Insufficient fuel for the return route")
         return None
@@ -774,8 +841,10 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         state.returning = "service"
     expected_type = None
     access_dig = False
+    return_check = False
     if state.returning:
         if current == home:
+            state.recheck_return = False
             if state.returning == "complete":
                 job.status, job.reason = (
                     MineJobStatus.COMPLETED,
@@ -790,7 +859,9 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
                     "Unload and refuel at home, then Resume",
                 )
             return None
-        kind, target = "move", first
+        target = first
+        return_check = first in state.return_obstructions
+        kind = "inspect" if return_check else "move"
         job.reason = "Returning home through inspected air"
     else:
         if quarry:
@@ -920,6 +991,7 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
             None,
         )
         access_dig = False
+        return_check = False
     if access_dig:
         state.charged_access.append(target)
     instruction = MineInstruction(
@@ -937,6 +1009,7 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         action_token=uuid4().hex,
         journal_id=tick.journal_id,
         previous=tick.receipt,
+        return_check=return_check,
     )
     session.add(
         MineAction(

@@ -269,3 +269,42 @@ def test_quarry_resume_rechecks_excavated_cell_without_digging_twice(client):
         assert not state["active"] and state["action"] is None
         (paused,) = client.get(JOBS + SCOPE).json()
         assert paused["mined"] == 1 and "will not be dug again" in paused["reason"]
+
+
+def test_confirmed_home_conflicts_with_other_job_scopes_in_both_directions(client):
+    home = {"x": -16, "y": 63, "z": 0}
+    target = home | {"z": -1}
+    plan = {
+        "computer_id": 77,
+        "expected_home": home,
+        "selection": {"cuboids": [{"lower": target, "upper": target}]},
+    }
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        home_pose = home | {"direction": "north"}
+        register(socket, **home_pose)
+        assert (
+            mine_post(client, executor, socket, JOBS, plan, pose=home_pose).status_code
+            == 200
+        )
+
+    with device_connect(client, 78) as other, ThreadPoolExecutor() as executor:
+        candidate = {"x": -15, "y": 64, "z": 0}
+        pose = candidate | {"direction": "south"}
+        register(other, **pose)
+        quarry = draft(computer_id=78, layers=(63, 63)) | {"expected_home": candidate}
+        reply = mine_post(client, executor, other, QUARRY, quarry, pose=pose)
+        assert reply.status_code == 409 and "home overlaps" in reply.text
+        pose = target | {"direction": "south"}
+        register(other, **pose)
+        quarry["expected_home"] = target
+        assert (
+            mine_post(
+                client,
+                executor,
+                other,
+                QUARRY,
+                quarry,
+                pose=pose,
+            ).status_code
+            == 409
+        )

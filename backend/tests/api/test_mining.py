@@ -290,6 +290,84 @@ def test_inventory_return_uses_only_inspected_air(client, configured):
         assert summary["status"] == "servicing" and summary["mined"] == 0
 
 
+def test_blocked_return_reinspects_the_old_trail_after_resume(client, configured):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        job = mine_post(
+            client, executor, socket, JOBS, draft(target=TARGET | {"z": -2})
+        ).json()["id"]
+        path = f"{JOBS}/{job}/control"
+        assert (
+            mine_post(client, executor, socket, path, {"action": "resume"}).status_code
+            == 200
+        )
+        first = tick(socket, bound_job=job)["action"]
+        move = tick(socket, bound_job=job, result=result(first, "minecraft:air"))[
+            "action"
+        ]
+        away = POSE | TARGET
+        step = tick(
+            socket,
+            bound_job=job,
+            pose=away,
+            free_slots=1,
+            result=result(move, "minecraft:air") | {"pose": away},
+        )["action"]
+        for direction in ("east", "south"):
+            assert step["kind"] == "turn_right"
+            away = away | {"direction": direction}
+            step = tick(
+                socket,
+                bound_job=job,
+                pose=away,
+                free_slots=1,
+                result=result(step, None) | {"pose": away},
+            )["action"]
+        assert step["kind"] == "move" and step["target"] == HOME
+        assert not tick(
+            socket,
+            bound_job=job,
+            pose=away,
+            result=result(step, "minecraft:stone", "blocked") | {"pose": away},
+        )["active"]
+        for terrain in ("minecraft:stone", "minecraft:air"):
+            assert (
+                mine_post(
+                    client,
+                    executor,
+                    socket,
+                    path,
+                    {"action": "resume"},
+                    pose=away,
+                ).status_code
+                == 200
+            )
+            check = tick(socket, bound_job=job, pose=away)["action"]
+            assert (
+                check["kind"] == "inspect"
+                and check["return_check"]
+                and check["target"] == HOME
+            )
+            response = tick(
+                socket,
+                bound_job=job,
+                pose=away,
+                result=result(check, terrain) | {"pose": away},
+            )
+            if terrain == "minecraft:stone":
+                assert not response["active"] and response["action"] is None
+        move = response["action"]
+        assert move["kind"] == "move" and move["target"] == HOME
+        home_pose = POSE | {"direction": "south"}
+        tick(
+            socket,
+            bound_job=job,
+            pose=home_pose,
+            result=result(move, "minecraft:air") | {"pose": home_pose},
+        )
+        assert client.get(JOBS + SCOPE).json()[0]["status"] == "running"
+
+
 def test_unconfigured_server_cannot_start_mining(client):
     with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
         register(socket)

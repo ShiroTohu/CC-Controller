@@ -356,7 +356,7 @@ def test_uncertain_access_charge_retains_quarry_scope_until_cancellation_settles
             "plan": {"chunks": [{"x": -1, "z": 0}], "min_y": 63, "max_y": 63},
         }
         denied = mine_post(client, executor, other, QUARRY, quarry, pose=second_pose)
-        assert denied.status_code == 409 and "access overlaps" in denied.text
+        assert denied.status_code == 409 and "overlaps" in denied.text
         settled = tick(
             socket,
             pose=POSE,

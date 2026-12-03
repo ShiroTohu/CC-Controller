@@ -265,3 +265,4 @@ class MineInstruction(MineReceipt):
     run_id: str
     access: bool = False
     previous: MineReceipt | None = None
+    return_check: bool = False
