@@ -43,8 +43,8 @@ targets:
   creates an empty draft and switches directly into Edit Mode.
 - **Edit Mode:** Add, move, scale, or remove cubes and use **Loop Cut** on
   their edges. **Paint blocks** and **Keep blocks** edit exact world
-  coordinates in the same draft. Face extrusion would also belong here if
-  added.
+  coordinates in the same draft. Use the vertex, edge, and face selection
+  modes for extrusion.
 
 Put an **Object Mode / Edit Mode** dropdown above the viewport's vertical tool
 rail, with the current mode shown. **Tab** switches modes when the Mine
@@ -58,14 +58,25 @@ need confirmation.
 Creating or editing a draft does not start a turtle; review and confirmation
 remain separate.
 
+### Extrusion
+
+In Edit Mode, switch between **Vertex select**, **Edge select**, and **Face
+select**. Select an element and press **E** to preview an extrusion. While
+extruding, press **X**, **Y**, or **Z** to constrain movement to that world axis.
+The preview and resulting mining volume stay aligned to whole blocks.
+Proposed: reuse Loop Cut's left-click to commit and **Escape** or **right-click**
+to cancel.
+
+A mining job needs a solid volume. The rule for which blocks a vertex or
+edge extrusion adds is still open; a face can extend its full footprint.
+
 ### Use cubes for Search and Quarry
 
 Move **Search** and **Quarry** into the Mining panel and use the same cube
 drafts for their boundaries. Search surveys those volumes; Quarry keeps its
 top-down sweep. Retire the standalone **Chunk select** tool once both new
 entry points are usable. An optional **Snap to chunk boundaries** control
-could preserve exact 16×16 alignment if it proves useful in practice. Cube
-extrusion was discussed; its controls and behavior are still open.
+could preserve exact 16×16 alignment if it proves useful in practice.
 
 ## First release: Mine
 
