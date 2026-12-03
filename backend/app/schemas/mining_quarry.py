@@ -5,7 +5,7 @@ from functools import cached_property
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.mining import MAX_EXPLICIT_TARGETS, BlockType, Cell
+from app.schemas.mining import MAX_EXPLICIT_TARGETS, BlockType, Cell, MinePoint
 
 CHUNK_SIZE = 16
 CHUNK_AREA = CHUNK_SIZE**2
@@ -103,3 +103,39 @@ class QuarryPlan(MiningChunkVolume):
                 for x in range(x0, x1 + 1):
                     for z in range(z0, z1 + 1):
                         yield x, y, z
+
+    @cached_property
+    def ordered_chunks(self) -> tuple[MiningChunk, ...]:
+        return tuple(sorted(self.chunks, key=MiningChunk.key))
+
+    def cell_at(self, index: int) -> Cell | None:
+        """Resolve the persisted sweep cursor without expanding the footprint."""
+        if not 0 <= index < self.volume:
+            return None
+        chunk_offset, local = divmod(index, CHUNK_AREA)
+        layer, chunk_index = divmod(chunk_offset, len(self.ordered_chunks))
+        chunk = self.ordered_chunks[chunk_index]
+        x, z = divmod(local, CHUNK_SIZE)
+        return chunk.x * CHUNK_SIZE + x, self.max_y - layer, chunk.z * CHUNK_SIZE + z
+
+
+class CreateQuarry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    computer_id: int = Field(strict=True, gt=0)
+    expected_home: MinePoint
+    plan: QuarryPlan
+
+
+class QuarryProgress(BaseModel):
+    """A resolved sweep prefix plus the one cell currently being checked."""
+
+    clear: int = Field(default=0, ge=0, le=MAX_QUARRY_CELLS)
+    protected: int = Field(default=0, ge=0, le=MAX_QUARRY_CELLS)
+    candidate: BlockType | None = None
+    excavated: bool = False
+    approach_inspections: int = Field(default=0, ge=0)
+
+    @property
+    def cursor(self) -> int:
+        return self.clear + self.protected

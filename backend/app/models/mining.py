@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 
-from sqlalchemy import Index, Text
+from sqlalchemy import CheckConstraint, Index, Text
 from sqlmodel import Field, SQLModel
 
 
@@ -23,7 +23,10 @@ class MineActionStatus(StrEnum):
 
 
 class MineJob(SQLModel, table=True):
-    __table_args__ = (Index("ix_mine_job_scope", "org_id", "world_id", "dimension"),)
+    __table_args__ = (
+        Index("ix_mine_job_scope", "org_id", "world_id", "dimension"),
+        CheckConstraint("kind IN ('mine', 'quarry')", name="ck_mine_job_kind"),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     computer_id: int = Field(foreign_key="computer.id", index=True)
@@ -32,6 +35,9 @@ class MineJob(SQLModel, table=True):
     org_id: int = Field(foreign_key="organisation.id")
     world_id: int = Field(foreign_key="world.id")
     dimension: str = Field(max_length=100)
+    kind: str = Field(
+        default="mine", max_length=6, sa_column_kwargs={"server_default": "mine"}
+    )
     home_x: int
     home_y: int
     home_z: int

@@ -7,6 +7,16 @@ from sqlalchemy import inspect, text
 from sqlalchemy.schema import CreateTable
 
 
+def migrate_mine_job_kind(engine):
+    """Keep existing plans and action history as Mine when introducing Quarry."""
+    if "kind" not in {column["name"] for column in inspect(engine).get_columns("minejob")}:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE minejob ADD COLUMN kind VARCHAR(6) NOT NULL "
+                "DEFAULT 'mine' CHECK (kind IN ('mine', 'quarry'))"
+            ))
+
+
 def migrate_computer_fuel(engine):
     """Add last-reported fuel without rewriting existing accounts/maps/devices."""
     inspector = inspect(engine)

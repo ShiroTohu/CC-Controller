@@ -1,0 +1,268 @@
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from app.core.rate_limits import rate_limits
+from app.models.mining import MineJob
+from app.schemas.mining_quarry import QuarryProgress
+from app.services.mine_planner import HEADINGS, neighbors
+from tests.api.test_mining import JOBS, SCOPE, mine_post, register, result, tick
+from tests.api.test_mining import configured as configured
+from tests.auth_helpers import device_connect
+
+QUARRY = "/api/v1/mining/quarry/jobs"
+AIR = "minecraft:air"
+ORE = "minecraft:iron_ore"
+HOME = {"x": -16, "y": 64, "z": 0}
+POSE = HOME | {"direction": "south"}
+pytestmark = pytest.mark.usefixtures("configured")
+
+
+def coordinates(point):
+    return point["x"], point["y"], point["z"]
+
+
+def draft(computer_id=77, *, policy=None, layers=(62, 63)):
+    return {
+        "computer_id": computer_id,
+        "expected_home": HOME,
+        "plan": {
+            "chunks": [{"x": -1, "z": 0}],
+            "min_y": layers[0],
+            "max_y": layers[1],
+            "block_policy": policy or {},
+        },
+    }
+
+
+def start_quarry(client, executor, socket, **options):
+    register(socket, **POSE)
+    confirmed = mine_post(client, executor, socket, QUARRY, draft(**options), pose=POSE)
+    assert confirmed.status_code == 200, confirmed.text
+    job = confirmed.json()
+    assert job["status"] == "paused" and job["kind"] == "quarry"
+    assert tick(socket, pose=POSE)["action"] is None
+    control = f"{JOBS}/{job['id']}/control"
+    resumed = mine_post(
+        client,
+        executor,
+        socket,
+        control,
+        {"action": "resume"},
+        pose=POSE,
+        bound_job=job["id"],
+    )
+    assert resumed.status_code == 200 and resumed.json()["status"] == "running"
+    return job, control
+
+
+def test_checked_quarry_sweeps_top_down_and_returns_home(client, session, monkeypatch):
+    # Drive a whole two-layer job without sleeping for the real turtle frame budget.
+    monkeypatch.setattr(rate_limits, "consume", lambda *_, **__: None)
+    top, bottom = (-16, 63, 0), (-16, 62, 0)
+    chest, excluded, off_volume = (-16, 63, 1), (-16, 63, 2), (-17, 63, 0)
+    world = {
+        top: ORE,
+        bottom: ORE,
+        chest: "minecraft:chest",
+        excluded: "minecraft:stone",
+        off_volume: "minecraft:stone",
+    }
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        job, _ = start_quarry(
+            client,
+            executor,
+            socket,
+            policy={"include": [], "exclude": ["minecraft:stone"]},
+        )
+        assert job["total"] == 512
+        identifier = job["id"]
+        pose, acknowledged, digs = POSE, None, []
+        for _ in range(4000):
+            state = tick(socket, pose=pose, bound_job=identifier, result=acknowledged)
+            if not state["active"]:
+                break
+            instruction = state["action"]
+            acknowledged = None
+            if not instruction:
+                continue
+            assert instruction["expected"] == pose
+            kind = instruction["kind"]
+            observed = None
+            if kind in ("turn_right", "turn_left"):
+                turn = 1 if kind == "turn_right" else -1
+                pose = pose | {
+                    "direction": HEADINGS[
+                        (HEADINGS.index(pose["direction"]) + turn) % 4
+                    ]
+                }
+            else:
+                target = coordinates(instruction["target"])
+                assert target in neighbors(coordinates(pose))
+                observed = world.get(target, AIR)
+                if kind == "move":
+                    assert observed == AIR
+                    pose = pose | instruction["target"]
+                elif kind == "dig":
+                    assert observed == instruction["block_type"] and observed != AIR
+                    digs.append(target)
+                    del world[target]
+                    observed = AIR
+            acknowledged = result(instruction, observed) | {"pose": pose}
+        else:
+            raise AssertionError("Quarry did not finish within the simulation budget")
+
+        (summary,) = client.get(JOBS + SCOPE).json()
+        assert summary["status"] == "completed", summary
+        assert summary["kind"] == "quarry" and summary["mined"] == 2
+        assert summary["skipped"] == 510 and coordinates(pose) == coordinates(HOME)
+        assert digs == [top, bottom]
+        assert world == {
+            chest: "minecraft:chest",
+            excluded: "minecraft:stone",
+            off_volume: "minecraft:stone",
+        }
+        row = session.get(MineJob, identifier)
+        assert len(row.plan_json) < 400
+        progress = QuarryProgress.model_validate_json(row.progress_json)
+        assert (progress.clear, progress.protected, progress.cursor) == (510, 2, 512)
+        assert "0 unresolved" in summary["reason"]
+
+
+def test_mine_and_quarry_share_reservation_through_cancellation(client):
+    second_pose = {"x": -15, "y": 64, "z": 0, "direction": "south"}
+    with (
+        device_connect(client, 77) as socket,
+        device_connect(client, 78) as second,
+        ThreadPoolExecutor() as executor,
+    ):
+        register(second, **second_pose)
+        job, control = start_quarry(client, executor, socket, layers=(63, 63))
+        identifier = job["id"]
+        inspect = tick(socket, bound_job=identifier, pose=POSE)["action"]
+        assert inspect["kind"] == "inspect"
+        assert inspect["target"] == {"x": -16, "y": 63, "z": 0}
+        assert (
+            client.post(control + SCOPE, json={"action": "cancel"}).json()["status"]
+            == "cancelling"
+        )
+
+        target = inspect["target"]
+        mine = {
+            "computer_id": 78,
+            "expected_home": {key: second_pose[key] for key in HOME},
+            "selection": {"cuboids": [{"lower": target, "upper": target}]},
+        }
+        conflict = mine_post(client, executor, second, JOBS, mine, pose=second_pose)
+        assert conflict.status_code == 409 and "overlaps" in conflict.text
+        tick(
+            socket,
+            pose=POSE,
+            bound_job=identifier,
+            result=result(inspect, None, "stopped") | {"pose": POSE},
+        )
+        accepted = mine_post(client, executor, second, JOBS, mine, pose=second_pose)
+        assert accepted.status_code == 200 and accepted.json()["kind"] == "mine"
+        assert (
+            next(
+                row
+                for row in client.get(JOBS + SCOPE).json()
+                if row["id"] == identifier
+            )["status"]
+            == "cancelled"
+        )
+        reverse = mine_post(
+            client, executor, socket, QUARRY, draft(layers=(63, 63)), pose=POSE
+        )
+        assert reverse.status_code == 409 and "overlaps" in reverse.text
+
+
+def test_quarry_rejects_protected_inclusions(client):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket, **POSE)
+        blocked = mine_post(
+            client,
+            executor,
+            socket,
+            QUARRY,
+            draft(policy={"include": ["minecraft:chest"], "exclude": []}),
+            pose=POSE,
+        )
+        assert blocked.status_code == 422 and "protected Quarry block" in blocked.text
+        assert client.get(JOBS + SCOPE).json() == []
+
+
+def test_simultaneous_mine_and_quarry_confirmation_grant_one_scope(client):
+    second_pose = {"x": -15, "y": 64, "z": 0, "direction": "south"}
+    target = {"x": -16, "y": 63, "z": 0}
+    mine = {
+        "computer_id": 78,
+        "expected_home": {key: second_pose[key] for key in HOME},
+        "selection": {"cuboids": [{"lower": target, "upper": target}]},
+    }
+    with (
+        device_connect(client, 77) as first,
+        device_connect(client, 78) as second,
+        ThreadPoolExecutor(max_workers=2) as executor,
+    ):
+        register(first, **POSE)
+        register(second, **second_pose)
+        quarry_future = executor.submit(client.post, QUARRY + SCOPE, json=draft())
+        mine_future = executor.submit(client.post, JOBS + SCOPE, json=mine)
+        probes = [first.receive_json(), second.receive_json()]
+        assert all(probe["message"] == "mine_probe" for probe in probes)
+        tick(first, pose=POSE, probe=probes[0]["data"]["id"])
+        tick(second, pose=second_pose, probe=probes[1]["data"]["id"])
+        responses = (quarry_future.result(timeout=5), mine_future.result(timeout=5))
+        assert sorted(response.status_code for response in responses) == [200, 409]
+        assert (
+            "overlaps"
+            in next(
+                response for response in responses if response.status_code == 409
+            ).text
+        )
+
+
+def test_quarry_resume_rechecks_excavated_cell_without_digging_twice(client):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        job, control = start_quarry(client, executor, socket)
+        identifier = job["id"]
+        first = tick(socket, pose=POSE, bound_job=identifier)["action"]
+        dig = tick(
+            socket,
+            pose=POSE,
+            bound_job=identifier,
+            result=result(first, ORE) | {"pose": POSE},
+        )["action"]
+        assert dig["kind"] == "dig"
+        stopped = tick(
+            socket,
+            pose=POSE,
+            bound_job=identifier,
+            result=result(dig, "minecraft:water") | {"pose": POSE, "hazard": True},
+        )
+        assert not stopped["active"] and stopped["action"] is None
+        (paused,) = client.get(JOBS + SCOPE).json()
+        assert paused["mined"] == 1 and paused["skipped"] == 0
+        assert "512 unresolved" in paused["reason"]
+        updated = mine_post(
+            client,
+            executor,
+            socket,
+            control,
+            {"action": "resume"},
+            pose=POSE,
+            bound_job=identifier,
+        )
+        assert updated.status_code == 200
+        recheck = tick(socket, pose=POSE, bound_job=identifier)["action"]
+        assert recheck["kind"] == "inspect" and recheck["target"] == dig["target"]
+        state = tick(
+            socket,
+            pose=POSE,
+            bound_job=identifier,
+            result=result(recheck, ORE) | {"pose": POSE},
+        )
+        assert not state["active"] and state["action"] is None
+        (paused,) = client.get(JOBS + SCOPE).json()
+        assert paused["mined"] == 1 and "will not be dug again" in paused["reason"]

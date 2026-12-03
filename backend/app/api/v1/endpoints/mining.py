@@ -8,7 +8,7 @@ from app.core.rate_limits import rate_limits
 from app.models.computers import Computer
 from app.models.mining import MineJob
 from app.schemas.mining import CreateMine, MineControl
-from app.schemas.mining_quarry import MAX_QUARRY_CELLS
+from app.schemas.mining_quarry import MAX_QUARRY_CELLS, CreateQuarry
 from app.schemas.mining_search import SearchSelection
 from app.services.access import RequestScope
 from app.services.mine_runtime import (
@@ -95,6 +95,15 @@ def search(
 
 @router.post("/jobs")
 async def confirm(data: CreateMine, scope: RequestScope):
+    return await _confirm(data, scope)
+
+
+@router.post("/quarry/jobs")
+async def confirm_quarry(data: CreateQuarry, scope: RequestScope):
+    return await _confirm(data, scope)
+
+
+async def _confirm(data: CreateMine | CreateQuarry, scope: RequestScope):
     rate_limits.consume(("mine-confirm", scope.user.id), 20, burst=5)
     with Session(get_engine()) as session:
         require_mining_device(session, scope, data.computer_id)

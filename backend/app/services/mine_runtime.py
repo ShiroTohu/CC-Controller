@@ -28,6 +28,7 @@ from app.schemas.mining import (
     MineProgress,
     MineTick,
 )
+from app.schemas.mining_quarry import CreateQuarry, QuarryPlan, QuarryProgress
 from app.services.access import Scope, get_scope
 from app.services.device_service import lock_terrain_writes
 from app.services.mine_planner import (
@@ -43,6 +44,12 @@ from app.services.mining import (
     matches_mine_target,
     prepare_mine_job,
     require_mining_device,
+)
+from app.services.mining_quarry import (
+    MAX_APPROACH_INSPECTIONS,
+    choose_quarry_target,
+    matches_quarry_target,
+    trim_quarry_survey,
 )
 from app.services.observations import store_observations
 from app.services.telemetry_service import serialize
@@ -79,8 +86,22 @@ def _open_jobs():
 
 
 @lru_cache(maxsize=16)
-def _plan(plan_json: str) -> MinePlan:
-    return MinePlan.model_validate_json(plan_json)
+def _plan(kind: str, plan_json: str) -> MinePlan | QuarryPlan:
+    model = QuarryPlan if kind == "quarry" else MinePlan
+    return model.model_validate_json(plan_json)
+
+
+def _overlaps(first: MinePlan | QuarryPlan, second: MinePlan | QuarryPlan) -> bool:
+    if isinstance(first, MinePlan) and isinstance(second, MinePlan):
+        return not first.target_cells.isdisjoint(second.target_cells)
+    if isinstance(first, QuarryPlan) and isinstance(second, QuarryPlan):
+        return (
+            first.min_y <= second.max_y
+            and second.min_y <= first.max_y
+            and not first.chunk_keys.isdisjoint(second.chunk_keys)
+        )
+    mine, quarry = (first, second) if isinstance(first, MinePlan) else (second, first)
+    return any(quarry.contains(cell) for cell in mine.target_cells)
 
 
 def unfinished_mine(session: Session, computer_id: int) -> MineJob | None:
@@ -160,11 +181,19 @@ def live_blocker(tick: MineTick | None) -> str | None:
 
 
 def summarize(job: MineJob) -> dict:
+    reason = job.reason
+    if job.kind == "quarry":
+        progress = QuarryProgress.model_validate_json(job.progress_json)
+        reason += (
+            f" — {progress.clear} verified clear, {progress.protected} protected or excluded, "
+            f"{job.target_total - progress.cursor} unresolved"
+        )
     return {
         "id": job.id,
         "computer_id": job.computer_id,
         "status": job.status.value,
-        "reason": job.reason,
+        "reason": reason,
+        "kind": job.kind,
         "home": {"x": job.home_x, "y": job.home_y, "z": job.home_z},
         "total": job.target_total,
         "mined": job.mined,
@@ -173,7 +202,10 @@ def summarize(job: MineJob) -> dict:
 
 
 def create_mine(
-    session: Session, scope: Scope, data: CreateMine, tick: MineTick | None
+    session: Session,
+    scope: Scope,
+    data: CreateMine | CreateQuarry,
+    tick: MineTick | None,
 ):
     lock_mining(session, scope.user.org_id)
     scope = _refresh_scope(session, scope)
@@ -194,23 +226,45 @@ def create_mine(
     if unfinished_mine(session, device.id):
         raise HTTPException(409, "Turtle already has an unfinished Mine")
 
-    job = prepare_mine_job(
-        session,
-        scope,
-        device.id,
-        data.selection,
-        data.expected_home,
-        permitted_types=PERMITTED_TYPES,
-    )
-    requested = _plan(job.plan_json).target_cells
-    job.target_total = len(requested)
+    if isinstance(data, CreateQuarry):
+        unsupported = data.plan.block_policy.include - PERMITTED_TYPES
+        if unsupported:
+            raise HTTPException(
+                422, f"Unsupported or protected Quarry block: {min(unsupported)}"
+            )
+        requested = data.plan
+        job = MineJob(
+            computer_id=device.id,
+            owner_id=device.owner_id,
+            confirmed_by_id=scope.user.id,
+            org_id=scope.user.org_id,
+            world_id=scope.world_id,
+            dimension=scope.dimension,
+            home_x=data.expected_home.x,
+            home_y=data.expected_home.y,
+            home_z=data.expected_home.z,
+            kind="quarry",
+            plan_json=requested.model_dump_json(),
+            target_total=requested.volume,
+        )
+    else:
+        job = prepare_mine_job(
+            session,
+            scope,
+            device.id,
+            data.selection,
+            data.expected_home,
+            permitted_types=PERMITTED_TYPES,
+        )
+        requested = _plan(job.kind, job.plan_json)
+        job.target_total = len(requested.target_cells)
     existing_jobs = session.exec(
         _open_jobs().filter_by(
             org_id=job.org_id, world_id=job.world_id, dimension=job.dimension
         )
     )
     for existing in existing_jobs:
-        if not requested.isdisjoint(_plan(existing.plan_json).target_cells):
+        if _overlaps(requested, _plan(existing.kind, existing.plan_json)):
             raise HTTPException(409, "Mine selection overlaps an unfinished Mine")
     side, item = _loader(tick)
     job.runtime_json = MineRuntime(
@@ -288,6 +342,14 @@ def control_mine(session, scope, job_id, action, tick):
         # through blocks that have not already been observed as air.
         state.returning = "resume" if tick.pose.cell() != home else None
         state.run_id = uuid4().hex
+        if job.kind == "quarry":
+            progress = QuarryProgress.model_validate_json(job.progress_json)
+            progress.candidate = None
+            progress.approach_inspections = 0
+            job.progress_json = progress.model_dump_json()
+            state.observations = {
+                cell: name for cell, name in state.observations.items() if name in AIR
+            }
         job.runtime_json = state.model_dump_json()
         job.status, job.reason = (
             MineJobStatus.RUNNING,
@@ -334,6 +396,61 @@ def _expected_result(instruction, result):
     return pose
 
 
+def _advance_quarry(progress: QuarryProgress, *, clear: bool):
+    if clear:
+        progress.clear += 1
+    else:
+        progress.protected += 1
+    progress.candidate = None
+    progress.excavated = False
+    progress.approach_inspections = 0
+
+
+def _settle_quarry_target(job, plan, progress, instruction, result):
+    if instruction.kind not in ("inspect", "dig") or result.status == "stopped":
+        return
+    cell = instruction.target.cell()
+    if cell != plan.cell_at(progress.cursor):
+        if instruction.kind == "inspect":
+            progress.approach_inspections += 1
+            if result.status != "ok":
+                _pause(
+                    job, "Checked Quarry approach inspection blocked; confirm Resume"
+                )
+        return
+    clear = result.observed in AIR and not result.hazard
+    if instruction.kind == "dig":
+        progress.candidate = None
+        if result.status == "ok":
+            job.mined += 1
+            progress.excavated = True
+            if not clear:
+                _pause(
+                    job,
+                    "Excavated Quarry cell did not verify clear; recheck before continuing",
+                )
+                return
+    if clear:
+        _advance_quarry(progress, clear=True)
+    elif progress.excavated:
+        _pause(job, "Excavated Quarry cell still obstructed; it will not be dug again")
+    elif result.observed and (
+        result.hazard
+        or not matches_quarry_target(
+            plan,
+            cell,
+            result.observed,
+            permitted_types=PERMITTED_TYPES,
+            protected_cells=frozenset(),
+        )
+    ):
+        _advance_quarry(progress, clear=False)
+    elif result.status == "ok" and result.observed:
+        progress.candidate = result.observed
+    else:
+        _pause(job, "Checked Quarry action blocked; confirm Resume to replan")
+
+
 def _settle(session, device, job, journal, state, plan, progress, result):
     instruction = MineInstruction.model_validate_json(journal.request_json)
     named_target = instruction.target
@@ -360,6 +477,8 @@ def _settle(session, device, job, journal, state, plan, progress, result):
         state.pose = result.pose
         if result.status == "stopped":
             _pause(job, "Turtle stopped before executing the action")
+        elif isinstance(plan, QuarryPlan) and instruction.kind in ("inspect", "dig"):
+            _settle_quarry_target(job, plan, progress, instruction, result)
         elif instruction.kind == "dig" and result.status == "ok":
             progress.resolved.append(
                 MineCellProgress(
@@ -390,7 +509,8 @@ def _settle(session, device, job, journal, state, plan, progress, result):
                 "hazard" if result.hazard else result.observed
             )
         if (
-            instruction.kind == "inspect"
+            isinstance(plan, MinePlan)
+            and instruction.kind == "inspect"
             and result.status == "ok"
             and cell in plan.target_cells
             and (
@@ -427,8 +547,14 @@ def _settle(session, device, job, journal, state, plan, progress, result):
 def _next_instruction(session, job, state, plan, progress, tick, last):
     current = state.pose.cell()
     home = job.home_x, job.home_y, job.home_z
-    targets = plan.target_cells - {cell.cell() for cell in progress.resolved}
-    if not targets:
+    quarry = isinstance(plan, QuarryPlan)
+    if quarry:
+        sweep_target = plan.cell_at(progress.cursor)
+        complete = sweep_target is None
+    else:
+        targets = plan.target_cells - {cell.cell() for cell in progress.resolved}
+        complete = not targets
+    if complete:
         state.returning = "complete"
     # Exact scope for known device coordinates even when the owner is different.
     occupied = set(
@@ -445,6 +571,13 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
     # Every translation still re-inspects its destination on the turtle.
     if len(state.observations) < MAX_SURVEY_CELLS or key(current) in state.observations:
         state.observations[key(current)] = "minecraft:air"
+    if (
+        quarry
+        and not state.returning
+        and not trim_quarry_survey(state.observations, current, home, occupied)
+    ):
+        _pause(job, "Quarry survey limit reached without a retained return route")
+        return None
     outward = routes(current, state.observations, occupied)
     if home not in outward:
         _pause(job, "Verified return route home is obstructed")
@@ -462,7 +595,7 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
             if state.returning == "complete":
                 job.status, job.reason = (
                     MineJobStatus.COMPLETED,
-                    "Mine complete at home",
+                    f"{job.kind.capitalize()} complete at home",
                 )
             elif state.returning == "resume" and tick.free_slots >= 2 and fuel >= 3:
                 state.returning = None
@@ -476,15 +609,45 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         kind, target = "move", first
         job.reason = "Returning home through inspected air"
     else:
-        step = choose_target(
-            current,
-            state.observations,
-            occupied,
-            outward,
-            routes(home, state.observations, occupied),
-            targets,
-            fuel,
-        )
+        if quarry:
+            if sweep_target == current or sweep_target in occupied:
+                # The verified turtle pose cannot contain another block.
+                # Another registered device's cell is reserved and protected.
+                if progress.excavated and sweep_target != current:
+                    _pause(job, "Another device occupies the excavated Quarry cell")
+                    return None
+                _advance_quarry(progress, clear=sweep_target == current)
+                return None
+            step = choose_quarry_target(
+                current,
+                sweep_target,
+                state.observations,
+                occupied,
+                outward,
+                home,
+                fuel,
+                progress.candidate,
+            )
+            if step is None or (
+                step.kind == "inspect"
+                and step.target != sweep_target
+                and progress.approach_inspections >= MAX_APPROACH_INSPECTIONS
+            ):
+                _pause(
+                    job,
+                    f"No safe route to Quarry cell {sweep_target} within survey bounds",
+                )
+                return None
+        else:
+            step = choose_target(
+                current,
+                state.observations,
+                occupied,
+                outward,
+                routes(home, state.observations, occupied),
+                targets,
+                fuel,
+            )
         if step is None:
             _pause(
                 job,
@@ -492,8 +655,28 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
             )
             return None
         kind, target, expected_type = step.kind, step.target, step.block_type
-        if kind == "dig" and not matches_mine_target(
-            plan, target, expected_type, permitted_types=PERMITTED_TYPES
+        if (
+            kind == "dig"
+            and quarry
+            and not matches_quarry_target(
+                plan,
+                target,
+                expected_type,
+                permitted_types=PERMITTED_TYPES,
+                protected_cells=occupied,
+            )
+        ):
+            _pause(job, f"Quarry cell {target} no longer matches its confirmed policy")
+            return None
+        if (
+            kind == "dig"
+            and not quarry
+            and not matches_mine_target(
+                plan,
+                target,
+                expected_type,
+                permitted_types=PERMITTED_TYPES,
+            )
         ):
             _skip(
                 progress,
@@ -567,8 +750,9 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
                 "loader_side": state.loader_side,
                 "loader_item": state.loader_item,
             }, []
-        plan = _plan(job.plan_json)
-        progress = MineProgress.model_validate_json(job.progress_json)
+        plan = _plan(job.kind, job.plan_json)
+        progress_type = QuarryProgress if isinstance(plan, QuarryPlan) else MineProgress
+        progress = progress_type.model_validate_json(job.progress_json)
         journal = _latest_action(session, job)
         result, instruction, observations = tick.result, None, []
         if (
@@ -640,7 +824,10 @@ def mine_tick(device: Computer, tick: MineTick, *, executor_idle: bool):
             response["ack"] = {"job_id": job.id, "sequence": journal.sequence}
         job.runtime_json = state.model_dump_json()
         job.progress_json = progress.model_dump_json()
-        job.mined = sum(cell.outcome == "mined" for cell in progress.resolved)
-        job.skipped = len(progress.resolved) - job.mined
+        if isinstance(progress, QuarryProgress):
+            job.skipped = progress.cursor - job.mined + int(progress.excavated)
+        else:
+            job.mined = sum(cell.outcome == "mined" for cell in progress.resolved)
+            job.skipped = len(progress.resolved) - job.mined
         session.commit()
         return response, observations

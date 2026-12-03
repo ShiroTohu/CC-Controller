@@ -1,5 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from app.models.blocks import Block
 from tests.api.test_mining import HOME, JOBS, SCOPE, mine_post, register
 from tests.api.test_mining import configured as configured
@@ -64,10 +66,9 @@ def test_large_vein_pages_label_fragments_and_keep_exact_cells(client, session):
     assert {row["x"] for row in right["blocks"]} == set(range(16))
 
 
+@pytest.mark.usefixtures("configured")
 def test_search_results_can_be_confirmed_as_exact_paint_and_stale_results_fail(
-    client,
-    session,
-    configured,
+    client, session
 ):
     original = mapped(-7, -1)
     session.add(original)

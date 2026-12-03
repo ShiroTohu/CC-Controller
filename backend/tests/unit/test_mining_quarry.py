@@ -1,8 +1,16 @@
 import pytest
 from pydantic import ValidationError
+from sqlmodel import create_engine
 
+from app.core.migrations import migrate_mine_job_kind
 from app.schemas.mining_quarry import MAX_QUARRY_CELLS, MiningChunk, QuarryPlan
-from app.services.mining_quarry import QUARRY_TYPE_POLICY_NOTICE, matches_quarry_target
+from app.services.mine_planner import key, routes
+from app.services.mining_quarry import (
+    QUARRY_SURVEY_CELLS,
+    QUARRY_TYPE_POLICY_NOTICE,
+    matches_quarry_target,
+    trim_quarry_survey,
+)
 
 
 def quarry(chunks, *, min_y=-2, max_y=-1, **fields):
@@ -23,6 +31,8 @@ def test_quarry_sweeps_actual_negative_chunks_top_down_and_preserves_holes():
     assert cells[:2] == [(-32, -1, -32), (-32, -1, -31)]
     assert cells[2048] == (-32, -2, -32)
     assert cells[-1] == (15, -2, 15)
+    assert all(plan.cell_at(index) == cell for index, cell in enumerate(cells))
+    assert plan.cell_at(len(cells)) is None
     assert all(plan.contains(cell) for cell in cells)
     assert not plan.contains((-16, -1, -1))
     assert not plan.contains((-32, 0, -32))
@@ -82,3 +92,34 @@ def test_quarry_job_policy_is_below_geometry_and_hard_protections():
     assert not matches(stone, (-2, -1, 0))
     assert not matches(stone, (0, -1, 0))
     assert "do not distinguish placed blocks" in QUARRY_TYPE_POLICY_NOTICE
+
+
+def test_old_job_discriminator_migrates_as_mine_without_rewriting_actions():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TABLE minejob (id INT PRIMARY KEY, plan_json TEXT)"
+        )
+        connection.exec_driver_sql("CREATE TABLE mineaction (job_id INT, sequence INT)")
+        connection.exec_driver_sql("INSERT INTO minejob VALUES (7, 'prior-plan')")
+        connection.exec_driver_sql("INSERT INTO mineaction VALUES (7, 12)")
+    for _ in range(2):
+        migrate_mine_job_kind(engine)
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql(
+            "SELECT id, kind, plan_json FROM minejob"
+        ).one() == (7, "mine", "prior-plan")
+        assert connection.exec_driver_sql("SELECT * FROM mineaction").one() == (7, 12)
+    engine.dispose()
+
+
+def test_quarry_survey_window_keeps_its_return_route():
+    home, current = (0, 63, 0), (15, 63, 0)
+    known = {key((x, 63, 0)): "minecraft:air" for x in range(16)}
+    # The trail is the oldest context and is still needed after trimming.
+    known.update(
+        {key((x, 63, 5)): "minecraft:stone" for x in range(QUARRY_SURVEY_CELLS)}
+    )
+    assert trim_quarry_survey(known, current, home, set())
+    assert len(known) == QUARRY_SURVEY_CELLS // 2
+    assert routes(current, known, set())[home][0] == 15
