@@ -296,9 +296,16 @@ function installFixture() {
           job_token: "a".repeat(32),
           action_token: null,
           sequence: 23,
-          kind: "move",
+          kind: "dig",
           target: { x: -5, y: 63, z: 2 },
-          evidence: { hidden: "do not render raw recovery evidence" },
+          evidence: {
+            rechecked: false,
+            observed: "minecraft:gold_ore",
+            ...JSON.parse(
+              sessionStorage.getItem("recovery-observation") || "{}",
+            ),
+            hidden: "do not render raw recovery evidence",
+          },
         });
       }
       if (!sessionStorage.getItem("recovery-quiescent")) {
@@ -670,7 +677,12 @@ try {
   );
   assert.equal(await evaluate(`!!${btn("Abandon uncertain action")}`), false);
   await click("Check recovery", servicingJob);
-  await text("Uncertain action: move at (-5, 63, 2).");
+  await text("Uncertain action: dig at (-5, 63, 2).");
+  await text("No reinspection observation is available.");
+  assert.equal(
+    await evaluate(`document.body.innerText.includes('minecraft:gold_ore')`),
+    false,
+  );
   await text(
     "The outcome is unknown. Abandoning this action means it will not be retried.",
   );
@@ -692,7 +704,18 @@ try {
   await click("Abandon uncertain action", servicingJob);
   await text("The updated controller must be quiescent to resolve an action");
   assert.equal(await evaluate(`!!${btn("Abandon uncertain action")}`), false);
+  await evaluate(
+    `sessionStorage.setItem('recovery-observation', JSON.stringify({ rechecked: true, observed: 'invalid block ID' }))`,
+  );
   await click("Check recovery", servicingJob);
+  await text("No reinspection observation is available.");
+  await evaluate(
+    `sessionStorage.setItem('recovery-observation', JSON.stringify({ rechecked: true, observed: 'minecraft:air' }))`,
+  );
+  await click("Check recovery", servicingJob);
+  await text(
+    "Latest reinspection: minecraft:air. This does not prove the dig ran.",
+  );
   await click("Abandon uncertain action", servicingJob);
   await text("Cancelled after operator resolved the outstanding action");
   assert.equal(

@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MiningRecoveryAction } from '../hooks/useMiningJobs'
 import { api, APIError } from '../lib/api'
-import { formatMinePoint } from '../lib/mineSelection'
+import { formatMinePoint, validBlockId } from '../lib/mineSelection'
+
+type RecoveryResponse = MiningRecoveryAction & {
+  evidence?: { rechecked?: unknown; observed?: unknown } | null
+}
 
 export function MiningRecoveryControls({
   jobId,
@@ -14,7 +18,7 @@ export function MiningRecoveryControls({
   disabled: boolean
   onAbandon: (action: MiningRecoveryAction) => void
 }): React.JSX.Element {
-  const [action, setAction] = useState<MiningRecoveryAction>()
+  const [action, setAction] = useState<MiningRecoveryAction & { observation: string | null }>()
   const [checking, setChecking] = useState(false)
   const [message, setMessage] = useState('')
   const request = useRef<object | null>(null)
@@ -33,10 +37,16 @@ export function MiningRecoveryControls({
     setAction(undefined)
     setMessage('')
     try {
-      const { job_token, action_token, sequence, kind, target } = await api<MiningRecoveryAction>(
-        `/mining/jobs/${jobId}/reconcile?${scope}`
-      )
-      if (request.current === ticket) setAction({ job_token, action_token, sequence, kind, target })
+      const { job_token, action_token, sequence, kind, target, evidence } =
+        await api<RecoveryResponse>(`/mining/jobs/${jobId}/reconcile?${scope}`)
+      if (request.current === ticket) {
+        const observed = evidence?.observed
+        const observation =
+          evidence?.rechecked === true && typeof observed === 'string' && validBlockId(observed)
+            ? observed
+            : null
+        setAction({ job_token, action_token, sequence, kind, target, observation })
+      }
     } catch (error) {
       if (request.current !== ticket) return
       setMessage(
@@ -64,6 +74,11 @@ export function MiningRecoveryControls({
             Uncertain action: {action.kind.replaceAll('_', ' ')}
             {action.target && ` at ${formatMinePoint(action.target)}`}.
           </p>
+          {action.observation ? (
+            <p>Latest reinspection: {action.observation}. This does not prove the dig ran.</p>
+          ) : (
+            <p>No reinspection observation is available.</p>
+          )}
           <p>
             The outcome is unknown. Abandoning this action means it will not be retried. The server
             must verify that the updated controller has no action in flight before it accepts the
