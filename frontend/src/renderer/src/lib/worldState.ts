@@ -26,6 +26,13 @@ export interface ComputerData {
   owner_id?: number
   program_control?: boolean
   manual_control?: boolean
+  update_control?: boolean
+  update_available?: boolean
+  gps_role?: 'center' | 'east' | 'south' | 'above'
+  gps_setup_id?: string | null
+  gps_revision?: number
+  gps_applied_revision?: number
+  gps_pending?: boolean
   filesystem?: boolean
   file_read?: boolean
   file_edit?: boolean
