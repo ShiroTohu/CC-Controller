@@ -1,0 +1,125 @@
+"""Search the scoped terrain map without treating absent observations as air."""
+
+from collections.abc import Set
+
+from sqlalchemy import and_, func, or_, tuple_
+from sqlmodel import Session, select
+
+from app.models.blocks import Block
+from app.schemas.mining import Cell, MineBlock, MinePoint, MineSelection
+from app.schemas.mining_search import (
+    MAX_SEARCH_PAGE_SIZE,
+    SearchCandidatePage,
+    SearchSelection,
+    SearchSurvey,
+    SearchVein,
+)
+from app.services.access import Scope
+from app.services.exploration_planner import adjacent
+from app.services.mining import NEVER_DIG
+
+
+def _latest_observations(
+    scope: Scope, selection: SearchSelection, after: MinePoint | None = None
+):
+    axes = Block.x, Block.y, Block.z
+    chunks = [
+        and_(Block.x.between(x0, x1), Block.z.between(z0, z1))
+        for x0, x1, z0, z1 in (chunk.bounds() for chunk in selection.chunks)
+    ]
+    latest_ids = (
+        scope.query(Block, kind="map")
+        .with_only_columns(func.max(Block.id))
+        .where(Block.y.between(selection.min_y, selection.max_y), or_(*chunks))
+        .group_by(*axes)
+    )
+    if after is not None:
+        latest_ids = latest_ids.where(tuple_(*axes) > tuple_(*after.cell()))
+    # Select the latest visible row at each cell before testing ore types. This
+    # matches map snapshots and prevents resurfacing a superseded ore report.
+    return select(*axes, Block.name).where(Block.id.in_(latest_ids))
+
+
+def query_search_candidates(
+    session: Session,
+    scope: Scope,
+    selection: SearchSelection,
+    *,
+    limit: int = MAX_SEARCH_PAGE_SIZE,
+    after: MinePoint | None = None,
+) -> SearchCandidatePage:
+    """Read one page of exact ore candidates from the current map."""
+    if type(limit) is not int or not 1 <= limit <= MAX_SEARCH_PAGE_SIZE:
+        raise ValueError(
+            f"Search page size must be between 1 and {MAX_SEARCH_PAGE_SIZE}"
+        )
+    rows = session.exec(
+        _latest_observations(scope, selection, after)
+        .where(Block.name.in_(selection.ore_types), Block.name.not_in(NEVER_DIG))
+        .order_by(Block.x, Block.y, Block.z)
+        .limit(limit + 1)
+    ).all()
+    blocks = tuple(
+        MineBlock(x=x, y=y, z=z, block_type=name) for x, y, z, name in rows[:limit]
+    )
+    next_after = (
+        MinePoint(x=blocks[-1].x, y=blocks[-1].y, z=blocks[-1].z)
+        if len(rows) > limit
+        else None
+    )
+    return SearchCandidatePage(blocks, next_after)
+
+
+def _group_veins(ore_by_cell: dict[Cell, str]) -> tuple[SearchVein, ...]:
+    veins = []
+    # The snapshot is owned by the caller here. Consume it while walking each
+    # same-type component; diagonal contact and other ore IDs do not connect.
+    for origin in sorted(ore_by_cell):
+        if origin not in ore_by_cell:
+            continue
+        block_type = ore_by_cell.pop(origin)
+        cells = [origin]
+        for cell in cells:
+            for neighbor in adjacent(cell):
+                if ore_by_cell.get(neighbor) == block_type:
+                    ore_by_cell.pop(neighbor)
+                    cells.append(neighbor)
+        blocks = tuple(
+            MineBlock(x=x, y=y, z=z, block_type=block_type) for x, y, z in sorted(cells)
+        )
+        veins.append(SearchVein(block_type, blocks))
+    return tuple(veins)
+
+
+def survey_search(
+    session: Session, scope: Scope, selection: SearchSelection
+) -> SearchSurvey:
+    """Group across pages from one bounded observation snapshot."""
+    ore_types = set(selection.ore_types) - NEVER_DIG
+    observed = 0
+    ore_by_cell: dict[Cell, str] = {}
+    for x, y, z, name in session.exec(
+        _latest_observations(scope, selection).execution_options(yield_per=256)
+    ):
+        observed += 1
+        if name in ore_types:
+            ore_by_cell[x, y, z] = name
+    return SearchSurvey(selection.volume, observed, _group_veins(ore_by_cell))
+
+
+def select_search_targets(
+    survey: SearchSurvey, targets: tuple[MineBlock, ...], *, permitted_types: Set[str]
+) -> MineSelection:
+    """Freeze exact, explicitly picked, surveyed ores as Mine painted targets."""
+    selection = MineSelection(painted=targets)
+    if len(selection.painted_types) != len(selection.painted):
+        raise ValueError("Duplicate Search targets")
+    observed = {
+        block.cell(): block.block_type for vein in survey.veins for block in vein.blocks
+    }
+    for cell, block_type in selection.painted_types.items():
+        if observed.get(cell) != block_type:
+            raise ValueError(f"Search target at {cell} does not match the survey")
+        if block_type in NEVER_DIG or block_type not in permitted_types:
+            raise ValueError(f"Unsupported or protected Search block: {block_type}")
+    return selection
