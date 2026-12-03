@@ -349,7 +349,11 @@ function Map({
               skyColors={appearance.settings.skyColors}
             />
             <WorldGrid />
-            <TerrainBlocks blocks={world.blocks} textured={appearance.settings.mode !== 'colors'} />
+            <TerrainBlocks
+              blocks={world.blocks}
+              textured={appearance.settings.mode !== 'colors'}
+              animateFluids={appearance.settings.animateFluids}
+            />
             <BlockHover blocks={world.blocks} computers={world.computers} tooltip={blockTooltip} />
             {turtles.map((computer) => (
               <Turtle

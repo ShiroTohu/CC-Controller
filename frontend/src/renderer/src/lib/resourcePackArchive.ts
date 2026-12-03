@@ -1,6 +1,7 @@
 import { Uint8ArrayReader, ZipReader } from '@zip.js/zip.js/index-native.js'
 import type { FileEntry } from '@zip.js/zip.js/index-native.js'
 import { MAX_RESOURCE_PACK_BYTES } from '../../../shared/resourcePacks'
+import { textureAnimation } from './textureAnimation'
 
 const MAX_ENTRIES = 20_000
 const MAX_TEXTURES = 2_048
@@ -57,7 +58,8 @@ export async function scanResourcePack(
   zip: ArrayBuffer,
   load: (
     textures: ReadonlyMap<string, FileEntry>,
-    sky: ReadonlyMap<SkyTextureId, FileEntry>
+    sky: ReadonlyMap<SkyTextureId, FileEntry>,
+    metadataFor: (texture: FileEntry) => FileEntry | undefined
   ) => Promise<void>
 ): Promise<void> {
   if (zip.byteLength < 22 || zip.byteLength > MAX_RESOURCE_PACK_BYTES) {
@@ -106,7 +108,7 @@ export async function scanResourcePack(
       )
       if (entry) sky.set(id, entry)
     }
-    await load(textures, sky)
+    await load(textures, sky, (texture) => entries.get(`${texture.filename}.mcmeta`))
   } finally {
     await reader.close()
   }
@@ -125,6 +127,26 @@ export async function readStaticBlockTexture(
   return createImageBitmap(new Blob([data], { type: 'image/png' }), 0, 0, width, width).catch(
     () => null
   )
+}
+
+export async function readFluidTexture(entry: FileEntry, metadata?: FileEntry) {
+  if (!metadata) return null
+  try {
+    const section = JSON.parse(
+      new TextDecoder().decode(await boundedEntry(metadata, 64 * 1024))
+    )?.animation
+    if (!section) return null
+    const data = await boundedEntry(entry, MAX_TEXTURE_BYTES)
+    const [width, height] = pngDimensions(data) ?? [0, 0]
+    if (!width || !height || width > 8192 || height > 8192 || width * height > MAX_STRIP_PIXELS)
+      return null
+    const animation = textureAnimation(section, width, height)
+    if (!animation) return null
+    const image = await createImageBitmap(new Blob([data], { type: 'image/png' }))
+    return { ...animation, image }
+  } catch {
+    return null
+  }
 }
 
 export async function readSkyTexture(

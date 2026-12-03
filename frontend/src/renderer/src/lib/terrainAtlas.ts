@@ -1,17 +1,15 @@
 import { CanvasTexture, NearestFilter, SRGBColorSpace } from 'three'
-import type { MeshStandardMaterial } from 'three'
+import type { MeshStandardMaterial, Vector4 } from 'three'
 import type { BlockData } from '../components/BlockData'
 import { terrainMaterialName } from './terrainMeshing'
 import { skyTextureFromImage } from './skyTextures'
+import { animationFrameAt, MAX_FLUID_FRAMES } from './textureAnimation'
 
 const TILE_SIZE = 32
 const TILE_STRIDE = TILE_SIZE + 2
 const fluidBlocks = new Set(['minecraft:water', 'minecraft:lava'])
-const stripTextures = new Set([
-  'minecraft:magma',
-  'minecraft:magma_block',
-  ...[...fluidBlocks].flatMap((id) => [id, `${id}_still`, `${id}_flow`])
-])
+const fluidTextures = new Set([...fluidBlocks].flatMap((id) => [id, `${id}_still`, `${id}_flow`]))
+const stripTextures = new Set(['minecraft:magma', 'minecraft:magma_block', ...fluidTextures])
 
 type Rgb = readonly [red: number, green: number, blue: number]
 const plainsWater: Rgb = [0x3f, 0x76, 0xe4]
@@ -51,47 +49,115 @@ export interface TerrainAtlas {
   blendedTiles: ReadonlySet<number>
   columns: number
   sky: { sun?: CanvasTexture; moon?: CanvasTexture }
+  fluidAnimations: FluidAnimation[]
+}
+
+interface FluidAnimation {
+  tile: number
+  frames: number[]
+  endTicks: number[]
+  interpolate: boolean
 }
 
 export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> {
-  const { readStaticBlockTexture, readSkyTexture, scanResourcePack } = await import(
-    './resourcePackArchive'
-  )
+  const { readStaticBlockTexture, readFluidTexture, readSkyTexture, scanResourcePack } =
+    await import('./resourcePackArchive')
   const canvas = document.createElement('canvas')
   const tiles = new Map<string, number>()
   const transparentTiles = new Set<number>()
   const blendedTiles = new Set<number>()
   const sky: TerrainAtlas['sky'] = {}
+  const fluidAnimations: FluidAnimation[] = []
   let columns = 1
-  await scanResourcePack(zip, async (textures, skyEntries) => {
+  await scanResourcePack(zip, async (textures, skyEntries, metadataFor) => {
     // Tile zero is reserved for blocks that use the original map colors.
-    columns = Math.ceil(Math.sqrt(textures.size + 1))
+    let nextFrameTile = textures.size + 1
+    const animatedEntries = [...fluidTextures].filter((name) => {
+      const entry = textures.get(name)
+      return entry && metadataFor(entry)
+    })
+    columns = Math.ceil(Math.sqrt(nextFrameTile + animatedEntries.length * (MAX_FLUID_FRAMES - 1)))
     canvas.width = canvas.height = columns * TILE_STRIDE
     const context = canvas.getContext('2d', { willReadFrequently: true })
     if (!context) throw new Error('Could not build the resource pack texture atlas.')
     context.imageSmoothingEnabled = false
-    for (const [name, entry] of textures) {
-      // Some Java textures are vertical strips. Use the top frame as a static tile.
-      const image = await readStaticBlockTexture(entry, stripTextures.has(name))
-      if (!image) continue
-      const tile = tiles.size + 1
+    const drawTile = (
+      image: ImageBitmap,
+      tile: number,
+      tint: Rgb | undefined,
+      left = 0,
+      top = 0,
+      width = image.width,
+      height = image.height
+    ): { transparent: boolean; blended: boolean } => {
       const x = (tile % columns) * TILE_STRIDE + 1
       const y = Math.floor(tile / columns) * TILE_STRIDE + 1
-      context.drawImage(image, x, y, TILE_SIZE, TILE_SIZE)
-      image.close()
-      tiles.set(name, tile)
+      context.drawImage(image, left, top, width, height, x, y, TILE_SIZE, TILE_SIZE)
       const pixels = context.getImageData(x, y, TILE_SIZE, TILE_SIZE)
-      const tint = textureTints.get(name)
       if (tint && tintGrayscale(pixels.data, tint)) context.putImageData(pixels, x, y)
       const { data } = pixels
+      let transparent = false
       for (let i = 3; i < data.length; i += 4) {
         if (data[i] === 255) continue
-        transparentTiles.add(tile)
-        if (data[i] > 0) {
-          blendedTiles.add(tile)
-          break
+        transparent = true
+        if (data[i] > 0) return { transparent, blended: true }
+      }
+      return { transparent, blended: false }
+    }
+
+    for (const [name, entry] of textures) {
+      const tile = tiles.size + 1
+      const tint = textureTints.get(name)
+      const animated = fluidTextures.has(name)
+        ? await readFluidTexture(entry, metadataFor(entry))
+        : null
+      if (animated) {
+        const drawnTiles = new Map<number, number>()
+        const frames: number[] = []
+        const endTicks: number[] = []
+        let ticks = 0
+        try {
+          for (const frame of animated.frames) {
+            let frameTile = drawnTiles.get(frame.index)
+            if (frameTile === undefined) {
+              frameTile = drawnTiles.size ? nextFrameTile++ : tile
+              const { image, width, height, columns } = animated
+              const opacity = drawTile(
+                image,
+                frameTile,
+                tint,
+                (frame.index % columns) * width,
+                Math.floor(frame.index / columns) * height,
+                width,
+                height
+              )
+              if (opacity.transparent) transparentTiles.add(tile)
+              if (opacity.blended || (opacity.transparent && animated.interpolate))
+                blendedTiles.add(tile)
+              drawnTiles.set(frame.index, frameTile)
+            }
+            frames.push(frameTile)
+            ticks += frame.ticks
+            endTicks.push(ticks)
+          }
+        } finally {
+          animated.image.close()
+        }
+        if (drawnTiles.size > 1)
+          fluidAnimations.push({ tile, frames, endTicks, interpolate: animated.interpolate })
+      } else {
+        // For static strips (including magma), keep the first frame.
+        const image = await readStaticBlockTexture(entry, stripTextures.has(name))
+        if (!image) continue
+        try {
+          const opacity = drawTile(image, tile, tint)
+          if (opacity.transparent) transparentTiles.add(tile)
+          if (opacity.blended) blendedTiles.add(tile)
+        } finally {
+          image.close()
         }
       }
+      tiles.set(name, tile)
     }
     if (!tiles.size)
       throw new Error('This pack does not contain any supported static block textures.')
@@ -111,7 +177,7 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
   texture.magFilter = NearestFilter
   texture.minFilter = NearestFilter
   texture.generateMipmaps = false
-  return { texture, tiles, transparentTiles, blendedTiles, columns, sky }
+  return { texture, tiles, transparentTiles, blendedTiles, columns, sky, fluidAnimations }
 }
 
 export function disposeTerrainAtlas(atlas: TerrainAtlas | null): void {
@@ -147,12 +213,29 @@ export function terrainFaceTile(
   return tile('_side') ?? tile('') ?? alias ?? 0
 }
 
-export function applyTerrainAtlas(material: MeshStandardMaterial, atlas: TerrainAtlas): void {
+export function updateFluidFrames(atlas: TerrainAtlas, uniforms: Vector4[], ticks: number): void {
+  atlas.fluidAnimations.forEach(({ tile, frames, endTicks, interpolate }, i) => {
+    const position = ticks % endTicks[endTicks.length - 1]
+    const frame = animationFrameAt(position, endTicks)
+    const start = endTicks[frame - 1] ?? 0
+    const blend = interpolate ? (position - start) / (endTicks[frame] - start) : 0
+    uniforms[i].set(tile, frames[frame], frames[(frame + 1) % frames.length], blend)
+  })
+}
+
+export function applyTerrainAtlas(
+  material: MeshStandardMaterial,
+  atlas: TerrainAtlas,
+  fluidFrames: Vector4[]
+): void {
   // Discard clear pixels before the depth write, including in the faded terrain layer.
   material.alphaTest = 0.0001
+  const animationCount = fluidFrames.length
+  material.customProgramCacheKey = () => `terrain-atlas-${animationCount}`
   material.onBeforeCompile = (shader) => {
     shader.uniforms.terrainAtlas = { value: atlas.texture }
     shader.uniforms.terrainColumns = { value: atlas.columns }
+    if (animationCount) shader.uniforms.terrainFluids = { value: fluidFrames }
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -173,18 +256,37 @@ export function applyTerrainAtlas(material: MeshStandardMaterial, atlas: Terrain
         '#include <common>',
         `#include <common>
          uniform sampler2D terrainAtlas;
-         uniform float terrainColumns;
-         varying vec2 vBlockUV;
-         varying float vBlockTile;`
+          uniform float terrainColumns;
+          varying vec2 vBlockUV;
+          varying float vBlockTile;
+          ${animationCount ? `uniform vec4 terrainFluids[${animationCount}];` : ''}
+          vec4 sampleTerrainTile(float tile) {
+            vec2 cell = vec2(mod(tile, terrainColumns), floor(tile / terrainColumns));
+            vec2 pixel = cell * ${TILE_STRIDE}.0 + 1.0 + fract(vBlockUV) * ${TILE_SIZE}.0;
+            return texture2D(terrainAtlas, pixel / (terrainColumns * ${TILE_STRIDE}.0));
+          }`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         float tile = floor(vBlockTile + 0.5);
-         if (tile > 0.0) {
-           vec2 cell = vec2(mod(tile, terrainColumns), floor(tile / terrainColumns));
-           vec2 pixel = cell * ${TILE_STRIDE}.0 + 1.0 + fract(vBlockUV) * ${TILE_SIZE}.0;
-           vec4 texel = texture2D(terrainAtlas, pixel / (terrainColumns * ${TILE_STRIDE}.0));
+          float tile = floor(vBlockTile + 0.5);
+          if (tile > 0.0) {
+            ${
+              animationCount
+                ? `
+            vec4 animation = vec4(tile, tile, tile, 0.0);
+            for (int i = 0; i < ${animationCount}; i++) {
+              if (terrainFluids[i].x == tile) {
+                animation = terrainFluids[i];
+                break;
+              }
+            }
+            vec4 texel = sampleTerrainTile(animation.y);
+            if (animation.w > 0.0)
+              texel = mix(texel, sampleTerrainTile(animation.z), animation.w);
+            `
+                : 'vec4 texel = sampleTerrainTile(tile);'
+            }
            diffuseColor = vec4(texel.rgb, diffuseColor.a * texel.a);
          }`
       )

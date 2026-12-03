@@ -96,3 +96,13 @@
   padding: 2px;
   cursor: pointer;
 }
+
+.world-lighting-settings .world-fluid-animation {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.world-fluid-animation input[type='checkbox'] {
+  width: auto;
+}

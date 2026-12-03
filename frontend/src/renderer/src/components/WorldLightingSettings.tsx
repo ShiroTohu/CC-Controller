@@ -7,7 +7,7 @@ const phaseLabels = { dawn: 'Dawn', day: 'Day', dusk: 'Dusk', night: 'Night' }
 export function WorldLightingSettings(): React.JSX.Element | null {
   const viewport = useContext(ViewportAppearanceContext)
   if (!viewport) return null
-  const { mode, timeSource, fixedTime, skyColors } = viewport.settings
+  const { mode, timeSource, fixedTime, skyColors, animateFluids } = viewport.settings
 
   return (
     <div className="world-lighting-settings">
@@ -78,6 +78,16 @@ export function WorldLightingSettings(): React.JSX.Element | null {
       <button type="button" onClick={() => viewport.update({ skyColors: defaultSkyColors })}>
         Reset sky colors
       </button>
+      <h3>Water and lava</h3>
+      <label className="world-fluid-animation">
+        <input
+          type="checkbox"
+          checked={animateFluids}
+          onChange={(event) => viewport.update({ animateFluids: event.currentTarget.checked })}
+        />
+        Animate water and lava
+      </label>
+      <p>Uses the active resource pack’s animations in textured modes.</p>
     </div>
   )
 }

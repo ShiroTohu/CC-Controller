@@ -1,10 +1,11 @@
 import { memo, useMemo, useRef, useEffect } from 'react'
-import { Box3, BufferAttribute, BufferGeometry, Color, MeshStandardMaterial } from 'three'
+import { useFrame } from '@react-three/fiber'
+import { Box3, BufferAttribute, BufferGeometry, Color, MeshStandardMaterial, Vector4 } from 'three'
 import { BlockData } from './BlockData'
 import { meshTerrain, terrainChunks } from '../lib/terrainMeshing'
 import type { TerrainChunk } from '../lib/terrainMeshing'
 import { useResourcePackAtlas } from '../hooks/useResourcePacks'
-import { applyTerrainAtlas, terrainFaceTile } from '../lib/terrainAtlas'
+import { applyTerrainAtlas, terrainFaceTile, updateFluidFrames } from '../lib/terrainAtlas'
 import type { TerrainAtlas } from '../lib/terrainAtlas'
 
 // Generate a consistent color based on a string (name)
@@ -45,25 +46,35 @@ const Block = memo(function Block({ name, x, y, z }: BlockData): React.JSX.Eleme
 
 export const TerrainBlocks = memo(function TerrainBlocks({
   blocks,
-  textured = true
+  textured = true,
+  animateFluids = true
 }: {
   blocks: BlockData[]
   textured?: boolean
+  animateFluids?: boolean
 }) {
   const previous = useRef(new Map<string, TerrainChunk>())
   const activeAtlas = useResourcePackAtlas()
   const atlas = textured ? activeAtlas : null
+  const fluidFrames = useMemo(
+    () => atlas?.fluidAnimations.map(({ tile }) => new Vector4(tile, tile, tile, 0)) ?? [],
+    [atlas]
+  )
+  useFrame(({ clock }) => {
+    if (atlas && fluidFrames.length)
+      updateFluidFrames(atlas, fluidFrames, animateFluids ? clock.elapsedTime * 20 : 0)
+  })
   const materials = useMemo(() => {
     const solid = new MeshStandardMaterial({ vertexColors: true })
     if (!atlas) return [solid]
-    applyTerrainAtlas(solid, atlas)
+    applyTerrainAtlas(solid, atlas, fluidFrames)
     if (!atlas.blendedTiles.size) return [solid]
     const blended = solid.clone()
     blended.transparent = true
     blended.depthWrite = false
-    applyTerrainAtlas(blended, atlas)
+    applyTerrainAtlas(blended, atlas, fluidFrames)
     return [solid, blended]
-  }, [atlas])
+  }, [atlas, fluidFrames])
   useEffect(() => () => materials.forEach((material) => material.dispose()), [materials])
   const blockGroups = useMemo(() => {
     const groups = terrainChunks(blocks, previous.current)

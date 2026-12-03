@@ -17,6 +17,7 @@ export interface ViewportAppearanceSettings {
   timeSource: 'live' | 'fixed'
   fixedTime: string
   skyColors: SkyColors
+  animateFluids: boolean
 }
 
 const DEFAULT_TIME = '12:00'
@@ -24,7 +25,8 @@ const defaults: ViewportAppearanceSettings = {
   mode: 'textures',
   timeSource: 'live',
   fixedTime: DEFAULT_TIME,
-  skyColors: defaultSkyColors
+  skyColors: defaultSkyColors,
+  animateFluids: true
 }
 
 export function isViewportMode(value: unknown): value is ViewportMode {
@@ -54,7 +56,8 @@ export function parseViewportAppearance(raw: string | null): ViewportAppearanceS
       mode: isViewportMode(value?.mode) ? value.mode : defaults.mode,
       timeSource: value?.timeSource === 'fixed' ? 'fixed' : defaults.timeSource,
       fixedTime: isFixedTime(value?.fixedTime) ? value.fixedTime : DEFAULT_TIME,
-      skyColors
+      skyColors,
+      animateFluids: value?.animateFluids !== false
     }
   } catch {
     return defaults
