@@ -1,7 +1,10 @@
 """Search the scoped terrain map without treating absent observations as air."""
 
 from collections.abc import Set
+from hashlib import sha256
+from json import dumps
 
+from fastapi import HTTPException
 from sqlalchemy import and_, func, or_, tuple_
 from sqlmodel import Session, select
 
@@ -17,6 +20,7 @@ from app.schemas.mining_search import (
 from app.services.access import Scope
 from app.services.exploration_planner import adjacent
 from app.services.mining import NEVER_DIG
+from app.services.terrain import visibility_key
 
 
 def _latest_observations(
@@ -114,9 +118,39 @@ def survey_search(
     return SearchSurvey(selection.volume, observed, veins)
 
 
-def search_page(session: Session, scope: Scope, selection: SearchSelection, page: int):
+def search_page(
+    session: Session,
+    scope: Scope,
+    selection: SearchSelection,
+    page: int,
+    revision: str | None = None,
+):
     """Return at most 256 coordinates, while grouping across the whole footprint."""
+    if page > 0 and revision is None:
+        raise HTTPException(422, "Search revision is required after the first page")
     observed, ore_by_cell = _snapshot(session, scope, selection)
+    # The visible ore coordinates and types determine component and page order.
+    # Use the same snapshot for both the token and the page; no durable cursor
+    # state is needed. Bump the version if the grouping or page order changes.
+    survey_key = (
+        1,
+        scope.user.org_id,
+        scope.user.id,
+        scope.world_id,
+        scope.dimension,
+        visibility_key(scope),
+        sorted(selection.chunk_keys),
+        selection.min_y,
+        selection.max_y,
+        sorted(set(selection.ore_types)),
+        observed,
+        sorted(ore_by_cell.items()),
+    )
+    current_revision = sha256(
+        dumps(survey_key, separators=(",", ":")).encode()
+    ).hexdigest()
+    if revision is not None and revision != current_revision:
+        raise HTTPException(409, "Search survey changed; restart from the first page")
     status = (
         "ore_observed"
         if ore_by_cell
@@ -129,6 +163,7 @@ def search_page(session: Session, scope: Scope, selection: SearchSelection, page
         "observed_cells": observed,
         "unobserved_cells": selection.volume - observed,
         "source": "map_observations",
+        "revision": current_revision,
         "status": status,
         "veins": [],
         "next_page": None,
