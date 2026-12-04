@@ -14,7 +14,7 @@ import { BlocksOverlay } from './MiningViewportOverlay'
 import { MiningChunkSelection } from './MiningChunkSelection'
 import type { MiningElementMode, MiningTool, MiningViewportDisplay } from './MiningViewportControls'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { IconCopy, IconPlus, IconTrash } from '@tabler/icons-react'
+import { IconCopy, IconCubePlus, IconPlus, IconTrash } from '@tabler/icons-react'
 import { MiningDraftPanel } from './MiningDraftPanel'
 import type { MiningBoxEditor } from './MiningDraftPanel'
 import { MiningJobsPanel } from './MiningJobsPanel'
@@ -110,7 +110,8 @@ type AreaDraft = { id: number; pin: PinnedMiningArea; reference: MiningDraftRefe
 )
 
 type MiningViewportMenu = { x: number; y: number; canvas: HTMLCanvasElement } & (
-  | { kind: 'add' }
+  | { kind: 'add-job' }
+  | { kind: 'add-cube'; draftId: string }
   | { kind: 'shape'; draftId: string; shapeId: string }
 )
 
@@ -407,7 +408,7 @@ function Map({
   }, [])
   const [viewportMenu, setViewportMenu] = useState<MiningViewportMenu | null>(null)
   const viewportMenuLabel =
-    viewportMenu?.kind === 'add' ? 'Viewport add menu' : 'Selected cube actions'
+    viewportMenu?.kind === 'shape' ? 'Selected cube actions' : 'Viewport add menu'
   const [gestureStatus, setGestureStatus] = useState('')
   const gesturePreview = useRef(false)
   const previewOpening = useRef(false)
@@ -669,9 +670,10 @@ function Map({
     const { lower, upper, block_types } = newMineCuboid(defaultCubeAnchor())
     stageBox({ id: newMiningId(), geometry: { kind: 'box', lower, upper }, block_types })
   }
+  const canAddCube =
+    canEditGeometry && !draft.previewOpen && activeDraft.shapes.length < MINE_LIMITS.cubes
   const addCube = (): void => {
-    if (!canEditGeometry || draft.previewOpen || previewOpening.current || gesturePreview.current)
-      return
+    if (!canAddCube || previewOpening.current || gesturePreview.current) return
     setBrushActive(false)
     setChunkActive(false)
     draft.addBox(defaultCubeAnchor())
@@ -924,9 +926,11 @@ function Map({
     onHideDraft: () => {
       if (draft.mode === 'edit' && activeDraft) changeDraftVisibility(activeDraft.id, true)
     },
-    onAddJobMenu: (point, canvas) => {
-      if (!draft.previewOpen && !previewOpening.current && !gesturePreview.current)
-        setViewportMenu({ ...point, kind: 'add', canvas })
+    onAddMenu: (point, canvas) => {
+      if (draft.previewOpen || previewOpening.current || gesturePreview.current) return
+      if (draft.mode === 'object') setViewportMenu({ ...point, kind: 'add-job', canvas })
+      else if (canEditGeometry && draft.selectedId)
+        setViewportMenu({ ...point, kind: 'add-cube', draftId: draft.selectedId, canvas })
     },
     onShapeMenu: (point, shape, canvas) =>
       setViewportMenu({
@@ -1156,10 +1160,19 @@ function Map({
                     viewportMenu.canvas.focus({ preventScroll: true })
                   }}
                 >
-                  {viewportMenu.kind === 'add' ? (
+                  {viewportMenu.kind === 'add-job' ? (
                     <DropdownMenu.Item className="explorer-view-option" onSelect={startMiningDraft}>
                       <IconPlus size={18} aria-hidden="true" />
                       Add Mining Job
+                    </DropdownMenu.Item>
+                  ) : viewportMenu.kind === 'add-cube' ? (
+                    <DropdownMenu.Item
+                      className="explorer-view-option"
+                      disabled={!canAddCube || viewportMenu.draftId !== draft.selectedId}
+                      onSelect={addCube}
+                    >
+                      <IconCubePlus size={18} aria-hidden="true" />
+                      Add Cube
                     </DropdownMenu.Item>
                   ) : (
                     <>
@@ -1208,12 +1221,7 @@ function Map({
                     onDisplayChange: setDisplay,
                     elementMode,
                     onElementModeChange: changeElementMode,
-                    onAddCube:
-                      canEditGeometry &&
-                      !draft.previewOpen &&
-                      activeDraft.shapes.length < MINE_LIMITS.cubes
-                        ? addCube
-                        : undefined,
+                    onAddCube: canAddCube ? addCube : undefined,
                     hasSelection: canTransformGeometry,
                     onTransform: canUseTransform ? (tool) => setRequestedTool({ tool }) : undefined,
                     onExtrude:

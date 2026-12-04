@@ -81,7 +81,7 @@ export type MiningViewportDraft = {
   onClearSelection: () => void
   onClearFace: () => void
   onHideDraft: () => void
-  onAddJobMenu: (point: Point, canvas: HTMLCanvasElement) => void
+  onAddMenu: (point: Point, canvas: HTMLCanvasElement) => void
   onShapeMenu: (point: Point, shape: MiningViewportShape, canvas: HTMLCanvasElement) => void
   onHistory: (direction: 'undo' | 'redo') => void
   runs?: readonly ViewportRun[]
@@ -332,21 +332,18 @@ export function useMiningViewportGestures(
     }
     const updateGuide = (transform: Transform): void => {
       const { axis, excludeAxis, kind, guide } = transform
-      const scale = kind === 'scale-shape' || kind === 'scale-face'
-      const axes = axis
-        ? viewportAxes.filter((a) => (a === axis) !== !!excludeAxis)
-        : scale
-          ? viewportAxes
-          : []
-      const directions = axes.map((axis) => ({ axis, vector: axisVector(axis) }))
-      if (!directions.length && kind === 'extrude' && guide.normal) {
-        const axis = viewportAxes.find((axis) => Math.abs(guide.normal![axis]) > 0.999)
-        setAxisGuide({ center: guide.center, directions: [{ axis, vector: guide.normal }] })
-        return
+      const { center, normal } = guide
+      if (axis) {
+        const directions = viewportAxes
+          .filter((a) => (a === axis) !== !!excludeAxis)
+          .map((axis) => ({ axis, vector: axisVector(axis) }))
+        setAxisGuide({ center, directions, plane: !!excludeAxis })
+      } else if (kind === 'extrude' && normal) {
+        const axis = viewportAxes.find((a) => Math.abs(normal[a]) > 0.999)
+        setAxisGuide({ center, directions: [{ axis, vector: normal }] })
+      } else {
+        setAxisGuide(undefined)
       }
-      setAxisGuide(
-        directions.length ? { center: guide.center, directions, plane: !!excludeAxis } : undefined
-      )
     }
     const beginTransform = (
       target: TransformTarget,
@@ -523,7 +520,7 @@ export function useMiningViewportGestures(
         stop(event)
         if (!event.repeat) {
           const bounds = canvas.getBoundingClientRect()
-          state.onAddJobMenu(
+          state.onAddMenu(
             {
               x: bounds.left + (cursor?.x ?? bounds.width / 2),
               y: bounds.top + (cursor?.y ?? bounds.height / 2)

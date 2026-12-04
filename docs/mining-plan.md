@@ -201,8 +201,8 @@ turtle code outside this iteration.
   positions; applying a preview still uses exact block coordinates.
 - During Scale, **X**, **Y**, or **Z** isolates one axis; **Shift+X/Y/Z**
   keeps that axis fixed and scales the other two. Show the active axis or
-  plane in the viewport. Extrude shows a guide along the face normal or the
-  explicitly selected axis until the gesture ends.
+  plane in the viewport. Uniform Scale needs no guide. Extrude shows a guide
+  along the face normal or the explicitly selected axis until the gesture ends.
 - Add **Duplicate** to the toolbar and the selected shape’s right-click menu.
   Select the copy, offset it by one block where possible, and record the edit
   in geometry history. In Edit Mode, **H** hides the current job; the Explorer
@@ -218,9 +218,9 @@ turtle code outside this iteration.
   undo an applied transform as one step.
   Draft geometry can extend to the world bounds. The limits for reviewing
   and submitting mining jobs still apply.
-- With the viewport focused, **Shift+A** opens a context menu with one action:
-  **Add Mining Job**. It uses the same command as the toolbar's **Mine +**
-  button and opens a new empty draft in Edit Mode.
+- With the viewport focused, **Shift+A** opens the add menu. In **Object Mode**
+  it offers **Add Mining Job**, the same action as **Mine +**. In **Edit Mode**
+  it offers **Add Cube**, the same action as the toolbar's **Add cube** button.
 
 ## First release: Mine
 

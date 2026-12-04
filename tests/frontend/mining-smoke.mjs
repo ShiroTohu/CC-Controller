@@ -1511,7 +1511,12 @@ try {
   await click("Discard preview");
   assert.equal(await evaluate(`!!${draftRow("Mining job 2")}`), false);
   assert.equal(await evaluate(`${btn("Undo last geometry edit")}.disabled`), true);
-  await click("Add cube");
+  await evaluate(`${canvas}.focus()`);
+  await key("A", "KeyA", 8);
+  const editAddMenuItems = `[...document.querySelectorAll('[aria-label="Viewport add menu"] [role="menuitem"]')].map(item => item.textContent.trim())`;
+  await wait(`${editAddMenuItems}.length > 0`);
+  assert.deepEqual(await evaluate(editAddMenuItems), ["Add Cube"]);
+  await menuItem("Add Cube");
   await text("Shapes (1)");
   await text("(-1, 62, -1) through (1, 64, 1)");
   assert.equal(await evaluate(`!!${btn("Add cube to draft")}`), false);
