@@ -1,7 +1,7 @@
 /* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute } from 'three'
+import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Vector3 } from 'three'
 import type { Group } from 'three'
 import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
 import type { MinePoint } from '../lib/mineSelection'
@@ -54,12 +54,14 @@ function Lines({
   buffer,
   color,
   order = 12,
-  opacity = 1
+  opacity = 1,
+  fog = true
 }: {
   buffer: LineBuffer
   color: string
   order?: number
   opacity?: number
+  fog?: boolean
 }): React.JSX.Element {
   const geometry = usePositions(buffer)
   const { x, y, z } = buffer.origin
@@ -77,6 +79,7 @@ function Lines({
         transparent
         depthTest={false}
         depthWrite={false}
+        fog={fog}
         toneMapped={false}
       />
     </lineSegments>
@@ -293,8 +296,11 @@ export function SelectedFaces({
 const axisColors = { x: '#ff5265', y: '#94dd55', z: '#69a2ff' }
 
 export function AxisGuide({ guide }: { guide: MiningAxisGuide }): React.JSX.Element {
-  const group = useRef<Group>(null)
+  const axes = useRef<Group>(null)
+  const planeMarker = useRef<Group>(null)
   const viewport = useThree((state) => state.viewport)
+  const cameraPosition = useMemo(() => new Vector3(), [])
+  const farCorner = useMemo(() => new Vector3(), [])
   const plane = useMemo(() => {
     const [a, b] = guide.directions.map(({ vector }) => vector.clone().multiplyScalar(0.35))
     if (!guide.plane || !a || !b) return { origin: zero, positions: [] }
@@ -311,36 +317,49 @@ export function AxisGuide({ guide }: { guide: MiningAxisGuide }): React.JSX.Elem
   }, [guide])
   const geometry = usePositions(plane)
   useFrame(({ camera }) => {
-    group.current?.scale.setScalar(viewport.getCurrentViewport(camera, guide.center).height * 0.28)
+    camera.getWorldPosition(cameraPosition)
+    farCorner.set(1, 1, 1).unproject(camera)
+    // Extend past the visible world in both directions and let the camera clip the lines.
+    axes.current?.scale.setScalar(
+      cameraPosition.distanceTo(guide.center) + cameraPosition.distanceTo(farCorner)
+    )
+    planeMarker.current?.scale.setScalar(
+      viewport.getCurrentViewport(camera, guide.center).height * 0.28
+    )
   })
   return (
-    <group ref={group} position={guide.center} name="Mining transform guide">
+    <group position={guide.center} name="Mining transform guide">
       {guide.plane && (
-        <mesh geometry={geometry} renderOrder={16} raycast={ignoreRaycast}>
-          <meshBasicMaterial
-            color={previewColor}
-            opacity={0.15}
-            transparent
-            side={DoubleSide}
-            forceSinglePass
-            depthTest={false}
-            depthWrite={false}
-            toneMapped={false}
-          />
-        </mesh>
+        <group ref={planeMarker}>
+          <mesh geometry={geometry} renderOrder={16} raycast={ignoreRaycast}>
+            <meshBasicMaterial
+              color={previewColor}
+              opacity={0.15}
+              transparent
+              side={DoubleSide}
+              forceSinglePass
+              depthTest={false}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+        </group>
       )}
-      {guide.directions.map(({ axis, vector }) => (
-        <Lines
-          key={axis ?? 'normal'}
-          buffer={{
-            origin: zero,
-            positions: [...vector.clone().negate().toArray(), ...vector.toArray()]
-          }}
-          color={axis ? axisColors[axis] : previewColor}
-          order={17}
-          opacity={0.9}
-        />
-      ))}
+      <group ref={axes}>
+        {guide.directions.map(({ axis, vector }) => (
+          <Lines
+            key={axis ?? 'normal'}
+            buffer={{
+              origin: zero,
+              positions: [...vector.clone().negate().toArray(), ...vector.toArray()]
+            }}
+            color={axis ? axisColors[axis] : previewColor}
+            order={17}
+            opacity={0.9}
+            fog={false}
+          />
+        ))}
+      </group>
     </group>
   )
 }
