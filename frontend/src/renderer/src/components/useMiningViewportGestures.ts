@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { Vector2 } from 'three'
 import type { Camera, Object3D, Vector3 } from 'three'
+import type { createBlockPicker } from '../lib/blockPicking'
 import {
   createMiningProjection,
   axisVector,
@@ -76,6 +78,7 @@ export type MiningViewportDraft = {
   requestedTool: { tool: MiningTool } | null
   showOpenBoundaries: boolean
   onSelect: (draftId: string, shapeId: string, face?: number, enterEdit?: boolean) => void
+  onClearSelection: () => void
   onClearFace: () => void
   onHideDraft: () => void
   onAddJobMenu: (point: Point, canvas: HTMLCanvasElement) => void
@@ -119,7 +122,8 @@ export function useMiningViewportGestures(
   canvas: HTMLCanvasElement,
   getScene: () => { camera: Camera; scene: Object3D },
   draft: MiningViewportDraft,
-  shape: MiningViewportShape | undefined
+  shape: MiningViewportShape | undefined,
+  pickBlock: ReturnType<typeof createBlockPicker>
 ): { preview?: GesturePreview; hover?: FacePick; axisGuide?: MiningAxisGuide } {
   const { scopeKey, draftId, mode, elementMode, brushActive, chunkActive, loopCutActive } = draft
   const shapeId = shape?.id
@@ -202,12 +206,17 @@ export function useMiningViewportGestures(
       }
       return nearest
     }
-    const pickSelectable = (point: Point): FacePick | undefined => {
+    const pickSelectable = (
+      point: Point,
+      checkTurtlesOnMiss = false
+    ): FacePick | 'turtle' | undefined => {
       const view = projection()
       const hit = pick(point, view)
-      if (!hit || edit) return hit
+      if (edit || (!hit && !checkTurtlesOnMiss)) return hit
       const { scene, camera } = getScene()
-      return turtlePrecedesMiningShape(scene, camera, view, point, hit.distance) ? undefined : hit
+      return turtlePrecedesMiningShape(scene, camera, view, point, hit?.distance ?? Infinity)
+        ? 'turtle'
+        : hit
     }
     const clearHover = (): void => {
       if (!loop && !transform) {
@@ -356,7 +365,10 @@ export function useMiningViewportGestures(
       frame = 0
       if (loop) updateCut()
       else if (transform) updateTransform()
-      else if (!otherTool && cursor) showHover(pickSelectable(cursor))
+      else if (!otherTool && cursor) {
+        const hit = pickSelectable(cursor)
+        showHover(hit === 'turtle' ? undefined : hit)
+      }
     }
     const startCut = (): boolean => {
       if (
@@ -422,8 +434,16 @@ export function useMiningViewportGestures(
       const start = clickStart
       clickStart = undefined
       if (Math.hypot(point.x - start.x, point.y - start.y) > 4) return
-      const hit = pickSelectable(point)
-      if (!hit) return
+      const hit = pickSelectable(point, true)
+      if (hit === 'turtle') return
+      if (!hit) {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+        const { width, height } = canvas.getBoundingClientRect()
+        const pointer = new Vector2((2 * point.x) / width - 1, 1 - (2 * point.y) / height)
+        const { scene, camera } = getScene()
+        if (!pickBlock(scene, camera, pointer)) latest.current.draft.onClearSelection()
+        return
+      }
       stop(event)
       latest.current.draft.onSelect(
         hit.shape.draftId,
@@ -434,7 +454,7 @@ export function useMiningViewportGestures(
     const doubleClick = (event: MouseEvent): void => {
       if (edit || event.target !== canvas || event.button !== 0) return
       const hit = pickSelectable(position(event))
-      if (!hit) return
+      if (!hit || hit === 'turtle') return
       stop(event)
       latest.current.draft.onSelect(
         hit.shape.draftId,
@@ -670,6 +690,7 @@ export function useMiningViewportGestures(
     getScene,
     hasBoxPreview,
     mode,
+    pickBlock,
     scopeKey,
     shapeId
   ])

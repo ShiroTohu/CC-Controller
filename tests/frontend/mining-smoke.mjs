@@ -686,6 +686,17 @@ try {
   await clickExplorerRow(deviceRow(9));
   await clickExplorerRow(jobRow(202), 8);
   await text("2 confirmed jobs selected");
+  const emptyViewport = [20, 16, -20];
+  await brush(emptyViewport, [26, 16, -20]);
+  await brush(emptyViewport, emptyViewport, 2);
+  assert.equal(await evaluate(`${deviceRow(9)}.getAttribute('aria-selected')`), "true");
+  assert.equal(await evaluate(`${jobRow(202)}.getAttribute('aria-selected')`), "true");
+  await brush(emptyViewport);
+  await wait(`!${explorerTree}.querySelector('[aria-selected="true"]')`);
+  await wait(`!${railMining}`);
+  await clickExplorerRow(deviceRow(9));
+  await clickExplorerRow(jobRow(202), 8);
+  await text("2 confirmed jobs selected");
   const selectedJobs = () => evaluate(`[...${explorerTree}.querySelectorAll('[data-mining-job-id][aria-selected=true]')].map(row => Number(row.dataset.miningJobId))`);
   const bulk = `document.querySelector('[aria-label="Selected mining job actions"]')`;
   const bulkActions = () => evaluate(`[...${bulk}.querySelectorAll('button')].map(button => button.textContent.trim())`);
@@ -1653,6 +1664,12 @@ try {
   await wait(`${canvas}.getAttribute('data-mining-gesture') === 'move'`);
   await key("Escape", "Escape");
   await wait(`!${canvas}.hasAttribute('data-mining-gesture')`);
+  await wait(`${draftRow("Mining job 2")}.getAttribute('aria-disabled') === 'false'`);
+  await brush(emptyViewport);
+  await mode("object");
+  await wait(`${draftRow("Mining job 2")}.getAttribute('aria-selected') === 'false'`);
+  await brush([-11, 1.5, 9]);
+  await wait(`${draftRow("Mining job 2")}.getAttribute('aria-selected') === 'true'`);
   await click("Cursor");
   await mode("object");
 

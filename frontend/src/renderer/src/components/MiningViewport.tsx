@@ -159,7 +159,7 @@ export function MiningViewport({
   return (
     <group aria-label="Mining preview">
       {draft ? (
-        <DraftViewport draft={draft} canvas={canvas} getScene={get} />
+        <DraftViewport draft={draft} canvas={canvas} getScene={get} pickBlock={pick} />
       ) : (
         <>
           {selection.cuboids?.map((cube, index) =>
@@ -181,11 +181,13 @@ export function MiningViewport({
 function DraftViewport({
   draft,
   canvas,
-  getScene
+  getScene,
+  pickBlock
 }: {
   draft: MiningViewportDraft
   canvas: HTMLCanvasElement
   getScene: Parameters<typeof useMiningViewportGestures>[1]
+  pickBlock: ReturnType<typeof createBlockPicker>
 }): React.JSX.Element {
   const activeShape = draft.shapes.find(
     ({ id, draftId }) => id === draft.activeShapeId && draftId === draft.draftId
@@ -194,7 +196,8 @@ function DraftViewport({
     canvas,
     getScene,
     draft,
-    activeShape
+    activeShape,
+    pickBlock
   )
   const edit = draft.mode === 'edit'
   const replacedShapeId = draft.boxPreview?.replacesShapeId ?? preview?.replacesShapeId

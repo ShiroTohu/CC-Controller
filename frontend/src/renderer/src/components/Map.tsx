@@ -911,6 +911,15 @@ function Map({
         setTool('mine')
       } else draft.setEditorSelection(picked)
     },
+    onClearSelection: () => {
+      if (draft.previewOpen || previewOpening.current || gesturePreview.current) return
+      if (draft.mode === 'edit' && !canLeaveEdit()) return
+      if (selection.ids.length) selection.selectMany([])
+      if (activeDraft || selectedMining.length) {
+        selectMiningRows([])
+        if (miningTool) setTool('cursor')
+      }
+    },
     onClearFace: () => draft.setEditorSelection({ shapeId: activeShape?.id ?? null }),
     onHideDraft: () => {
       if (draft.mode === 'edit' && activeDraft) changeDraftVisibility(activeDraft.id, true)
