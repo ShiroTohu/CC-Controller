@@ -1,5 +1,5 @@
-import { Matrix4, Raycaster, Vector2, Vector3, Vector4 } from 'three'
-import type { Camera, Ray } from 'three'
+import { Matrix4, Plane, Raycaster, Vector2, Vector3, Vector4 } from 'three'
+import type { Camera, Mesh, Object3D, Ray } from 'three'
 import { setCameraRay } from './cameraRay.ts'
 import { MINE_AXES, validMinePoint } from './mineSelection.ts'
 import type { MinePoint } from './mineSelection'
@@ -90,6 +90,50 @@ function nearestSurface(
     }
   }
   return nearest
+}
+
+export function pickMiningSurface(
+  surface: ViewportMeshSurface,
+  projection: MiningProjection,
+  pointer: Pointer
+): { face: number; distance: number } | undefined {
+  return nearestSurface(
+    projection.ray(pointer),
+    surface.mesh.vertices.map(gridToWorld),
+    surface.faces,
+    projection
+  )
+}
+
+/** Keep the normal turtle click path when an interactive model is in front of the draft. */
+export function turtlePrecedesMiningShape(
+  scene: Object3D,
+  camera: Camera,
+  projection: MiningProjection,
+  pointer: Pointer,
+  distance: number
+): boolean {
+  scene.updateMatrixWorld()
+  const raycaster = new Raycaster()
+  raycaster.ray.copy(projection.ray(pointer))
+  raycaster.layers.mask = camera.layers.mask
+  raycaster.far = distance
+  const meshes: Mesh[] = []
+  scene.traverseVisible((object) => {
+    if (object.userData.viewportKind !== 'turtle' || !object.userData.interactive) return
+    object.traverseVisible((child) => {
+      const mesh = child as Mesh
+      if (mesh.isMesh) meshes.push(mesh)
+    })
+  })
+  return raycaster.intersectObjects(meshes, false).some(({ point, object, face }) => {
+    const material = (object as Mesh).material
+    const visible = Array.isArray(material)
+      ? material[face?.materialIndex ?? 0]?.visible
+      : material.visible
+    const clip = projection.clip(point)
+    return visible && Math.abs(clip.z) <= clip.w
+  })
 }
 
 /** Clip in homogeneous space so edges crossing the near plane keep their visible portion. */
@@ -190,6 +234,11 @@ export function axisVector(axis: ViewportAxis): Vector3 {
   return vector
 }
 
+function snapToGrid({ x, y, z }: Vector3): MinePoint {
+  const snap = (value: number): number => Math.sign(value) * Math.round(Math.abs(value)) || 0
+  return { x: snap(x), y: snap(y), z: snap(z) }
+}
+
 type ExtrusionGuide = { center: Vector3; normal?: Vector3 }
 
 export function extrusionGuide(
@@ -250,8 +299,24 @@ export function snappedExtrusion(
   }
   const scale = projected.lengthSq() < 1e-6 ? 0 : delta.dot(projected) / projected.lengthSq()
   const result = direction ? direction.clone().multiplyScalar(scale) : new Vector3()
-  const snap = (value: number): number => Math.sign(value) * Math.round(Math.abs(value)) || 0
-  return { x: snap(result.x), y: snap(result.y), z: snap(result.z) }
+  return snapToGrid(result)
+}
+
+/** Grab in the plane of the screen at the selected shape's depth. */
+export function snappedShapeMove(
+  projection: MiningProjection,
+  camera: Camera,
+  center: Vector3,
+  start: Pointer,
+  cursor: Pointer
+): MinePoint {
+  const plane = new Plane().setFromNormalAndCoplanarPoint(
+    camera.getWorldDirection(new Vector3()),
+    center
+  )
+  const from = projection.ray(start).intersectPlane(plane, new Vector3())
+  const to = projection.ray(cursor).intersectPlane(plane, new Vector3())
+  return snapToGrid(from && to ? to.sub(from) : new Vector3())
 }
 
 type MaskLineBuffer = { origin: MinePoint; positions: number[] }

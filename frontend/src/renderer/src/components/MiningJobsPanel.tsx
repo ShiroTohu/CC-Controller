@@ -7,6 +7,7 @@ import type {
   MiningConfirmation,
   MiningConfirmed,
   MiningDraftForReview,
+  MiningJob,
   QuarryEntry,
   useMiningJobs
 } from '../hooks/useMiningJobs'
@@ -23,6 +24,7 @@ import {
 } from '../lib/mineSelection'
 import type { MinePoint, MineSelection } from '../lib/mineSelection'
 import type { ComputerData } from '../lib/worldState'
+import { commonMiningActions, miningActionLabels } from '../lib/miningJobActions'
 
 const turtleName = (computer: ComputerData | undefined, id: number): string =>
   computer ? `${deviceName(computer)} (#${id})` : `Turtle #${id}`
@@ -58,6 +60,7 @@ function TurtleReadiness({
 
 export function MiningJobsPanel({
   service,
+  selectedJobs,
   draft,
   blocks,
   turtles,
@@ -70,6 +73,7 @@ export function MiningJobsPanel({
   onConfirmed
 }: {
   service: ReturnType<typeof useMiningJobs>
+  selectedJobs: readonly MiningJob[]
   draft?: MiningDraftForReview
   blocks: BlockData[]
   turtles: ComputerData[]
@@ -116,7 +120,6 @@ export function MiningJobsPanel({
       : mineError)
   const previewOpen = !!draft?.previewOpen
   const {
-    jobs,
     candidates,
     jobError,
     candidateError,
@@ -169,7 +172,22 @@ export function MiningJobsPanel({
       onConfirmed?.(result)
     }
   }
-  const sortedJobs = useMemo(() => (jobs ?? []).slice().sort((a, b) => b.id - a.id), [jobs])
+  const actions = commonMiningActions(selectedJobs)
+  const controls = selectedJobs.length > 0 && (
+    <div className="mining-actions">
+      {actions.map((action) => (
+        <button
+          key={action}
+          type="button"
+          disabled={pending || !!jobError}
+          onClick={() => void control(selectedJobs, action)}
+        >
+          {miningActionLabels[action]}
+        </button>
+      ))}
+      {selectedJobs.length > 1 && !actions.length && <p>No common mining actions.</p>}
+    </div>
+  )
   useEffect(() => {
     if (review) reviewElement.current?.focus()
   }, [review])
@@ -333,15 +351,21 @@ export function MiningJobsPanel({
         </button>
         {pending && <span role="status">Waiting for the server…</span>}
       </div>
-      {actionError && <p role="alert">{actionError}</p>}
+      {actionError && (
+        <p role="alert" style={{ whiteSpace: 'pre-line' }}>
+          {actionError}
+        </p>
+      )}
       {jobError && <p role="alert">Could not refresh mining jobs: {jobError}</p>}
-      {jobs === null && !jobError && <p>Loading mining jobs…</p>}
-      {jobs?.length === 0 && <p>No mining jobs in this world and dimension.</p>}
-      {sortedJobs.map((job) => {
+      {selectedJobs.length > 1 && (
+        <section aria-label="Selected mining job actions">
+          <strong>{selectedJobs.length} confirmed jobs selected</strong>
+          {controls}
+        </section>
+      )}
+      {selectedJobs.map((job) => {
         const device = turtles.find((row) => row.id === job.computer_id)
         const state = job.status.toLowerCase()
-        const running = state === 'running'
-        const canResume = state === 'paused' || state === 'servicing'
         return (
           <article
             key={job.id}
@@ -365,24 +389,7 @@ export function MiningJobsPanel({
               <summary>Fuel, inventory and gear</summary>
               <TurtleReadiness computer={device} live={live && !!device?.online} />
             </details>
-            {(running || canResume) && (
-              <div className="mining-actions">
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => void control(job, running ? 'pause' : 'resume')}
-                >
-                  {running ? 'Pause' : 'Resume'}
-                </button>
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => void control(job, 'cancel')}
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
+            {selectedJobs.length === 1 && controls}
             {(state === 'paused' || state === 'cancelling') && (
               <MiningRecoveryControls
                 key={`${scope}:${job.id}:${state}:${job.reason}`}

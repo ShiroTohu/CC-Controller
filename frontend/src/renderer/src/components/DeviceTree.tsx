@@ -1,11 +1,19 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { Tree } from 'react-arborist'
 import type { NodeRendererProps, RowRendererProps, TreeApi } from 'react-arborist'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import type { ExplorerFolder } from '../hooks/useExplorerFolders'
-import { IconFolder, IconTerminal2, IconPencil, IconTrash } from '@tabler/icons-react'
+import { IconFolder, IconTerminal2, IconPencil, IconPick, IconTrash } from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
 
 import {
@@ -13,7 +21,8 @@ import {
   deviceName,
   deviceType,
   connectionDescription,
-  deviceMatchesSearch
+  deviceMatchesSearch,
+  matchesExplorerName
 } from '../lib/devicePresentation'
 
 type DeviceNode = {
@@ -21,6 +30,7 @@ type DeviceNode = {
   name: string
   computer?: ComputerData
   folder?: ExplorerFolder
+  mining?: MiningExplorerRow
   deviceCount?: number
   children?: DeviceNode[]
 }
@@ -34,10 +44,24 @@ export type FolderActions = {
   cancel: () => void
   remove: (folder: ExplorerFolder) => void
 }
+export type MiningExplorerRow = {
+  key: string
+  name: string
+  removable: boolean
+} & ({ kind: 'draft'; id: string; disabled: boolean } | { kind: 'job'; id: number })
+
+export type MiningExplorerSelection = {
+  rows: readonly MiningExplorerRow[]
+  selectedKeys: readonly string[]
+  selectedRemovableRows: readonly MiningExplorerRow[]
+  onChange: (keys: string[], deviceIds: number[]) => boolean
+  onRemove: (keys: readonly string[]) => void
+}
 const DeviceTreeContext = createContext<{
   status: StreamStatus
   onFocus: (computer: ComputerData) => void
   folderActions?: FolderActions
+  mining?: MiningExplorerSelection
 }>({ status: 'connecting', onFocus: () => {} })
 
 function DeviceRow({
@@ -46,31 +70,53 @@ function DeviceRow({
   innerRef,
   children
 }: RowRendererProps<DeviceNode>): React.JSX.Element {
-  const { status, onFocus, folderActions } = useContext(DeviceTreeContext)
+  const { status, onFocus, folderActions, mining } = useContext(DeviceTreeContext)
   const editingFromMenu = useRef(false)
+  const treeAfterMiningRemoval = useRef<HTMLElement | null>(null)
   const computer = node.data.computer
   const folder = node.data.folder
-  const root = !computer && !folder
+  const row = node.data.mining
+  const draft = row?.kind === 'draft' ? row : undefined
+  const root = !computer && !folder && !row
+  const menuEnabled = row
+    ? row.removable
+    : !!folder && !!folderActions && !folderActions.editing && !folderActions.busy
+  const miningRemoval =
+    row && mining?.selectedKeys.includes(row.key)
+      ? mining.selectedRemovableRows.filter(({ kind }) => kind === row.kind)
+      : []
+  const removalCount = miningRemoval.length || 1
+  const removalLabel =
+    row?.kind === 'draft'
+      ? removalCount === 1
+        ? 'Delete Draft'
+        : `Delete ${removalCount} Drafts`
+      : removalCount === 1
+        ? 'Remove Completed Job'
+        : `Remove ${removalCount} Completed Jobs`
   return (
     <ContextMenu.Root>
-      <ContextMenu.Trigger
-        asChild
-        disabled={!folder || !folderActions || !!folderActions.editing || folderActions.busy}
-      >
+      <ContextMenu.Trigger asChild disabled={!menuEnabled}>
         <div
           {...attrs}
           style={{ ...attrs.style, minWidth: 0 }}
           ref={innerRef}
+          id={row ? node.id : undefined}
           className={`device-tree-row ${root ? 'device-tree-root' : `device-row-${node.rowIndex !== null && node.rowIndex % 2 === 0 ? 'dark' : 'light'}`} ${node.isFocused ? 'focused' : ''} ${node.willReceiveDrop ? 'device-drop-target' : ''} ${node.isDragging ? 'device-dragging' : ''}`}
           data-device-id={computer?.id}
           data-device-root={root ? true : undefined}
           data-explorer-folder-id={folder?.id}
+          data-mining-draft-id={draft?.id}
+          data-mining-job-id={row?.kind === 'job' ? row.id : undefined}
+          aria-disabled={draft?.disabled}
           aria-label={
             computer
               ? `${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connectionDescription(computer, status)}`
               : folder
                 ? `Folder ${folder.name}`
-                : 'Devices'
+                : draft
+                  ? `${node.data.name}, mining draft`
+                  : (row?.name ?? 'Devices')
           }
           aria-expanded={node.isInternal ? node.isOpen : undefined}
           title={
@@ -78,7 +124,9 @@ function DeviceRow({
               ? `${deviceName(computer)}${computer.type === 'turtle' ? ' — Double-click to focus' : ''}`
               : folder
                 ? `${folder.name} — Folder`
-                : 'Expand or collapse devices'
+                : draft
+                  ? `${node.data.name} — Mining draft`
+                  : (row?.name ?? 'Expand or collapse devices')
           }
           onFocus={(event) => {
             event.stopPropagation()
@@ -88,15 +136,18 @@ function DeviceRow({
           }}
           onClick={(event) => {
             if ((event.target as HTMLElement).closest('input')) return
-            if (computer) node.handleClick(event)
-            else {
+            if (computer || row) {
+              if (draft?.disabled) return
+              if (row && event.shiftKey && !node.tree.mostRecentNode) node.select()
+              else node.handleClick(event)
+            } else {
               node.focus()
               node.toggle()
             }
           }}
           onMouseDown={(event) => {
             // Preserve selection for modifier-click without cancelling native drag start.
-            if (computer && (event.ctrlKey || event.metaKey || event.shiftKey))
+            if ((computer || row) && (event.ctrlKey || event.metaKey || event.shiftKey))
               event.preventDefault()
           }}
           onDoubleClick={() => {
@@ -104,10 +155,7 @@ function DeviceRow({
           }}
           onKeyDown={(event) => {
             if (
-              folder &&
-              folderActions &&
-              !folderActions.busy &&
-              !folderActions.editing &&
+              menuEnabled &&
               (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))
             ) {
               event.preventDefault()
@@ -131,6 +179,38 @@ function DeviceRow({
           {children}
         </div>
       </ContextMenu.Trigger>
+      {row?.removable && mining && (
+        <ContextMenu.Portal>
+          <ContextMenu.Content
+            className="explorer-view-menu"
+            aria-label={`${draft ? 'Draft' : 'Completed'} ${node.data.name}`}
+            onKeyDown={(event) => event.stopPropagation()}
+            onCloseAutoFocus={(event) => {
+              const tree = treeAfterMiningRemoval.current
+              treeAfterMiningRemoval.current = null
+              if (!tree?.isConnected) return
+              event.preventDefault()
+              // Let Arborist focus its container without selecting a different device.
+              tree.focus({ preventScroll: true })
+            }}
+          >
+            <ContextMenu.Item
+              className="explorer-view-option"
+              onSelect={() => {
+                const element = document.getElementById(node.id)
+                treeAfterMiningRemoval.current =
+                  element?.closest<HTMLElement>('[role="tree"]') ?? null
+                mining.onRemove(
+                  miningRemoval.length ? miningRemoval.map(({ key }) => key) : [row.key]
+                )
+              }}
+            >
+              <IconTrash size={18} aria-hidden="true" />
+              <span>{removalLabel}</span>
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      )}
       {folder && folderActions && (
         <ContextMenu.Portal>
           <ContextMenu.Content
@@ -217,6 +297,15 @@ function DeviceNodeContent({
   const indent =
     typeof style.paddingLeft === 'number' ? `${style.paddingLeft}px` : style.paddingLeft || '0px'
   const contentStyle = { ...style, paddingLeft: `calc(${indent} + 12px)` }
+  if (node.data.mining)
+    return (
+      <div className="device-tree-item" style={contentStyle}>
+        <span className="device-icon-label">
+          <IconPick className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+        </span>
+        <span className="device-tree-name">{node.data.name}</span>
+      </div>
+    )
   if (!computer)
     return (
       <div className="device-tree-root-row" style={contentStyle}>
@@ -266,6 +355,7 @@ export function DeviceTree({
   onFocus,
   search = '',
   folders = [],
+  mining,
   folderActions,
   onMove
 }: {
@@ -278,6 +368,7 @@ export function DeviceTree({
   onFocus: (computer: ComputerData) => void
   search?: string
   folders?: ExplorerFolder[]
+  mining?: MiningExplorerSelection
   folderActions?: FolderActions
   onMove?: (computerIds: number[], folderId: number | null) => Promise<void>
 }): React.JSX.Element {
@@ -285,15 +376,16 @@ export function DeviceTree({
   const tree = useRef<TreeApi<DeviceNode>>(null)
   const [height, setHeight] = useState(EXPLORER_ROW_HEIGHT)
   const syncing = useRef(false)
+  const ready = useRef(false)
+  const previousKeyboardFocus = useRef<string | null>(null)
   const ids = selectedIds ?? (selectedId === null ? [] : [selectedId])
-  const selectedKey = ids
-    .slice()
-    .sort((a, b) => a - b)
-    .join(',')
-  useLayoutEffect(() => {
+  const wanted = [
+    ...ids.filter((id) => computers.some((computer) => computer.id === id)).map(String),
+    ...(mining?.selectedKeys ?? [])
+  ]
+  const syncSelection = (): void => {
     const api = tree.current
     if (!api) return
-    const wanted = ids.filter((id) => computers.some((computer) => computer.id === id)).map(String)
     if (wanted.length === api.selectedIds.size && wanted.every((id) => api.selectedIds.has(id)))
       return
     syncing.current = true
@@ -303,9 +395,16 @@ export function DeviceTree({
       mostRecent: wanted.at(-1) ?? null
     })
     syncing.current = false
-    // The canonical key tracks selection independently of array identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedKey, computers])
+  }
+  useEffect(() => {
+    // Arborist clears its internal selection on mount. Restore the app's
+    // selection afterwards, without treating that initialization as a user click.
+    syncSelection()
+    ready.current = true
+    return () => {
+      ready.current = false
+    }
+  })
   const editingFolderId = folderActions?.editing?.id
   useLayoutEffect(() => {
     if (editingFolderId !== undefined) {
@@ -321,6 +420,7 @@ export function DeviceTree({
     measure()
     return () => observer.disconnect()
   }, [])
+  const miningRows = mining?.rows
   const data = useMemo<DeviceNode[]>(() => {
     const assigned = new Map<number, number>()
     for (const folder of folders)
@@ -344,27 +444,30 @@ export function DeviceTree({
           })),
           ...devices.filter((node) => !assigned.has(node.computer.id))
         ]
-      }
+      },
+      ...(miningRows ?? []).map((row) => ({
+        id: row.key,
+        name: row.name,
+        mining: row
+      }))
     ]
-  }, [computers, folders])
+  }, [computers, folders, miningRows])
   const context = useMemo(
-    () => ({ status, onFocus, folderActions }),
-    [status, onFocus, folderActions]
+    () => ({ status, onFocus, folderActions, mining }),
+    [status, onFocus, folderActions, mining]
   )
   const hasMatches =
     computers.some((computer) => deviceMatchesSearch(computer, search)) ||
-    folders.some((folder) =>
-      search
-        .trim()
-        .toLowerCase()
-        .split(/\s+/)
-        .every((term) => folder.name.toLowerCase().includes(term))
-    )
+    folders.some((folder) => matchesExplorerName(folder.name, search)) ||
+    miningRows?.some((row) => matchesExplorerName(row.name, search))
+  const hasMining = !!miningRows?.length
   return (
     <DeviceTreeContext.Provider value={context}>
-      {(computers.length > 0 || folders.length > 0) && !hasMatches && (
+      {(computers.length > 0 || folders.length > 0 || hasMining) && !hasMatches && (
         <p className="device-tree-empty" role="status">
-          No devices match your search.
+          {hasMining
+            ? 'No devices or mining jobs match your search.'
+            : 'No devices match your search.'}
         </p>
       )}
       <div
@@ -381,6 +484,7 @@ export function DeviceTree({
           }
         }}
         onKeyDownCapture={(event) => {
+          previousKeyboardFocus.current = tree.current?.focusedNode?.id ?? null
           if ((event.target as HTMLElement).closest('input')) return
           // Keep Enter as selection/toggle, never rename or move the map camera.
           if (
@@ -389,7 +493,7 @@ export function DeviceTree({
           )
             return
           const row = (event.target as HTMLElement).closest<HTMLElement>(
-            '[data-device-id], [data-device-root], [data-explorer-folder-id]'
+            '[data-device-id], [data-device-root], [data-explorer-folder-id], [data-mining-draft-id], [data-mining-job-id]'
           )
           if (row) {
             event.preventDefault()
@@ -404,6 +508,14 @@ export function DeviceTree({
             )
           }
         }}
+        onKeyDown={(event) => {
+          // Preserve device selection on keyboard navigation. Mining rows can be
+          // focused without changing selection so their context menus remain usable.
+          if (!hasMining || event.shiftKey || event.metaKey || event.ctrlKey) return
+          const next = tree.current?.focusedNode
+          if (next?.data.computer && next.id !== previousKeyboardFocus.current)
+            next.tree.select(next, { focus: false })
+        }}
       >
         <Tree<DeviceNode>
           ref={tree}
@@ -414,24 +526,24 @@ export function DeviceTree({
           indent={18}
           overscanCount={4}
           className="device-tree"
-          aria-label="Enrolled devices"
+          aria-label={hasMining ? 'Devices and mining jobs' : 'Enrolled devices'}
           searchTerm={search.trim()}
           searchMatch={(node, term) =>
             node.data.computer
               ? deviceMatchesSearch(node.data.computer, term)
-              : Boolean(
-                  node.data.folder &&
-                    term
-                      .trim()
-                      .toLowerCase()
-                      .split(/\s+/)
-                      .every((word) => node.data.name.toLowerCase().includes(word))
-                )
+              : !!(node.data.folder || node.data.mining) &&
+                matchesExplorerName(node.data.name, term)
           }
-          selectionFollowsFocus
-          disableMultiSelection={!onSelectionChange}
+          selectionFollowsFocus={!hasMining}
+          disableMultiSelection={!onSelectionChange && !mining}
           disableDeselectOnClick
-          disableSelect={(node) => !node.computer}
+          disableSelect={(node) =>
+            !node.computer &&
+            (!node.mining ||
+              (node.mining.kind === 'draft' &&
+                node.mining.disabled &&
+                !mining?.selectedKeys.includes(node.id)))
+          }
           disableEdit
           disableDrag={(node) =>
             !onMove || !node.computer || !!folderActions?.busy || !!folderActions?.editing
@@ -444,9 +556,7 @@ export function DeviceTree({
               parentNode.id === 'devices' ||
               (parentNode.data.folder && parentNode.data.folder.id > 0)
             ) ||
-            !dragNodes.length ||
-            dragNodes.some((node) => !node.data.computer) ||
-            dragNodes.every((node) => node.parent?.id === parentNode.id)
+            !dragNodes.some((node) => node.data.computer && node.parent?.id !== parentNode.id)
           }
           onMove={async ({ dragNodes, parentNode }) => {
             if (!onMove || !parentNode) return
@@ -458,12 +568,16 @@ export function DeviceTree({
           }}
           renderRow={DeviceRow}
           onSelect={(nodes) => {
-            if (syncing.current) return
-            if (onSelectionChange) {
-              const current = [...(tree.current?.selectedIds ?? [])]
-                .map(Number)
-                .filter((id) => computers.some((computer) => computer.id === id))
-              onSelectionChange(current)
+            if (!ready.current || syncing.current) return
+            const selected = tree.current?.selectedIds
+            const deviceIds = computers
+              .filter(({ id }) => selected?.has(String(id)))
+              .map(({ id }) => id)
+            if (mining) {
+              const keys = mining.rows.filter(({ key }) => selected?.has(key)).map(({ key }) => key)
+              if (!mining.onChange(keys, deviceIds)) syncSelection()
+            } else if (onSelectionChange) {
+              onSelectionChange(deviceIds)
             } else {
               const computer = nodes[0]?.data.computer
               if (computer) onSelect(computer.id)

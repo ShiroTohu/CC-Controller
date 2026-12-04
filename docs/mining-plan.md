@@ -15,7 +15,9 @@ contracts, and implementation defaults.
 - **Cube overlays:** Draw mining cubes with a red outline and a translucent red
   fill. Add parallel diagonal hatch lines in the same red as the outline.
   Use a single direction, not crosshatching, and keep the terrain inside legible.
-- **Contextual mining tools:** Keep **Mine** available on the viewport toolbar.
+- **Contextual mining tools:** Click **Mine** on the viewport toolbar to start
+  a fresh draft with a 3×3×3 cube at the camera target and enter Edit Mode.
+  Open **Mining** in the device panel to work with existing drafts.
   In Mine's **Edit Mode**, show a red tool group with **Add cube**, **Scale**,
   and **Loop Cut**, like the contextual turtle controls. Hide that group in
   Object Mode and outside Mine.
@@ -49,9 +51,10 @@ targets:
   coordinates in the same draft. Use the vertex, edge, and face selection
   modes for extrusion.
 
-Put an **Object Mode / Edit Mode** dropdown above the viewport's vertical tool
-rail, with the current mode shown. **Tab** switches modes when the Mine
-viewport has focus; leave normal Tab navigation in forms and panels alone.
+The compact **Object Mode / Edit Mode** dropdown is above the viewport's
+vertical tool rail, beside the element selector in Edit Mode. **Tab** switches
+modes when the Mine viewport has focus; leave normal Tab navigation in forms
+and panels alone.
 Going from Object to Edit with one visible editable mining job selects that
 job. With two or more, use the last selected visible job. If there is no
 eligible remembered job, leave Edit Mode without an active draft until the
@@ -62,8 +65,9 @@ remain separate.
 
 ### Extrusion
 
-In Edit Mode, switch between **Vertex select**, **Edge select**, and **Face
-select**. Select an element and press **E** to preview an extrusion. While
+In Edit Mode, choose **Vertex**, **Edge**, or **Face** next to the mode dropdown.
+Hover over a face on the active shape to highlight it, then click to select
+it. Press **E** to preview an extrusion of the selected element. While
 extruding, press **X**, **Y**, or **Z** to constrain movement to that world axis.
 Snap vertex positions and movement to the block grid. A face can extend its
 full footprint. When extruding an edge, the faces attached to it stretch with
@@ -103,6 +107,98 @@ Search surveys those volumes; Quarry keeps its top-down sweep. Retire the
 standalone **Chunk select** tool once both new entry points are usable. An
 optional **Snap to chunk boundaries** control could preserve exact 16×16
 alignment if it proves useful in practice.
+
+## Next mining viewport improvements
+
+Design notes from the preview review. These changes are planned for a
+frontend-only iteration in the simulated preview. Make the viewport,
+selection, and editing interactions work locally so they can be tried in
+the browser. Leave mining APIs, server-side job behavior, and Minecraft
+turtle code outside this iteration.
+
+- **Start with an empty draft.** **Mine** enters Edit Mode without placing a
+  default cube. A plus badge on the lower right of its toolbar icon marks
+  it as the action for adding a job. Keep the draft out of the Device
+  Explorer until the user adds their first cube. A cube preview on its
+  own does not count.
+- **Allow multiple shapes per job.** The toolbar's **Add Cube** places an
+  editable cube immediately at the camera target. The Mining panel's
+  **New cube preview** still lets the user set exact bounds first. Each cube
+  remains a distinct shape when resized, moved, or extruded.
+- **Offer Face Select and Cube Select in Edit Mode.** Face Select picks a
+  face to move or extrude. Cube Select picks an entire shape, including
+  after it's been extruded. Leave Edge and Vertex modes out for now.
+- **Loop Cut subdivides the selected shape.** A cut adds editable faces
+  without creating a separate shape or changing which blocks it covers.
+- **Group the mining edit tools.** Move tools such as **Extrude** slightly
+  lower on the viewport's vertical toolbar. Leave a visible gap above them
+  so they read as a separate group from the main tools.
+- **Bring back Chunk Select inside the Mining tool group.** Add a menu there
+  instead of restoring a standalone viewport tool. Reuse the old chunk brush:
+  click or drag to toggle whole 16×16 chunk footprints, and hold **Shift**
+  to fill a rectangle from the last painted chunk. Draw vertical border walls
+  along the selected chunk boundaries up to the world's build-height limit
+  so chunks look distinct from cube overlays. These walls are a visual guide;
+  the mining height range and how chunks combine with the draft's cubes are
+  still open. **Paint blocks** remains the tool for individual blocks.
+- **Add Move alongside Extrude.** With a face selected in Edit Mode, press
+  **G** to grab and move it. The adjoining faces adjust to reshape the
+  volume without adding new geometry.
+- **Keep Object/Edit visible.** Leave the mode dropdown in place when
+  switching to the **Cursor** tool. Grey out **Edit Mode** when it can't be
+  used, such as when no editable draft is selected. **Tab** should respect
+  the same restriction.
+- **Open mining jobs with Cursor.** Keep mining shapes visible in Object
+  Mode. Hovering over a shape highlights the entire draft; clicking it
+  selects the draft and enters Edit Mode. In Face Select, the clicked face
+  is already selected on entry. **Tab** also enters Edit Mode for an editable
+  draft already selected in the Explorer.
+- **Show draft rows in the existing [Device Explorer](device-explorer.md) tree.**
+  The Explorer tree is the only place that lists jobs for selection. Remove the
+  job picker from the Mining panel and use that panel for the selected job's
+  settings, review, and controls. Clicking a shape in the viewport updates
+  the same selection as clicking its job in the Explorer.
+- **Remove a selected cube in Edit Mode.** In Cube Select, use **Remove
+  Cube** in the selected shape's right-click menu. It removes only that
+  shape and can be undone. Right-click still cancels an active tool
+  preview. Before confirmation, the job needs at least one shape and all
+  its shapes must be closed. When the user tries to save by leaving Edit
+  Mode, highlight open boundaries where faces need to be filled.
+- **Delete a draft from the Explorer.** Put **Delete Draft** in the draft's
+  right-click menu. On a selected draft, delete the selected drafts as a
+  group; on an unselected draft, delete only that draft.
+- **Undo and Redo in Edit Mode.** Keep an edit history for each draft.
+  Undo and redo committed geometry changes, including adding or removing
+  cubes, resizing, moving or extruding a face, and Loop Cut. Cancelled previews
+  do not add history entries. With the viewport focused, use **Ctrl+Z** to undo
+  and **Ctrl+Shift+Z** to redo (**Cmd** instead of **Ctrl** on macOS). Keep
+  the usual text undo and redo shortcuts in form fields.
+
+### Explorer selection and bulk actions
+
+- Move **Mining** to the object group of the device selector rail, below
+  **Inventory**, so the turtle details and inventory icons stay together.
+  Show **Mining** only when at least one mining job is selected.
+- Use **Shift-click** to select multiple mining jobs in the Explorer. In the
+  Mining panel, list the actions available to every selected job, such as
+  **Start**, **Stop**, or **Pause**.
+- Allow turtles and mining jobs in the same selection. Show **Turtle
+  Details** when a turtle is selected. Bulk mining actions apply only to the
+  selected mining jobs.
+- Completed Mine and Quarry jobs have a right-click **Remove Completed Job**
+  action, with bulk removal for a selection. This hides the jobs from the
+  Explorer in this browser; server job history remains intact.
+
+### Follow-up viewport shortcuts
+
+- With a shape selected in **Cube Select**, **G** grabs and moves the entire
+  shape, including any extruded parts. **S** scales the entire shape around
+  its center. Both snap to the block grid; **X**, **Y**, or **Z** constrains
+  the transform. Click to apply, **Escape** or right-click to cancel, and
+  undo an applied transform as one step.
+- With the viewport focused, **Shift+A** opens a context menu with one action:
+  **Add Mining Job**. It uses the same command as the toolbar's **Mine +**
+  button and opens a new empty draft in Edit Mode.
 
 ## First release: Mine
 

@@ -23,10 +23,12 @@ export interface LoginOptions {
 
 export class APIError extends Error {
   status: number
+  readonly retryAfter?: string
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, retryAfter?: string) {
     super(message)
     this.status = status
+    this.retryAfter = retryAfter
   }
 }
 
@@ -43,7 +45,7 @@ export async function api<T>(
   path: string,
   method = 'GET',
   body?: unknown,
-  session?: { csrfToken: string }
+  session?: { csrfToken: string | undefined }
 ): Promise<T> {
   const csrf = session ? session.csrfToken : getCsrfToken()
   const response = await fetch(`/api/v1${path}`, {
@@ -65,7 +67,8 @@ export async function api<T>(
       window.dispatchEvent(new Event('cc-auth-expired'))
     throw new APIError(
       error.error?.message || error.detail || `Request failed (${response.status})`,
-      response.status
+      response.status,
+      response.status === 429 ? (response.headers.get('Retry-After') ?? undefined) : undefined
     )
   }
   return response.status === 204 ? (undefined as T) : response.json()

@@ -1,5 +1,5 @@
 /* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
-import { useCallback, useEffect, useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import type { RefObject } from 'react'
 import { useThree } from '@react-three/fiber'
 import { BoxGeometry, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Vector2 } from 'three'
@@ -13,16 +13,13 @@ import { TERRAIN_CHUNK_SIZE as CHUNK_SIZE } from '../lib/terrainMeshing'
 import { areaVolumeError } from '../lib/miningArea'
 import type { MiningAreaVolume } from '../lib/miningArea'
 import { chunkKey } from '../lib/chunkSelection'
-import {
-  AuthoredOverlay,
-  BlocksOverlay,
-  LoopCutOverlay,
-  SelectedElements
-} from './MiningViewportOverlay'
+import { miningOpenEdges } from '../lib/miningGeometry'
+import { AuthoredOverlay, BlocksOverlay, SelectedFace } from './MiningViewportOverlay'
 import { useMiningViewportGestures } from './useMiningViewportGestures'
 import type { MiningViewportDraft } from './useMiningViewportGestures'
 
 export type {
+  MiningTransform,
   MiningViewportDraft,
   MiningViewportEdit,
   MiningViewportShape
@@ -53,7 +50,6 @@ export function MiningViewport({
 }): React.JSX.Element | null {
   const get = useThree((state) => state.get)
   const canvas = useThree((state) => state.gl.domElement)
-  const getCamera = useCallback(() => get().camera, [get])
   const pick = useMemo(() => createBlockPicker(VIEW_DISTANCE), [])
   const picking =
     enabled &&
@@ -163,7 +159,7 @@ export function MiningViewport({
   return (
     <group aria-label="Mining preview">
       {draft ? (
-        <DraftViewport draft={draft} canvas={canvas} getCamera={getCamera} />
+        <DraftViewport draft={draft} canvas={canvas} getScene={get} />
       ) : (
         <>
           {selection.cuboids?.map((cube, index) =>
@@ -185,39 +181,57 @@ export function MiningViewport({
 function DraftViewport({
   draft,
   canvas,
-  getCamera
+  getScene
 }: {
   draft: MiningViewportDraft
   canvas: HTMLCanvasElement
-  getCamera: Parameters<typeof useMiningViewportGestures>[1]
+  getScene: Parameters<typeof useMiningViewportGestures>[1]
 }): React.JSX.Element {
-  const activeShape = draft.shapes.find(({ id }) => id === draft.activeShapeId)
-  const { cut, extruded, selection } = useMiningViewportGestures(
-    canvas,
-    getCamera,
-    draft,
-    activeShape
+  const activeShape = draft.shapes.find(
+    ({ id, draftId }) => id === draft.activeShapeId && draftId === draft.draftId
   )
+  const { preview, hover } = useMiningViewportGestures(canvas, getScene, draft, activeShape)
   const edit = draft.mode === 'edit'
   return (
     <>
-      {edit && draft.display === 'blocks'
-        ? draft.runs && <BlocksOverlay runs={draft.runs} />
-        : draft.shapes.map((shape) =>
-            shape.id !== draft.boxPreview?.replacesShapeId ? (
-              <AuthoredOverlay
-                key={shape.id}
-                surface={shape.surface}
-                active={shape === activeShape}
-              />
-            ) : null
-          )}
-      {edit && draft.boxPreview && <AuthoredOverlay surface={draft.boxPreview.surface} preview />}
-      {edit && cut && <LoopCutOverlay axis={cut.axis} slabs={cut.slabs} />}
-      {edit && extruded && <AuthoredOverlay surface={extruded} preview />}
-      {edit && activeShape && selection.length > 0 && (
-        <SelectedElements mesh={activeShape.surface.mesh} elements={selection} />
+      {edit && draft.display === 'blocks' && !draft.showOpenBoundaries && draft.runs ? (
+        <BlocksOverlay runs={draft.runs} />
+      ) : (
+        draft.shapes.map((shape) =>
+          shape.id !== draft.boxPreview?.replacesShapeId ? (
+            <AuthoredOverlay
+              key={`${shape.draftId}:${shape.id}`}
+              surface={shape.surface}
+              active={edit ? shape === activeShape : shape.draftId === draft.draftId}
+              hovered={!edit && shape.draftId === hover?.shape.draftId}
+            />
+          ) : null
+        )
       )}
+      {edit &&
+        draft.showOpenBoundaries &&
+        draft.shapes.map(({ id, surface }) => (
+          <AuthoredOverlay
+            key={`boundary:${id}`}
+            surface={{ mesh: surface.mesh, edges: miningOpenEdges(surface.mesh) }}
+            boundary
+          />
+        ))}
+      {edit && draft.boxPreview && <AuthoredOverlay surface={draft.boxPreview.surface} preview />}
+      {edit && preview && <AuthoredOverlay surface={preview} preview />}
+      {edit &&
+        activeShape &&
+        draft.selectedFace !== undefined &&
+        draft.elementMode === 'face' &&
+        !preview && (
+          <SelectedFace surface={activeShape.surface} index={draft.selectedFace} selected />
+        )}
+      {edit &&
+        hover &&
+        draft.elementMode === 'face' &&
+        (hover.shape !== activeShape || hover.face !== draft.selectedFace) && (
+          <SelectedFace surface={hover.shape.surface} index={hover.face} />
+        )}
     </>
   )
 }

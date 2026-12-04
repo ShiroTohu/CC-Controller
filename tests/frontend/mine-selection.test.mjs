@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   applyMineBrush,
   assessMineSelection,
+  canStepMiningHistory,
   createMineSelection,
   cubeBoundsError,
   cubePolicyError,
@@ -11,9 +12,9 @@ import {
   emptyMiningDraftStore,
   miningDraftStorageKey,
   miningDraftUndoConflict,
-  miningEditDraftId,
   newMineCuboid,
   restoreMiningDraftStore,
+  stepMiningHistory,
   undoMiningDraftGeometry,
   withMiningDraftShapes
 } from '../../frontend/src/renderer/src/lib/mineSelection.ts'
@@ -21,7 +22,6 @@ import {
   boxToMesh,
   extrudeMiningElement,
   fillMiningFace,
-  loopCutBoxes,
   validateMiningGeometry
 } from '../../frontend/src/renderer/src/lib/miningGeometry.ts'
 
@@ -126,17 +126,9 @@ test('Mine compilation preserves box and mesh policies, Paint, Keep, and bounds 
   assert.equal(createMineSelection({ ...current, keep: [] }, result).selection, null)
 })
 
-test('Edit remembers only eligible drafts and treats exactly two like three or more', () => {
-  const a = draft('a')
-  const b = draft('b')
-  const c = draft('c')
-  assert.equal(miningEditDraftId([], 'a'), null)
-  assert.equal(miningEditDraftId([a], 'b'), 'a')
-  for (const drafts of [[a, b], [a, b, c]]) {
-    assert.equal(miningEditDraftId(drafts, 'b'), 'b')
-    assert.equal(miningEditDraftId(drafts, 'confirmed-or-missing'), null)
-    assert.equal(miningEditDraftId(drafts, null), null)
-  }
+test('a draft must contain a closed shape even when it has Paint targets', () => {
+  const empty = { ...draft('empty'), painted: [{ ...point(7), block_type: 'minecraft:stone' }] }
+  assert.equal(createMineSelection(empty, validateMiningGeometry(empty.shapes, empty.keep)).selection, null)
 })
 
 test('storage keys isolate controller, account, world and dimension and restore validates siblings', () => {
@@ -163,7 +155,7 @@ test('storage keys isolate controller, account, world and dimension and restore 
   assert.deepEqual(restoreMiningDraftStore('{malformed'), emptyMiningDraftStore())
 })
 
-test('E then F persists only one topology snapshot and can undo an open fill after reload', () => {
+test('successive geometry edits can be undone and redone after reload, including open legacy topology', () => {
   const wire = {
     kind: 'mesh',
     vertices: [point(0), point(1)],
@@ -195,7 +187,11 @@ test('E then F persists only one topology snapshot and can undo an open fill aft
   assert.deepEqual(undone.shapes[0].geometry.wires, [[0, 1], [1, 2]])
   assert.deepEqual(undone.shapes[0].block_types, ['mod:changed'])
   assert.equal(validateMiningGeometry(undone.shapes).status, 'incomplete')
-  assert.equal(undoMiningDraftGeometry(undone), undone)
+  const originalGeometry = undoMiningDraftGeometry(undone)
+  assert.deepEqual(originalGeometry.shapes[0].geometry, wire)
+  assert.equal(undoMiningDraftGeometry(originalGeometry), originalGeometry)
+  const redone = stepMiningHistory(stepMiningHistory(originalGeometry, 'redo'), 'redo')
+  assert.deepEqual(redone.shapes, loaded.shapes)
 })
 
 test('geometry Undo preserves a later eyedropper filter and an explicit All policy after storage reload', () => {
@@ -228,9 +224,9 @@ test('geometry Undo preserves a later eyedropper filter and an explicit All poli
   const { drafts: [loaded] } = restoreMiningDraftStore(JSON.stringify({
     version: 1, drafts: [changed], rememberedId: changed.id
   }))
-  const snapshot = structuredClone(loaded.previousShapes)
+  const snapshot = structuredClone(loaded.history)
   const undone = undoMiningDraftGeometry(loaded)
-  assert.deepEqual(loaded.previousShapes, snapshot)
+  assert.deepEqual(loaded.history, snapshot)
   assert.equal(loaded.shapes[0].geometry.kind, 'mesh')
   assert.deepEqual(undone, {
     ...original,
@@ -241,20 +237,22 @@ test('geometry Undo preserves a later eyedropper filter and an explicit All poli
     ],
     painted: changed.painted,
     keep: changed.keep,
-    include_unmapped: false
+    include_unmapped: false,
+    history: { undo: [], redo: [loaded.shapes] },
+    previousShapes: undefined,
+    listed: true
   })
   const result = validateMiningGeometry(undone.shapes, undone.keep)
   const { selection } = createMineSelection(undone, result)
   assert.deepEqual(selection.cuboids, [cube(0, 2, [sampled.name]), cube(7, 8)])
 })
 
-test('Loop Cut Undo after reload blocks broadening a later child filter but permits matching policies', () => {
+test('legacy split-box Undo after reload still blocks broadening a later child filter', () => {
   const source = shape('source', box(-4, 3))
-  const [first, child] = loopCutBoxes(source.geometry, 'x', 1, 1)
-  const cut = withMiningDraftShapes(draft('draft', [source]), [
-    { ...source, geometry: first },
-    shape('child', child)
-  ])
+  const cut = {
+    ...draft('draft', [{ ...source, geometry: box(-4, -1) }, shape('child', box(0, 3))]),
+    previousShapes: [source]
+  }
   assert.equal(miningDraftUndoConflict(cut), false)
   const filtered = {
     ...cut,
@@ -276,4 +274,78 @@ test('Loop Cut Undo after reload blocks broadening a later child filter but perm
   assert.deepEqual(undoMiningDraftGeometry(matched).shapes, [
     { ...source, block_types: ['minecraft:diamond_ore'] }
   ])
+  const undoLegacy = undoMiningDraftGeometry(matched)
+  assert.equal(canStepMiningHistory(undoLegacy, 'redo'), true)
+  assert.deepEqual(stepMiningHistory(undoLegacy, 'redo').shapes, matched.shapes)
+
+  const edited = withMiningDraftShapes(loaded, [...loaded.shapes, shape('other', box(9, 10))])
+  const reloaded = restoreMiningDraftStore(JSON.stringify({
+    version: 1, drafts: [edited], rememberedId: edited.id
+  })).drafts[0]
+  const undoNew = stepMiningHistory(reloaded, 'undo')
+  assert.deepEqual(undoNew.shapes, loaded.shapes)
+  assert.equal(canStepMiningHistory(undoNew, 'undo'), false)
+  const reconciled = { ...undoNew, shapes: matched.shapes }
+  const undoOld = stepMiningHistory(reconciled, 'undo')
+  assert.deepEqual(undoOld.shapes, undoLegacy.shapes)
+  assert.deepEqual(stepMiningHistory(undoOld, 'redo').shapes, matched.shapes)
+})
+
+test('legacy split Redo follows a later whole-box policy after reload without losing child restrictions', () => {
+  const stone = 'minecraft:stone'
+  const coal = 'minecraft:coal_ore'
+  const diamond = 'minecraft:diamond_ore'
+  const source = shape('source', box(-4, 3), [stone])
+  const first = { ...source, geometry: box(-4, -1) }
+  const child = shape('child', box(0, 3), [stone])
+  const legacy = { ...draft('legacy', [first, child]), previousShapes: [source] }
+  const reloadWithPolicy = (splitDraft, block_types) => {
+    const joined = stepMiningHistory(splitDraft, 'undo')
+    assert.equal(joined.shapes.length, 1)
+    const changed = { ...joined, shapes: [{ ...joined.shapes[0], block_types }] }
+    return restoreMiningDraftStore(JSON.stringify({
+      version: 1, drafts: [changed], rememberedId: changed.id
+    })).drafts[0]
+  }
+  for (const policy of [[diamond], null]) {
+    const reloaded = reloadWithPolicy(legacy, policy)
+    assert.equal(canStepMiningHistory(reloaded, 'redo'), true)
+    const split = stepMiningHistory(reloaded, 'redo')
+    assert.deepEqual(split.shapes, [
+      { ...first, block_types: policy },
+      { ...child, block_types: policy }
+    ])
+    assert.deepEqual(stepMiningHistory(split, 'undo').shapes, reloaded.shapes)
+  }
+
+  const independent = { ...legacy, shapes: [first, { ...child, block_types: [stone, coal] }] }
+  const disjoint = reloadWithPolicy(independent, [diamond])
+  assert.equal(canStepMiningHistory(disjoint, 'redo'), false)
+  assert.equal(stepMiningHistory(disjoint, 'redo'), disjoint)
+  const intersecting = reloadWithPolicy(independent, [coal, diamond])
+  const split = stepMiningHistory(intersecting, 'redo')
+  assert.deepEqual(split.shapes.map(({ block_types }) => block_types), [[coal, diamond], [coal]])
+  assert.equal(canStepMiningHistory(split, 'undo'), false)
+})
+
+test('removing the last shape stays listed and Undo retains Paint, Keep and later policies', () => {
+  const empty = draft('empty')
+  const added = withMiningDraftShapes(empty, [shape('a', box(0, 2))])
+  const edited = {
+    ...added,
+    shapes: [{ ...added.shapes[0], block_types: ['minecraft:diamond_ore'] }],
+    painted: [{ ...point(7), block_type: 'minecraft:stone' }],
+    keep: [point(0)]
+  }
+  const removed = withMiningDraftShapes(edited, [])
+  assert.equal(removed.listed, true)
+  const { drafts: [loaded] } = restoreMiningDraftStore(JSON.stringify({
+    version: 1, drafts: [removed], rememberedId: empty.id
+  }))
+  const restored = stepMiningHistory(loaded, 'undo')
+  assert.deepEqual(restored.shapes, edited.shapes)
+  assert.deepEqual(restored.painted, edited.painted)
+  assert.deepEqual(restored.keep, edited.keep)
+  assert.deepEqual(stepMiningHistory(restored, 'redo').shapes, [])
+  assert.equal(canStepMiningHistory(withMiningDraftShapes(restored, [shape('b', box(8, 9))]), 'redo'), false)
 })

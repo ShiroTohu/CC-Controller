@@ -56,7 +56,12 @@ export interface MiningDraft extends MineTargets {
   name: string
   shapes: MiningShape[]
   previousShapes?: MiningShape[]
+  listed?: boolean
+  edited?: boolean
+  history?: { undo: MiningShape[][]; redo: MiningShape[][] }
 }
+
+const historyLimit = 12
 
 export interface MiningDraftScope {
   controller: string
@@ -171,6 +176,7 @@ export function createMineSelection(
   geometry: MiningGeometryResult
 ): { selection: MineSelection; error: '' } | { selection: null; error: string } {
   if (geometry.status !== 'valid') return { selection: null, error: geometry.error }
+  if (!draft.shapes.length) return { selection: null, error: 'Add at least one closed shape.' }
   if (geometry.mineError) return { selection: null, error: geometry.mineError }
   if (
     geometry.sourceShapes !== draft.shapes ||
@@ -293,65 +299,135 @@ export function miningDraftStorageKey(scope: MiningDraftScope): string {
   ])}`
 }
 
-/** Exactly two follows the same remembered-selection rule as any larger list. */
-export function miningEditDraftId(
-  visible: readonly { id: string }[],
-  rememberedId: string | null
-): string | null {
-  if (visible.length === 1) return visible[0].id
-  return visible.some(({ id }) => id === rememberedId) ? rememberedId : null
-}
-
 export function emptyMiningDraftStore(): MiningDraftStore {
   return { version: 1, drafts: [], rememberedId: null }
 }
 
 export function withMiningDraftShapes(draft: MiningDraft, shapes: MiningShape[]): MiningDraft {
-  return { ...draft, shapes, previousShapes: draft.shapes }
+  return {
+    ...draft,
+    shapes,
+    listed: draft.listed || draft.shapes.length > 0 || shapes.length > 0,
+    previousShapes: undefined,
+    history: {
+      undo: [...miningHistory(draft).undo, draft.shapes].slice(-historyLimit),
+      redo: []
+    }
+  }
 }
 
-/** A Loop Cut retains the source ID on its first slab. Rejoining must not drop a child's restriction. */
+/** Old split-box drafts must not drop a child's restriction when rejoined. */
 export function miningDraftUndoConflict(draft: MiningDraft): boolean {
-  if (!draft.previousShapes) return false
-  const previous = new Map(draft.previousShapes.map((shape) => [shape.id, shape]))
-  const children = draft.shapes.filter(
-    (shape): shape is MiningShape & { geometry: MiningBox; block_types: string[] } =>
-      !previous.has(shape.id) && shape.geometry.kind === 'box' && shape.block_types !== null
-  )
-  if (!children.length) return false
-  return draft.shapes.some((shape) => {
-    const original = previous.get(shape.id)?.geometry
-    const first = shape.geometry
-    if (original?.kind !== 'box' || first.kind !== 'box') return false
-    const axes = MINE_AXES.filter((axis) => first.upper[axis] !== original.upper[axis])
-    if (axes.length !== 1 || MINE_AXES.some((axis) => first.lower[axis] !== original.lower[axis]))
-      return false
-    const [cut] = axes
-    return children.some(
-      ({ geometry, block_types }) =>
-        geometry.lower[cut] > first.upper[cut] &&
-        geometry.upper[cut] <= original.upper[cut] &&
-        MINE_AXES.every(
-          (axis) =>
-            axis === cut ||
-            (geometry.lower[axis] === original.lower[axis] &&
-              geometry.upper[axis] === original.upper[axis])
-        ) &&
-        (shape.block_types === null ||
-          shape.block_types.some((type) => !block_types.includes(type)))
+  const target = miningHistory(draft).undo.at(-1)
+  return (
+    !!target &&
+    splitBoxChildren(target, draft.shapes).some(
+      ({ first, child }) =>
+        child.block_types !== null &&
+        (first.block_types === null ||
+          first.block_types.some((type) => !child.block_types!.includes(type)))
     )
+  )
+}
+
+function splitBoxChildren(
+  whole: MiningShape[],
+  split: MiningShape[]
+): { first: MiningShape; child: MiningShape }[] {
+  const previous = new Map(whole.map((shape) => [shape.id, shape]))
+  const children = split.filter(
+    (shape): shape is MiningShape & { geometry: MiningBox } =>
+      !previous.has(shape.id) && shape.geometry.kind === 'box'
+  )
+  if (!children.length) return []
+  return split.flatMap((first) => {
+    const shape = first.geometry
+    const original = previous.get(first.id)?.geometry
+    if (original?.kind !== 'box' || shape.kind !== 'box') return []
+    const axes = MINE_AXES.filter((axis) => shape.upper[axis] < original.upper[axis])
+    if (axes.length !== 1 || MINE_AXES.some((axis) => shape.lower[axis] !== original.lower[axis]))
+      return []
+    const [cut] = axes
+    if (MINE_AXES.some((axis) => axis !== cut && shape.upper[axis] !== original.upper[axis]))
+      return []
+    return children
+      .filter(
+        ({ geometry }) =>
+          geometry.lower[cut] > shape.upper[cut] &&
+          geometry.upper[cut] <= original.upper[cut] &&
+          MINE_AXES.every(
+            (axis) =>
+              axis === cut ||
+              (geometry.lower[axis] === original.lower[axis] &&
+                geometry.upper[axis] === original.upper[axis])
+          )
+      )
+      .map((child) => ({ first, child }))
   })
+}
+
+function miningHistory(draft: MiningDraft): NonNullable<MiningDraft['history']> {
+  return draft.history ?? { undo: draft.previousShapes ? [draft.previousShapes] : [], redo: [] }
+}
+
+export function canStepMiningHistory(draft: MiningDraft, direction: 'undo' | 'redo'): boolean {
+  return !!historyShapes(draft, direction)
+}
+
+function sameBlockPolicy(a: string[] | null, b: string[] | null): boolean {
+  return a === b || (!!a && !!b && a.length === b.length && a.every((type) => b.includes(type)))
+}
+
+function historyShapes(draft: MiningDraft, direction: 'undo' | 'redo'): MiningShape[] | undefined {
+  const target = miningHistory(draft)[direction].at(-1)
+  if (!target || (direction === 'undo' && miningDraftUndoConflict(draft))) return undefined
+  const current = new Map(draft.shapes.map((shape) => [shape.id, shape]))
+  const childPolicies = new Map<string, string[] | null>()
+  if (direction === 'redo') {
+    for (const { first, child } of splitBoxChildren(draft.shapes, target)) {
+      const currentTypes = current.get(first.id)?.block_types
+      const oldTypes = first.block_types
+      if (currentTypes === undefined || sameBlockPolicy(currentTypes, oldTypes)) continue
+      if (sameBlockPolicy(child.block_types, oldTypes)) {
+        // Both slabs inherited one policy at the split. Carry the reunited box's edit
+        // back to both slabs, including an explicit switch to All permitted blocks.
+        childPolicies.set(child.id, currentTypes)
+        continue
+      }
+      if (currentTypes === null) continue
+      const types = child.block_types?.filter((type) => currentTypes.includes(type)) ?? currentTypes
+      if (!types.length) return undefined
+      childPolicies.set(child.id, types)
+    }
+  }
+  return target.map((previous) => {
+    const live = current.get(previous.id)
+    if (live) return { ...previous, block_types: live.block_types }
+    const types = childPolicies.get(previous.id)
+    return types !== undefined ? { ...previous, block_types: types } : previous
+  })
+}
+
+export function stepMiningHistory(draft: MiningDraft, direction: 'undo' | 'redo'): MiningDraft {
+  const shapes = historyShapes(draft, direction)
+  if (!shapes) return draft
+  const history = miningHistory(draft)
+  const opposite = direction === 'undo' ? 'redo' : 'undo'
+  return {
+    ...draft,
+    shapes,
+    listed: draft.listed || draft.shapes.length > 0,
+    previousShapes: undefined,
+    history: {
+      ...history,
+      [direction]: history[direction].slice(0, -1),
+      [opposite]: [...history[opposite], draft.shapes].slice(-historyLimit)
+    }
+  }
 }
 
 export function undoMiningDraftGeometry(draft: MiningDraft): MiningDraft {
-  if (!draft.previousShapes || miningDraftUndoConflict(draft)) return draft
-  const { previousShapes, ...rest } = draft
-  const current = new Map(draft.shapes.map((shape) => [shape.id, shape]))
-  const shapes = previousShapes.map((previous) => {
-    const live = current.get(previous.id)
-    return live ? { ...previous, block_types: live.block_types } : previous
-  })
-  return { ...rest, shapes }
+  return stepMiningHistory(draft, 'undo')
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -483,6 +559,16 @@ function restoreDraft(value: unknown): MiningDraft | undefined {
   const shapes = restoreShapes(value.shapes)
   if (!shapes) return undefined
   const previousShapes = restoreShapes(value.previousShapes)
+  const restoreStack = (stack: unknown): MiningShape[][] =>
+    Array.isArray(stack)
+      ? stack
+          .slice(-historyLimit)
+          .map(restoreShapes)
+          .filter((entry) => entry !== undefined)
+      : []
+  const history = record(value.history)
+    ? { undo: restoreStack(value.history.undo), redo: restoreStack(value.history.redo) }
+    : undefined
   const painted: PaintedBlock[] = []
   const keep: MinePoint[] = []
   for (const valueOfPoint of value.painted) {
@@ -511,6 +597,10 @@ function restoreDraft(value: unknown): MiningDraft | undefined {
     name: value.name,
     shapes,
     previousShapes,
+    listed:
+      value.listed === true || (!shapes.length && !!previousShapes?.length) ? true : undefined,
+    ...(value.edited === true ? { edited: true } : {}),
+    history,
     painted,
     keep,
     include_unmapped: value.include_unmapped

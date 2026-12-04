@@ -134,3 +134,36 @@ test('a late bound-session 401 does not expire a different current session', asy
   await assert.rejects(api('/mining/jobs'), /401/)
   assert.deepEqual(events, ['cc-auth-expired'])
 })
+
+test('a bound tokenless read cannot expire a replacement session', async (t) => {
+  const document = browser(t, '')
+  const events = []
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { dispatchEvent: (event) => events.push(event.type) }
+  })
+  t.after(() => delete globalThis.window)
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    assert.equal(options.headers['X-CSRF-Token'], undefined)
+    return Response.json({}, { status: 401 })
+  })
+  const read = () => api('/mining/jobs', 'GET', undefined, { csrfToken: undefined })
+  await assert.rejects(read(), /401/)
+  assert.deepEqual(events, ['cc-auth-expired'])
+  const pending = read()
+  document.cookie = 'cc_csrf=next'
+  await assert.rejects(pending, /401/)
+  assert.deepEqual(events, ['cc-auth-expired'])
+})
+
+test('the API retains Retry-After for definitive rate limit responses', async (t) => {
+  browser(t)
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ detail: 'Rate limited' }, { status: 429, headers: { 'Retry-After': '2' } })
+  )
+  await assert.rejects(api('/mining/jobs/7/control', 'POST', { action: 'pause' }), {
+    status: 429,
+    retryAfter: '2',
+    message: 'Rate limited'
+  })
+})

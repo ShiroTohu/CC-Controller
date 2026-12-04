@@ -9,8 +9,12 @@ keep their persisted plans, progress, and controls.
 
 ## 1. Drafts and viewport controls
 
-- **Mine** stays on the viewport toolbar. Place an **Object Mode / Edit
-  Mode** dropdown with the current mode above the viewport's vertical rail.
+- **Mine** on the viewport toolbar creates a draft with one 3×3×3 cube at the
+  camera target, selects it, and enters Edit Mode. **Mining** in the device
+  panel opens the pane without creating a draft. Place a clock-height
+  **Object Mode / Edit Mode** dropdown above the viewport's vertical rail.
+  Put the **Vertex / Edge / Face** dropdown beside it in Edit Mode, and
+  highlight the face under the pointer and the selected face.
   Scope Tab to the focusable Mine canvas area: only intercept it when that
   area owns focus and the viewport is active. Leave form fields, dropdowns,
   code editor, other tools, and manual-camera controls to their usual key

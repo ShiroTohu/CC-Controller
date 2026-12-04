@@ -125,6 +125,45 @@ export function boxToMesh({ lower, upper }: MiningBox): MiningMesh {
   }
 }
 
+/** Bounds in grid-vertex coordinates, where a block's upper boundary is inclusive cell + 1. */
+export function miningShapeBounds(
+  geometry: MiningGeometry
+): { lower: MinePoint; upper: MinePoint } | undefined {
+  if (geometry.kind === 'box') {
+    const { x, y, z } = geometry.upper
+    return { lower: geometry.lower, upper: { x: x + 1, y: y + 1, z: z + 1 } }
+  }
+  const first = geometry.vertices[0]
+  if (!first) return undefined
+  const lower = { ...first }
+  const upper = { ...first }
+  for (const vertex of geometry.vertices) {
+    for (const axis of MINE_AXES) {
+      lower[axis] = Math.min(lower[axis], vertex[axis])
+      upper[axis] = Math.max(upper[axis], vertex[axis])
+    }
+  }
+  return { lower, upper }
+}
+
+export function moveMiningShape(
+  geometry: MiningGeometry,
+  displacement: MinePoint
+): MiningGeometry | undefined {
+  if (!MINE_AXES.every((axis) => Number.isSafeInteger(displacement[axis]))) return undefined
+  const move = ({ x, y, z }: MinePoint): MinePoint => ({
+    x: x + displacement.x,
+    y: y + displacement.y,
+    z: z + displacement.z
+  })
+  if (geometry.kind === 'box') {
+    const moved = { ...geometry, lower: move(geometry.lower), upper: move(geometry.upper) }
+    return boxError(moved) ? undefined : moved
+  }
+  const vertices = geometry.vertices.map(move)
+  return vertices.every(validGridVertex) ? { ...geometry, vertices } : undefined
+}
+
 export function geometryBoxRuns(box: MiningBox): MiningRun[] {
   const error = boxError(box)
   if (error) throw new RangeError(error)
@@ -257,48 +296,135 @@ export function validateMiningGeometry(
   }
 }
 
-export function loopCutLimit(
-  geometry: MiningGeometry,
-  axis: MiningAxis,
-  shapeCount: number
-): number {
-  if (geometry.kind !== 'box' || boxError(geometry)) return 0
+export function miningEdgeKey([a, b]: MiningEdge): string {
+  return a < b ? `${a}:${b}` : `${b}:${a}`
+}
+
+/** Edges belonging to only one face, plus loose wires from older editors. */
+export function miningOpenEdges(mesh: MiningMesh): MiningEdge[] {
+  return [...miningFaceBoundaryEdges(mesh), ...(mesh.wires ?? [])]
+}
+
+export function miningFaceBoundaryEdges(mesh: MiningMesh): MiningEdge[] {
+  const boundary = new Map<string, MiningEdge>()
+  for (const face of mesh.faces) {
+    for (const [index, a] of face.vertices.entries()) {
+      const edge: MiningEdge = [a, face.vertices[(index + 1) % face.vertices.length]]
+      const key = miningEdgeKey(edge)
+      if (!boundary.delete(key)) boundary.set(key, edge)
+    }
+  }
+  return [...boundary.values()]
+}
+
+type BoxGrid = Record<MiningAxis, number[]>
+
+function cuboidGrid(geometry: MiningGeometry): BoxGrid | undefined {
+  if (geometry.kind === 'box' && boxError(geometry)) return undefined
+  const mesh = geometry.kind === 'box' ? boxToMesh(geometry) : geometry
+  if (!mesh.faces.length || miningOpenEdges(mesh).length) return undefined
+  const values = (axis: MiningAxis): number[] =>
+    [...new Set(mesh.vertices.map((point) => point[axis]))].sort((a, b) => a - b)
+  const grid = { x: values('x'), y: values('y'), z: values('z') }
+  if (MINE_AXES.some((axis) => grid[axis].length < 2)) return undefined
+  const [x, y, z] = MINE_AXES.map((axis) => grid[axis].length - 1)
+  if (mesh.faces.length !== 2 * (x * y + y * z + x * z)) return undefined
+  const tiles = new Set<string>()
+  for (const { vertices } of mesh.faces) {
+    if (vertices.length !== 4) return undefined
+    const points = vertices.map((id) => mesh.vertices[id])
+    const fixed = MINE_AXES.find((axis) => points.every((point) => point[axis] === points[0][axis]))
+    if (!fixed) return undefined
+    const level = points[0][fixed]
+    if (level !== grid[fixed][0] && level !== grid[fixed].at(-1)) return undefined
+    const indices: number[] = []
+    for (const axis of MINE_AXES.filter((axis) => axis !== fixed)) {
+      const low = Math.min(...points.map((point) => point[axis]))
+      const index = grid[axis].indexOf(low)
+      if (grid[axis][index + 1] !== Math.max(...points.map((point) => point[axis])))
+        return undefined
+      indices.push(index)
+    }
+    const key = `${fixed}:${level}:${indices.join(':')}`
+    if (tiles.has(key)) return undefined
+    tiles.add(key)
+  }
+  return grid
+}
+
+function availableGridCuts(grid: BoxGrid, axis: MiningAxis): number {
+  const values = grid[axis]
+  const [u, v] = MINE_AXES.filter((other) => other !== axis).map((other) => grid[other].length - 1)
+  // A rectangular grid shell has two more vertices than quads.
+  const volume = MINE_AXES.reduce((size, dim) => size * (grid[dim].at(-1)! - grid[dim][0]), 1)
+  const quads = Math.min(
+    MINING_GEOMETRY_LIMITS.vertices - 2,
+    MINING_GEOMETRY_LIMITS.triangles / 2,
+    Math.floor(MINING_GEOMETRY_LIMITS.draftTests / volume / 2)
+  )
   return Math.max(
     0,
     Math.min(
-      geometry.upper[axis] - geometry.lower[axis],
-      MINING_GEOMETRY_LIMITS.shapes - shapeCount
+      values.at(-1)! - values[0] + 1 - values.length,
+      Math.floor((quads / 2 - u * v) / (u + v)) - (values.length - 1)
     )
   )
 }
 
-export function loopCutBoxes(
-  geometry: MiningGeometry,
-  axis: MiningAxis,
-  cuts: number,
-  shapeCount: number
-): MiningBox[] {
-  if (
-    geometry.kind !== 'box' ||
-    !Number.isInteger(cuts) ||
-    cuts < 1 ||
-    cuts > loopCutLimit(geometry, axis, shapeCount)
-  )
-    return []
-  const start = geometry.lower[axis]
-  const length = geometry.upper[axis] - start + 1
-  return Array.from({ length: cuts + 1 }, (_, index) => ({
-    kind: 'box',
-    lower: { ...geometry.lower, [axis]: start + Math.floor((index * length) / (cuts + 1)) },
-    upper: {
-      ...geometry.upper,
-      [axis]: start + Math.floor(((index + 1) * length) / (cuts + 1)) - 1
-    }
-  }))
+export function loopCutLimit(geometry: MiningGeometry, axis: MiningAxis): number {
+  const grid = cuboidGrid(geometry)
+  return grid ? availableGridCuts(grid, axis) : 0
 }
 
-export function miningEdgeKey([a, b]: MiningEdge): string {
-  return a < b ? `${a}:${b}` : `${b}:${a}`
+/** Subdivide a cuboid's shell, sharing vertices across seams and adding no internal faces. */
+export function subdivideMiningCuboid(
+  geometry: MiningGeometry,
+  axis: MiningAxis,
+  cuts: number
+): MiningMesh | undefined {
+  const grid = cuboidGrid(geometry)
+  if (!grid || !Number.isInteger(cuts) || cuts < 1 || cuts > availableGridCuts(grid, axis))
+    return undefined
+  for (let i = 0; i < cuts; i++) {
+    const values = grid[axis]
+    let widest = 1
+    for (let j = 2; j < values.length; j++)
+      if (values[j] - values[j - 1] > values[widest] - values[widest - 1]) widest = j
+    values.splice(widest, 0, Math.floor((values[widest - 1] + values[widest]) / 2))
+  }
+  const vertices: MinePoint[] = []
+  const ids = new Map<string, number>()
+  const faces: MiningFace[] = []
+  for (const fixed of MINE_AXES) {
+    const [u, v] = MINE_AXES.filter((other) => other !== fixed)
+    for (const [side, level] of [grid[fixed][0], grid[fixed].at(-1)!].entries()) {
+      const forward = !!side === (fixed !== 'y')
+      for (let i = 1; i < grid[u].length; i++) {
+        for (let j = 1; j < grid[v].length; j++) {
+          const corners = [
+            [i - 1, j - 1],
+            [i, j - 1],
+            [i, j],
+            [i - 1, j]
+          ]
+          const indices = corners.map(([a, b]) => {
+            const point = { x: 0, y: 0, z: 0 }
+            point[fixed] = level
+            point[u] = grid[u][a]
+            point[v] = grid[v][b]
+            const key = `${point.x},${point.y},${point.z}`
+            const existing = ids.get(key)
+            if (existing !== undefined) return existing
+            const id = vertices.push(point) - 1
+            ids.set(key, id)
+            return id
+          })
+          faces.push({ vertices: forward ? indices : indices.reverse() })
+        }
+      }
+    }
+  }
+  return { kind: 'mesh', vertices, faces }
 }
 
 export function miningMeshEdges(mesh: MiningMesh): MiningEdge[] {
@@ -333,6 +459,138 @@ function finishEdit(geometry: MiningMesh): MiningGeometryEdit {
         },
         incomplete: result.status === 'incomplete'
       }
+}
+
+export function scaleMiningShape(
+  geometry: MiningGeometry,
+  factor: number,
+  onlyAxis?: MiningAxis
+): MiningGeometry | undefined {
+  if (!Number.isFinite(factor) || factor <= 0) return undefined
+  const bounds = miningShapeBounds(geometry)
+  if (!bounds) return undefined
+  const lower = { ...bounds.lower }
+  const upper = { ...bounds.upper }
+  for (const axis of MINE_AXES) {
+    const size = upper[axis] - lower[axis]
+    if ((onlyAxis && axis !== onlyAxis) || !size) continue
+    const nextSize = Math.max(1, Math.round(size * factor))
+    lower[axis] += Math.round((size - nextSize) / 2)
+    upper[axis] = lower[axis] + nextSize
+  }
+  if (!validGridVertex(lower) || !validGridVertex(upper)) return undefined
+  if (
+    MINE_AXES.every(
+      (axis) => lower[axis] === bounds.lower[axis] && upper[axis] === bounds.upper[axis]
+    )
+  )
+    return geometry
+  if (geometry.kind === 'box') {
+    const scaled = { ...geometry, lower, upper: { x: upper.x - 1, y: upper.y - 1, z: upper.z - 1 } }
+    return boxError(scaled) ? undefined : scaled
+  }
+  const vertices = geometry.vertices.map((vertex) => {
+    const next = { ...vertex }
+    for (const axis of MINE_AXES) {
+      const size = bounds.upper[axis] - bounds.lower[axis]
+      if (size) {
+        const fraction = (vertex[axis] - bounds.lower[axis]) / size
+        next[axis] = lower[axis] + Math.round(fraction * (upper[axis] - lower[axis]))
+      }
+    }
+    return next
+  })
+  // Keep the checked triangulation even if rounding bends an originally planar face.
+  const triangles = triangulateMiningFaces(geometry)
+  const faces = geometry.faces.map((face, index) => ({ ...face, triangles: triangles[index] }))
+  const result = finishEdit({ ...geometry, vertices, faces })
+  return result.ok ? result.geometry : undefined
+}
+
+/** Keep the face count and connectivity, including checked diagonals of adjoining faces. */
+export function moveMiningFace(
+  geometry: MiningGeometry,
+  index: number,
+  displacement: MinePoint
+): MiningGeometryEdit {
+  const mesh = geometry.kind === 'box' ? boxToMesh(geometry) : geometry
+  const selected = mesh.faces[index]
+  const error = {
+    ok: false as const,
+    error: 'That move would collapse or invert part of the shape.'
+  }
+  if (!selected || !MINE_AXES.every((axis) => Number.isInteger(displacement[axis]))) return error
+  const moving = new Set(selected.vertices)
+  const vertices = mesh.vertices.map((point, id) =>
+    moving.has(id)
+      ? { x: point.x + displacement.x, y: point.y + displacement.y, z: point.z + displacement.z }
+      : point
+  )
+  const triangles = triangulateMiningFaces(mesh)
+  if (triangles.length !== mesh.faces.length || triangles.some((face) => !face.length)) return error
+  const normal = (points: MinePoint[], [a, b, c]: MiningTriangle): MinePoint => {
+    const p = points[a],
+      q = points[b],
+      r = points[c]
+    return {
+      x: (q.y - p.y) * (r.z - p.z) - (q.z - p.z) * (r.y - p.y),
+      y: (q.z - p.z) * (r.x - p.x) - (q.x - p.x) * (r.z - p.z),
+      z: (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+    }
+  }
+  for (const triangle of triangles.flat()) {
+    const before = normal(mesh.vertices, triangle)
+    const after = normal(vertices, triangle)
+    if (MINE_AXES.reduce((dot, axis) => dot + before[axis] * after[axis], 0) <= 0) return error
+  }
+  return finishEdit({
+    ...mesh,
+    vertices,
+    faces: mesh.faces.map((face, i) => ({ ...face, triangles: triangles[i] }))
+  })
+}
+
+export function closeMiningBoundary(mesh: MiningMesh): MiningGeometryEdit {
+  const edges = miningFaceBoundaryEdges(mesh)
+  const next = new Map<number, number[]>()
+  const incoming = new Map<number, number>()
+  for (const [from, to] of edges) {
+    next.set(from, [...(next.get(from) ?? []), to])
+    incoming.set(to, (incoming.get(to) ?? 0) + 1)
+  }
+  const visited = new Set<number>()
+  for (const start of next.keys()) {
+    const ring: number[] = []
+    let vertex = start
+    while (!visited.has(vertex) && next.get(vertex)?.length === 1 && incoming.get(vertex) === 1) {
+      visited.add(vertex)
+      ring.push(vertex)
+      vertex = next.get(vertex)![0]
+    }
+    if (vertex !== start || ring.length < 3) continue
+    const filled = fillMiningFace(mesh, ring)
+    if (filled.ok) return filled
+  }
+  return { ok: false, error: 'This shape has no simple planar hole that can be filled.' }
+}
+
+/** Drop wire-only vertices and edges without changing the checked surface. */
+export function removeLooseMiningWires(mesh: MiningMesh): MiningGeometryEdit {
+  const used = new Set(mesh.faces.flatMap((face) => face.vertices))
+  const ids = new Map<number, number>()
+  const vertices = mesh.vertices.filter((_, id) => {
+    if (!used.has(id)) return false
+    ids.set(id, ids.size)
+    return true
+  })
+  return finishEdit({
+    kind: 'mesh',
+    vertices,
+    faces: mesh.faces.map((face) => ({
+      vertices: face.vertices.map((id) => ids.get(id)!),
+      triangles: face.triangles?.map(([a, b, c]) => [ids.get(a)!, ids.get(b)!, ids.get(c)!])
+    }))
+  })
 }
 
 /** Produce disposable geometry for drag previews. Validate it only on commit. */

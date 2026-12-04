@@ -13,11 +13,14 @@ import {
   gridToWorld,
   miningMaskLines,
   pickMiningElement,
-  snappedExtrusion
+  pickMiningSurface,
+  snappedExtrusion,
+  snappedShapeMove,
+  turtlePrecedesMiningShape
 } from '../../frontend/src/renderer/src/lib/miningViewport.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const { OrthographicCamera, PerspectiveCamera } = require('three')
+const { BoxGeometry, Group, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera } = require('three')
 
 function cubeFixture(offset = 0) {
   const geometry = {
@@ -28,6 +31,34 @@ function cubeFixture(offset = 0) {
   const mesh = boxToMesh(geometry)
   return { mesh, faces: triangulateMiningFaces(geometry), edges: miningMeshEdges(mesh) }
 }
+
+test('Object picking yields only to a visible interactive turtle in front of the shape', () => {
+  const surface = cubeFixture()
+  const scene = new Group()
+  const turtle = new Group()
+  turtle.userData = { viewportKind: 'turtle', interactive: true }
+  const model = new Mesh(new BoxGeometry(1, 1, 1), new MeshBasicMaterial())
+  turtle.add(model)
+  scene.add(turtle)
+  for (const camera of [new OrthographicCamera(-4, 4, 4, -4, 0.1, 30), new PerspectiveCamera(55, 1, 0.1, 30)]) {
+    camera.position.set(0.5, 0.5, 8)
+    camera.lookAt(0.5, 0.5, 0.5)
+    const projection = createMiningProjection(camera, { width: 400, height: 400 })
+    const pointer = { x: 200, y: 200 }
+    const { distance } = pickMiningSurface(surface, projection, pointer)
+    const turtleWins = () => turtlePrecedesMiningShape(scene, camera, projection, pointer, distance)
+    turtle.position.set(0.5, 0.5, 3)
+    assert.equal(turtleWins(), true)
+    turtle.visible = false
+    assert.equal(turtleWins(), false)
+    turtle.visible = true
+    turtle.userData.interactive = false
+    assert.equal(turtleWins(), false)
+    turtle.userData.interactive = true
+    turtle.position.z = -2
+    assert.equal(turtleWins(), false)
+  }
+})
 
 test('box-edge picking uses CSS tolerance, depth and authored axes in both projections', () => {
   const offset = -29_999_990
@@ -105,6 +136,18 @@ test('snaps signed element displacement in the dominant or explicitly locked axi
   })
   const face = extrusionGuide(surface, { kind: 'face', index: 1 })
   assert.deepEqual(snappedExtrusion(projection, face, { x: 54, y: 0 }), { x: 0, y: 0, z: 1 })
+})
+
+test('an unlocked whole-shape drag snaps both screen-plane axes', () => {
+  const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 30)
+  camera.position.set(0.5, 0.5, 8)
+  camera.lookAt(0.5, 0.5, 0.5)
+  const projection = createMiningProjection(camera, { width: 400, height: 400 })
+  const center = gridToWorld({ x: 1, y: 1, z: 1 })
+  assert.deepEqual(
+    snappedShapeMove(projection, camera, center, { x: 200, y: 200 }, { x: 279, y: 146 }),
+    { x: 2, y: 1, z: 0 }
+  )
 })
 
 function asEdges(runs) {

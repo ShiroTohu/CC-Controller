@@ -1,13 +1,24 @@
 import * as ToggleGroup from '@radix-ui/react-toggle-group'
-import { IconCubePlus, IconDimensions, IconLineDashed, IconColorPicker } from '@tabler/icons-react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import {
+  IconArrowsMove,
+  IconBoxMultiple,
+  IconCubePlus,
+  IconDimensions,
+  IconLineDashed,
+  IconColorPicker,
+  IconGridDots
+} from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
 
 export type MiningViewportMode = 'object' | 'edit'
 export type MiningViewportDisplay = 'shape' | 'blocks'
-export type MiningElementMode = 'vertex' | 'edge' | 'face'
+export type MiningElementMode = 'cube' | 'face'
+export type MiningFaceTool = 'extrude' | 'move'
 
 export type MiningViewportControls = {
   mode: MiningViewportMode
+  canEnterEdit: boolean
   onModeChange: (mode: MiningViewportMode) => void
   display: MiningViewportDisplay
   onDisplayChange: (display: MiningViewportDisplay) => void
@@ -15,6 +26,11 @@ export type MiningViewportControls = {
   onElementModeChange: (mode: MiningElementMode) => void
   onAddCube?: () => void
   onScale?: () => void
+  onFaceTool?: (tool: MiningFaceTool) => void
+  onChunkSelect?: () => void
+  onClearChunks?: () => void
+  chunkActive?: boolean
+  chunkCount?: number
   onLoopCut?: () => void
   loopCutActive?: boolean
   loopCutDisabledReason?: string
@@ -25,18 +41,38 @@ export type MiningViewportControls = {
 
 export function MiningModeControl({
   mode,
-  onModeChange
+  canEnterEdit,
+  onModeChange,
+  elementMode,
+  onElementModeChange
 }: MiningViewportControls): React.JSX.Element {
   return (
-    <select
-      className="viewport-mining-mode"
-      aria-label="Mining mode"
-      value={mode}
-      onChange={(event) => onModeChange(event.target.value === 'edit' ? 'edit' : 'object')}
-    >
-      <option value="object">Object Mode</option>
-      <option value="edit">Edit Mode</option>
-    </select>
+    <div className="viewport-mining-mode-row" role="group" aria-label="Mining selection modes">
+      <select
+        aria-label="Mining mode"
+        value={mode}
+        onChange={(event) => onModeChange(event.target.value === 'edit' ? 'edit' : 'object')}
+      >
+        <option value="object">Object Mode</option>
+        <option value="edit" disabled={!canEnterEdit}>
+          Edit Mode
+        </option>
+      </select>
+      {mode === 'edit' && (
+        <select
+          aria-label="Mining element selection"
+          title="Choose whether to select whole shapes or faces"
+          value={elementMode}
+          onChange={(event) => {
+            const next = event.target.value
+            if (next === 'cube' || next === 'face') onElementModeChange(next)
+          }}
+        >
+          <option value="cube">Cube Select</option>
+          <option value="face">Face Select</option>
+        </select>
+      )}
+    </div>
   )
 }
 
@@ -75,6 +111,26 @@ export function MiningEditTools({
           </button>
           <button
             type="button"
+            aria-label="Extrude face"
+            aria-keyshortcuts="E"
+            title="Extrude face (E)"
+            onClick={() => controls.onFaceTool?.('extrude')}
+            disabled={!controls.onFaceTool}
+          >
+            <IconBoxMultiple aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Move face"
+            aria-keyshortcuts="G"
+            title="Move face (G)"
+            onClick={() => controls.onFaceTool?.('move')}
+            disabled={!controls.onFaceTool}
+          >
+            <IconArrowsMove aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             aria-label="Loop Cut"
             aria-keyshortcuts="Control+r"
             aria-pressed={!!controls.loopCutActive}
@@ -96,20 +152,47 @@ export function MiningEditTools({
               </button>
             </ExplorerTooltip>
           )}
-          <select
-            className="viewport-mining-mode"
-            aria-label="Mining element selection"
-            value={controls.elementMode}
-            onChange={(event) => {
-              const mode = event.target.value
-              if (mode === 'vertex' || mode === 'edge' || mode === 'face')
-                controls.onElementModeChange(mode)
-            }}
-          >
-            <option value="vertex">Vertex</option>
-            <option value="edge">Edge</option>
-            <option value="face">Face</option>
-          </select>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                aria-label="Chunk Select"
+                title="Chunk Select (preview only)"
+                aria-pressed={!!controls.chunkActive}
+                disabled={!controls.onChunkSelect}
+              >
+                <IconGridDots aria-hidden="true" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                className="explorer-view-menu"
+                aria-label="Chunk preview actions"
+                side="right"
+              >
+                <DropdownMenu.Item
+                  className="explorer-view-option"
+                  onSelect={controls.onChunkSelect}
+                >
+                  {controls.chunkActive ? 'Stop selecting chunks' : 'Select chunks'}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  className="explorer-view-option"
+                  disabled={!controls.chunkCount}
+                  onSelect={controls.onClearChunks}
+                >
+                  Clear chunk preview
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+          {(controls.chunkActive || !!controls.chunkCount) && (
+            <small className="viewport-chunk-status" role="status">
+              {controls.chunkCount ?? 0} {controls.chunkCount === 1 ? 'chunk' : 'chunks'} · Preview
+              only; excluded from mining targets.
+              {controls.chunkActive && ' Drag to toggle · Shift-drag to fill'}
+            </small>
+          )}
           {controls.status && (
             <small className="viewport-mining-status" role="status">
               {controls.status}

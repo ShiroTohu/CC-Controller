@@ -1347,6 +1347,24 @@ button.turtle-file-row {
   width: 28px;
   height: 28px;
 }
+.viewport-mine-button {
+  position: relative;
+}
+.viewport-mine-add {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--button-bg);
+  pointer-events: none;
+}
+.viewport-icon-menu.viewport-icon-menu-left .viewport-mine-add svg {
+  width: 12px;
+  height: 12px;
+}
 .viewport-icon-menu button:hover {
   background: var(--hover-bg);
 }
@@ -1354,23 +1372,33 @@ button.turtle-file-row {
   background: var(--selection);
   color: var(--accent);
 }
-.viewport-icon-menu-left:has(.viewport-mining-mode) {
+.viewport-icon-menu-left:has(.viewport-mining-mode-row) {
   width: max-content;
   align-items: flex-start;
 }
-.viewport-mining-mode {
-  padding: 4px 6px;
+.viewport-mining-mode-row {
+  display: flex;
+  gap: 6px;
+}
+.viewport-mining-mode-row select {
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 5px;
   color: var(--fg);
   background: var(--overlay-bg);
   border: 1px solid var(--overlay-border);
-  border-radius: 4px;
-  font: inherit;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
 }
 .viewport-mining-tools {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 5.6px;
+  margin-top: 12px;
   position: relative;
 }
 .viewport-mining-tools button:not(:disabled) {
@@ -1384,7 +1412,8 @@ button.turtle-file-row {
 .viewport-mining-tools button:disabled {
   opacity: 0.45;
 }
-.viewport-mining-status {
+.viewport-mining-status,
+.viewport-chunk-status {
   position: absolute;
   left: calc(100% + 6px);
   bottom: 0;
@@ -1396,9 +1425,25 @@ button.turtle-file-row {
   border-radius: 4px;
   pointer-events: none;
 }
+.viewport-chunk-status {
+  top: calc(100% + 4px);
+  bottom: auto;
+  left: 0;
+}
+.mining-shape-menu-anchor {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
 canvas[data-mining-canvas]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
+}
+canvas[data-mining-job-hover],
+canvas[data-mining-face-hover] {
+  cursor: pointer;
 }
 canvas[data-mining-gesture] {
   cursor: crosshair;
@@ -1980,6 +2025,10 @@ canvas[data-mining-gesture] {
 .device-tree-row[aria-selected='true'] {
   background: var(--selection);
   border-left-color: var(--accent);
+}
+.device-tree-row[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.55;
 }
 .device-tree-row.focused:focus {
   outline: 2px solid var(--accent);

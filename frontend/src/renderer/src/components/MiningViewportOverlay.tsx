@@ -1,16 +1,10 @@
 /* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
 import { useEffect, useMemo } from 'react'
 import { useThree } from '@react-three/fiber'
-import { BufferGeometry, Color, Float32BufferAttribute } from 'three'
+import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute } from 'three'
 import type { MinePoint } from '../lib/mineSelection'
-import { elementVertices, miningMaskLines, viewportAxes } from '../lib/miningViewport'
-import type {
-  ViewportAxis,
-  ViewportBox,
-  ViewportElement,
-  ViewportMeshSurface,
-  ViewportRun
-} from '../lib/miningViewport'
+import { miningMaskLines, viewportAxes } from '../lib/miningViewport'
+import type { ViewportMeshSurface, ViewportRun } from '../lib/miningViewport'
 
 const red = '#ff525f'
 const previewColor = '#ffb780'
@@ -74,10 +68,13 @@ void main() {
   #include <colorspace_fragment>
 }`
 
-function HatchedFill({ buffer }: { buffer: LineBuffer }): React.JSX.Element {
+function HatchedFill({ buffer, color }: { buffer: LineBuffer; color: string }): React.JSX.Element {
   const geometry = usePositions(buffer.positions)
   const dpr = useThree((state) => state.viewport.dpr)
-  const uniforms = useMemo(() => ({ ink: { value: new Color(red) }, dpr: { value: dpr } }), [dpr])
+  const uniforms = useMemo(
+    () => ({ ink: { value: new Color(color) }, dpr: { value: dpr } }),
+    [color, dpr]
+  )
   const { x, y, z } = buffer.origin
   return (
     <mesh geometry={geometry} position={[x, y, z]} renderOrder={11} raycast={ignoreRaycast}>
@@ -99,11 +96,15 @@ type Outline = Pick<ViewportMeshSurface, 'mesh' | 'edges'>
 export function AuthoredOverlay({
   surface,
   preview,
-  active
+  active,
+  hovered,
+  boundary
 }: {
   surface: Outline & Partial<Pick<ViewportMeshSurface, 'faces'>>
   preview?: boolean
   active?: boolean
+  hovered?: boolean
+  boundary?: boolean
 }): React.JSX.Element {
   const buffers = useMemo(() => {
     const origin = surface.mesh.vertices[0] ?? { x: 0, y: 0, z: 0 }
@@ -116,14 +117,17 @@ export function AuthoredOverlay({
       fill: { origin, positions: (surface.faces ?? []).flat(2).flatMap(vertex) }
     }
   }, [surface])
+  const emphasized = preview || active || hovered
   return (
     <>
-      {buffers.fill.positions.length > 0 && <HatchedFill buffer={buffers.fill} />}
+      {buffers.fill.positions.length > 0 && (
+        <HatchedFill buffer={buffers.fill} color={hovered ? previewColor : red} />
+      )}
       <Lines
         buffer={buffers.lines}
-        color={preview ? previewColor : red}
-        order={preview ? 13 : 12}
-        opacity={active || preview ? 1 : 0.8}
+        color={boundary ? '#ffe153' : emphasized ? previewColor : red}
+        order={boundary ? 16 : emphasized ? 13 : 12}
+        opacity={boundary || emphasized ? 1 : 0.7}
       />
     </>
   )
@@ -144,83 +148,43 @@ export function BlocksOverlay({ runs }: { runs: readonly ViewportRun[] }): React
   )
 }
 
-export function LoopCutOverlay({
-  axis,
-  slabs
+export function SelectedFace({
+  surface,
+  index,
+  selected = false
 }: {
-  axis: ViewportAxis
-  slabs: readonly ViewportBox[]
-}): React.JSX.Element | null {
-  const buffer = useMemo(() => {
-    const origin = slabs[0]?.lower
-    if (!origin) return undefined
-    const [u, v] = viewportAxes.filter((dim) => dim !== axis)
-    const positions: number[] = []
-    for (const slab of slabs.slice(0, -1)) {
-      const vertices = [
-        [0, 0],
-        [1, 0],
-        [1, 1],
-        [0, 1]
-      ].map(([a, b]) => {
-        const point = {
-          [axis]: slab.upper[axis] + 1,
-          [u]: a ? slab.upper[u] + 1 : slab.lower[u],
-          [v]: b ? slab.upper[v] + 1 : slab.lower[v]
-        }
-        return viewportAxes.map((dim) => point[dim] - origin[dim] - 0.5)
-      })
-      for (const [index, points] of vertices.entries())
-        positions.push(...points, ...vertices[(index + 1) % vertices.length])
-    }
-    return { origin, positions }
-  }, [axis, slabs])
-  return buffer ? <Lines buffer={buffer} color={previewColor} order={15} /> : null
-}
-
-export function SelectedElements({
-  mesh,
-  elements
-}: {
-  mesh: ViewportMeshSurface['mesh']
-  elements: readonly ViewportElement[]
+  surface: ViewportMeshSurface
+  index: number
+  selected?: boolean
 }): React.JSX.Element {
-  const buffers = useMemo(() => {
-    const origin = mesh.vertices[0] ?? { x: 0, y: 0, z: 0 }
-    const vertices: number[] = []
-    const lines: number[] = []
-    for (const element of elements) {
-      const points = elementVertices(mesh, element).map((id) =>
-        viewportAxes.map((axis) => mesh.vertices[id][axis] - origin[axis] - 0.5)
+  const buffer = useMemo(() => {
+    const origin = surface.mesh.vertices[0] ?? { x: 0, y: 0, z: 0 }
+    const positions = (surface.faces[index] ?? [])
+      .flat()
+      .flatMap((id) =>
+        viewportAxes.map((axis) => surface.mesh.vertices[id][axis] - origin[axis] - 0.5)
       )
-      if (element.kind === 'vertex') vertices.push(...points.flat())
-      else if (element.kind === 'edge') lines.push(...points.flat())
-      else
-        for (const [index, point] of points.entries())
-          lines.push(...point, ...points[(index + 1) % points.length])
-    }
-    return { origin, points: vertices, lines: { origin, positions: lines } }
-  }, [elements, mesh])
-  const points = usePositions(buffers.points)
+    return { origin, positions }
+  }, [index, surface])
+  const geometry = usePositions(buffer.positions)
+  const { x, y, z } = buffer.origin
   return (
-    <>
-      <points
-        geometry={points}
-        position={viewportAxes.map((axis) => buffers.origin[axis]) as [number, number, number]}
-        renderOrder={15}
-        raycast={ignoreRaycast}
-      >
-        <pointsMaterial
-          size={7}
-          sizeAttenuation={false}
-          color={previewColor}
-          transparent
-          depthTest={false}
-          depthWrite={false}
-          toneMapped={false}
-        />
-      </points>
-      <Lines buffer={buffers.lines} color={previewColor} order={15} />
-    </>
+    <mesh
+      geometry={geometry}
+      position={[x, y, z]}
+      renderOrder={selected ? 14 : 13}
+      raycast={ignoreRaycast}
+    >
+      <meshBasicMaterial
+        color={previewColor}
+        opacity={selected ? 0.48 : 0.26}
+        transparent
+        depthTest={false}
+        depthWrite={false}
+        side={DoubleSide}
+        forceSinglePass
+        toneMapped={false}
+      />
+    </mesh>
   )
 }

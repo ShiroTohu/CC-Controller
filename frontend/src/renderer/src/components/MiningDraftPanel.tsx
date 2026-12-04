@@ -12,6 +12,7 @@ import {
   MINE_BOUNDS,
   MINE_LIMITS,
   blockTypesError,
+  miningDraftUndoConflict,
   minePointKey,
   validBlockId
 } from '../lib/mineSelection'
@@ -19,6 +20,7 @@ import type { MineCuboid } from '../lib/mineSelection'
 import { areaVolumeError, pinMiningArea } from '../lib/miningArea'
 import type { PinnedMiningArea } from '../lib/miningArea'
 import type { MiningShape } from '../lib/miningGeometry'
+import { miningFaceBoundaryEdges } from '../lib/miningGeometry'
 
 export interface MiningBoxEditor {
   id: string
@@ -36,6 +38,9 @@ export function MiningDraftPanel({
   viewportActive,
   onAddCube,
   onEditBox,
+  onFillHole,
+  onRemoveWires,
+  onNewDraft,
   boxEditor,
   brushActive,
   onBrush,
@@ -50,6 +55,9 @@ export function MiningDraftPanel({
   viewportActive: boolean
   onAddCube: () => void
   onEditBox: (shape: MiningShape) => void
+  onFillHole: (shape: MiningShape) => void
+  onRemoveWires: (shape: MiningShape) => void
+  onNewDraft: () => void
   boxEditor?: MiningBoxEditor
   brushActive: boolean
   onBrush: ScopedMiningDraft['setBrush']
@@ -68,23 +76,8 @@ export function MiningDraftPanel({
         <strong>Mining</strong>
       </header>
       <p>Build a draft of the blocks a turtle may mine. Draft edits only change the preview.</p>
-      <label>
-        Editable mining job
-        <select
-          value={draft.selectedId ?? ''}
-          disabled={!viewportActive}
-          onChange={(event) => draft.selectDraft(event.currentTarget.value || null)}
-        >
-          <option value="">Choose a draft</option>
-          {draft.drafts.map(({ id, name }) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
       {mode === 'object' && (
-        <button type="button" disabled={!viewportActive} onClick={() => draft.createDraft()}>
+        <button type="button" disabled={!viewportActive} onClick={onNewDraft}>
           New mining job
         </button>
       )}
@@ -163,15 +156,24 @@ export function MiningDraftPanel({
             >
               Undo last geometry edit
             </button>
+            <button
+              type="button"
+              disabled={!draft.canRedoGeometry || previewOpen}
+              onClick={draft.redoGeometry}
+            >
+              Redo last geometry edit
+            </button>
           </div>
-          {!previewOpen && activeDraft.previousShapes && !draft.canUndoGeometry && (
+          {!previewOpen && miningDraftUndoConflict(activeDraft) && (
             <small role="status">Undo would broaden a split shape’s newer block filter.</small>
           )}
-          <small>
-            {brush === 'eyedropper'
-              ? 'Click a visible mapped block to sample its type.'
-              : 'Left-drag across visible blocks. Paint over a marked cell again to unmark it.'}
-          </small>
+          {brushActive && (
+            <small>
+              {brush === 'eyedropper'
+                ? 'Click a visible mapped block to sample its type.'
+                : 'Left-drag across visible blocks. Paint over a marked cell again to unmark it.'}
+            </small>
+          )}
           {boxEditor && (
             <CubeEditor
               key={boxEditor.id}
@@ -222,6 +224,25 @@ export function MiningDraftPanel({
                           onClick={() => onEditBox(shape)}
                         >
                           Edit
+                        </button>
+                      )}
+                      {shape.geometry.kind === 'mesh' &&
+                        miningFaceBoundaryEdges(shape.geometry).length > 0 && (
+                          <button
+                            type="button"
+                            disabled={previewOpen}
+                            onClick={() => onFillHole(shape)}
+                          >
+                            Fill hole
+                          </button>
+                        )}
+                      {shape.geometry.kind === 'mesh' && !!shape.geometry.wires?.length && (
+                        <button
+                          type="button"
+                          disabled={previewOpen}
+                          onClick={() => onRemoveWires(shape)}
+                        >
+                          Remove loose wires
                         </button>
                       )}
                       <button

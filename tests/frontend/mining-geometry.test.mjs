@@ -2,17 +2,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   boxToMesh,
+  closeMiningBoundary,
   extrudeMiningElement,
   fillMiningFace,
   geometryBoxRuns,
-  loopCutBoxes,
   loopCutLimit,
-  mergeMiningRuns,
   miningMeshEdges,
   miningMeshTriangles,
+  miningOpenEdges,
+  moveMiningFace,
+  moveMiningShape,
   previewMiningExtrusion,
+  removeLooseMiningWires,
   removeMiningWireTip,
+  scaleMiningShape,
   subtractMiningPoints,
+  subdivideMiningCuboid,
   triangulateMiningFaces,
   validateMiningGeometry
 } from '../../frontend/src/renderer/src/lib/miningGeometry.ts'
@@ -60,6 +65,36 @@ test('boxes and converted meshes select the same inclusive grid cells, even at w
     () => geometryBoxRuns(box(point(0, 0, 0), point(30_000_000, 319, 30_000_000))),
     /at most/
   )
+})
+
+test('moving a whole shape preserves its extrusions and translates every occupied cell', () => {
+  const original = box(point(0, 50, 0), point(1, 51, 1))
+  const extruded = extrudeMiningElement(original, { kind: 'face', index: 3 }, point(2, 0, 0))
+  assert.equal(extruded.ok, true, extruded.error)
+  const moved = moveMiningShape(extruded.geometry, point(-3, 1, 4))
+  assert.deepEqual(moved.faces, extruded.geometry.faces)
+  assert.deepEqual(
+    cells(runsOf(moved)),
+    cells(runsOf(extruded.geometry)).map(({ x, y, z }) => point(x - 3, y + 1, z + 4))
+  )
+  assert.deepEqual(moveMiningShape(original, point(2, 0, 0)), box(point(2, 50, 0), point(3, 51, 1)))
+  assert.equal(moveMiningShape(original, point(0, -115, 0)), undefined)
+})
+
+test('scaling a cube or extruded shape snaps its bounds without dropping faces', () => {
+  const original = box(point(0, 50, 0), point(1, 51, 1))
+  assert.deepEqual(scaleMiningShape(original, 2), box(point(-1, 49, -1), point(2, 52, 2)))
+  assert.deepEqual(scaleMiningShape(original, 2, 'x'), box(point(-1, 50, 0), point(2, 51, 1)))
+  const oddBox = box(point(0, 50, 0), point(2, 51, 1))
+  assert.deepEqual(scaleMiningShape(oddBox, 2 / 3, 'x'), box(point(1, 50, 0), point(2, 51, 1)))
+  assert.equal(scaleMiningShape(original, 100), undefined)
+
+  const extruded = extrudeMiningElement(original, { kind: 'face', index: 3 }, point(2, 0, 0))
+  assert.equal(extruded.ok, true, extruded.error)
+  const scaled = scaleMiningShape(extruded.geometry, 2)
+  assert.deepEqual(scaled.faces, extruded.geometry.faces)
+  assert.equal(cells(runsOf(scaled)).length, cells(runsOf(extruded.geometry)).length * 8)
+  assert.equal(scaleMiningShape(extruded.geometry, 0.01), undefined)
 })
 
 test('a 45-degree prism includes exact diagonal centers under reflection and negative translation', () => {
@@ -154,18 +189,84 @@ test('validates vertex fans and rejects huge AABBs and aggregate mesh work befor
   )
 })
 
-test('Loop Cut preserves the exact ordered union on each axis and respects shape slots', () => {
+test('repeated Loop Cuts subdivide one closed shell and preserve its exact mask on every axis', () => {
   const source = box(point(-5, -5, -5), point(1, 1, 1))
   for (const axis of ['x', 'y', 'z']) {
-    const after = loopCutBoxes(source, axis, 2, 30)
-    assert.deepEqual(after.map((slab) => slab.upper[axis] - slab.lower[axis] + 1), [2, 2, 3])
-    assert.deepEqual(after.map((slab) => slab.lower[axis]), [-5, -3, -1])
-    assert.deepEqual(mergeMiningRuns(after.flatMap(geometryBoxRuns)), geometryBoxRuns(source))
-    assert.equal(loopCutLimit(source, axis, 30), 2)
-    assert.deepEqual(loopCutBoxes(source, axis, 3, 30), [])
-    assert.equal(loopCutLimit(boxToMesh(source), axis, 1), 0)
+    const cut = subdivideMiningCuboid(source, axis, 2)
+    assert.equal(cut.faces.length, 14)
+    assert.equal(miningOpenEdges(cut).length, 0)
+    assert.deepEqual(runsOf(cut), geometryBoxRuns(source))
+    assert.equal(loopCutLimit(cut, axis), 4)
+    assert.equal(subdivideMiningCuboid(cut, axis, 5), undefined)
+    const sameAxis = subdivideMiningCuboid(cut, axis, 1)
+    const nextAxis = ['x', 'y', 'z'].find((other) => other !== axis)
+    const cross = subdivideMiningCuboid(sameAxis, nextAxis, 1)
+    assert.ok(cross.faces.length > sameAxis.faces.length)
+    const keep = [point(-2, -1, 0)]
+    const before = validateMiningGeometry([shape(source, 'same', ['mod:ore'])], keep)
+    const after = validateMiningGeometry([shape(cross, 'same', ['mod:ore'])], keep)
+    assert.deepEqual(after.byShapeId, before.byShapeId)
+    assert.deepEqual(after.areaRuns, before.areaRuns)
   }
-  assert.equal(loopCutLimit(box(point(0, 0, 0), point(0, 1, 1)), 'x', 1), 0)
+  assert.equal(loopCutLimit(box(point(0, 0, 0), point(0, 1, 1)), 'x'), 0)
+  assert.equal(loopCutLimit(prism([[0, 0], [3, 0], [3, 3]]), 'x'), 0)
+  assert.equal(loopCutLimit(box(point(0, 0, 0), point(500, 0, 0)), 'x'), 30)
+})
+
+test('face Move preserves face connectivity, uses checked triangulation, and rejects inversion', () => {
+  const source = box(point(0, 0, 0), point(2, 2, 2))
+  const mesh = boxToMesh(source)
+  const keep = [point(1, 1, 1)]
+  const neighbor = shape(box(point(10, 0, 0), point(11, 2, 2)), 'neighbor')
+  const before = validateMiningGeometry([shape(source), neighbor], keep)
+  const moved = moveMiningFace(source, 3, point(2, 0, 0))
+  assert.equal(moved.ok, true, moved.error)
+  assert.equal(moved.incomplete, false)
+  assert.deepEqual(moved.geometry.faces.map((face) => face.vertices), mesh.faces.map((face) => face.vertices))
+  assert.deepEqual(triangulateMiningFaces(moved.geometry), triangulateMiningFaces(mesh))
+  assert.deepEqual(runsOf(moved.geometry), runsOf(box(point(0, 0, 0), point(4, 2, 2))))
+  const after = validateMiningGeometry([shape(moved.geometry), neighbor], keep)
+  assert.deepEqual(after.byShapeId.get('neighbor'), before.byShapeId.get('neighbor'))
+  assert.equal(moveMiningFace(source, 3, point(-3, 0, 0)).ok, false)
+  assert.equal(moveMiningFace(source, 3, point(-4, 0, 0)).ok, false)
+  assert.equal(moveMiningFace(source, 3, point(0.2, 0, 0)).ok, false)
+})
+
+test('a simple open boundary is detectable and can be repaired without changing the solid', () => {
+  const source = boxToMesh(box(point(0, 0, 0), point(2, 2, 2)))
+  const open = { ...source, faces: source.faces.slice(1) }
+  assert.equal(miningOpenEdges(open).length, 4)
+  assert.equal(loopCutLimit(open, 'x'), 0)
+  const filled = closeMiningBoundary(open)
+  assert.equal(filled.ok, true, filled.error)
+  assert.deepEqual(runsOf(filled.geometry), runsOf(source))
+})
+
+test('older wires and separate planar holes can be repaired independently', () => {
+  const source = box(point(0, 0, 0), point(2, 2, 2))
+  const solid = boxToMesh(source)
+  const legacy = {
+    ...solid,
+    vertices: [...solid.vertices, point(-2, -2, -2)],
+    faces: solid.faces.slice(2),
+    wires: [[0, 8]]
+  }
+  const original = structuredClone(legacy)
+  const first = closeMiningBoundary(legacy)
+  assert.equal(first.ok, true, first.error)
+  assert.equal(first.incomplete, true)
+  assert.equal(first.geometry.faces.length, 5)
+  assert.deepEqual(first.geometry.wires, legacy.wires)
+  const unwired = removeLooseMiningWires(first.geometry)
+  assert.equal(unwired.ok, true, unwired.error)
+  assert.equal(unwired.incomplete, true)
+  assert.deepEqual(unwired.geometry.vertices, solid.vertices)
+  assert.deepEqual(unwired.geometry.faces, first.geometry.faces)
+  const final = closeMiningBoundary(unwired.geometry)
+  assert.equal(final.ok, true, final.error)
+  assert.equal(final.incomplete, false)
+  assert.deepEqual(runsOf(final.geometry), runsOf(source))
+  assert.deepEqual(legacy, original)
 })
 
 test('face E snaps and extends the entire concave footprint; edge E keeps shared indices and diagonals', () => {

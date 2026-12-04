@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   IconPointer2,
-  IconBoxOff,
+  IconPick,
+  IconPlus,
   IconZoomIn,
   IconArrowsMove,
   IconDeviceGamepad3,
@@ -53,8 +54,7 @@ export function ViewportIconMenu({
       current.button.releasePointerCapture(current.pointerId)
   }, [])
   const enabled = placement === 'gizmo' && !!onNavigate
-  const miningControls =
-    placement === 'left' && tool === 'mine' && !manualActive ? mining : undefined
+  const miningControls = placement === 'left' && !manualActive ? mining : undefined
   useEffect(() => {
     if (!enabled) finishDrag()
     window.addEventListener('blur', finishDrag)
@@ -67,7 +67,7 @@ export function ViewportIconMenu({
     placement === 'left'
       ? [
           { label: 'Cursor', icon: IconPointer2 },
-          { label: 'Mine', icon: IconBoxOff }
+          { label: 'Mine', icon: IconPick }
         ]
       : [
           { label: 'Zoom', icon: IconZoomIn },
@@ -134,11 +134,13 @@ export function ViewportIconMenu({
       {miningControls && <MiningModeControl {...miningControls} />}
       {tools.map(({ label, icon: Icon }, index) => {
         const leftTool = (['cursor', 'mine'] as const)[index]
-        const leftAvailable = index === 0 || Boolean(leftTool && onToolChange)
+        const leftAvailable = index === 0 || Boolean(onToolChange && !manualActive)
+        const addsMiningDraft = placement === 'left' && leftTool === 'mine'
         return (
           <button
             key={index}
             type="button"
+            className={addsMiningDraft ? 'viewport-mine-button' : undefined}
             aria-label={label}
             aria-disabled={
               placement === 'left' ? !leftAvailable || undefined : !enabled || undefined
@@ -165,7 +167,9 @@ export function ViewportIconMenu({
                 : index === 0
                   ? 'Cursor — default tool'
                   : leftTool === 'mine' && onToolChange
-                    ? 'Mine — open the Mining pane'
+                    ? manualActive
+                      ? 'Exit manual control to create a mining draft'
+                      : 'Mine — add a new mining draft'
                     : label
             }
             tabIndex={focused === index ? 0 : -1}
@@ -203,7 +207,7 @@ export function ViewportIconMenu({
             onLostPointerCapture={finishDrag}
             onClick={(event) => {
               if (placement === 'left') {
-                if (leftTool) onToolChange?.(leftTool)
+                if (leftTool && leftAvailable) onToolChange?.(leftTool)
                 return
               }
               if (!enabled) return
@@ -231,6 +235,11 @@ export function ViewportIconMenu({
             }}
           >
             <Icon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
+            {addsMiningDraft && (
+              <span className="viewport-mine-add" aria-hidden="true">
+                <IconPlus stroke={2.5} focusable="false" />
+              </span>
+            )}
           </button>
         )
       })}

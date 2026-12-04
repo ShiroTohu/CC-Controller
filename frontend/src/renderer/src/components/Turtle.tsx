@@ -110,7 +110,7 @@ export function Turtle({
   })
   return (
     <group
-      userData={{ viewportKind: 'turtle' }}
+      userData={{ viewportKind: 'turtle', interactive }}
       position={[computer.x, computer.y, computer.z]}
       onClick={
         interactive

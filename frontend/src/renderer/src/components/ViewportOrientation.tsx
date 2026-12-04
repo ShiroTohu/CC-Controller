@@ -55,7 +55,7 @@ export function ViewportOrientation({
   const container = useRef<HTMLDivElement>(null)
   const clockRow = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
-  const miningControls = active && tool === 'mine' && !manualActive ? mining : undefined
+  const miningControls = active && !manualActive ? mining : undefined
   useEffect(() => {
     if (!active) return
     const changeView = (event: KeyboardEvent): void => {
@@ -118,7 +118,9 @@ export function ViewportOrientation({
       >
         <div className="viewport-clock-row" ref={clockRow}>
           <ViewportAppearanceMenu />
-          {miningControls?.mode === 'edit' && <MiningDisplayControl {...miningControls} />}
+          {tool === 'mine' && miningControls?.mode === 'edit' && (
+            <MiningDisplayControl {...miningControls} />
+          )}
           <ViewportClock
             computers={computers}
             status={status}

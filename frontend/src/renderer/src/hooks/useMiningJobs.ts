@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { api, getCsrfToken } from '../lib/api.ts'
+import { api, APIError, getCsrfToken } from '../lib/api.ts'
 import type { MinePoint, MineSelection } from '../lib/mineSelection'
 import type {
   ChunkQuarryPlan,
@@ -8,6 +8,8 @@ import type {
   QuarryPlan
 } from '../lib/miningArea'
 import type { AccessCorridor } from '../lib/miningAccess'
+import { commonMiningActions } from '../lib/miningJobActions.ts'
+import type { MiningAction } from '../lib/miningJobActions.ts'
 
 export interface MiningCandidate {
   computer_id: number
@@ -26,8 +28,6 @@ export interface MiningJob {
   mined: number
   skipped: number
 }
-
-export type MiningAction = 'pause' | 'resume' | 'cancel'
 
 export interface MiningRecoveryAction {
   job_token: string
@@ -72,6 +72,14 @@ export interface QuarryEntry {
 }
 
 const pollInterval = 3000
+const maxControlWait = 5000
+
+function controlRetryDelay(header: string | undefined): number | undefined {
+  const value = header?.trim()
+  if (!value || !/^(?:\d+$|[a-z]{3})/i.test(value)) return undefined
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isFinite(delay) ? Math.max(0, delay) : undefined
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'The request could not be completed.'
@@ -113,7 +121,7 @@ export async function submitMiningJob(
 
 export function useMiningJobs(
   scope: string,
-  open: boolean,
+  inspectCandidates: boolean,
   accountId?: number
 ): {
   jobs: MiningJob[] | null
@@ -132,7 +140,7 @@ export function useMiningJobs(
     confirmation: MiningConfirmation,
     review?: MiningReviewOperation
   ) => Promise<MiningConfirmed | undefined>
-  control: (job: MiningJob, action: MiningAction) => Promise<void>
+  control: (jobs: readonly MiningJob[], action: MiningAction) => Promise<void>
   abandon: (job: MiningJob, recovery: MiningRecoveryAction) => Promise<void>
 } {
   const [jobs, setJobs] = useState<MiningJob[] | null>(null)
@@ -206,49 +214,74 @@ export function useMiningJobs(
   )
 
   useEffect(() => {
-    if (!open || pending || context.current?.key !== contextKey) return
+    if (!scope || pending || context.current?.key !== contextKey) return
     const origin = context.current
     let active = true
     let timer: number
     const load = async (): Promise<void> => {
       if (context.current !== origin || origin.csrf !== getCsrfToken()) return
       const version = ++requestVersion.current
+      const current = (): boolean =>
+        active &&
+        context.current === origin &&
+        version === requestVersion.current &&
+        origin.csrf === getCsrfToken()
       setRefreshing(true)
-      const [jobResult, candidateResult] = await Promise.allSettled([
-        api<MiningJob[]>(`/mining/jobs?${scope}`),
-        api<MiningCandidate[]>(`/mining/turtles?${scope}`)
-      ])
-      if (
-        !active ||
-        context.current !== origin ||
-        version !== requestVersion.current ||
-        origin.csrf !== getCsrfToken()
-      )
-        return
-      if (jobResult.status === 'fulfilled') {
-        setJobs(jobResult.value)
-        setJobError('')
-      } else setJobError(messageOf(jobResult.reason))
-      if (candidateResult.status === 'fulfilled') {
-        setCandidates(candidateResult.value)
-        setCandidateError('')
-      } else setCandidateError(messageOf(candidateResult.reason))
-      setRefreshing(false)
-      timer = window.setTimeout(() => void load(), pollInterval)
+      try {
+        const result = await api<MiningJob[]>(`/mining/jobs?${scope}`, 'GET', undefined, {
+          csrfToken: origin.csrf
+        })
+        if (current()) {
+          setJobs(result)
+          setJobError('')
+        }
+      } catch (error) {
+        if (current()) setJobError(messageOf(error))
+      }
+      if (current()) {
+        setRefreshing(false)
+        timer = window.setTimeout(() => void load(), pollInterval)
+      }
     }
     void load()
     return () => {
       active = false
       window.clearTimeout(timer)
     }
-  }, [contextKey, open, pending, reload, scope])
+  }, [contextKey, pending, reload, scope])
+
+  useEffect(() => {
+    if (!scope || !inspectCandidates || pending || context.current?.key !== contextKey) return
+    const origin = context.current
+    let active = true
+    let timer: number
+    const current = (): boolean =>
+      active && context.current === origin && origin.csrf === getCsrfToken() && !mutation.current
+    const load = async (): Promise<void> => {
+      if (!current()) return
+      try {
+        const result = await api<MiningCandidate[]>(`/mining/turtles?${scope}`, 'GET', undefined, {
+          csrfToken: origin.csrf
+        })
+        if (current()) {
+          setCandidates(result)
+          setCandidateError('')
+        }
+      } catch (error) {
+        if (current()) setCandidateError(messageOf(error))
+      }
+      if (current()) timer = window.setTimeout(() => void load(), pollInterval)
+    }
+    void load()
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [contextKey, inspectCandidates, pending, reload, scope])
 
   const putJob = (job: MiningJob): void => {
     setJobs((current) => [job, ...(current ?? []).filter((row) => row.id !== job.id)])
   }
-  const sendControl = (id: number, action: MiningAction): Promise<MiningJob> =>
-    api<MiningJob>(`/mining/jobs/${id}/control?${scope}`, 'POST', { action })
-
   const beginMutation = (): object | undefined => {
     if (
       mutation.current ||
@@ -297,17 +330,60 @@ export function useMiningJobs(
     }
     return undefined
   }
-  const control = async (job: MiningJob, action: MiningAction): Promise<void> => {
+  const control = async (selected: readonly MiningJob[], action: MiningAction): Promise<void> => {
+    if (jobError || !commonMiningActions(selected).includes(action)) return
+    const ids = [...new Set(selected.map(({ id }) => id))]
+    const csrfToken = getCsrfToken()
+    if (!csrfToken) {
+      setActionError('The authenticated browser session is unavailable. Sign in and try again.')
+      return
+    }
     const ticket = beginMutation()
     if (!ticket) return
-    const csrf = getCsrfToken()
-    const current = (): boolean => mutation.current === ticket && csrf === getCsrfToken()
+    const current = (): boolean => mutation.current === ticket && csrfToken === getCsrfToken()
+    const failures: string[] = []
+    const reportFailure = (message: string): void => {
+      failures.push(message)
+      setActionError(failures.join('\n'))
+    }
+    let nextWriteAt = 0
+    let stopForRateLimit = false
     try {
-      const updated = await sendControl(job.id, action)
-      if (current()) putJob(updated)
-    } catch (error) {
-      if (current())
-        setActionError(`Could not confirm ${action} for job #${job.id}: ${messageOf(error)}`)
+      for (const id of ids) {
+        if (!current()) break
+        if (stopForRateLimit) {
+          reportFailure(
+            `Did not send ${action} for job #${id}: the server is still rate limiting requests.`
+          )
+          continue
+        }
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const wait = nextWriteAt - Date.now()
+          if (wait > 0) await new Promise<void>((resolve) => window.setTimeout(resolve, wait))
+          if (!current()) break
+          try {
+            const updated = await api<MiningJob>(
+              `/mining/jobs/${id}/control?${scope}`,
+              'POST',
+              { action },
+              { csrfToken }
+            )
+            if (updated?.id !== id) throw new Error('The server did not return this job.')
+            if (current()) putJob(updated)
+          } catch (error) {
+            if (!current()) break
+            if (error instanceof APIError && error.status === 429) {
+              const delay = controlRetryDelay(error.retryAfter)
+              if (delay !== undefined && delay <= maxControlWait) {
+                nextWriteAt = Date.now() + delay
+                if (attempt === 0) continue
+              } else stopForRateLimit = true
+            }
+            reportFailure(`Could not confirm ${action} for job #${id}: ${messageOf(error)}`)
+          }
+          break
+        }
+      }
     } finally {
       endMutation(ticket)
     }
@@ -315,16 +391,22 @@ export function useMiningJobs(
   const abandon = async (job: MiningJob, recovery: MiningRecoveryAction): Promise<void> => {
     const ticket = beginMutation()
     if (!ticket) return
-    const csrf = getCsrfToken()
-    const current = (): boolean => mutation.current === ticket && csrf === getCsrfToken()
+    const csrfToken = getCsrfToken()
+    const current = (): boolean => mutation.current === ticket && csrfToken === getCsrfToken()
     try {
+      if (!csrfToken) throw new Error('The authenticated browser session is unavailable.')
       const { job_token, action_token, sequence } = recovery
-      const updated = await api<MiningJob>(`/mining/jobs/${job.id}/reconcile?${scope}`, 'POST', {
-        job_token,
-        action_token,
-        sequence,
-        abandon: true
-      })
+      const updated = await api<MiningJob>(
+        `/mining/jobs/${job.id}/reconcile?${scope}`,
+        'POST',
+        {
+          job_token,
+          action_token,
+          sequence,
+          abandon: true
+        },
+        { csrfToken }
+      )
       if (current()) putJob(updated)
     } catch (error) {
       if (current())
