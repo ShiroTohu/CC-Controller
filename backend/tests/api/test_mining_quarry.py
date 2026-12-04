@@ -95,6 +95,17 @@ def test_checked_quarry_sweeps_top_down_and_returns_home(
         total = 4 if exact else 512
         assert job["total"] == total
         identifier = job["id"]
+        region = client.get(f"{JOBS}/{identifier}/region" + SCOPE)
+        assert region.status_code == 200
+        assert region.json()["runs"] == (
+            runs
+            if exact
+            else [
+                {"y": y, "z": z, "min_x": -16, "max_x": -1}
+                for y in (62, 63)
+                for z in range(16)
+            ]
+        )
         pose, acknowledged, digs = POSE, None, []
         for _ in range(4000):
             state = tick(socket, pose=pose, bound_job=identifier, result=acknowledged)

@@ -38,7 +38,13 @@ from app.schemas.mining_access import (
     AccessApproval,
     CreateMineWithAccess,
 )
-from app.schemas.mining_quarry import CreateQuarry, QuarryPlan, QuarryProgress
+from app.schemas.mining_quarry import (
+    CHUNK_SIZE,
+    CreateQuarry,
+    QuarryPlan,
+    QuarryProgress,
+)
+from app.schemas.mining_region import merge_intervals
 from app.services.access import Scope, get_scope
 from app.services.device_service import lock_terrain_writes
 from app.services.mine_planner import (
@@ -289,6 +295,30 @@ def summarize(job: MineJob) -> dict:
         "total": job.target_total,
         "mined": job.mined,
         "skipped": job.skipped,
+    }
+
+
+def target_region(job: MineJob) -> dict:
+    plan = _plan(job.kind, job.plan_json)
+    if isinstance(plan, MinePlan):
+        cells = sorted((y, z, x, x) for x, y, z in plan.target_cells)
+        intervals = merge_intervals((cells,))
+    elif plan.runs is not None:
+        return {"runs": plan.runs}
+    else:
+
+        def chunk_intervals(chunk):
+            x, z = chunk
+            for y in range(plan.min_y, plan.max_y + 1):
+                for row in range(z * CHUNK_SIZE, (z + 1) * CHUNK_SIZE):
+                    yield y, row, x * CHUNK_SIZE, (x + 1) * CHUNK_SIZE - 1
+
+        intervals = merge_intervals(map(chunk_intervals, plan.chunk_keys))
+    return {
+        "runs": [
+            {"y": y, "z": z, "min_x": lower, "max_x": upper}
+            for y, z, lower, upper in intervals
+        ]
     }
 
 

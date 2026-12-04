@@ -134,6 +134,22 @@ def test_acknowledged_dig_publishes_terrain_and_never_replays(
             {"computer_id": 77, "ready": True, "reason": None}
         ]
         job, _, inspect = begin(client, executor, socket)
+        region = client.get(f"{JOBS}/{job}/region" + SCOPE)
+        assert region.status_code == 200
+        assert region.json() == {
+            "runs": [
+                {
+                    "y": TARGET["y"],
+                    "z": TARGET["z"],
+                    "min_x": TARGET["x"],
+                    "max_x": TARGET["x"],
+                }
+            ]
+        }
+        missing = client.get(
+            f"{JOBS}/{job}/region" + SCOPE.replace("overworld", "the_nether")
+        )
+        assert missing.status_code == 404
         instruction = tick(
             socket, bound_job=job, result=result(inspect, "minecraft:stone")
         )["action"]

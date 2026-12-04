@@ -22,6 +22,7 @@ from app.services.mine_runtime import (
     preview_quarry_entry,
     require_mine_job,
     summarize,
+    target_region,
     unfinished_mine,
 )
 from app.services.mining import require_mining_device
@@ -82,6 +83,15 @@ def jobs(scope: RequestScope):
             summarize(job)
             for job in session.exec(scope.query(MineJob).order_by(MineJob.id.desc()))
         ]
+
+
+@router.get("/jobs/{job_id}/region")
+def job_region(job_id: int, scope: RequestScope):
+    with Session(get_engine()) as session:
+        job = session.exec(scope.query(MineJob).where(MineJob.id == job_id)).first()
+        if job is None:
+            raise HTTPException(404, "Mine job not found")
+        return target_region(job)
 
 
 @router.post("/search")
