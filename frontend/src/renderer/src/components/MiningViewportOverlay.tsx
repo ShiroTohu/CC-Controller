@@ -9,7 +9,7 @@ import { miningMaskLines, viewportAxes } from '../lib/miningViewport'
 import type { ViewportMeshSurface, ViewportRun } from '../lib/miningViewport'
 import type { MiningAxisGuide } from './useMiningViewportGestures'
 
-const red = '#ff525f'
+export const MINING_OVERLAY_COLOR = '#ff525f'
 const previewColor = '#ffb780'
 const ignoreRaycast = (): void => {}
 
@@ -218,8 +218,8 @@ export function AuthoredOverlay({
   return (
     <HatchedVolume
       buffers={buffers}
-      color={hovered ? previewColor : red}
-      outlineColor={boundary ? '#ffe153' : emphasized ? previewColor : red}
+      color={hovered ? previewColor : MINING_OVERLAY_COLOR}
+      outlineColor={boundary ? '#ffe153' : emphasized ? previewColor : MINING_OVERLAY_COLOR}
       order={boundary ? 16 : emphasized ? 13 : 12}
       opacity={boundary || emphasized ? 1 : 0.7}
     />
@@ -240,7 +240,7 @@ export function BlocksOverlay({
         <Lines
           key={`${buffer.origin.x},${buffer.origin.y},${buffer.origin.z}`}
           buffer={buffer}
-          color={red}
+          color={MINING_OVERLAY_COLOR}
         />
       ))}
     </group>

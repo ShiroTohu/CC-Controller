@@ -15,10 +15,9 @@ import {
 import type { ChunkBrushMode, ChunkCoordinate } from '../lib/chunkSelection'
 import { MINE_BOUNDS } from '../lib/mineSelection'
 import { CHUNK_SIZE, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
-import { HatchedVolume } from './MiningViewportOverlay'
+import { HatchedVolume, MINING_OVERLAY_COLOR } from './MiningViewportOverlay'
 
 const ignoreRaycast = (): void => {}
-const color = '#ffa94d'
 const halfChunk = CHUNK_SIZE / 2
 const hoverOutline = new Float32BufferAttribute(
   [
@@ -210,12 +209,14 @@ export function MiningChunkSelection({
   )
   return (
     <group name="Chunk preview">
-      {selected.length > 0 && <HatchedVolume buffers={buffers} color={color} doubleSided />}
+      {selected.length > 0 && (
+        <HatchedVolume buffers={buffers} color={MINING_OVERLAY_COLOR} doubleSided />
+      )}
       <group ref={hover} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <mesh raycast={ignoreRaycast} renderOrder={12}>
           <planeGeometry args={[CHUNK_SIZE, CHUNK_SIZE]} />
           <meshBasicMaterial
-            color={color}
+            color={MINING_OVERLAY_COLOR}
             transparent
             opacity={0.15}
             side={DoubleSide}
@@ -229,7 +230,7 @@ export function MiningChunkSelection({
             <primitive object={hoverOutline} attach="attributes-position" />
           </bufferGeometry>
           <lineBasicMaterial
-            color={color}
+            color={MINING_OVERLAY_COLOR}
             depthTest={false}
             depthWrite={false}
             toneMapped={false}
