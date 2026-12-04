@@ -1,3 +1,4 @@
+import { useContext } from 'react'
 import * as ToggleGroup from '@radix-ui/react-toggle-group'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
@@ -7,14 +8,23 @@ import {
   IconDimensions,
   IconLineDashed,
   IconColorPicker,
-  IconGridDots
+  IconGridDots,
+  IconCheck,
+  IconChevronDown,
+  IconCopy,
+  IconCube,
+  IconEdit,
+  IconSquare,
+  IconTexture
 } from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
+import { DropdownSurface } from './DropdownSurface'
+import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
 
 export type MiningViewportMode = 'object' | 'edit'
 export type MiningViewportDisplay = 'shape' | 'blocks'
 export type MiningElementMode = 'cube' | 'face'
-export type MiningFaceTool = 'extrude' | 'move'
+export type MiningTool = 'extrude' | 'move' | 'scale'
 
 export type MiningViewportControls = {
   mode: MiningViewportMode
@@ -25,8 +35,10 @@ export type MiningViewportControls = {
   elementMode: MiningElementMode
   onElementModeChange: (mode: MiningElementMode) => void
   onAddCube?: () => void
-  onScale?: () => void
-  onFaceTool?: (tool: MiningFaceTool) => void
+  hasSelection: boolean
+  onTransform?: (tool: 'move' | 'scale') => void
+  onExtrude?: () => void
+  onDuplicate?: () => void
   onChunkSelect?: () => void
   onClearChunks?: () => void
   chunkActive?: boolean
@@ -46,31 +58,79 @@ export function MiningModeControl({
   elementMode,
   onElementModeChange
 }: MiningViewportControls): React.JSX.Element {
+  const ModeIcon = mode === 'edit' ? IconEdit : IconCube
   return (
     <div className="viewport-mining-mode-row" role="group" aria-label="Mining selection modes">
-      <select
-        aria-label="Mining mode"
-        value={mode}
-        onChange={(event) => onModeChange(event.target.value === 'edit' ? 'edit' : 'object')}
-      >
-        <option value="object">Object Mode</option>
-        <option value="edit" disabled={!canEnterEdit}>
-          Edit Mode
-        </option>
-      </select>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            className="viewport-mining-mode-trigger"
+            aria-label="Mining mode"
+            data-mode={mode}
+          >
+            <ModeIcon aria-hidden="true" />
+            {mode === 'edit' ? 'Edit Mode' : 'Object Mode'}
+            <IconChevronDown aria-hidden="true" />
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownSurface
+            className="explorer-view-menu viewport-menu-content"
+            align="start"
+            aria-label="Mining modes"
+          >
+            <DropdownMenu.RadioGroup
+              value={mode}
+              onValueChange={(value) => onModeChange(value === 'edit' ? 'edit' : 'object')}
+            >
+              <DropdownMenu.RadioItem className="explorer-view-option" value="object">
+                <IconCube size={18} aria-hidden="true" /> Object Mode
+                <DropdownMenu.ItemIndicator>
+                  <IconCheck size={16} aria-hidden="true" />
+                </DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+              <DropdownMenu.RadioItem
+                className="explorer-view-option"
+                value="edit"
+                disabled={!canEnterEdit}
+              >
+                <IconEdit size={18} aria-hidden="true" /> Edit Mode
+                <DropdownMenu.ItemIndicator>
+                  <IconCheck size={16} aria-hidden="true" />
+                </DropdownMenu.ItemIndicator>
+              </DropdownMenu.RadioItem>
+            </DropdownMenu.RadioGroup>
+          </DropdownSurface>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
       {mode === 'edit' && (
-        <select
+        <ToggleGroup.Root
+          className="viewport-appearance-menu"
           aria-label="Mining element selection"
-          title="Choose whether to select whole shapes or faces"
+          type="single"
           value={elementMode}
-          onChange={(event) => {
-            const next = event.target.value
+          onValueChange={(next) => {
             if (next === 'cube' || next === 'face') onElementModeChange(next)
           }}
         >
-          <option value="cube">Cube Select</option>
-          <option value="face">Face Select</option>
-        </select>
+          <ToggleGroup.Item
+            value="cube"
+            aria-label="Cube Select"
+            aria-keyshortcuts="1"
+            title="Cube Select (1)"
+          >
+            <IconCube aria-hidden="true" />
+          </ToggleGroup.Item>
+          <ToggleGroup.Item
+            value="face"
+            aria-label="Face Select"
+            aria-keyshortcuts="2"
+            title="Face Select (2)"
+          >
+            <IconSquare aria-hidden="true" />
+          </ToggleGroup.Item>
+        </ToggleGroup.Root>
       )}
     </div>
   )
@@ -83,51 +143,66 @@ export function MiningEditTools({
   controls?: MiningViewportControls
   legacyAddCube?: () => void
 }): React.JSX.Element | null {
-  if (controls?.mode !== 'edit' && (controls || !legacyAddCube)) return null
+  const editing = controls?.mode === 'edit'
+  if (!editing && !controls?.hasSelection && !legacyAddCube) return null
   const addCube = controls ? controls.onAddCube : legacyAddCube
   return (
     <div className="viewport-mining-tools" role="group" aria-label="Mining edit tools">
-      <button
-        type="button"
-        aria-label="Add cube"
-        title="Add cube"
-        onClick={addCube}
-        disabled={!addCube}
-      >
-        <IconCubePlus aria-hidden="true" />
-      </button>
+      {(editing || !controls) && (
+        <button
+          type="button"
+          aria-label="Add cube"
+          title="Add cube"
+          onClick={addCube}
+          disabled={!addCube}
+        >
+          <IconCubePlus aria-hidden="true" />
+        </button>
+      )}
       {controls && (
         <>
           <button
             type="button"
             aria-label="Scale"
-            title={
-              controls.onScale ? 'Scale — resize the active box' : 'Scale requires an active box'
-            }
-            onClick={controls.onScale}
-            disabled={!controls.onScale}
+            aria-keyshortcuts="S"
+            title="Scale selection (S)"
+            onClick={() => controls.onTransform?.('scale')}
+            disabled={!controls.onTransform}
           >
             <IconDimensions aria-hidden="true" />
           </button>
           <button
             type="button"
-            aria-label="Extrude face"
-            aria-keyshortcuts="E"
-            title="Extrude face (E)"
-            onClick={() => controls.onFaceTool?.('extrude')}
-            disabled={!controls.onFaceTool}
+            aria-label="Move"
+            aria-keyshortcuts="G"
+            title="Move selection (G)"
+            onClick={() => controls.onTransform?.('move')}
+            disabled={!controls.onTransform}
           >
-            <IconBoxMultiple aria-hidden="true" />
+            <IconArrowsMove aria-hidden="true" />
           </button>
           <button
             type="button"
-            aria-label="Move face"
-            aria-keyshortcuts="G"
-            title="Move face (G)"
-            onClick={() => controls.onFaceTool?.('move')}
-            disabled={!controls.onFaceTool}
+            aria-label="Duplicate"
+            title="Duplicate shape"
+            onClick={controls.onDuplicate}
+            disabled={!controls.onDuplicate}
           >
-            <IconArrowsMove aria-hidden="true" />
+            <IconCopy aria-hidden="true" />
+          </button>
+        </>
+      )}
+      {controls && editing && (
+        <>
+          <button
+            type="button"
+            aria-label="Extrude face"
+            aria-keyshortcuts="E"
+            title="Extrude face (E)"
+            onClick={controls.onExtrude}
+            disabled={!controls.onExtrude}
+          >
+            <IconBoxMultiple aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -193,35 +268,56 @@ export function MiningEditTools({
               {controls.chunkActive && ' Drag to toggle · Shift-drag to fill'}
             </small>
           )}
-          {controls.status && (
-            <small className="viewport-mining-status" role="status">
-              {controls.status}
-            </small>
-          )}
         </>
+      )}
+      {controls?.status && (
+        <small className="viewport-mining-status" role="status">
+          {controls.status}
+        </small>
       )}
     </div>
   )
 }
 
 export function MiningDisplayControl({
+  mode,
   display,
   onDisplayChange
 }: MiningViewportControls): React.JSX.Element {
+  const appearance = useContext(ViewportAppearanceContext)
   return (
-    <ToggleGroup.Root
-      className="viewport-appearance-menu viewport-mining-display"
-      aria-label="Mining overlay display"
-      type="single"
-      value={display}
-      onValueChange={(value) => {
-        if (value === 'shape' || value === 'blocks') onDisplayChange(value)
-      }}
-      onPointerDown={(event) => event.stopPropagation()}
-      onWheel={(event) => event.stopPropagation()}
-    >
-      <ToggleGroup.Item value="shape">Shape</ToggleGroup.Item>
-      <ToggleGroup.Item value="blocks">Blocks</ToggleGroup.Item>
-    </ToggleGroup.Root>
+    <div className="viewport-mining-display-row">
+      {mode === 'edit' && (
+        <ToggleGroup.Root
+          className="viewport-appearance-menu viewport-mining-display"
+          aria-label="Mining overlay display"
+          type="single"
+          value={display}
+          onValueChange={(value) => {
+            if (value === 'shape' || value === 'blocks') onDisplayChange(value)
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onWheel={(event) => event.stopPropagation()}
+        >
+          <ToggleGroup.Item value="shape">Shape</ToggleGroup.Item>
+          <ToggleGroup.Item value="blocks">Blocks</ToggleGroup.Item>
+        </ToggleGroup.Root>
+      )}
+      {appearance && (
+        <div className="viewport-appearance-menu">
+          <button
+            type="button"
+            aria-label="Animate mining hatches"
+            title="Animate mining hatches"
+            aria-pressed={appearance.settings.animateMiningHatches}
+            onClick={() =>
+              appearance.update({ animateMiningHatches: !appearance.settings.animateMiningHatches })
+            }
+          >
+            <IconTexture size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
   )
 }

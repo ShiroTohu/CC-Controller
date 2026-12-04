@@ -6,6 +6,11 @@ export const miningActionLabels: Record<MiningAction, string> = {
   cancel: 'Cancel'
 }
 
+export function canRemoveMiningJob(status: string): boolean {
+  const state = status.toLowerCase()
+  return state === 'completed' || state === 'cancelled'
+}
+
 export function commonMiningActions(jobs: readonly { status: string }[]): MiningAction[] {
   if (!jobs.length) return []
   const states = jobs.map(({ status }) => status.toLowerCase())

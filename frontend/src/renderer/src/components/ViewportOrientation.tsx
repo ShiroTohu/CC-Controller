@@ -118,7 +118,7 @@ export function ViewportOrientation({
       >
         <div className="viewport-clock-row" ref={clockRow}>
           <ViewportAppearanceMenu />
-          {tool === 'mine' && miningControls?.mode === 'edit' && (
+          {miningControls && (miningControls.mode === 'edit' || miningControls.hasSelection) && (
             <MiningDisplayControl {...miningControls} />
           )}
           <ViewportClock

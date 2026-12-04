@@ -9,7 +9,7 @@ function readHiddenJobs(key: string): number[] {
   }
 }
 
-/** Completed jobs stay in server history; this preference only affects the Explorer. */
+/** Removed jobs stay in server history; this preference only affects the browser. */
 export function useHiddenMiningJobs(
   accountId: number,
   scope: string

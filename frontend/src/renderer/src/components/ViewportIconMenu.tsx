@@ -110,6 +110,7 @@ export function ViewportIconMenu({
       onClick={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
+        if (event.defaultPrevented) return
         const buttons = Array.from(
           event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
         )
@@ -147,7 +148,7 @@ export function ViewportIconMenu({
             }
             aria-pressed={
               placement === 'left'
-                ? leftTool
+                ? leftTool === 'cursor'
                   ? !manualActive && tool === leftTool
                   : undefined
                 : index === 2
@@ -243,9 +244,9 @@ export function ViewportIconMenu({
           </button>
         )
       })}
-      {placement === 'left' && tool === 'mine' && !manualActive && (
-        <MiningEditTools controls={miningControls} legacyAddCube={onAddCube} />
-      )}
+      {placement === 'left' &&
+        (tool === 'mine' || miningControls?.hasSelection) &&
+        !manualActive && <MiningEditTools controls={miningControls} legacyAddCube={onAddCube} />}
       {placement === 'left' && onManualControl && (
         <div className="viewport-turtle-tools" role="group" aria-label="Turtle tools">
           <button

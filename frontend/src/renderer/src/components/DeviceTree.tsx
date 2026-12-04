@@ -13,7 +13,15 @@ import type { NodeRendererProps, RowRendererProps, TreeApi } from 'react-arboris
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import type { ExplorerFolder } from '../hooks/useExplorerFolders'
-import { IconFolder, IconTerminal2, IconPencil, IconPick, IconTrash } from '@tabler/icons-react'
+import {
+  IconEye,
+  IconEyeOff,
+  IconFolder,
+  IconTerminal2,
+  IconPencil,
+  IconPick,
+  IconTrash
+} from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
 
 import {
@@ -48,6 +56,9 @@ export type MiningExplorerRow = {
   key: string
   name: string
   removable: boolean
+  visible: boolean
+  visibilityDisabled?: boolean
+  visibilityError?: string
 } & ({ kind: 'draft'; id: string; disabled: boolean } | { kind: 'job'; id: number })
 
 export type MiningExplorerSelection = {
@@ -56,6 +67,7 @@ export type MiningExplorerSelection = {
   selectedRemovableRows: readonly MiningExplorerRow[]
   onChange: (keys: string[], deviceIds: number[]) => boolean
   onRemove: (keys: readonly string[]) => void
+  onToggleVisibility: (row: MiningExplorerRow) => void
 }
 const DeviceTreeContext = createContext<{
   status: StreamStatus
@@ -92,8 +104,8 @@ function DeviceRow({
         ? 'Delete Draft'
         : `Delete ${removalCount} Drafts`
       : removalCount === 1
-        ? 'Remove Completed Job'
-        : `Remove ${removalCount} Completed Jobs`
+        ? 'Remove from Explorer'
+        : `Remove ${removalCount} Jobs from Explorer`
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild disabled={!menuEnabled}>
@@ -183,7 +195,7 @@ function DeviceRow({
         <ContextMenu.Portal>
           <ContextMenu.Content
             className="explorer-view-menu"
-            aria-label={`${draft ? 'Draft' : 'Completed'} ${node.data.name}`}
+            aria-label={draft ? `Draft ${node.data.name}` : node.data.name}
             onKeyDown={(event) => event.stopPropagation()}
             onCloseAutoFocus={(event) => {
               const tree = treeAfterMiningRemoval.current
@@ -291,21 +303,47 @@ function DeviceNodeContent({
   style,
   dragHandle
 }: NodeRendererProps<DeviceNode>): React.JSX.Element {
-  const { status, folderActions } = useContext(DeviceTreeContext)
+  const { status, folderActions, mining } = useContext(DeviceTreeContext)
   const computer = node.data.computer
+  const row = node.data.mining
   // Keep content aligned with the padded sidebar while row backgrounds run edge-to-edge.
   const indent =
     typeof style.paddingLeft === 'number' ? `${style.paddingLeft}px` : style.paddingLeft || '0px'
   const contentStyle = { ...style, paddingLeft: `calc(${indent} + 12px)` }
-  if (node.data.mining)
+  if (row && mining) {
+    const label = `${row.visible ? 'Hide' : 'Show'} ${row.name} in viewport`
     return (
       <div className="device-tree-item" style={contentStyle}>
         <span className="device-icon-label">
           <IconPick className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
         </span>
         <span className="device-tree-name">{node.data.name}</span>
+        <ExplorerTooltip label={row.visibilityError || label}>
+          <button
+            type="button"
+            className="device-visibility-toggle"
+            aria-label={label}
+            aria-pressed={row.visible}
+            disabled={row.visibilityDisabled}
+            onPointerDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              event.stopPropagation()
+              event.preventDefault()
+              if (!event.repeat) event.currentTarget.click()
+            }}
+            onClick={(event) => {
+              event.stopPropagation()
+              mining.onToggleVisibility(row)
+            }}
+          >
+            {row.visible ? <IconEye size={20} aria-hidden /> : <IconEyeOff size={20} aria-hidden />}
+          </button>
+        </ExplorerTooltip>
       </div>
     )
+  }
   if (!computer)
     return (
       <div className="device-tree-root-row" style={contentStyle}>
@@ -485,7 +523,7 @@ export function DeviceTree({
         }}
         onKeyDownCapture={(event) => {
           previousKeyboardFocus.current = tree.current?.focusedNode?.id ?? null
-          if ((event.target as HTMLElement).closest('input')) return
+          if ((event.target as HTMLElement).closest('input, .device-visibility-toggle')) return
           // Keep Enter as selection/toggle, never rename or move the map camera.
           if (
             event.key !== 'Enter' &&

@@ -16,6 +16,7 @@ import {
   removeLooseMiningWires,
   removeMiningWireTip,
   scaleMiningShape,
+  scaleMiningFace,
   subtractMiningPoints,
   subdivideMiningCuboid,
   triangulateMiningFaces,
@@ -85,9 +86,13 @@ test('scaling a cube or extruded shape snaps its bounds without dropping faces',
   const original = box(point(0, 50, 0), point(1, 51, 1))
   assert.deepEqual(scaleMiningShape(original, 2), box(point(-1, 49, -1), point(2, 52, 2)))
   assert.deepEqual(scaleMiningShape(original, 2, 'x'), box(point(-1, 50, 0), point(2, 51, 1)))
+  assert.deepEqual(scaleMiningShape(original, 2, 'y', true), box(point(-1, 50, -1), point(2, 51, 2)))
   const oddBox = box(point(0, 50, 0), point(2, 51, 1))
   assert.deepEqual(scaleMiningShape(oddBox, 2 / 3, 'x'), box(point(1, 50, 0), point(2, 51, 1)))
-  assert.equal(scaleMiningShape(original, 100), undefined)
+  assert.equal(scaleMiningShape(original, 200), undefined)
+  const largeBox = scaleMiningShape(original, 100)
+  assert.equal(validateMiningGeometry([shape(largeBox)]).status, 'oversized')
+  assert.equal(miningMeshTriangles(largeBox).length, 12)
 
   const extruded = extrudeMiningElement(original, { kind: 'face', index: 3 }, point(2, 0, 0))
   assert.equal(extruded.ok, true, extruded.error)
@@ -95,6 +100,27 @@ test('scaling a cube or extruded shape snaps its bounds without dropping faces',
   assert.deepEqual(scaled.faces, extruded.geometry.faces)
   assert.equal(cells(runsOf(scaled)).length, cells(runsOf(extruded.geometry)).length * 8)
   assert.equal(scaleMiningShape(extruded.geometry, 0.01), undefined)
+  const largeMesh = scaleMiningShape(extruded.geometry, 100)
+  assert.deepEqual(largeMesh.faces, extruded.geometry.faces)
+  assert.deepEqual(miningMeshTriangles(largeMesh), miningMeshTriangles(extruded.geometry))
+  assert.equal(validateMiningGeometry([shape(largeMesh)]).status, 'oversized')
+  const scaledBack = scaleMiningShape(largeMesh, 0.01)
+  assert.deepEqual(runsOf(scaledBack), runsOf(extruded.geometry))
+})
+
+test('scaling a face affects only its vertices and respects axis exclusions', () => {
+  const original = box(point(0, 50, 0), point(1, 51, 1))
+  const mesh = boxToMesh(original)
+  const top = 4
+  assert.equal(scaleMiningFace(original, top, 2, 'y'), original)
+  const scaled = scaleMiningFace(original, top, 2, 'y', true)
+  const selected = new Set(mesh.faces[top].vertices)
+  for (const [id, point] of mesh.vertices.entries()) {
+    assert.deepEqual(scaled.vertices[id], selected.has(id)
+      ? { x: point.x === 0 ? -1 : 3, y: point.y, z: point.z === 0 ? -1 : 3 }
+      : point)
+  }
+  assert.equal(validateMiningGeometry([shape(scaled)]).status, 'valid')
 })
 
 test('a 45-degree prism includes exact diagonal centers under reflection and negative translation', () => {
@@ -173,7 +199,7 @@ test('open, disconnected, repeated and crossing surfaces never publish a partial
   }
 })
 
-test('validates vertex fans and rejects huge AABBs and aggregate mesh work before voxelization', () => {
+test('validates vertex fans and defers voxelization of oversized or complex drafts', () => {
   const pinched = mesh([
     point(0, 0, 0), point(1, 0, 0), point(0, 1, 0), point(0, 0, 1), point(-1, 0, 0)
   ], [[0, 1, 2], [0, 3, 4]])

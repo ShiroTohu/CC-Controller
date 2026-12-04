@@ -1380,18 +1380,45 @@ button.turtle-file-row {
   display: flex;
   gap: 6px;
 }
-.viewport-mining-mode-row select {
-  box-sizing: border-box;
+.viewport-icon-menu .viewport-mining-mode-trigger {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
   height: 24px;
-  padding: 0 5px;
-  color: var(--fg);
+  padding: 0 7px;
   background: var(--overlay-bg);
-  border: 1px solid var(--overlay-border);
+  border-color: var(--overlay-border);
   border-radius: 6px;
   font-family: inherit;
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
+}
+.viewport-icon-menu .viewport-mining-mode-trigger:hover,
+.viewport-icon-menu .viewport-mining-mode-trigger[data-state='open'] {
+  background: var(--hover-bg);
+}
+.viewport-icon-menu .viewport-mining-mode-row svg {
+  width: 16px;
+  height: 16px;
+}
+.viewport-icon-menu .viewport-mining-mode-row .viewport-appearance-menu button {
+  width: 28px;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.viewport-icon-menu .viewport-mining-mode-row .viewport-appearance-menu button[data-state='off'] {
+  background: transparent;
+}
+.viewport-mining-display-row {
+  display: flex;
+  gap: 6px;
+}
+.viewport-mining-display-row button[aria-pressed='true'] {
+  background: var(--selection);
+  color: var(--accent);
 }
 .viewport-mining-tools {
   display: flex;
@@ -2074,6 +2101,28 @@ canvas[data-mining-gesture] {
   background: transparent;
   border: none;
 }
+.turtle-diagnostics button.device-visibility-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--fg);
+}
+
+.turtle-diagnostics button.device-visibility-toggle[aria-pressed='false'] {
+  color: var(--muted);
+}
+
+.device-visibility-toggle:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .device-tree-name {
   min-width: 0;
   flex: 1;

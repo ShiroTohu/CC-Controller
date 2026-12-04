@@ -1,4 +1,10 @@
-import { MINE_AXES, MINE_BOUNDS, MINE_LIMITS, validMinePoint } from './mineSelection.ts'
+import {
+  MINE_AXES,
+  MINE_BOUNDS,
+  MINE_LIMITS,
+  draftCubeBoundsError,
+  validMinePoint
+} from './mineSelection.ts'
 import type { MinePoint } from './mineSelection.ts'
 import { meshFaceTriangles, prepareMiningMesh, meshRuns } from './miningMesh.ts'
 
@@ -70,7 +76,7 @@ export type MiningGeometryResult =
       sourceShapes: readonly MiningShape[]
       sourceKeep: readonly MinePoint[]
     }
-  | { status: 'invalid' | 'incomplete'; error: string; shapeId?: string }
+  | { status: 'invalid' | 'incomplete' | 'oversized'; error: string; shapeId?: string }
 
 export function validGridVertex(point: MinePoint): boolean {
   return MINE_AXES.every(
@@ -83,18 +89,6 @@ export function validGridVertex(point: MinePoint): boolean {
 
 function boxVolume(box: MiningBox): number {
   return MINE_AXES.reduce((volume, axis) => volume * (box.upper[axis] - box.lower[axis] + 1), 1)
-}
-
-function boxError(box: MiningBox): string {
-  if (
-    !validMinePoint(box.lower) ||
-    !validMinePoint(box.upper) ||
-    MINE_AXES.some((axis) => box.lower[axis] > box.upper[axis])
-  )
-    return 'Enter whole block coordinates and a positive size inside the world limits.'
-  if (boxVolume(box) > MINING_GEOMETRY_LIMITS.areaCells)
-    return 'A box can cover at most 65,536 cells.'
-  return ''
 }
 
 export function boxToMesh({ lower, upper }: MiningBox): MiningMesh {
@@ -133,11 +127,17 @@ export function miningShapeBounds(
     const { x, y, z } = geometry.upper
     return { lower: geometry.lower, upper: { x: x + 1, y: y + 1, z: z + 1 } }
   }
-  const first = geometry.vertices[0]
+  return gridBounds(geometry.vertices)
+}
+
+function gridBounds(
+  vertices: readonly MinePoint[]
+): { lower: MinePoint; upper: MinePoint } | undefined {
+  const first = vertices[0]
   if (!first) return undefined
   const lower = { ...first }
   const upper = { ...first }
-  for (const vertex of geometry.vertices) {
+  for (const vertex of vertices) {
     for (const axis of MINE_AXES) {
       lower[axis] = Math.min(lower[axis], vertex[axis])
       upper[axis] = Math.max(upper[axis], vertex[axis])
@@ -158,15 +158,17 @@ export function moveMiningShape(
   })
   if (geometry.kind === 'box') {
     const moved = { ...geometry, lower: move(geometry.lower), upper: move(geometry.upper) }
-    return boxError(moved) ? undefined : moved
+    return draftCubeBoundsError(moved) ? undefined : moved
   }
   const vertices = geometry.vertices.map(move)
   return vertices.every(validGridVertex) ? { ...geometry, vertices } : undefined
 }
 
 export function geometryBoxRuns(box: MiningBox): MiningRun[] {
-  const error = boxError(box)
+  const error = draftCubeBoundsError(box)
   if (error) throw new RangeError(error)
+  if (boxVolume(box) > MINING_GEOMETRY_LIMITS.areaCells)
+    throw new RangeError('A box can cover at most 65,536 cells for region review.')
   const runs: MiningRun[] = []
   for (let y = box.lower.y; y <= box.upper.y; y++)
     for (let z = box.lower.z; z <= box.upper.z; z++)
@@ -233,24 +235,45 @@ export function validateMiningGeometry(
     | { id: string; mesh: Extract<ReturnType<typeof prepareMiningMesh>, { status: 'valid' }> }
   )[] = []
   let incomplete: MiningGeometryResult | undefined
+  let oversized: MiningGeometryResult | undefined
   let budget: number = MINING_GEOMETRY_LIMITS.draftTests
   for (const { id, geometry } of shapes) {
     if (!id || ids.has(id)) return { status: 'invalid', error: 'Mining shape IDs must be unique.' }
     ids.add(id)
     if (geometry.kind === 'box') {
-      const error = boxError(geometry)
+      const error = draftCubeBoundsError(geometry)
       if (error) return { status: 'invalid', shapeId: id, error }
+      if (boxVolume(geometry) > MINING_GEOMETRY_LIMITS.areaCells) {
+        oversized ??= {
+          status: 'oversized',
+          shapeId: id,
+          error: 'This box is too large to review (65,536 cells maximum).'
+        }
+      }
       prepared.push({ id, box: geometry })
     } else {
-      const mesh = prepareMiningMesh(geometry, budget)
+      const mesh = prepareMiningMesh(geometry)
       if (mesh.status === 'invalid') return { status: 'invalid', shapeId: id, error: mesh.error }
       budget -= mesh.work
       if (mesh.status === 'incomplete')
         incomplete ??= { status: 'incomplete', shapeId: id, error: mesh.error }
-      else prepared.push({ id, mesh })
+      else {
+        const tooManyCells = mesh.bounds.candidates > MINING_GEOMETRY_LIMITS.candidateCells
+        if (tooManyCells || budget < 0) {
+          oversized ??= {
+            status: 'oversized',
+            shapeId: id,
+            error: tooManyCells
+              ? 'This shape exceeds 65,536 candidate cells. Scale it down to review.'
+              : 'Custom shapes exceed the draft voxelization complexity limit. Scale them down to review.'
+          }
+        }
+        prepared.push({ id, mesh })
+      }
     }
   }
   if (incomplete) return incomplete
+  if (oversized) return oversized
 
   const byShapeId = new Map<string, readonly MiningRun[]>()
   let unionRuns: MiningRun[] = []
@@ -269,7 +292,10 @@ export function validateMiningGeometry(
     unionRuns = mergeMiningRuns([...unionRuns, ...runs])
     volume = miningRunVolume(unionRuns)
     if (volume > MINING_GEOMETRY_LIMITS.areaCells)
-      return { status: 'invalid', error: 'Combined shapes can cover at most 65,536 cells.' }
+      return {
+        status: 'oversized',
+        error: 'Combined shapes can cover at most 65,536 cells for review.'
+      }
   }
   const areaRuns = keep.length ? subtractMiningPoints(unionRuns, keep) : unionRuns
   const mineError =
@@ -320,7 +346,7 @@ export function miningFaceBoundaryEdges(mesh: MiningMesh): MiningEdge[] {
 type BoxGrid = Record<MiningAxis, number[]>
 
 function cuboidGrid(geometry: MiningGeometry): BoxGrid | undefined {
-  if (geometry.kind === 'box' && boxError(geometry)) return undefined
+  if (geometry.kind === 'box' && draftCubeBoundsError(geometry)) return undefined
   const mesh = geometry.kind === 'box' ? boxToMesh(geometry) : geometry
   if (!mesh.faces.length || miningOpenEdges(mesh).length) return undefined
   const values = (axis: MiningAxis): number[] =>
@@ -461,35 +487,24 @@ function finishEdit(geometry: MiningMesh): MiningGeometryEdit {
       }
 }
 
-export function scaleMiningShape(
-  geometry: MiningGeometry,
+function scaledGrid(
+  bounds: { lower: MinePoint; upper: MinePoint },
   factor: number,
-  onlyAxis?: MiningAxis
-): MiningGeometry | undefined {
+  constrainedAxis?: MiningAxis,
+  excludeAxis = false
+): { lower: MinePoint; upper: MinePoint; point: (vertex: MinePoint) => MinePoint } | undefined {
   if (!Number.isFinite(factor) || factor <= 0) return undefined
-  const bounds = miningShapeBounds(geometry)
-  if (!bounds) return undefined
   const lower = { ...bounds.lower }
   const upper = { ...bounds.upper }
   for (const axis of MINE_AXES) {
     const size = upper[axis] - lower[axis]
-    if ((onlyAxis && axis !== onlyAxis) || !size) continue
+    if (!size || (constrainedAxis && (axis === constrainedAxis) === excludeAxis)) continue
     const nextSize = Math.max(1, Math.round(size * factor))
     lower[axis] += Math.round((size - nextSize) / 2)
     upper[axis] = lower[axis] + nextSize
   }
   if (!validGridVertex(lower) || !validGridVertex(upper)) return undefined
-  if (
-    MINE_AXES.every(
-      (axis) => lower[axis] === bounds.lower[axis] && upper[axis] === bounds.upper[axis]
-    )
-  )
-    return geometry
-  if (geometry.kind === 'box') {
-    const scaled = { ...geometry, lower, upper: { x: upper.x - 1, y: upper.y - 1, z: upper.z - 1 } }
-    return boxError(scaled) ? undefined : scaled
-  }
-  const vertices = geometry.vertices.map((vertex) => {
+  const point = (vertex: MinePoint): MinePoint => {
     const next = { ...vertex }
     for (const axis of MINE_AXES) {
       const size = bounds.upper[axis] - bounds.lower[axis]
@@ -499,7 +514,32 @@ export function scaleMiningShape(
       }
     }
     return next
-  })
+  }
+  return { lower, upper, point }
+}
+
+export function scaleMiningShape(
+  geometry: MiningGeometry,
+  factor: number,
+  axis?: MiningAxis,
+  excludeAxis = false
+): MiningGeometry | undefined {
+  if (!Number.isFinite(factor) || factor <= 0) return undefined
+  const bounds = miningShapeBounds(geometry)
+  if (!bounds) return undefined
+  const scaled = scaledGrid(bounds, factor, axis, excludeAxis)
+  if (!scaled) return undefined
+  const { lower, upper, point } = scaled
+  if (
+    MINE_AXES.every(
+      (axis) => lower[axis] === bounds.lower[axis] && upper[axis] === bounds.upper[axis]
+    )
+  )
+    return geometry
+  if (geometry.kind === 'box') {
+    return { ...geometry, lower, upper: { x: upper.x - 1, y: upper.y - 1, z: upper.z - 1 } }
+  }
+  const vertices = geometry.vertices.map(point)
   // Keep the checked triangulation even if rounding bends an originally planar face.
   const triangles = triangulateMiningFaces(geometry)
   const faces = geometry.faces.map((face, index) => ({ ...face, triangles: triangles[index] }))
@@ -526,6 +566,41 @@ export function moveMiningFace(
       ? { x: point.x + displacement.x, y: point.y + displacement.y, z: point.z + displacement.z }
       : point
   )
+  return finishFaceTransform(mesh, vertices)
+}
+
+export function scaleMiningFace(
+  geometry: MiningGeometry,
+  index: number,
+  factor: number,
+  axis?: MiningAxis,
+  excludeAxis = false
+): MiningGeometry | undefined {
+  const mesh = geometry.kind === 'box' ? boxToMesh(geometry) : geometry
+  const face = mesh.faces[index]
+  if (!face) return undefined
+  const bounds = gridBounds(face.vertices.map((id) => mesh.vertices[id]))
+  const scaled = bounds && scaledGrid(bounds, factor, axis, excludeAxis)
+  if (!scaled) return undefined
+  const selected = new Set(face.vertices)
+  const vertices = mesh.vertices.map((point, id) =>
+    selected.has(id) ? scaled.point(point) : point
+  )
+  if (
+    vertices.every((point, id) =>
+      MINE_AXES.every((axis) => point[axis] === mesh.vertices[id][axis])
+    )
+  )
+    return geometry
+  const result = finishFaceTransform(mesh, vertices)
+  return result.ok ? result.geometry : undefined
+}
+
+function finishFaceTransform(mesh: MiningMesh, vertices: MinePoint[]): MiningGeometryEdit {
+  const error = {
+    ok: false as const,
+    error: 'That transform would collapse or invert part of the shape.'
+  }
   const triangles = triangulateMiningFaces(mesh)
   if (triangles.length !== mesh.faces.length || triangles.some((face) => !face.length)) return error
   const normal = (points: MinePoint[], [a, b, c]: MiningTriangle): MinePoint => {

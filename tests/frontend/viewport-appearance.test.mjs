@@ -15,12 +15,14 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     timeSource: 'live',
     fixedTime: '12:00',
     skyColors: defaultSkyColors,
-    animateFluids: true
+    animateFluids: true,
+    animateMiningHatches: true
   }
   assert.deepEqual(parseViewportAppearance(JSON.stringify(stored)), {
     ...stored,
     skyColors: defaultSkyColors,
-    animateFluids: true
+    animateFluids: true,
+    animateMiningHatches: true
   })
   assert.deepEqual(parseViewportAppearance('{broken'), defaults)
   assert.deepEqual(
@@ -28,6 +30,7 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     defaults
   )
   assert.equal(parseViewportAppearance('{"animateFluids":false}').animateFluids, false)
+  assert.equal(parseViewportAppearance('{"animateMiningHatches":false}').animateMiningHatches, false)
 })
 
 test('personal sky colors restore valid swatches and fall back individually', () => {

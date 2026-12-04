@@ -14,7 +14,7 @@ import { areaVolumeError } from '../lib/miningArea'
 import type { MiningAreaVolume } from '../lib/miningArea'
 import { chunkKey } from '../lib/chunkSelection'
 import { miningOpenEdges } from '../lib/miningGeometry'
-import { AuthoredOverlay, BlocksOverlay, SelectedFace } from './MiningViewportOverlay'
+import { AuthoredOverlay, AxisGuide, BlocksOverlay, SelectedFaces } from './MiningViewportOverlay'
 import { useMiningViewportGestures } from './useMiningViewportGestures'
 import type { MiningViewportDraft } from './useMiningViewportGestures'
 
@@ -190,19 +190,34 @@ function DraftViewport({
   const activeShape = draft.shapes.find(
     ({ id, draftId }) => id === draft.activeShapeId && draftId === draft.draftId
   )
-  const { preview, hover } = useMiningViewportGestures(canvas, getScene, draft, activeShape)
+  const { preview, hover, axisGuide } = useMiningViewportGestures(
+    canvas,
+    getScene,
+    draft,
+    activeShape
+  )
   const edit = draft.mode === 'edit'
+  const replacedShapeId = draft.boxPreview?.replacesShapeId ?? preview?.replacesShapeId
+  const selectedCube =
+    activeShape && replacedShapeId === activeShape.id
+      ? (draft.boxPreview?.surface ?? preview)
+      : activeShape?.surface
+  const smoothFrom = preview?.smooth ? activeShape?.surface : undefined
   return (
     <>
-      {edit && draft.display === 'blocks' && !draft.showOpenBoundaries && draft.runs ? (
+      {edit &&
+      draft.display === 'blocks' &&
+      !draft.showOpenBoundaries &&
+      !replacedShapeId &&
+      draft.runs ? (
         <BlocksOverlay runs={draft.runs} />
       ) : (
         draft.shapes.map((shape) =>
-          shape.id !== draft.boxPreview?.replacesShapeId ? (
+          shape.id !== replacedShapeId ? (
             <AuthoredOverlay
               key={`${shape.draftId}:${shape.id}`}
               surface={shape.surface}
-              active={edit ? shape === activeShape : shape.draftId === draft.draftId}
+              active={shape === activeShape}
               hovered={!edit && shape.draftId === hover?.shape.draftId}
             />
           ) : null
@@ -210,27 +225,46 @@ function DraftViewport({
       )}
       {edit &&
         draft.showOpenBoundaries &&
-        draft.shapes.map(({ id, surface }) => (
-          <AuthoredOverlay
-            key={`boundary:${id}`}
-            surface={{ mesh: surface.mesh, edges: miningOpenEdges(surface.mesh) }}
-            boundary
-          />
-        ))}
+        draft.shapes.map(({ id, surface }) => {
+          const { mesh } = id === replacedShapeId && selectedCube ? selectedCube : surface
+          return (
+            <AuthoredOverlay
+              key={`boundary:${id}`}
+              surface={{ mesh, edges: miningOpenEdges(mesh) }}
+              from={id === replacedShapeId ? smoothFrom : undefined}
+              boundary
+            />
+          )
+        })}
       {edit && draft.boxPreview && <AuthoredOverlay surface={draft.boxPreview.surface} preview />}
-      {edit && preview && <AuthoredOverlay surface={preview} preview />}
+      {preview && <AuthoredOverlay surface={preview} from={smoothFrom} preview />}
+      {axisGuide && <AxisGuide guide={axisGuide} />}
+      {(!edit || draft.elementMode === 'cube') && selectedCube?.faces?.length ? (
+        <SelectedFaces
+          key={smoothFrom ? 'transform' : 'selected'}
+          surface={selectedCube}
+          from={smoothFrom}
+          selected
+        />
+      ) : null}
       {edit &&
-        activeShape &&
+        selectedCube &&
         draft.selectedFace !== undefined &&
         draft.elementMode === 'face' &&
-        !preview && (
-          <SelectedFace surface={activeShape.surface} index={draft.selectedFace} selected />
+        (!preview || smoothFrom) && (
+          <SelectedFaces
+            key={smoothFrom ? 'face-transform' : 'selected-face'}
+            surface={selectedCube}
+            from={smoothFrom}
+            index={draft.selectedFace}
+            selected
+          />
         )}
       {edit &&
         hover &&
         draft.elementMode === 'face' &&
         (hover.shape !== activeShape || hover.face !== draft.selectedFace) && (
-          <SelectedFace surface={hover.shape.surface} index={hover.face} />
+          <SelectedFaces surface={hover.shape.surface} index={hover.face} />
         )}
     </>
   )

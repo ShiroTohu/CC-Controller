@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { Camera, Object3D } from 'three'
+import type { Camera, Object3D, Vector3 } from 'three'
 import {
   createMiningProjection,
+  axisVector,
   cutEdgeAxis,
   extrusionGuide,
   gridToWorld,
@@ -22,20 +23,22 @@ import type {
 import type { MinePoint } from '../lib/mineSelection'
 import type {
   MiningElementMode,
-  MiningFaceTool,
+  MiningTool,
   MiningViewportDisplay,
   MiningViewportMode
 } from './MiningViewportControls'
 
 type TransformTarget =
-  | { kind: MiningFaceTool; face: number }
-  | { kind: 'move-shape' }
-  | { kind: 'scale-shape' }
+  | { kind: 'move' | 'extrude' | 'scale-face'; face: number }
+  | { kind: 'move-shape' | 'scale-shape' }
+
+type ScaleConstraint = { axis?: ViewportAxis; excludeAxis?: boolean }
 
 export type MiningTransform =
-  | { kind: MiningFaceTool; face: number; displacement: MinePoint }
+  | { kind: 'move' | 'extrude'; face: number; displacement: MinePoint }
   | { kind: 'move-shape'; displacement: MinePoint }
-  | { kind: 'scale-shape'; factor: number; axis?: ViewportAxis }
+  | ({ kind: 'scale-shape'; factor: number } & ScaleConstraint)
+  | ({ kind: 'scale-face'; face: number; factor: number } & ScaleConstraint)
 
 export type MiningViewportEdit = { shapeId: string } & (
   | { kind: 'loop-cut'; axis: ViewportAxis; cuts: number }
@@ -50,8 +53,15 @@ export type MiningViewportShape = {
 }
 
 type Point = { x: number; y: number }
-type Outline = Pick<ViewportMeshSurface, 'mesh' | 'edges'>
+type Outline = Pick<ViewportMeshSurface, 'mesh' | 'edges'> &
+  Partial<Pick<ViewportMeshSurface, 'faces'>>
+type GesturePreview = Outline & { replacesShapeId?: string; smooth?: boolean }
 type FacePick = { shape: MiningViewportShape; face: number }
+export type MiningAxisGuide = {
+  center: Vector3
+  directions: { vector: Vector3; axis?: ViewportAxis }[]
+  plane?: boolean
+}
 
 export type MiningViewportDraft = {
   scopeKey: string
@@ -63,10 +73,11 @@ export type MiningViewportDraft = {
   shapes: readonly MiningViewportShape[]
   activeShapeId: string | null
   selectedFace?: number
-  requestedFaceTool: { tool: MiningFaceTool } | null
+  requestedTool: { tool: MiningTool } | null
   showOpenBoundaries: boolean
-  onSelect: (draftId: string, shapeId: string, face?: number) => void
+  onSelect: (draftId: string, shapeId: string, face?: number, enterEdit?: boolean) => void
   onClearFace: () => void
+  onHideDraft: () => void
   onAddJobMenu: (point: Point, canvas: HTMLCanvasElement) => void
   onShapeMenu: (point: Point, shape: MiningViewportShape, canvas: HTMLCanvasElement) => void
   onHistory: (direction: 'undo' | 'redo') => void
@@ -75,6 +86,7 @@ export type MiningViewportDraft = {
   brushActive: boolean
   chunkActive: boolean
   elementMode: MiningElementMode
+  onElementModeChange: (mode: MiningElementMode) => void
   loopCutActive: boolean
   onLoopCutChange: (active: boolean) => void
   cutLimit: (geometry: ViewportGeometry, axis: ViewportAxis) => number
@@ -88,9 +100,8 @@ export type MiningViewportDraft = {
 type Transform = TransformTarget & {
   start: Point
   guide: ReturnType<typeof extrusionGuide>
-  axis?: ViewportAxis
   command?: MiningTransform
-}
+} & ScaleConstraint
 
 function scaleFromPointer(center: Point, start: Point, cursor: Point): number {
   const dx = start.x - center.x
@@ -109,17 +120,18 @@ export function useMiningViewportGestures(
   getScene: () => { camera: Camera; scene: Object3D },
   draft: MiningViewportDraft,
   shape: MiningViewportShape | undefined
-): { preview?: Outline; hover?: FacePick } {
+): { preview?: GesturePreview; hover?: FacePick; axisGuide?: MiningAxisGuide } {
   const { scopeKey, draftId, mode, elementMode, brushActive, chunkActive, loopCutActive } = draft
   const shapeId = shape?.id
   const geometry = shape?.geometry
   const hasBoxPreview = !!draft.boxPreview
   const latest = useRef({ draft, shape })
   const syncTool = useRef<((active: boolean) => void) | null>(null)
-  const startFaceTool = useRef<((kind: MiningFaceTool) => void) | null>(null)
+  const startTool = useRef<((tool: MiningTool) => boolean) | null>(null)
   const suppressContext = useRef(false)
-  const [preview, setPreview] = useState<Outline>()
+  const [preview, setPreview] = useState<GesturePreview>()
   const [hover, setHover] = useState<FacePick>()
+  const [axisGuide, setAxisGuide] = useState<MiningAxisGuide>()
   useLayoutEffect(() => {
     latest.current = { draft, shape }
   })
@@ -221,6 +233,7 @@ export function useMiningViewportGestures(
       outline = undefined
       canvas.removeAttribute('data-mining-gesture')
       setPreview(undefined)
+      setAxisGuide(undefined)
       clearHover()
       setOpen(false)
       report('')
@@ -256,20 +269,28 @@ export function useMiningViewportGestures(
       )
       return candidate
     }
+    const transformHint = (kind: TransformTarget['kind']): string =>
+      kind.startsWith('scale')
+        ? 'Move to scale · X/Y/Z locks axis · Shift+axis excludes it'
+        : `${kind === 'extrude' ? 'Move to extrude' : 'Move to grab'} · X/Y/Z locks axis`
     const updateTransform = (): void => {
       if (!transform || !geometry || !cursor) return
       const view = projection()
       const previous = transform.command
-      const { kind, start, guide, axis } = transform
+      const { kind, start, guide, axis, excludeAxis } = transform
       let command: MiningTransform
       let changed: boolean
       let description: string
-      if (kind === 'scale-shape') {
+      if (kind === 'scale-shape' || kind === 'scale-face') {
         const factor = scaleFromPointer(view.screen(view.clip(guide.center)), start, cursor)
-        if (previous?.kind === kind && previous.factor === factor && previous.axis === axis) return
-        command = { kind, factor, axis }
+        if (previous?.kind === kind && previous.factor === factor) return
+        command =
+          transform.kind === 'scale-face'
+            ? { kind: 'scale-face', face: transform.face, factor, axis, excludeAxis }
+            : { kind: 'scale-shape', factor, axis, excludeAxis }
         changed = factor !== 1
-        description = `Scale ${factor.toFixed(2)}×${axis ? ` on ${axis.toUpperCase()}` : ''}`
+        const axes = axis && (excludeAxis ? viewportAxes.filter((a) => a !== axis).join('') : axis)
+        description = `Scale ${factor.toFixed(2)}×${axes ? ` on ${axes.toUpperCase()}` : ''}`
       } else {
         const displacement =
           kind === 'move-shape' && !axis
@@ -282,15 +303,16 @@ export function useMiningViewportGestures(
         )
           return
         command =
-          transform.kind === 'move-shape'
-            ? { kind: transform.kind, displacement }
-            : { kind: transform.kind, face: transform.face, displacement }
+          transform.kind === 'move' || transform.kind === 'extrude'
+            ? { kind: transform.kind, face: transform.face, displacement }
+            : { kind: 'move-shape', displacement }
         changed = viewportAxes.some((axis) => displacement[axis] !== 0)
         description = `Grid move: ${displacement.x}, ${displacement.y}, ${displacement.z}`
       }
       transform.command = command
       outline = changed ? latest.current.draft.previewTransform(geometry, command) : undefined
-      setPreview(outline)
+      const smooth = kind !== 'extrude'
+      setPreview(outline && { ...outline, smooth, replacesShapeId: smooth ? shapeId : undefined })
       report(
         outline
           ? `${description} · Click to apply`
@@ -299,8 +321,24 @@ export function useMiningViewportGestures(
             : transformHint(kind)
       )
     }
-    const transformHint = (kind: TransformTarget['kind']): string =>
-      `${kind === 'scale-shape' ? 'Move to scale' : kind === 'extrude' ? 'Move to extrude' : 'Move to grab'} · X/Y/Z locks axis`
+    const updateGuide = (transform: Transform): void => {
+      const { axis, excludeAxis, kind, guide } = transform
+      const scale = kind === 'scale-shape' || kind === 'scale-face'
+      const axes = axis
+        ? viewportAxes.filter((a) => (a === axis) !== !!excludeAxis)
+        : scale
+          ? viewportAxes
+          : []
+      const directions = axes.map((axis) => ({ axis, vector: axisVector(axis) }))
+      if (!directions.length && kind === 'extrude' && guide.normal) {
+        const axis = viewportAxes.find((axis) => Math.abs(guide.normal![axis]) > 0.999)
+        setAxisGuide({ center: guide.center, directions: [{ axis, vector: guide.normal }] })
+        return
+      }
+      setAxisGuide(
+        directions.length ? { center: guide.center, directions, plane: !!excludeAxis } : undefined
+      )
+    }
     const beginTransform = (
       target: TransformTarget,
       guide: ReturnType<typeof extrusionGuide>
@@ -311,6 +349,7 @@ export function useMiningViewportGestures(
       showHover()
       setOpen(true)
       canvas.setAttribute('data-mining-gesture', target.kind)
+      updateGuide(transform)
       report(transformHint(target.kind))
     }
     const update = (): void => {
@@ -392,6 +431,18 @@ export function useMiningViewportGestures(
         elementMode === 'face' ? hit.face : undefined
       )
     }
+    const doubleClick = (event: MouseEvent): void => {
+      if (edit || event.target !== canvas || event.button !== 0) return
+      const hit = pickSelectable(position(event))
+      if (!hit) return
+      stop(event)
+      latest.current.draft.onSelect(
+        hit.shape.draftId,
+        hit.shape.id,
+        elementMode === 'face' ? hit.face : undefined,
+        true
+      )
+    }
     const move = (event: PointerEvent): void => {
       if (event.target !== canvas) return
       if (event.buttons & 2 && (loop || transform || event.buttons & 4)) {
@@ -437,7 +488,7 @@ export function useMiningViewportGestures(
         cancel()
         return
       }
-      if (!edit || otherTool || elementMode !== 'cube' || event.buttons & 4) return
+      if (otherTool || event.buttons & 4) return
       const hit = pick(position(event))
       if (!hit || hit.shape.id !== shapeId) return
       stop(event)
@@ -471,21 +522,45 @@ export function useMiningViewportGestures(
         }
         return
       }
-      if (!edit) return
-      if (key === 'z' && (event.ctrlKey || event.metaKey) && !event.altKey) {
+      if (draftId && key === 'z' && (event.ctrlKey || event.metaKey) && !event.altKey) {
         stop(event)
         if (!event.repeat && !open && !hasBoxPreview)
           state.onHistory(event.shiftKey ? 'redo' : 'undo')
         return
       }
-      if (key === 'r' && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      if (
+        edit &&
+        key === 'r' &&
+        event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
         if (otherTool || transform || !shapeId) return
         stop(event)
         if (!event.repeat && !loop && startCut()) state.onLoopCutChange(true)
         return
       }
       if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
-      if (key === 'escape' && (loop || transform || state.selectedFace !== undefined)) {
+      if (
+        edit &&
+        !event.shiftKey &&
+        !event.code.startsWith('Numpad') &&
+        !hasBoxPreview &&
+        !loop &&
+        !transform &&
+        (key === '1' || key === '2')
+      ) {
+        stop(event)
+        state.onElementModeChange(key === '1' ? 'cube' : 'face')
+        return
+      }
+      if (edit && key === 'h' && !event.shiftKey && !hasBoxPreview && !loop && !transform) {
+        stop(event)
+        state.onHideDraft()
+        return
+      }
+      if (key === 'escape' && (loop || transform || (edit && state.selectedFace !== undefined))) {
         stop(event)
         if (loop || transform) cancel()
         else state.onClearFace()
@@ -495,36 +570,23 @@ export function useMiningViewportGestures(
       if (!surface || otherTool || loop) return
       if (transform) {
         if (key === 'x' || key === 'y' || key === 'z') {
+          const scale = transform.kind === 'scale-shape' || transform.kind === 'scale-face'
+          if (event.shiftKey && !scale) return
           stop(event)
-          transform.axis = key
+          const excludeAxis = event.shiftKey
+          transform.axis =
+            transform.axis === key && !!transform.excludeAxis === excludeAxis ? undefined : key
+          transform.excludeAxis = !!transform.axis && excludeAxis
           transform.command = undefined
+          updateGuide(transform)
           updateTransform()
         }
         return
       }
-      const face = state.selectedFace
-      if (elementMode === 'face' && face !== undefined && (key === 'e' || key === 'g')) {
-        stop(event)
-        startFaceTool.current?.(key === 'e' ? 'extrude' : 'move')
-      } else if (elementMode === 'cube' && geometry && (key === 'g' || key === 's')) {
-        const bounds = miningShapeBounds(geometry)
-        if (!bounds) return
-        stop(event)
-        const { lower, upper } = bounds
-        beginTransform(
-          { kind: key === 'g' ? 'move-shape' : 'scale-shape' },
-          {
-            center: gridToWorld({
-              x: (lower.x + upper.x) / 2,
-              y: (lower.y + upper.y) / 2,
-              z: (lower.z + upper.z) / 2
-            })
-          }
-        )
-      } else if (
-        elementMode === 'cube' &&
-        (key === 'contextmenu' || (key === 'f10' && event.shiftKey))
-      ) {
+      if (!event.shiftKey && (key === 'e' || key === 'g' || key === 's')) {
+        if (startTool.current?.(key === 'e' ? 'extrude' : key === 'g' ? 'move' : 'scale'))
+          stop(event)
+      } else if (key === 'contextmenu' || (key === 'f10' && event.shiftKey)) {
         const shape = latest.current.shape
         if (!shape) return
         stop(event)
@@ -540,26 +602,37 @@ export function useMiningViewportGestures(
       leave()
       if (loop || transform) cancel()
     }
-    startFaceTool.current = (kind) => {
+    startTool.current = (tool) => {
       const { draft, shape } = latest.current
+      if (!shape || otherTool || loop || transform) return false
       const face = draft.selectedFace
-      if (
-        !edit ||
-        !shape ||
-        face === undefined ||
-        elementMode !== 'face' ||
-        otherTool ||
-        loop ||
-        transform
+      if (edit && elementMode === 'face') {
+        if (face === undefined) return false
+        const guide = extrusionGuide(shape.surface, { kind: 'face', index: face })
+        beginTransform({ kind: tool === 'scale' ? 'scale-face' : tool, face }, guide)
+        return true
+      }
+      if (tool === 'extrude') return false
+      const bounds = miningShapeBounds(shape.geometry)
+      if (!bounds) return false
+      const { lower, upper } = bounds
+      beginTransform(
+        { kind: tool === 'move' ? 'move-shape' : 'scale-shape' },
+        {
+          center: gridToWorld({
+            x: (lower.x + upper.x) / 2,
+            y: (lower.y + upper.y) / 2,
+            z: (lower.z + upper.z) / 2
+          })
+        }
       )
-        return
-      const guide = extrusionGuide(shape.surface, { kind: 'face', index: face })
-      beginTransform({ kind, face }, guide)
+      return true
     }
     setHover(undefined)
     reset()
     container.addEventListener('pointerdown', down, true)
     container.addEventListener('click', click, true)
+    container.addEventListener('dblclick', doubleClick, true)
     container.addEventListener('pointermove', move, true)
     container.addEventListener('wheel', wheel, { capture: true, passive: false })
     container.addEventListener('contextmenu', contextMenu, true)
@@ -570,7 +643,7 @@ export function useMiningViewportGestures(
     return () => {
       cancelAnimationFrame(frame)
       syncTool.current = null
-      startFaceTool.current = null
+      startTool.current = null
       if (loop) latest.current.draft.onLoopCutChange(false)
       setOpen(false)
       canvas.removeAttribute('data-mining-gesture')
@@ -578,6 +651,7 @@ export function useMiningViewportGestures(
       if (status) latest.current.draft.onStatusChange('')
       container.removeEventListener('pointerdown', down, true)
       container.removeEventListener('click', click, true)
+      container.removeEventListener('dblclick', doubleClick, true)
       container.removeEventListener('pointermove', move, true)
       container.removeEventListener('wheel', wheel, true)
       container.removeEventListener('contextmenu', contextMenu, true)
@@ -603,7 +677,7 @@ export function useMiningViewportGestures(
     syncTool.current?.(loopCutActive)
   }, [loopCutActive])
   useLayoutEffect(() => {
-    if (draft.requestedFaceTool) startFaceTool.current?.(draft.requestedFaceTool.tool)
-  }, [draft.requestedFaceTool])
-  return { preview, hover }
+    if (draft.requestedTool) startTool.current?.(draft.requestedTool.tool)
+  }, [draft.requestedTool])
+  return { preview, hover, axisGuide }
 }

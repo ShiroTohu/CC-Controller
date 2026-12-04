@@ -9,11 +9,13 @@ import {
   chunkCenter,
   chunkKey,
   chunkRectangle,
-  chunkStroke
+  chunkStroke,
+  chunkVolumeBuffers
 } from '../lib/chunkSelection'
 import type { ChunkBrushMode, ChunkCoordinate } from '../lib/chunkSelection'
 import { MINE_BOUNDS } from '../lib/mineSelection'
 import { CHUNK_SIZE, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
+import { HatchedVolume } from './MiningViewportOverlay'
 
 const ignoreRaycast = (): void => {}
 const color = '#ffa94d'
@@ -202,73 +204,13 @@ export function MiningChunkSelection({
       : dimension === 'minecraft:the_nether' || dimension === 'minecraft:the_end'
         ? 255.5
         : MINE_BOUNDS.y.max + 0.5
-  const buffers = useMemo(() => {
-    const footprint: number[] = []
-    const walls: number[] = []
-    const lines: number[] = []
-    const keys = new Set(selected.map(chunkKey))
-    for (const chunk of selected) {
-      const [x, z] = chunkCenter(chunk)
-      const h = halfChunk
-      const y = SEA_LEVEL + 0.025
-      const corners = [
-        [x - h, z - h],
-        [x + h, z - h],
-        [x + h, z + h],
-        [x - h, z + h]
-      ]
-      const neighbors = [
-        { x: chunk.x, z: chunk.z - 1 },
-        { x: chunk.x + 1, z: chunk.z },
-        { x: chunk.x, z: chunk.z + 1 },
-        { x: chunk.x - 1, z: chunk.z }
-      ]
-      for (const i of [0, 1, 2, 0, 2, 3]) footprint.push(corners[i][0], y, corners[i][1])
-      for (const [i, [ax, az]] of corners.entries()) {
-        const [bx, bz] = corners[(i + 1) % corners.length]
-        const a = [ax, y, az],
-          b = [bx, y, bz]
-        lines.push(...a, ...b)
-        if (keys.has(chunkKey(neighbors[i]))) continue
-        const c = [bx, top, bz],
-          d = [ax, top, az]
-        walls.push(...a, ...b, ...c, ...a, ...c, ...d)
-        lines.push(...a, ...d, ...d, ...c)
-      }
-    }
-    return [footprint, walls, lines].map((points) => new Float32BufferAttribute(points, 3))
-  }, [selected, top])
+  const buffers = useMemo(
+    () => chunkVolumeBuffers(selected, MINE_BOUNDS.y.min - 0.5, top),
+    [selected, top]
+  )
   return (
     <group name="Chunk preview">
-      {buffers.slice(0, 2).map((position, index) => (
-        <mesh key={index} raycast={ignoreRaycast} renderOrder={10} frustumCulled={false}>
-          <bufferGeometry>
-            <primitive object={position} attach="attributes-position" />
-          </bufferGeometry>
-          <meshBasicMaterial
-            color={color}
-            transparent
-            opacity={index === 0 ? 0.24 : 0.075}
-            side={DoubleSide}
-            depthTest={false}
-            depthWrite={false}
-            toneMapped={false}
-          />
-        </mesh>
-      ))}
-      <lineSegments raycast={ignoreRaycast} renderOrder={11} frustumCulled={false}>
-        <bufferGeometry>
-          <primitive object={buffers[2]} attach="attributes-position" />
-        </bufferGeometry>
-        <lineBasicMaterial
-          color={color}
-          transparent
-          opacity={0.65}
-          depthTest={false}
-          depthWrite={false}
-          toneMapped={false}
-        />
-      </lineSegments>
+      {selected.length > 0 && <HatchedVolume buffers={buffers} color={color} doubleSided />}
       <group ref={hover} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <mesh raycast={ignoreRaycast} renderOrder={12}>
           <planeGeometry args={[CHUNK_SIZE, CHUNK_SIZE]} />

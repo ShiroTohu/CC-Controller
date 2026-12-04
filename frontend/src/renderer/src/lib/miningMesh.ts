@@ -45,6 +45,14 @@ const subtract = (a: MinePoint, b: MinePoint): MinePoint => ({
   z: a.z - b.z
 })
 const dot = (a: MinePoint, b: MinePoint): number => a.x * b.x + a.y * b.y + a.z * b.z
+const exactDot = (a: MinePoint, b: MinePoint): bigint =>
+  BigInt(a.x) * BigInt(b.x) + BigInt(a.y) * BigInt(b.y) + BigInt(a.z) * BigInt(b.z)
+
+function coplanar(normal: MinePoint, delta: MinePoint): boolean {
+  const magnitude =
+    Math.abs(normal.x * delta.x) + Math.abs(normal.y * delta.y) + Math.abs(normal.z * delta.z)
+  return Number.isSafeInteger(magnitude) ? dot(normal, delta) === 0 : exactDot(normal, delta) === 0n
+}
 const cross = (a: MinePoint, b: MinePoint): MinePoint => ({
   x: a.y * b.z - a.z * b.y,
   y: a.z * b.x - a.x * b.z,
@@ -95,7 +103,7 @@ function planarTriangles(
     .slice(2)
     .map((id, index) => normalTo(origin, vertices[ids[index + 1]], vertices[id]))
     .find((value) => !isZero(value))
-  if (!normal || ids.some((id) => dot(normal, subtract(vertices[id], origin)) !== 0))
+  if (!normal || ids.some((id) => !coplanar(normal, subtract(vertices[id], origin))))
     return undefined
 
   const axis = dominantAxis(normal)
@@ -213,7 +221,7 @@ function meshBounds(vertices: readonly MinePoint[]): MeshBounds {
       upper[axis] = Math.max(upper[axis], vertex[axis])
     }
   }
-  // A flat, incomplete mesh still needs bounded projections.
+  // Count at least one projected layer for a flat, incomplete mesh.
   const candidates = MINE_AXES.reduce(
     (total, axis) => total * Math.max(1, upper[axis] - lower[axis]),
     1
@@ -225,10 +233,10 @@ export function meshFaceTriangles(mesh: MiningMesh): MiningTriangle[][] {
   if (
     !mesh.vertices.length ||
     mesh.vertices.length > MINING_GEOMETRY_LIMITS.vertices ||
+    mesh.vertices.some((point) => !validGridVertex(point)) ||
     mesh.faces.length > MINING_GEOMETRY_LIMITS.triangles ||
     mesh.faces.reduce((count, face) => count + Math.max(0, face.vertices.length - 2), 0) >
-      MINING_GEOMETRY_LIMITS.triangles ||
-    meshBounds(mesh.vertices).candidates > MINING_GEOMETRY_LIMITS.candidateCells
+      MINING_GEOMETRY_LIMITS.triangles
   )
     return []
   const vertices = mesh.vertices.map((point) => subtract(point, mesh.vertices[0]))
@@ -254,11 +262,17 @@ function illegalContact(
   edge: MiningEdge,
   start: MinePoint,
   end: MinePoint,
-  triangle: SurfaceTriangle
+  triangle: SurfaceTriangle,
+  exact: boolean
 ): boolean {
   const origin = triangle.points[0]
-  const startPlane = dot(triangle.normal, subtract(start, origin))
-  const endPlane = dot(triangle.normal, subtract(end, origin))
+  const startDelta = subtract(start, origin)
+  const endDelta = subtract(end, origin)
+  const exactStart = exact ? exactDot(triangle.normal, startDelta) : undefined
+  const exactEnd = exact ? exactDot(triangle.normal, endDelta) : undefined
+  const startPlane =
+    exactStart === undefined ? dot(triangle.normal, startDelta) : Number(exactStart)
+  const endPlane = exactEnd === undefined ? dot(triangle.normal, endDelta) : Number(exactEnd)
   if ((startPlane > 0 && endPlane > 0) || (startPlane < 0 && endPlane < 0)) return false
 
   const a = project(start, triangle.axis)
@@ -284,18 +298,24 @@ function illegalContact(
       const d = projected[(index + 1) % 3]
       // Evaluate oriented area at the plane crossing without rounding a
       // fractional coordinate. The denominator would be strictly positive.
-      return sign * (startWeight * orient(c, d, a) + endWeight * orient(c, d, b)) >= 0
+      const aArea = orient(c, d, a)
+      const bArea = orient(c, d, b)
+      if (exactStart !== undefined && exactEnd !== undefined) {
+        const area = exactEnd * BigInt(aArea) - exactStart * BigInt(bArea)
+        return BigInt(sign * Math.sign(endPlane)) * area >= 0n
+      }
+      return sign * (startWeight * aArea + endWeight * bArea) >= 0
     })
   }
   return false
 }
 
-function trianglesIntersect(a: SurfaceTriangle, b: SurfaceTriangle): boolean {
+function trianglesIntersect(a: SurfaceTriangle, b: SurfaceTriangle, exact: boolean): boolean {
   if (a.ids.every((id) => b.ids.includes(id))) return true
   return [a, b].some((source) => {
     const target = source === a ? b : a
     return directedEdges(source.ids).some((edge, index) =>
-      illegalContact(edge, source.points[index], source.points[(index + 1) % 3], target)
+      illegalContact(edge, source.points[index], source.points[(index + 1) % 3], target, exact)
     )
   })
 }
@@ -379,10 +399,7 @@ function topologyError(
   return { error: '', open }
 }
 
-export function prepareMiningMesh(
-  mesh: MiningMesh,
-  budget: number = MINING_GEOMETRY_LIMITS.draftTests
-): PreparedMesh {
+export function prepareMiningMesh(mesh: MiningMesh): PreparedMesh {
   const invalid = (error: string): PreparedMesh => ({ status: 'invalid', error })
   if (!mesh.vertices.length || mesh.vertices.length > MINING_GEOMETRY_LIMITS.vertices)
     return invalid('Custom shapes must have between 1 and 128 vertices.')
@@ -394,8 +411,7 @@ export function prepareMiningMesh(
   if (mesh.faces.length > MINING_GEOMETRY_LIMITS.triangles)
     return invalid('Custom shapes can have at most 256 triangles.')
   const bounds = meshBounds(mesh.vertices)
-  if (bounds.candidates > MINING_GEOMETRY_LIMITS.candidateCells)
-    return invalid('Custom shape bounds can enclose at most 65,536 candidate cells.')
+  const exact = bounds.candidates > MINING_GEOMETRY_LIMITS.candidateCells
 
   let triangleCount = 0
   const used = new Set<number>()
@@ -432,11 +448,9 @@ export function prepareMiningMesh(
     return invalid('Remove vertices unused by any face or wire.')
 
   const work = bounds.candidates * triangleCount
-  if (work > budget) return invalid('Custom shapes exceed the draft voxelization complexity limit.')
 
-  // All predicates use differences relative to this local origin. The bounded
-  // product of side lengths also bounds integer plane and projected-area
-  // predicates, including their products in the segment/triangle test.
+  // Large drafts use exact plane and intersection products even when they
+  // exceed the size we can voxelize for review.
   const vertices = mesh.vertices.map((point) => subtract(point, bounds.lower))
   const faces: MiningTriangle[][] = []
   const surface: SurfaceTriangle[] = []
@@ -458,7 +472,7 @@ export function prepareMiningMesh(
   if (topology.error) return invalid(topology.error)
   for (const [index, triangle] of surface.entries()) {
     for (let next = index + 1; next < surface.length; next++) {
-      if (trianglesIntersect(triangle, surface[next]))
+      if (trianglesIntersect(triangle, surface[next], exact))
         return invalid('Mesh faces overlap or intersect outside their shared edges and vertices.')
     }
   }
@@ -469,7 +483,9 @@ export function prepareMiningMesh(
       faces,
       work
     }
-  if (surface.reduce((volume, { normal, points }) => volume + dot(normal, points[0]), 0) === 0)
+  if (
+    surface.reduce((volume, { normal, points }) => volume + exactDot(normal, points[0]), 0n) === 0n
+  )
     return invalid('A closed mesh needs nonzero volume.')
   return { status: 'valid', bounds, surface, faces, work }
 }

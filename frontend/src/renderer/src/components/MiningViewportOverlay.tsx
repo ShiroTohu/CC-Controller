@@ -1,23 +1,51 @@
 /* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
-import { useEffect, useMemo } from 'react'
-import { useThree } from '@react-three/fiber'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
 import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute } from 'three'
+import type { Group } from 'three'
+import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
 import type { MinePoint } from '../lib/mineSelection'
 import { miningMaskLines, viewportAxes } from '../lib/miningViewport'
 import type { ViewportMeshSurface, ViewportRun } from '../lib/miningViewport'
+import type { MiningAxisGuide } from './useMiningViewportGestures'
 
 const red = '#ff525f'
 const previewColor = '#ffb780'
 const ignoreRaycast = (): void => {}
 
-type LineBuffer = { origin: MinePoint; positions: number[] }
+type LineBuffer = { origin: MinePoint; positions: number[]; from?: number[] }
 
-function usePositions(positions: number[]): BufferGeometry {
+function usePositions({ positions, from }: LineBuffer): BufferGeometry {
+  const staticPositions = from ? undefined : positions
   const geometry = useMemo(() => {
     const buffer = new BufferGeometry()
-    buffer.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    if (staticPositions)
+      buffer.setAttribute('position', new Float32BufferAttribute(staticPositions, 3))
     return buffer
-  }, [positions])
+  }, [staticPositions])
+  useLayoutEffect(() => {
+    if (!from) return
+    const current = geometry.getAttribute('position')
+    if (current?.count * 3 === positions.length) return
+    if (current) geometry.dispose()
+    geometry.setAttribute('position', new Float32BufferAttribute(from, 3))
+  }, [geometry, from, positions])
+  useFrame((_, delta) => {
+    if (!from) return
+    const attribute = geometry.getAttribute('position')
+    if (!attribute) return
+    const coordinates = attribute.array
+    const blend = 1 - Math.exp(-20 * delta)
+    let changed = false
+    for (let i = 0; i < positions.length; i++) {
+      const difference = positions[i] - coordinates[i]
+      if (!difference) continue
+      coordinates[i] =
+        Math.abs(difference) < 0.001 ? positions[i] : coordinates[i] + blend * difference
+      changed = true
+    }
+    if (changed) attribute.needsUpdate = true
+  })
   useEffect(() => () => geometry.dispose(), [geometry])
   return geometry
 }
@@ -33,7 +61,7 @@ function Lines({
   order?: number
   opacity?: number
 }): React.JSX.Element {
-  const geometry = usePositions(buffer.positions)
+  const geometry = usePositions(buffer)
   const { x, y, z } = buffer.origin
   return (
     <lineSegments
@@ -41,6 +69,7 @@ function Lines({
       position={[x, y, z]}
       renderOrder={order}
       raycast={ignoreRaycast}
+      frustumCulled={!buffer.from}
     >
       <lineBasicMaterial
         color={color}
@@ -61,27 +90,58 @@ void main() {
 const hatchFragment = `
 uniform vec3 ink;
 uniform float dpr;
+uniform float phase;
 void main() {
-  float stripe = abs(fract((gl_FragCoord.x + gl_FragCoord.y) / (dpr * 10.0)) - 0.5);
+  float stripe = abs(fract((gl_FragCoord.x + gl_FragCoord.y) / (dpr * 10.0) - phase) - 0.5);
   float hatch = 1.0 - smoothstep(0.04, 0.14, stripe);
   gl_FragColor = vec4(ink, 0.12 + hatch * 0.17);
   #include <colorspace_fragment>
 }`
 
-function HatchedFill({ buffer, color }: { buffer: LineBuffer; color: string }): React.JSX.Element {
-  const geometry = usePositions(buffer.positions)
+function HatchedFill({
+  buffer,
+  color,
+  doubleSided
+}: {
+  buffer: LineBuffer
+  color: string
+  doubleSided?: boolean
+}): React.JSX.Element {
+  const geometry = usePositions(buffer)
   const dpr = useThree((state) => state.viewport.dpr)
+  const animate = useContext(ViewportAppearanceContext)?.settings.animateMiningHatches !== false
   const uniforms = useMemo(
-    () => ({ ink: { value: new Color(color) }, dpr: { value: dpr } }),
+    () => ({ ink: { value: new Color(color) }, dpr: { value: dpr }, phase: { value: 0 } }),
     [color, dpr]
   )
+  const reduceMotion = useRef(false)
+  useEffect(() => {
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = (): void => {
+      reduceMotion.current = query.matches
+    }
+    sync()
+    query.addEventListener('change', sync)
+    return () => query.removeEventListener('change', sync)
+  }, [])
+  useFrame(({ clock }) => {
+    uniforms.phase.value = animate && !reduceMotion.current ? (clock.elapsedTime * 0.65) % 1 : 0
+  })
   const { x, y, z } = buffer.origin
   return (
-    <mesh geometry={geometry} position={[x, y, z]} renderOrder={11} raycast={ignoreRaycast}>
+    <mesh
+      geometry={geometry}
+      position={[x, y, z]}
+      renderOrder={11}
+      raycast={ignoreRaycast}
+      frustumCulled={!buffer.from}
+    >
       <shaderMaterial
         uniforms={uniforms}
         vertexShader={hatchVertex}
         fragmentShader={hatchFragment}
+        side={doubleSided ? DoubleSide : undefined}
+        forceSinglePass
         transparent
         depthTest={false}
         depthWrite={false}
@@ -91,52 +151,88 @@ function HatchedFill({ buffer, color }: { buffer: LineBuffer; color: string }): 
   )
 }
 
+export function HatchedVolume({
+  buffers,
+  color,
+  outlineColor = color,
+  order,
+  opacity,
+  doubleSided
+}: {
+  buffers: { fill: LineBuffer; lines: LineBuffer }
+  color: string
+  outlineColor?: string
+  order?: number
+  opacity?: number
+  doubleSided?: boolean
+}): React.JSX.Element {
+  return (
+    <>
+      {buffers.fill.positions.length > 0 && (
+        <HatchedFill buffer={buffers.fill} color={color} doubleSided={doubleSided} />
+      )}
+      <Lines buffer={buffers.lines} color={outlineColor} order={order} opacity={opacity} />
+    </>
+  )
+}
+
 type Outline = Pick<ViewportMeshSurface, 'mesh' | 'edges'>
+const localPoint = (vertex: MinePoint, origin: MinePoint): number[] =>
+  viewportAxes.map((axis) => vertex[axis] - origin[axis] - 0.5)
+const zero = { x: 0, y: 0, z: 0 }
 
 export function AuthoredOverlay({
   surface,
   preview,
   active,
   hovered,
-  boundary
+  boundary,
+  from
 }: {
   surface: Outline & Partial<Pick<ViewportMeshSurface, 'faces'>>
   preview?: boolean
   active?: boolean
   hovered?: boolean
   boundary?: boolean
+  from?: ViewportMeshSurface
 }): React.JSX.Element {
   const buffers = useMemo(() => {
-    const origin = surface.mesh.vertices[0] ?? { x: 0, y: 0, z: 0 }
-    const vertex = (index: number): number[] => {
-      const { x, y, z } = surface.mesh.vertices[index]
-      return [x - origin.x - 0.5, y - origin.y - 0.5, z - origin.z - 0.5]
+    const original = from?.mesh.vertices
+    const origin = original?.[0] ?? surface.mesh.vertices[0] ?? zero
+    const buffer = (indices: number[]): LineBuffer => {
+      return {
+        origin,
+        positions: indices.flatMap((id) => localPoint(surface.mesh.vertices[id], origin)),
+        from: original && indices.flatMap((id) => localPoint(original[id], origin))
+      }
     }
     return {
-      lines: { origin, positions: surface.edges.flatMap(([a, b]) => [...vertex(a), ...vertex(b)]) },
-      fill: { origin, positions: (surface.faces ?? []).flat(2).flatMap(vertex) }
+      lines: buffer(surface.edges.flat()),
+      fill: buffer((surface.faces ?? []).flat(2))
     }
-  }, [surface])
+  }, [from, surface])
   const emphasized = preview || active || hovered
   return (
-    <>
-      {buffers.fill.positions.length > 0 && (
-        <HatchedFill buffer={buffers.fill} color={hovered ? previewColor : red} />
-      )}
-      <Lines
-        buffer={buffers.lines}
-        color={boundary ? '#ffe153' : emphasized ? previewColor : red}
-        order={boundary ? 16 : emphasized ? 13 : 12}
-        opacity={boundary || emphasized ? 1 : 0.7}
-      />
-    </>
+    <HatchedVolume
+      buffers={buffers}
+      color={hovered ? previewColor : red}
+      outlineColor={boundary ? '#ffe153' : emphasized ? previewColor : red}
+      order={boundary ? 16 : emphasized ? 13 : 12}
+      opacity={boundary || emphasized ? 1 : 0.7}
+    />
   )
 }
 
-export function BlocksOverlay({ runs }: { runs: readonly ViewportRun[] }): React.JSX.Element {
+export function BlocksOverlay({
+  runs,
+  name = 'Exact mining cell boundary'
+}: {
+  runs: readonly ViewportRun[]
+  name?: string
+}): React.JSX.Element {
   const buffers = useMemo(() => miningMaskLines(runs), [runs])
   return (
-    <group name="Exact mining cell boundary">
+    <group name={name}>
       {buffers.map((buffer) => (
         <Lines
           key={`${buffer.origin.x},${buffer.origin.y},${buffer.origin.z}`}
@@ -148,25 +244,29 @@ export function BlocksOverlay({ runs }: { runs: readonly ViewportRun[] }): React
   )
 }
 
-export function SelectedFace({
+export function SelectedFaces({
   surface,
   index,
-  selected = false
+  selected = false,
+  from
 }: {
-  surface: ViewportMeshSurface
-  index: number
+  surface: Pick<ViewportMeshSurface, 'mesh'> & Partial<Pick<ViewportMeshSurface, 'faces'>>
+  index?: number
   selected?: boolean
+  from?: ViewportMeshSurface
 }): React.JSX.Element {
   const buffer = useMemo(() => {
-    const origin = surface.mesh.vertices[0] ?? { x: 0, y: 0, z: 0 }
-    const positions = (surface.faces[index] ?? [])
-      .flat()
-      .flatMap((id) =>
-        viewportAxes.map((axis) => surface.mesh.vertices[id][axis] - origin[axis] - 0.5)
-      )
-    return { origin, positions }
-  }, [index, surface])
-  const geometry = usePositions(buffer.positions)
+    const original = from?.mesh.vertices
+    const origin = original?.[0] ?? surface.mesh.vertices[0] ?? zero
+    const triangles = index === undefined ? surface.faces?.flat() : surface.faces?.[index]
+    const indices = (triangles ?? []).flat()
+    return {
+      origin,
+      positions: indices.flatMap((id) => localPoint(surface.mesh.vertices[id], origin)),
+      from: original && indices.flatMap((id) => localPoint(original[id], origin))
+    }
+  }, [from, index, surface])
+  const geometry = usePositions(buffer)
   const { x, y, z } = buffer.origin
   return (
     <mesh
@@ -174,10 +274,11 @@ export function SelectedFace({
       position={[x, y, z]}
       renderOrder={selected ? 14 : 13}
       raycast={ignoreRaycast}
+      frustumCulled={!buffer.from}
     >
       <meshBasicMaterial
         color={previewColor}
-        opacity={selected ? 0.48 : 0.26}
+        opacity={index === undefined ? 0.3 : selected ? 0.48 : 0.26}
         transparent
         depthTest={false}
         depthWrite={false}
@@ -186,5 +287,60 @@ export function SelectedFace({
         toneMapped={false}
       />
     </mesh>
+  )
+}
+
+const axisColors = { x: '#ff5265', y: '#94dd55', z: '#69a2ff' }
+
+export function AxisGuide({ guide }: { guide: MiningAxisGuide }): React.JSX.Element {
+  const group = useRef<Group>(null)
+  const viewport = useThree((state) => state.viewport)
+  const plane = useMemo(() => {
+    const [a, b] = guide.directions.map(({ vector }) => vector.clone().multiplyScalar(0.35))
+    if (!guide.plane || !a || !b) return { origin: zero, positions: [] }
+    const corners = [
+      a.clone().add(b),
+      b.clone().sub(a),
+      a.clone().negate().sub(b),
+      a.clone().sub(b)
+    ]
+    return {
+      origin: zero,
+      positions: [0, 1, 2, 0, 2, 3].flatMap((index) => corners[index].toArray())
+    }
+  }, [guide])
+  const geometry = usePositions(plane)
+  useFrame(({ camera }) => {
+    group.current?.scale.setScalar(viewport.getCurrentViewport(camera, guide.center).height * 0.28)
+  })
+  return (
+    <group ref={group} position={guide.center} name="Mining transform guide">
+      {guide.plane && (
+        <mesh geometry={geometry} renderOrder={16} raycast={ignoreRaycast}>
+          <meshBasicMaterial
+            color={previewColor}
+            opacity={0.15}
+            transparent
+            side={DoubleSide}
+            forceSinglePass
+            depthTest={false}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
+      )}
+      {guide.directions.map(({ axis, vector }) => (
+        <Lines
+          key={axis ?? 'normal'}
+          buffer={{
+            origin: zero,
+            positions: [...vector.clone().negate().toArray(), ...vector.toArray()]
+          }}
+          color={axis ? axisColors[axis] : previewColor}
+          order={17}
+          opacity={0.9}
+        />
+      ))}
+    </group>
   )
 }

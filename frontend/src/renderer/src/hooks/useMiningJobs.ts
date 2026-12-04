@@ -8,8 +8,9 @@ import type {
   QuarryPlan
 } from '../lib/miningArea'
 import type { AccessCorridor } from '../lib/miningAccess'
-import { commonMiningActions } from '../lib/miningJobActions.ts'
+import { canRemoveMiningJob, commonMiningActions } from '../lib/miningJobActions.ts'
 import type { MiningAction } from '../lib/miningJobActions.ts'
+import type { MiningRun } from '../lib/miningGeometry'
 
 export interface MiningCandidate {
   computer_id: number
@@ -28,6 +29,8 @@ export interface MiningJob {
   mined: number
   skipped: number
 }
+
+type JobRegion = { loading: true } | { runs: MiningRun[] } | { error: string }
 
 export interface MiningRecoveryAction {
   job_token: string
@@ -73,6 +76,7 @@ export interface QuarryEntry {
 
 const pollInterval = 3000
 const maxControlWait = 5000
+const maxRegionRequests = 4
 
 function controlRetryDelay(header: string | undefined): number | undefined {
   const value = header?.trim()
@@ -122,7 +126,8 @@ export async function submitMiningJob(
 export function useMiningJobs(
   scope: string,
   inspectCandidates: boolean,
-  accountId?: number
+  accountId: number,
+  { showOverlays, removedJobs }: { showOverlays: boolean; removedJobs: ReadonlySet<number> }
 ): {
   jobs: MiningJob[] | null
   candidates: MiningCandidate[] | null
@@ -131,6 +136,9 @@ export function useMiningJobs(
   actionError: string
   pending: boolean
   refreshing: boolean
+  regions: ReadonlyMap<number, JobRegion>
+  hiddenRegions: ReadonlySet<number>
+  toggleRegion: (id: number) => void
   refresh: () => void
   previewQuarryEntry: (
     review: Extract<MiningConfirmation, { kind: 'quarry' }>,
@@ -143,6 +151,7 @@ export function useMiningJobs(
   control: (jobs: readonly MiningJob[], action: MiningAction) => Promise<void>
   abandon: (job: MiningJob, recovery: MiningRecoveryAction) => Promise<void>
 } {
+  const contextKey = `${window.location.origin}:${accountId}:${scope}`
   const [jobs, setJobs] = useState<MiningJob[] | null>(null)
   const [candidates, setCandidates] = useState<MiningCandidate[] | null>(null)
   const [jobError, setJobError] = useState('')
@@ -150,8 +159,13 @@ export function useMiningJobs(
   const [actionError, setActionError] = useState('')
   const [pending, setPending] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [regions, setRegions] = useState(() => new Map<number, JobRegion>())
+  const [regionView, setRegionView] = useState(() => ({
+    key: contextKey,
+    hidden: new Set<number>()
+  }))
+  const { hidden: hiddenRegions } = regionView
   const [reload, setReload] = useState(0)
-  const contextKey = `${window.location.origin}:${accountId ?? ''}:${scope}`
   const context = useRef<{ key: string; csrf: string | undefined } | null>(null)
   const mutation = useRef<object | null>(null)
   const requestVersion = useRef(0)
@@ -167,6 +181,8 @@ export function useMiningJobs(
     setActionError('')
     setPending(false)
     setRefreshing(false)
+    setRegions(new Map())
+    setRegionView({ key: contextKey, hidden: new Set() })
     const invalidate = (): void => {
       context.current = null
       mutation.current = null
@@ -179,6 +195,75 @@ export function useMiningJobs(
       invalidate()
     }
   }, [contextKey])
+
+  const toggleRegion = (id: number): void => {
+    setRegionView((current) => {
+      if (current.key !== contextKey) return current
+      const hidden = new Set(current.hidden)
+      if (!hidden.delete(id)) hidden.add(id)
+      return { ...current, hidden }
+    })
+    setRegions((previous) => {
+      const region = previous.get(id)
+      if (!region || !('error' in region)) return previous
+      const next = new Map(previous)
+      next.delete(id)
+      return next
+    })
+  }
+
+  useEffect(() => {
+    const origin = context.current
+    if (
+      !showOverlays ||
+      !jobs ||
+      regionView.key !== contextKey ||
+      origin?.key !== contextKey ||
+      origin.csrf !== getCsrfToken()
+    )
+      return
+    const loading = [...regions.values()].filter((region) => 'loading' in region).length
+    const slots = maxRegionRequests - loading
+    if (slots <= 0) return
+    const requested = jobs
+      .filter(
+        ({ id, status }) =>
+          !regions.has(id) &&
+          !hiddenRegions.has(id) &&
+          !(canRemoveMiningJob(status) && removedJobs.has(id))
+      )
+      .slice(0, slots)
+    if (!requested.length) return
+
+    // Loading starts in batches so opening a world with history doesn't flood the API.
+    setRegions((previous) => {
+      const next = new Map(previous)
+      for (const { id } of requested) next.set(id, { loading: true })
+      return next
+    })
+    const load = async (id: number): Promise<void> => {
+      let region: JobRegion
+      try {
+        const { runs } = await api<{ runs: MiningRun[] }>(
+          `/mining/jobs/${id}/region?${scope}`,
+          'GET',
+          undefined,
+          { csrfToken: origin.csrf }
+        )
+        if (!Array.isArray(runs)) throw new Error('The server did not return a job region.')
+        region = { runs }
+      } catch (error) {
+        region = { error: messageOf(error) }
+      }
+      if (context.current !== origin || origin.csrf !== getCsrfToken()) return
+      setRegions((previous) => {
+        const next = new Map(previous)
+        next.set(id, region)
+        return next
+      })
+    }
+    for (const { id } of requested) void load(id)
+  }, [contextKey, hiddenRegions, jobs, regionView.key, regions, removedJobs, scope, showOverlays])
 
   const previewQuarryEntry = useCallback(
     async (
@@ -425,6 +510,9 @@ export function useMiningJobs(
     actionError,
     pending,
     refreshing,
+    regions,
+    hiddenRegions,
+    toggleRegion,
     refresh: (): void => setReload((value) => value + 1),
     previewQuarryEntry,
     start,

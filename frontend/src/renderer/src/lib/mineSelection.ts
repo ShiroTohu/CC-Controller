@@ -112,17 +112,26 @@ export function newMineCuboid(anchor: MinePoint): MineCuboid {
   return { lower, upper, block_types: null }
 }
 
-export function cubeSize(cube: MineCuboid, axis: (typeof MINE_AXES)[number]): number {
+export function cubeSize(
+  cube: Pick<MineCuboid, 'lower' | 'upper'>,
+  axis: (typeof MINE_AXES)[number]
+): number {
   return cube.upper[axis] - cube.lower[axis] + 1
 }
 
-export function cubeBoundsError(cube: MineCuboid): string {
+export function draftCubeBoundsError(cube: Pick<MineCuboid, 'lower' | 'upper'>): string {
   if (
     !validMinePoint(cube.lower) ||
     !validMinePoint(cube.upper) ||
     MINE_AXES.some((axis) => cubeSize(cube, axis) < 1)
   )
     return 'Enter whole block coordinates and a positive size inside the world limits.'
+  return ''
+}
+
+export function cubeBoundsError(cube: MineCuboid): string {
+  const error = draftCubeBoundsError(cube)
+  if (error) return error
   if (MINE_AXES.reduce((size, axis) => size * cubeSize(cube, axis), 1) > MINE_LIMITS.volume)
     return `A cube can cover at most ${MINE_LIMITS.volume.toLocaleString()} cells.`
   return ''

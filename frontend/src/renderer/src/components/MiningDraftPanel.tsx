@@ -4,7 +4,7 @@ import { BlockTypeFilter } from './BlockTypeFilter'
 import type { BlockData } from './BlockData'
 import type { ScopedMiningDraft } from '../hooks/useMiningDraft'
 import {
-  cubeBoundsError,
+  draftCubeBoundsError,
   cubePolicyError,
   cubeSize,
   formatMinePoint,
@@ -343,7 +343,8 @@ function CubeEditor({
     y: cubeSize(cube, 'y'),
     z: cubeSize(cube, 'z')
   })
-  const error = cubeBoundsError(cube) || cubePolicyError(cube)
+  const boundsError = draftCubeBoundsError(cube)
+  const error = boundsError || cubePolicyError(cube)
   return (
     <fieldset className="mining-cube-editor">
       <legend>{editing ? 'Edit cube preview' : 'New cube preview'}</legend>
@@ -387,7 +388,7 @@ function CubeEditor({
           </label>
         ))}
       </div>
-      {!cubeBoundsError(cube) && (
+      {!boundsError && (
         <small>
           {formatMinePoint(cube.lower)} through {formatMinePoint(cube.upper)}, inclusive
         </small>
