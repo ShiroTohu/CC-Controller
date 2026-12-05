@@ -45,6 +45,40 @@ can be imported without deleting its checkpoint. See [upgrade and recovery](docs
 The browser uses [greedy terrain surface meshing](docs/terrain-meshing.md) to remove
 hidden internal faces and merge matching exposed faces, while keeping per-block hover.
 
+## Set up Mine
+
+Mining jobs are opt-in and require a configured chunk loader. Verify that your
+Minecraft and CC:Tweaked setup keeps the turtle's chunks loaded with players
+away, then set `MINING_CHUNK_LOADERS` in the root `.env` to a JSON array of the
+exact equipped item IDs you verified. The default `[]` disables Mine. Apply
+the Compose configuration with
+`docker compose up -d backend`.
+
+Install or update the controller on the enrolled turtle. Equip a vanilla diamond
+pickaxe and a configured chunk loader on opposite sides, then lock the loader
+side in the turtle's equipment controls. Park the turtle at the intended home.
+Open **Mine** to create a mining area. With the viewport focused, **Tab**
+switches between Object Mode and Mining Mode. In Mining Mode you can add
+cubes, paint mapped blocks, or use **Chunk Select** to paint whole chunks.
+Press **Enter** to add painted chunks as editable shapes. Click any visible
+editable area to work on it; selecting a submitted job in the Explorer opens
+its status and controls.
+
+Use **Search** or **Quarry** in the Mining panel for the selected area. Search
+can transfer exact ore targets into that area. For a Mine job, choose a named
+turtle, review the targets, and choose **Confirm and start**. To start several
+Mine jobs, select multiple areas in the Explorer and assign a different
+turtle to each area you want to start. Unassigned areas remain editable.
+Optional access corridors require a separate approval in the individual Mine
+review. The turtle returns home for manual unloading and refuelling; choose
+**Resume** after servicing.
+
+Mine, Search, Quarry, and access corridors are implemented; real in-game
+verification is still pending. Shulker packing and temporary tool swaps are
+not implemented. Avoid concurrent world edits in the work area: Minecraft
+cannot make block inspection and the subsequent dig atomic. See the
+[mining plan](docs/mining-plan.md) for scope and recovery details.
+
 ## Accounts and turtle enrollment
 
 See [authentication setup and security boundaries](docs/authentication.md).

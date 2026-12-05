@@ -9,6 +9,12 @@ from app.schemas.filesystem import FILE_LIMIT
 FILE_EDIT_ROUTE = re.compile(r"/api/v1/computers/[0-9]+/file/edit/?")
 # Saving sends the old and new text. JSON may spend six bytes escaping one byte.
 FILE_EDIT_BODY_LIMIT = 2 * FILE_LIMIT * 6 + 4096
+MINING_SELECTION_ROUTE = re.compile(
+    r"/api/v1/mining/(?:search(?:/scan)?|quarry/(?:entry|jobs)|access-preview|jobs)/?"
+)
+# A compact Mine confirmation is the largest selection request: 16,384 runs,
+# 32 lists of up to 256 100-byte IDs, plus Paint, Keep and an access corridor.
+MINING_SELECTION_BODY_LIMIT = 2 * 1024 * 1024
 
 
 class RequestBodyLimit:
@@ -18,10 +24,16 @@ class RequestBodyLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
             return await self.app(scope, receive, send)
-        file_edit = scope["method"] == "POST" and FILE_EDIT_ROUTE.fullmatch(
-            scope["path"]
-        )
-        limit = FILE_EDIT_BODY_LIMIT if file_edit else 16384
+        path = scope["path"]
+        if scope["method"] == "POST" and FILE_EDIT_ROUTE.fullmatch(path):
+            limit, detail = FILE_EDIT_BODY_LIMIT, "File edit request is too large"
+        elif scope["method"] == "POST" and MINING_SELECTION_ROUTE.fullmatch(path):
+            limit, detail = (
+                MINING_SELECTION_BODY_LIMIT,
+                "Mining selection request exceeds 2 MiB",
+            )
+        else:
+            limit, detail = 16384, "Request exceeds 16 KiB"
         body = bytearray()
         try:
             async with asyncio.timeout(10):
@@ -31,11 +43,6 @@ class RequestBodyLimit:
                         return
                     chunk = event.get("body", b"")
                     if len(body) + len(chunk) > limit:
-                        detail = (
-                            "File edit request is too large"
-                            if file_edit
-                            else "Request exceeds 16 KiB"
-                        )
                         return await JSONResponse({"detail": detail}, status_code=413)(
                             scope, receive, send
                         )

@@ -1,0 +1,581 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { BlockData } from './BlockData'
+import { MiningFootprint } from './MiningAreaFields'
+import { MiningAccessReview } from './MiningAccessReview'
+import { MiningRecoveryControls } from './MiningRecoveryControls'
+import type {
+  MiningConfirmation,
+  MiningConfirmed,
+  MiningDraftForReview,
+  MiningJob,
+  QuarryEntry,
+  useMiningJobs
+} from '../hooks/useMiningJobs'
+import { deviceName } from '../lib/devicePresentation'
+import { areaCellCount, areaVolumeError } from '../lib/miningArea'
+import type { MiningDraftRevision, QuarryPlan } from '../lib/miningArea'
+import {
+  assessMineSelection,
+  formatMinePoint,
+  MINE_LIMITS,
+  minePointKey,
+  validBlockId,
+  validMinePoint
+} from '../lib/mineSelection'
+import type { MinePoint, MineSelection } from '../lib/mineSelection'
+import type { ComputerData } from '../lib/worldState'
+import { commonMiningActions, miningActionLabels } from '../lib/miningJobActions'
+
+const turtleName = (computer: ComputerData | undefined, id: number): string =>
+  computer ? `${deviceName(computer)} (#${id})` : `Turtle #${id}`
+
+function TurtleReadiness({
+  computer,
+  live
+}: {
+  computer?: ComputerData
+  live: boolean
+}): React.JSX.Element {
+  const gear = live ? computer?.equipped : undefined
+  const inventory = live ? computer?.inventory : undefined
+  const fuel = live ? computer?.fuel : undefined
+  const locks = live ? computer?.equipment_locks : undefined
+  return (
+    <ul className="mining-items">
+      <li>Fuel: {typeof fuel === 'number' ? fuel.toLocaleString() : (fuel ?? 'Unknown')}</li>
+      <li>
+        Free inventory slots:{' '}
+        {inventory ? Math.max(0, 16 - Object.keys(inventory).length) : 'Unknown'}
+      </li>
+      {(['left', 'right'] as const).map((side) => (
+        <li key={side}>
+          {side === 'left' ? 'Left' : 'Right'}: {gear ? (gear[side] ?? 'Empty') : 'Unknown'}
+          {' · '}
+          {locks?.[side] === undefined ? 'Lock unknown' : locks[side] ? 'Locked' : 'Unlocked'}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function MiningJobsPanel({
+  service,
+  selectedJobs,
+  draft,
+  blocks,
+  turtles,
+  live,
+  selectedId,
+  world,
+  dimension,
+  scope,
+  isDraftCurrent,
+  onConfirmed
+}: {
+  service: ReturnType<typeof useMiningJobs>
+  selectedJobs: readonly MiningJob[]
+  draft?: MiningDraftForReview
+  blocks: BlockData[]
+  turtles: ComputerData[]
+  live: boolean
+  selectedId: number | null
+  world: string
+  dimension: string
+  scope: string
+  isDraftCurrent?: () => boolean
+  onConfirmed?: (result: MiningConfirmed) => void
+}): React.JSX.Element {
+  const [chosenId, setChosenId] = useState<number | null | undefined>(undefined)
+  const [reviewSnapshot, setReview] = useState<{
+    request: MiningConfirmation
+    scope: string
+    id: number
+    draft?: MiningDraftRevision
+    name?: string
+    source: MineSelection | QuarryPlan
+  } | null>(null)
+  const nextReviewId = useRef(0)
+  const activeReview = useRef<object | null>(null)
+  const review = reviewSnapshot?.request
+  const reviewElement = useRef<HTMLElement>(null)
+  const selection = draft?.kind === 'mine' ? draft.selection : undefined
+  const mineError = useMemo(
+    () => (selection ? assessMineSelection(selection, blocks).error : ''),
+    [selection, blocks]
+  )
+  const quarry = draft?.kind === 'quarry' ? draft.plan : undefined
+  const metadata = (review?.kind ?? draft?.kind) === 'quarry' ? 'Quarry' : 'Mine'
+  const policyInvalid =
+    quarry &&
+    Object.values(quarry.block_policy).some(
+      (types) => types.length > MINE_LIMITS.points || types.some((type) => !validBlockId(type))
+    )
+  const draftError =
+    draft?.geometryError ||
+    (quarry
+      ? areaVolumeError(quarry) ||
+        (policyInvalid
+          ? `Each Quarry type list allows up to ${MINE_LIMITS.points} valid block IDs.`
+          : '')
+      : mineError)
+  const previewOpen = !!draft?.previewOpen
+  const {
+    candidates,
+    jobError,
+    candidateError,
+    actionError,
+    pending,
+    refreshing,
+    refresh,
+    previewQuarryEntry,
+    start,
+    control,
+    abandon
+  } = service
+  const preferred = candidates?.find((row) => row.computer_id === selectedId && row.ready)
+  const assignedId = chosenId === undefined ? preferred?.computer_id : chosenId
+  const candidate = candidates?.find((row) => row.computer_id === assignedId)
+  const turtle = turtles.find((row) => row.id === assignedId)
+  const home = turtle ? { x: turtle.x, y: turtle.y, z: turtle.z } : null
+  const haveLivePose = live && turtle?.online && home && validMinePoint(home)
+  const available = !!(candidate?.ready && !candidateError && haveLivePose)
+  const reviewChanged =
+    reviewSnapshot &&
+    (previewOpen ||
+      !!draft?.geometryError ||
+      reviewSnapshot.scope !== scope ||
+      reviewSnapshot.request.kind !== draft?.kind ||
+      reviewSnapshot.request.computer_id !== assignedId ||
+      reviewSnapshot.draft?.id !== draft?.draft?.id ||
+      reviewSnapshot.draft?.revision !== draft?.draft?.revision ||
+      (reviewSnapshot.request.kind === 'mine'
+        ? !reviewSnapshot.draft && reviewSnapshot.source !== selection
+        : reviewSnapshot.source !== quarry))
+  const homeChanged = review && (!home || minePointKey(review.expected_home) !== minePointKey(home))
+  useLayoutEffect(() => {
+    const lease = reviewSnapshot && !reviewChanged && !homeChanged && available ? {} : null
+    activeReview.current = lease
+    return () => {
+      activeReview.current = null
+    }
+  }, [reviewSnapshot, reviewChanged, homeChanged, available])
+  useLayoutEffect(() => {
+    if (previewOpen) setReview(null)
+  }, [previewOpen])
+  const confirm = async (request: MiningConfirmation, id: number): Promise<void> => {
+    const lease = activeReview.current
+    if (!lease || reviewSnapshot?.id !== id) return
+    const isCurrent = (): boolean => activeReview.current === lease && (isDraftCurrent?.() ?? true)
+    const result = await start(request, { draft: reviewSnapshot.draft, isCurrent })
+    if (result && isCurrent()) {
+      setReview((current) => (current?.id === id ? null : current))
+      onConfirmed?.(result)
+    }
+  }
+  const actions = commonMiningActions(selectedJobs)
+  const controls = selectedJobs.length > 0 && (
+    <div className="mining-actions">
+      {actions.map((action) => (
+        <button
+          key={action}
+          type="button"
+          disabled={pending || !!jobError}
+          onClick={() => void control(selectedJobs, action)}
+        >
+          {miningActionLabels[action]}
+        </button>
+      ))}
+      {selectedJobs.length > 1 && !actions.length && <p>No common mining actions.</p>}
+    </div>
+  )
+  useEffect(() => {
+    if (review) reviewElement.current?.focus()
+  }, [review])
+
+  return (
+    <section className="mining-jobs" aria-label="Mining assignment and jobs">
+      {draft && (
+        <>
+          <header>
+            <strong>Assign a turtle</strong>
+          </header>
+          {candidateError && (
+            <p role="alert">Could not check turtle eligibility: {candidateError}</p>
+          )}
+          {!candidates && !candidateError && <p>Checking turtle eligibility…</p>}
+          {candidates?.length === 0 && <p>No mining candidates in this world and dimension.</p>}
+          {!!candidates?.length && (
+            <label>
+              Named turtle
+              <select
+                value={assignedId ?? ''}
+                disabled={pending}
+                onChange={(event) => {
+                  const value = event.currentTarget.value
+                  setChosenId(value ? Number(value) : null)
+                  setReview(null)
+                }}
+              >
+                <option value="">Choose a turtle</option>
+                {candidates.map((row) => (
+                  <option key={row.computer_id} value={row.computer_id}>
+                    {turtleName(
+                      turtles.find((item) => item.id === row.computer_id),
+                      row.computer_id
+                    )}
+                    {' · '}
+                    {row.ready ? 'Ready' : 'Blocked'}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {candidate && (
+            <>
+              <p>
+                {candidate.ready
+                  ? haveLivePose
+                    ? 'Eligible to review.'
+                    : 'Waiting for a valid live position.'
+                  : candidate.reason || 'This turtle is not eligible to mine.'}
+              </p>
+              <p>Current home: {haveLivePose && home ? formatMinePoint(home) : 'Unknown'}</p>
+              <TurtleReadiness computer={turtle} live={live && !!turtle?.online} />
+            </>
+          )}
+          {previewOpen && <small>Finish or discard the open geometry preview before review.</small>}
+          {draftError && <small>{draftError}</small>}
+          <button
+            type="button"
+            disabled={!available || !!draftError || previewOpen || pending}
+            onClick={() => {
+              if (available && candidate && home && (isDraftCurrent?.() ?? true)) {
+                const assigned = { computer_id: candidate.computer_id, expected_home: home }
+                setReview({
+                  request:
+                    draft.kind === 'quarry'
+                      ? { ...assigned, kind: 'quarry', plan: structuredClone(draft.plan) }
+                      : { ...assigned, kind: 'mine', selection: structuredClone(draft.selection) },
+                  source: draft.kind === 'quarry' ? draft.plan : draft.selection,
+                  draft: draft.draft && { ...draft.draft },
+                  name: draft.name,
+                  scope,
+                  id: ++nextReviewId.current
+                })
+              }
+            }}
+          >
+            {review ? 'Review current draft again' : `Review ${metadata} job`}
+          </button>
+          {review && (
+            <section
+              ref={reviewElement}
+              tabIndex={-1}
+              className="mining-review"
+              aria-label={`Review ${metadata} job`}
+            >
+              <strong>Confirm {metadata} job</strong>
+              {reviewSnapshot.name && <p>Draft: {reviewSnapshot.name}</p>}
+              <p>
+                {turtleName(
+                  turtles.find((item) => item.id === review.computer_id),
+                  review.computer_id
+                )}
+                {' · '}
+                {world} · {dimension}
+              </p>
+              <p>
+                Home: {formatMinePoint(review.expected_home)}. Return through verified safe space
+                only.
+              </p>
+              <p>Fluids, turtles, other devices, containers and protected blocks may not be dug.</p>
+              <p>The server rechecks live blocks and gear before work.</p>
+              <p>
+                Minecraft cannot make inspection and digging atomic. A change between inspection and
+                the native dig can cause a different block type to be dug. Avoid concurrent world
+                edits in the work area.
+              </p>
+              {review.kind === 'quarry' ? (
+                <>
+                  <QuarryReview plan={review.plan} />
+                  {available && !reviewChanged && !homeChanged && (
+                    <QuarryEntryPreview
+                      key={reviewSnapshot.id}
+                      review={review}
+                      loadPreview={previewQuarryEntry}
+                      isDraftCurrent={isDraftCurrent}
+                      disabled={pending}
+                      onConfirm={() => void confirm(review, reviewSnapshot.id)}
+                    />
+                  )}
+                </>
+              ) : (
+                <MineReviewSelection selection={review.selection} blocks={blocks} />
+              )}
+              {reviewChanged && (
+                <p role="alert">The draft or assignment changed. Review it again.</p>
+              )}
+              {homeChanged && (
+                <p role="alert">The turtle moved or its pose is missing. Review its new home.</p>
+              )}
+              {review.kind === 'mine' && available && !reviewChanged && !homeChanged ? (
+                <MiningAccessReview
+                  key={reviewSnapshot.id}
+                  review={review}
+                  scope={scope}
+                  disabled={pending}
+                  onConfirm={(confirmed_access) =>
+                    void confirm({ ...review, confirmed_access }, reviewSnapshot.id)
+                  }
+                />
+              ) : !available || reviewChanged || homeChanged ? (
+                <button type="button" disabled>
+                  Confirm and start
+                </button>
+              ) : null}
+              <div className="mining-actions">
+                <button type="button" onClick={() => setReview(null)}>
+                  Back to draft
+                </button>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+      <header>
+        <strong>Mining jobs</strong>
+      </header>
+      <div className="mining-actions">
+        <button type="button" disabled={pending || refreshing} onClick={refresh}>
+          Refresh mining data
+        </button>
+        {pending && <span role="status">Waiting for the server…</span>}
+      </div>
+      {actionError && (
+        <p role="alert" style={{ whiteSpace: 'pre-line' }}>
+          {actionError}
+        </p>
+      )}
+      {jobError && <p role="alert">Could not refresh mining jobs: {jobError}</p>}
+      {selectedJobs.length > 1 && (
+        <section aria-label="Selected mining job actions">
+          <strong>{selectedJobs.length} confirmed jobs selected</strong>
+          {controls}
+        </section>
+      )}
+      {selectedJobs.map((job) => {
+        const device = turtles.find((row) => row.id === job.computer_id)
+        const state = job.status.toLowerCase()
+        return (
+          <article
+            key={job.id}
+            className="mining-job"
+            aria-label={`${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job ${job.id}`}
+          >
+            <strong>
+              Job #{job.id} · {turtleName(device, job.computer_id)}
+              {job.kind === 'quarry' && ' · Quarry'}
+            </strong>
+            <p>
+              {state.charAt(0).toUpperCase() + state.slice(1)}
+              {job.reason && ` · ${job.reason}`}
+            </p>
+            <p>
+              Home {formatMinePoint(job.home)} · {job.mined} mined · {job.skipped} skipped ·{' '}
+              {Math.max(0, job.total - job.mined - job.skipped)} unresolved of {job.total}
+            </p>
+            {device && live && device.online && <p>Current position: {formatMinePoint(device)}</p>}
+            <details>
+              <summary>Fuel, inventory and gear</summary>
+              <TurtleReadiness computer={device} live={live && !!device?.online} />
+            </details>
+            {selectedJobs.length === 1 && controls}
+            {(state === 'paused' || state === 'cancelling') && (
+              <MiningRecoveryControls
+                key={`${scope}:${job.id}:${state}:${job.reason}`}
+                jobId={job.id}
+                scope={scope}
+                disabled={pending}
+                onAbandon={(action) => void abandon(job, action)}
+              />
+            )}
+          </article>
+        )
+      })}
+    </section>
+  )
+}
+
+function QuarryReview({ plan }: { plan: QuarryPlan }): React.JSX.Element {
+  return (
+    <>
+      <MiningFootprint volume={plan} />
+      {'runs' in plan ? (
+        <p>Sweep top-down within the exact reviewed region only. Keep blocks are excluded.</p>
+      ) : (
+        <p>
+          Y {plan.min_y} through {plan.max_y}, inclusive. Sweep top-down within the selected chunks
+          only.
+        </p>
+      )}
+      <p>The turtle pauses if live checks cannot verify safe entry or return.</p>
+      <p>Access tunnels are off for Quarry.</p>
+      <p>
+        Quarry uses block types. Natural and player-placed blocks of the same type are
+        indistinguishable. Unmapped cells inside the footprint are checked live.
+      </p>
+      <p>Include in addition to default types: {plan.block_policy.include.join(', ') || 'None'}</p>
+      <p>Exclude (overrides inclusions): {plan.block_policy.exclude.join(', ') || 'None'}</p>
+    </>
+  )
+}
+
+function QuarryEntryPreview({
+  review,
+  loadPreview,
+  isDraftCurrent,
+  disabled,
+  onConfirm
+}: {
+  review: Extract<MiningConfirmation, { kind: 'quarry' }>
+  loadPreview: ReturnType<typeof useMiningJobs>['previewQuarryEntry']
+  isDraftCurrent?: () => boolean
+  disabled: boolean
+  onConfirm: () => void
+}): React.JSX.Element {
+  const [preview, setPreview] = useState<QuarryEntry>()
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const draftGuard = useRef(isDraftCurrent)
+  useLayoutEffect(() => {
+    draftGuard.current = isDraftCurrent
+  }, [isDraftCurrent])
+  useLayoutEffect(() => {
+    let active = true
+    const current = (): boolean => active && (draftGuard.current?.() ?? true)
+    void loadPreview(review, current)
+      .then((result) => {
+        if (current()) setPreview(result)
+      })
+      .catch((failure: unknown) => {
+        if (current()) setError(failure instanceof Error ? failure.message : 'Request failed.')
+      })
+    return () => {
+      active = false
+    }
+  }, [loadPreview, review, retry])
+  return (
+    <section aria-label="Quarry entry preview">
+      <p role="status">
+        {preview?.entry
+          ? `Mapped Quarry entry: ${formatMinePoint(preview.entry)}.`
+          : preview
+            ? 'No known mapped Quarry approach.'
+            : error
+              ? 'No mapped Quarry approach preview is available.'
+              : 'Checking for a mapped Quarry approach…'}
+      </p>
+      {preview?.reason && <p>{preview.reason}</p>}
+      {error && <p role="alert">Could not preview Quarry entry: {error}</p>}
+      <small>
+        This is a bounded map preview, not a live verification. The runtime rechecks the approach
+        and can choose a different top-layer entry.
+      </small>
+      <div className="mining-actions">
+        {(preview || error) && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setPreview(undefined)
+              setError('')
+              setRetry((attempt) => attempt + 1)
+            }}
+          >
+            Refresh mapped approach
+          </button>
+        )}
+        <button type="button" disabled={disabled || (!preview && !error)} onClick={onConfirm}>
+          Confirm and start
+        </button>
+      </div>
+    </section>
+  )
+}
+
+export function MineReviewSelection({
+  selection,
+  blocks
+}: {
+  selection: MineSelection
+  blocks: BlockData[]
+}): React.JSX.Element {
+  const coverage = useMemo(() => assessMineSelection(selection, blocks), [selection, blocks])
+  const geometry = selection.run_shapes?.length ? 'shape' : 'cube'
+  return (
+    <>
+      <p>
+        {coverage.volume.toLocaleString()} cells in the {geometry} union ·{' '}
+        {coverage.mapped.toLocaleString()} matching targets in the loaded map, subject to
+        protection.
+      </p>
+      {selection.include_unmapped ? (
+        <p>
+          {coverage.unmapped.toLocaleString()} {geometry} cells have no observation in the loaded
+          map. Their contents are conditional on live type and protection checks.
+        </p>
+      ) : (
+        <p>
+          Unmapped {geometry} cells are excluded. Only the server’s map observations at confirmation
+          can admit {geometry} cells.
+        </p>
+      )}
+      {!!selection.run_shapes?.length && (
+        <ol className="mining-items" aria-label="Confirmed exact shapes and policies">
+          {selection.run_shapes.map((shape, index) => (
+            <li key={index}>
+              Shape {index + 1} · {areaCellCount(shape).toLocaleString()} cells ·{' '}
+              {shape.block_types?.join(', ') ?? 'All permitted blocks'}
+            </li>
+          ))}
+        </ol>
+      )}
+      {!!selection.cuboids.length && (
+        <ol className="mining-items" aria-label="Confirmed cube bounds and policies">
+          {selection.cuboids.map((cube, index) => (
+            <li key={index}>
+              {formatMinePoint(cube.lower)} through {formatMinePoint(cube.upper)} ·{' '}
+              {cube.block_types?.join(', ') ?? 'All permitted blocks'}
+            </li>
+          ))}
+        </ol>
+      )}
+      <ReviewPoints label="Painted coordinates" points={selection.painted} />
+      <ReviewPoints label="Kept coordinates" points={selection.keep} />
+    </>
+  )
+}
+
+function ReviewPoints({
+  label,
+  points
+}: {
+  label: string
+  points: (MinePoint & { block_type?: string })[]
+}): React.JSX.Element {
+  return (
+    <details>
+      <summary>
+        {label} ({points.length})
+      </summary>
+      <ul className="mining-items">
+        {points.map((point) => (
+          <li key={minePointKey(point)}>
+            {formatMinePoint(point)}
+            {point.block_type && ` · ${point.block_type}`}
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
+}

@@ -1,0 +1,185 @@
+"""Browser confirmation and lifecycle controls for server-owned Mine jobs."""
+
+from fastapi import APIRouter, HTTPException, Query
+from sqlmodel import Session
+
+from app.core.database import get_engine
+from app.core.rate_limits import rate_limits
+from app.models.computers import Computer
+from app.models.mining import MineJob
+from app.schemas.mining import CreateMine, MineControl, ResolveMineAction
+from app.schemas.mining_access import CreateMineWithAccess, MiningAccessPreview
+from app.schemas.mining_quarry import MAX_QUARRY_CELLS, CreateQuarry
+from app.schemas.mining_search import SearchPage, SearchSelection
+from app.services.access import RequestScope
+from app.services.mine_runtime import (
+    abandon_uncertain_action,
+    control_mine,
+    create_mine,
+    live_blocker,
+    mine_recovery,
+    preview_mine_access,
+    preview_quarry_entry,
+    require_mine_job,
+    summarize,
+    target_region,
+    unfinished_mine,
+)
+from app.services.mining import require_mining_device
+from app.services.mine_planner import ORE_TYPES
+from app.services.mining_search import search_page
+from app.websockets.manager import computer_manager
+
+router = APIRouter(prefix="/mining", tags=["mining"])
+
+
+def _tick(computer_id):
+    return (
+        computer_manager.mining_snapshot(computer_id)
+        if computer_manager.mining_executor_idle(computer_id)
+        else None
+    )
+
+
+@router.get("/turtles")
+async def turtles(scope: RequestScope):
+    with Session(get_engine()) as session:
+        rows = session.exec(
+            scope.query(Computer).where(Computer.type == "turtle")
+        ).all()
+        result = []
+        for row in rows:
+            reason = None
+            if row.owner_id != scope.user.id and scope.user.role not in (
+                "owner",
+                "admin",
+            ):
+                reason = "Turtle owner or organisation administrator required"
+            elif not computer_manager.is_connected(row.id):
+                reason = "Turtle is offline"
+            elif not computer_manager.supports_mining(row.id):
+                reason = "Update the turtle controller to enable Mine"
+            elif unfinished_mine(session, row.id):
+                reason = "Turtle already has an unfinished Mine"
+            elif not computer_manager.mining_executor_idle(row.id):
+                reason = "Turtle is busy"
+            else:
+                tick = _tick(row.id)
+                reason = live_blocker(tick)
+                if reason is None and (
+                    tick.free_slots < 2 or (type(tick.fuel) is int and tick.fuel < 3)
+                ):
+                    reason = "Unload and refuel the turtle before confirming Mine"
+            result.append(
+                {"computer_id": row.id, "ready": reason is None, "reason": reason}
+            )
+        return result
+
+
+@router.get("/jobs")
+def jobs(scope: RequestScope):
+    with Session(get_engine()) as session:
+        return [
+            summarize(job)
+            for job in session.exec(scope.query(MineJob).order_by(MineJob.id.desc()))
+        ]
+
+
+@router.get("/jobs/{job_id}/region")
+def job_region(job_id: int, scope: RequestScope):
+    with Session(get_engine()) as session:
+        job = session.exec(scope.query(MineJob).where(MineJob.id == job_id)).first()
+        if job is None:
+            raise HTTPException(404, "Mine job not found")
+        return target_region(job)
+
+
+@router.post("/search")
+def search(
+    data: SearchSelection,
+    scope: RequestScope,
+    page: int = Query(0, ge=0, lt=MAX_QUARRY_CELLS),
+    revision: str | None = Query(None, pattern=r"^[0-9a-f]{64}$"),
+) -> SearchPage:
+    rate_limits.consume(("mine-search", scope.user.id), 60, burst=8)
+    unsupported = set(data.ore_types) - ORE_TYPES
+    if unsupported:
+        raise HTTPException(422, f"Unsupported Search ore: {min(unsupported)}")
+    with Session(get_engine()) as session:
+        return search_page(session, scope, data, page, revision)
+
+
+@router.post("/jobs")
+async def confirm(data: CreateMineWithAccess, scope: RequestScope):
+    return await _confirm(data, scope)
+
+
+@router.post("/quarry/jobs")
+async def confirm_quarry(data: CreateQuarry, scope: RequestScope):
+    return await _confirm(data, scope)
+
+
+@router.post("/quarry/entry")
+async def quarry_entry(data: CreateQuarry, scope: RequestScope):
+    rate_limits.consume(("quarry-entry-preview", scope.user.id), 30, burst=6)
+    with Session(get_engine()) as session:
+        tick = await _probe_assignment(session, scope, data.computer_id)
+        return preview_quarry_entry(session, scope, data, tick)
+
+
+async def _confirm(data: CreateMine | CreateQuarry, scope: RequestScope):
+    rate_limits.consume(("mine-confirm", scope.user.id), 20, burst=5)
+    with Session(get_engine()) as session:
+        tick = await _probe_assignment(session, scope, data.computer_id)
+        return create_mine(session, scope, data, tick)
+
+
+@router.post("/access-preview", response_model=MiningAccessPreview)
+async def access_preview(data: CreateMine, scope: RequestScope):
+    """Estimate round-trip translations and exact host digs from map observations.
+
+    Each alternative estimates up to one target by air and one additional
+    target via a proposed corridor. Live checks can change reachability.
+    """
+    rate_limits.consume(("mine-access-preview", scope.user.id), 30, burst=6)
+    with Session(get_engine()) as session:
+        tick = await _probe_assignment(session, scope, data.computer_id)
+        return preview_mine_access(session, scope, data, tick)
+
+
+async def _probe_assignment(session, scope, computer_id):
+    require_mining_device(session, scope, computer_id)
+    tick = await computer_manager.probe_mining(computer_id)
+    if not computer_manager.mining_executor_idle(computer_id):
+        raise HTTPException(409, "Turtle is busy")
+    session.expire_all()
+    return tick
+
+
+@router.post("/jobs/{job_id}/control")
+async def control(job_id: int, data: MineControl, scope: RequestScope):
+    rate_limits.consume(("mine-control", scope.user.id), 60, burst=8)
+    with Session(get_engine()) as session:
+        job = require_mine_job(session, scope, job_id)
+        tick = None
+        if data.action == "resume" and job.status in ("paused", "servicing"):
+            tick = await computer_manager.probe_mining(job.computer_id)
+            if not computer_manager.mining_executor_idle(job.computer_id):
+                raise HTTPException(409, "Turtle is busy")
+            session.expire_all()
+        return control_mine(session, scope, job_id, data.action, tick)
+
+
+@router.get("/jobs/{job_id}/reconcile")
+def recovery(job_id: int, scope: RequestScope):
+    with Session(get_engine()) as session:
+        return mine_recovery(session, scope, job_id)
+
+
+@router.post("/jobs/{job_id}/reconcile")
+async def resolve(job_id: int, data: ResolveMineAction, scope: RequestScope):
+    rate_limits.consume(("mine-resolve", scope.user.id), 20, burst=4)
+    with Session(get_engine()) as session:
+        job = require_mine_job(session, scope, job_id)
+        tick = await _probe_assignment(session, scope, job.computer_id)
+        return abandon_uncertain_action(session, scope, job_id, data, tick)

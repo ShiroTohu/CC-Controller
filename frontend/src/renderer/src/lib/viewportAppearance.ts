@@ -33,6 +33,7 @@ export interface ViewportAppearanceSettings {
   lightingEffects: LightingEffects
   animateFluids: boolean
   showFps: boolean
+  animateMiningHatches: boolean
 }
 
 const DEFAULT_TIME = '12:00'
@@ -43,7 +44,8 @@ const defaults: ViewportAppearanceSettings = {
   skyColors: defaultSkyColors,
   lightingEffects: defaultLightingEffects,
   animateFluids: true,
-  showFps: false
+  showFps: false,
+  animateMiningHatches: true
 }
 
 export function isViewportMode(value: unknown): value is ViewportMode {
@@ -89,7 +91,8 @@ export function parseViewportAppearance(raw: string | null): ViewportAppearanceS
       skyColors,
       lightingEffects,
       animateFluids: value?.animateFluids !== false,
-      showFps: value?.showFps === true
+      showFps: value?.showFps === true,
+      animateMiningHatches: value?.animateMiningHatches !== false
     }
   } catch {
     return defaults

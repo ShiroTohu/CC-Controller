@@ -1,0 +1,238 @@
+/* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
+import { useEffect, useMemo, useRef } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import { DoubleSide, Float32BufferAttribute, Plane, Raycaster, Vector2, Vector3 } from 'three'
+import type { Group } from 'three'
+import { setCameraRay } from '../lib/cameraRay'
+import {
+  chunkAtPoint,
+  chunkCenter,
+  chunkKey,
+  chunkRectangle,
+  chunkStroke,
+  chunkVolumeBuffers
+} from '../lib/chunkSelection'
+import type { ChunkBrushMode, ChunkCoordinate } from '../lib/chunkSelection'
+import { chunkMiningY } from '../lib/miningChunks'
+import { CHUNK_SIZE, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
+import { HatchedVolume, MINING_OVERLAY_COLOR } from './MiningViewportOverlay'
+
+const ignoreRaycast = (): void => {}
+const halfChunk = CHUNK_SIZE / 2
+const hoverOutline = new Float32BufferAttribute(
+  [
+    -halfChunk,
+    -halfChunk,
+    0,
+    halfChunk,
+    -halfChunk,
+    0,
+    halfChunk,
+    -halfChunk,
+    0,
+    halfChunk,
+    halfChunk,
+    0,
+    halfChunk,
+    halfChunk,
+    0,
+    -halfChunk,
+    halfChunk,
+    0,
+    -halfChunk,
+    halfChunk,
+    0,
+    -halfChunk,
+    -halfChunk,
+    0
+  ],
+  3
+)
+
+/** Preview the painted footprint until it is added to the draft. */
+export function MiningChunkSelection({
+  enabled,
+  selected,
+  onPaint,
+  dimension
+}: {
+  enabled: boolean
+  selected: ChunkCoordinate[]
+  onPaint: (chunks: ChunkCoordinate[], mode: ChunkBrushMode) => void
+  dimension: string
+}): React.JSX.Element {
+  const canvas = useThree((state) => state.gl.domElement)
+  const get = useThree((state) => state.get)
+  const hover = useRef<Group>(null)
+  const pointer = useRef<PointerEvent | undefined>(undefined)
+  const anchor = useRef<ChunkCoordinate | null>(null)
+  useEffect(() => {
+    anchor.current = null
+  }, [dimension])
+  const pick = useMemo(() => {
+    const ray = new Raycaster()
+    const screen = new Vector2()
+    const point = new Vector3()
+    const plane = new Plane(new Vector3(0, 1, 0), -SEA_LEVEL)
+    return (x: number, y: number): ChunkCoordinate | null => {
+      const bounds = canvas.getBoundingClientRect()
+      if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) return null
+      screen.set(
+        ((x - bounds.left) / bounds.width) * 2 - 1,
+        1 - ((y - bounds.top) / bounds.height) * 2
+      )
+      const { camera } = get()
+      camera.updateMatrixWorld()
+      setCameraRay(ray, screen, camera)
+      if (
+        Math.abs(ray.ray.direction.y) < 1e-5 ||
+        !ray.ray.intersectPlane(plane, point) ||
+        point.distanceTo(camera.position) > VIEW_DISTANCE
+      )
+        return null
+      return chunkAtPoint(point.x, point.z)
+    }
+  }, [canvas, get])
+  useEffect(() => {
+    if (!enabled) return
+    let stroke: {
+      pointer: number
+      visited: Set<string>
+      last: ChunkCoordinate | null
+      rectangle: ChunkCoordinate | null
+    } | null = null
+    const stop = (event: Event): void => {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    const paint = (event: PointerEvent): void => {
+      if (!stroke) return
+      const chunk = pick(event.clientX, event.clientY)
+      const { last, rectangle, visited } = stroke
+      stroke.last = chunk
+      if (!chunk || (last?.x === chunk.x && last.z === chunk.z)) return
+      const region = rectangle
+        ? chunkRectangle(rectangle, chunk)
+        : last
+          ? chunkStroke(last, chunk)
+          : [chunk]
+      const fresh = region.filter((cell) => !visited.has(chunkKey(cell)))
+      for (const cell of fresh) visited.add(chunkKey(cell))
+      if (fresh.length) onPaint(fresh, rectangle ? 'fill' : 'toggle')
+      if (!rectangle) anchor.current = chunk
+    }
+    const finish = (): void => {
+      const previous = stroke
+      stroke = null
+      if (previous && canvas.hasPointerCapture(previous.pointer))
+        canvas.releasePointerCapture(previous.pointer)
+    }
+    const down = (event: PointerEvent): void => {
+      if (event.button !== 0 || event.buttons & 6 || !event.isPrimary) return
+      stop(event)
+      canvas.focus({ preventScroll: true })
+      finish()
+      stroke = {
+        pointer: event.pointerId,
+        visited: new Set(),
+        last: null,
+        rectangle: event.shiftKey ? anchor.current : null
+      }
+      canvas.setPointerCapture(event.pointerId)
+      paint(event)
+    }
+    const move = (event: PointerEvent): void => {
+      pointer.current = event
+      if (stroke?.pointer !== event.pointerId) return
+      if (!(event.buttons & 1) || event.buttons & 4) {
+        finish()
+        return
+      }
+      stop(event)
+      paint(event)
+    }
+    const up = (event: PointerEvent): void => {
+      if (stroke?.pointer !== event.pointerId || event.button !== 0) return
+      stop(event)
+      paint(event)
+      finish()
+    }
+    const click = (event: MouseEvent): void => {
+      if (event.button === 0) stop(event)
+    }
+    const leave = (): void => {
+      pointer.current = undefined
+    }
+    canvas.addEventListener('pointerdown', down, true)
+    canvas.addEventListener('pointermove', move, true)
+    canvas.addEventListener('pointerup', up, true)
+    canvas.addEventListener('click', click, true)
+    canvas.addEventListener('pointerleave', leave)
+    canvas.addEventListener('pointercancel', finish)
+    canvas.addEventListener('lostpointercapture', finish)
+    window.addEventListener('blur', finish)
+    return () => {
+      finish()
+      leave()
+      canvas.removeEventListener('pointerdown', down, true)
+      canvas.removeEventListener('pointermove', move, true)
+      canvas.removeEventListener('pointerup', up, true)
+      canvas.removeEventListener('click', click, true)
+      canvas.removeEventListener('pointerleave', leave)
+      canvas.removeEventListener('pointercancel', finish)
+      canvas.removeEventListener('lostpointercapture', finish)
+      window.removeEventListener('blur', finish)
+    }
+  }, [canvas, enabled, onPaint, pick])
+  useFrame(() => {
+    const group = hover.current
+    if (!group) return
+    const event = pointer.current
+    const chunk =
+      enabled && event && !(event.buttons & 4) && event.pointerType !== 'touch'
+        ? pick(event.clientX, event.clientY)
+        : null
+    group.visible = !!chunk
+    if (chunk) {
+      const [x, z] = chunkCenter(chunk)
+      group.position.set(x, SEA_LEVEL + 0.035, z)
+    }
+  })
+  const { min, max } = chunkMiningY(dimension)
+  const buffers = useMemo(
+    () => chunkVolumeBuffers(selected, min - 0.5, max + 0.5),
+    [selected, min, max]
+  )
+  return (
+    <group name="Chunk preview">
+      {selected.length > 0 && (
+        <HatchedVolume buffers={buffers} color={MINING_OVERLAY_COLOR} doubleSided />
+      )}
+      <group ref={hover} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
+        <mesh raycast={ignoreRaycast} renderOrder={12}>
+          <planeGeometry args={[CHUNK_SIZE, CHUNK_SIZE]} />
+          <meshBasicMaterial
+            color={MINING_OVERLAY_COLOR}
+            transparent
+            opacity={0.15}
+            side={DoubleSide}
+            depthTest={false}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
+        <lineSegments raycast={ignoreRaycast} renderOrder={13}>
+          <bufferGeometry>
+            <primitive object={hoverOutline} attach="attributes-position" />
+          </bufferGeometry>
+          <lineBasicMaterial
+            color={MINING_OVERLAY_COLOR}
+            depthTest={false}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </lineSegments>
+      </group>
+    </group>
+  )
+}

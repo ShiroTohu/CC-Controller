@@ -5,6 +5,7 @@ import {
   IconFilter,
   IconCube,
   IconBackpack,
+  IconPick,
   IconSatellite,
   IconTrash
 } from '@tabler/icons-react'
@@ -15,6 +16,7 @@ import { TurtlePreview } from './TurtlePreview'
 import { TurtleInventory } from './TurtleInventory'
 import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
+import type { MiningExplorerSelection } from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
 import { ProgramControls } from './ProgramControls'
 import { TurtlePositionEditor } from './TurtlePositionEditor'
@@ -178,7 +180,14 @@ export function DeviceExplorer({
   onBackgroundColorChange,
   blocks = noBlocks,
   selectedBlockTypes,
-  onBlockTypesChange
+  onBlockTypesChange,
+  miningOpen = false,
+  mining,
+  miningIcon = false,
+  miningPanel,
+  miningNotice,
+  onMiningChange,
+  explorerSearch
 }: {
   computers: ComputerData[]
   status: StreamStatus
@@ -201,17 +210,27 @@ export function DeviceExplorer({
   blocks?: BlockData[]
   selectedBlockTypes?: string[]
   onBlockTypesChange?: (names: string[]) => void
+  miningOpen?: boolean
+  mining?: MiningExplorerSelection
+  miningIcon?: boolean
+  miningPanel?: ReactNode
+  miningNotice?: ReactNode
+  onMiningChange?: (open: boolean) => void
+  explorerSearch?: { value: string; onChange: (value: string) => void }
 }): React.JSX.Element {
   const devices = useMemo(() => [...computers].sort((a, b) => a.id - b.id), [computers])
   const selection = selectedIds ?? (selectedId === null ? [] : [selectedId])
   const selectedDevices = devices.filter((row) => selection.includes(row.id))
+  const hasSelectedTurtle = selectedDevices.some((row) => row.type === 'turtle')
   const selectionKey = selectedDevices.map((row) => row.id).join(',')
   const gpsSelected =
     selectedDevices.length > 0 && selectedDevices.every((row) => row.type === 'gps')
   const deviceDetailsLabel = gpsSelected ? 'GPS details' : 'Turtle details'
   const selected = selectedDevices.find((row) => row.id === selectedId)
   const turtleSelected = selected?.type === 'turtle'
-  const [search, setSearch] = useState('')
+  const [localSearch, setLocalSearch] = useState('')
+  const search = explorerSearch?.value ?? localSearch
+  const setSearch = explorerSearch?.onChange ?? setLocalSearch
   const [explorerView, setExplorerView] = useState<'tree' | 'type'>('tree')
   const [detailsView, setDetailsView] = useState<'device' | 'inventory' | 'world' | 'filter'>(
     'device'
@@ -219,8 +238,12 @@ export function DeviceExplorer({
   const [localBlockTypes, setLocalBlockTypes] = useState<string[]>([])
   const [localBackgroundColor, setLocalBackgroundColor] = useState<string | null>(null)
   const explorer = useRef<HTMLElement>(null)
-  const openDevicePanel = (view: 'device' | 'inventory'): void => {
+  const showDetails = (view: typeof detailsView): void => {
     setDetailsView(view)
+    if (miningOpen) onMiningChange?.(false)
+  }
+  const openDevicePanel = (view: 'device' | 'inventory'): void => {
+    showDetails(view)
     explorer.current?.querySelector<HTMLElement>('.selected-device-diagnostics')?.focus()
   }
   const [worldPanelOpen, setWorldPanelOpen] = useState(false)
@@ -335,7 +358,9 @@ export function DeviceExplorer({
     >
       <DevicePanelSplit
         inert={worldPanelOpen}
-        diagnosticsLabel={detailsView === 'device' && gpsSelected ? deviceDetailsLabel : undefined}
+        diagnosticsLabel={
+          !miningOpen && detailsView === 'device' && gpsSelected ? deviceDetailsLabel : undefined
+        }
         diagnosticsNavigation={
           <nav
             className="device-selector-rail"
@@ -347,8 +372,8 @@ export function DeviceExplorer({
                 type="button"
                 aria-label="World settings"
                 title="World settings"
-                aria-pressed={detailsView === 'world'}
-                onClick={() => setDetailsView('world')}
+                aria-pressed={!miningOpen && detailsView === 'world'}
+                onClick={() => showDetails('world')}
               >
                 <IconWorld size={18} aria-hidden="true" />
               </button>
@@ -356,38 +381,53 @@ export function DeviceExplorer({
                 type="button"
                 aria-label="Filter blocks"
                 title="Filter blocks"
-                aria-pressed={detailsView === 'filter'}
-                onClick={() => setDetailsView('filter')}
+                aria-pressed={!miningOpen && detailsView === 'filter'}
+                onClick={() => showDetails('filter')}
               >
                 <IconFilter size={18} aria-hidden="true" />
               </button>
             </div>
-            <div role="group" aria-label="Device details">
-              <button
-                type="button"
-                aria-label={deviceDetailsLabel}
-                title={deviceDetailsLabel}
-                aria-pressed={detailsView === 'device'}
-                onClick={() => openDevicePanel('device')}
-              >
-                {gpsSelected ? (
-                  <IconSatellite size={18} aria-hidden="true" />
-                ) : (
-                  <IconCube size={18} aria-hidden="true" />
+            {(hasSelectedTurtle || gpsSelected || (miningIcon && onMiningChange)) && (
+              <div role="group" aria-label="Device details">
+                {(hasSelectedTurtle || gpsSelected) && (
+                  <button
+                    type="button"
+                    aria-label={deviceDetailsLabel}
+                    title={deviceDetailsLabel}
+                    aria-pressed={!miningOpen && detailsView === 'device'}
+                    onClick={() => openDevicePanel('device')}
+                  >
+                    {gpsSelected ? (
+                      <IconSatellite size={18} aria-hidden="true" />
+                    ) : (
+                      <IconCube size={18} aria-hidden="true" />
+                    )}
+                  </button>
                 )}
-              </button>
-              {turtleSelected && (
-                <button
-                  type="button"
-                  aria-label="Turtle inventory"
-                  title="Turtle inventory"
-                  aria-pressed={detailsView === 'inventory'}
-                  onClick={() => openDevicePanel('inventory')}
-                >
-                  <IconBackpack size={18} aria-hidden="true" />
-                </button>
-              )}
-            </div>
+                {turtleSelected && (
+                  <button
+                    type="button"
+                    aria-label="Turtle inventory"
+                    title="Turtle inventory"
+                    aria-pressed={!miningOpen && detailsView === 'inventory'}
+                    onClick={() => openDevicePanel('inventory')}
+                  >
+                    <IconBackpack size={18} aria-hidden="true" />
+                  </button>
+                )}
+                {miningIcon && onMiningChange && (
+                  <button
+                    type="button"
+                    aria-label="Mining"
+                    title="Mining"
+                    aria-pressed={miningOpen}
+                    onClick={() => onMiningChange(true)}
+                  >
+                    <IconPick size={18} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
           </nav>
         }
         explorer={
@@ -422,7 +462,11 @@ export function DeviceExplorer({
                 type="search"
                 aria-label="Search devices"
                 placeholder="Search devices…"
-                title="Search by device name, ID, or type"
+                title={
+                  mining?.rows.length
+                    ? 'Search by device name, ID, type, or mining job name'
+                    : 'Search by device name, ID, or type'
+                }
                 maxLength={100}
                 value={search}
                 onChange={(event) => setSearch(event.currentTarget.value)}
@@ -444,6 +488,7 @@ export function DeviceExplorer({
               </p>
             )}
             {accountContent}
+            {miningNotice}
             {!signedIn && !accountContent && <p>Log in to view devices.</p>}
             {signedIn && status !== 'live' && (
               <p role="status">
@@ -470,6 +515,7 @@ export function DeviceExplorer({
                   : (ids, folderId) => moveSelection(folderId, ids)
               }
               search={search}
+              mining={mining}
               folders={[
                 ...folders.folders,
                 ...(editingFolder?.id === -1 ? [{ id: -1, name: editingFolder.name }] : [])
@@ -502,7 +548,7 @@ export function DeviceExplorer({
           </>
         }
         diagnostics={
-          detailsView === 'filter' ? (
+          miningOpen ? null : detailsView === 'filter' ? (
             <BlockTypeFilter
               blocks={blocks}
               selected={selectedBlockTypes ?? localBlockTypes}
@@ -641,7 +687,9 @@ export function DeviceExplorer({
             </>
           )
         }
-      />
+      >
+        {miningPanel && <div hidden={!miningOpen}>{miningPanel}</div>}
+      </DevicePanelSplit>
       <WorldPullupPanel
         onCreateWorld={onCreateWorld}
         signedIn={signedIn}

@@ -69,6 +69,8 @@ class ManualControl:
             raise HTTPException(
                 409, "Update the turtle controller to enable manual control"
             )
+        if self.manager.stationary_scan.active(computer_id):
+            raise HTTPException(409, "Wait for the stationary Geo Scanner request to finish")
         active = self.active(computer_id)
         if request.action == "begin":
             if active:

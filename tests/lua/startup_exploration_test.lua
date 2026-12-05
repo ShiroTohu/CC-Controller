@@ -14,6 +14,9 @@ package.loaded["controller/turtle"] = {
     network = { has_credentials = function() return true end, close = function() end,
         connected = function() return true end,
         connection_token = function() return connection end,
+        set_manual_handler = function() end,
+        set_mining_handlers = function() end,
+        set_stationary_scan_handler = function() end,
         set_program_handler = function(handler, status, equip_handler)
             remote, state, equip = handler, status, equip_handler
         end,
@@ -37,6 +40,7 @@ keys = { w = 1, s = 2, a = 3, d = 4, space = 5, leftShift = 6, pageUp = 7,
     pageDown = 8, ["end"] = 9, x = 10, q = 11, r = 12, e = 13, h = 14 }
 local queued = {}
 local now = 1000
+fs = { exists = function() return false end }
 os.startTimer = function() return 1 end
 os.epoch = function() return now end
 os.queueEvent = function(...) queued[#queued + 1] = { ... } end

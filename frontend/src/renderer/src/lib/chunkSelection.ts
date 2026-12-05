@@ -1,7 +1,7 @@
 import { TERRAIN_CHUNK_SIZE } from './terrainMeshing.ts'
 
 export type ChunkCoordinate = { x: number; z: number }
-export type ViewportTool = 'cursor' | 'chunk-select' | 'route'
+export type ViewportTool = 'cursor' | 'chunk-select' | 'route' | 'mine'
 export type ChunkBrushMode = 'toggle' | 'fill'
 export const MAX_SELECTED_CHUNKS = 4096
 
@@ -21,6 +21,79 @@ export function chunkCenter(chunk: ChunkCoordinate): [number, number] {
 
 export function chunkKey(chunk: ChunkCoordinate): string {
   return `${chunk.x}:${chunk.z}`
+}
+
+/** Build the shell of the union, omitting shared walls and straight-edge seams. */
+export function chunkVolumeBuffers(
+  selected: readonly ChunkCoordinate[],
+  bottom: number,
+  top: number
+): {
+  fill: { origin: { x: number; y: number; z: number }; positions: number[] }
+  lines: { origin: { x: number; y: number; z: number }; positions: number[] }
+} {
+  const [x, z] = chunkCenter(selected[0] ?? { x: 0, z: 0 })
+  const half = TERRAIN_CHUNK_SIZE / 2
+  const origin = { x: x - half, y: bottom, z: z - half }
+  const fill: number[] = []
+  const lines: number[] = []
+  const height = top - bottom
+  const occupied = new Set(selected.map(chunkKey))
+  const corners = [
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [0, 1]
+  ]
+  const neighbors = [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+    [-1, 0]
+  ]
+  const verticals = new Set<string>()
+  const has = (x: number, z: number): boolean => occupied.has(chunkKey({ x, z }))
+  const quad = (a: number[], b: number[], c: number[], d: number[]): void => {
+    fill.push(...a, ...b, ...c, ...a, ...c, ...d)
+  }
+  for (const chunk of selected) {
+    const [cx, cz] = chunkCenter(chunk)
+    const left = cx - x
+    const front = cz - z
+    const point = (corner: number[], y: number): number[] => [
+      left + corner[0] * TERRAIN_CHUNK_SIZE,
+      y,
+      front + corner[1] * TERRAIN_CHUNK_SIZE
+    ]
+    const lower = corners.map((corner) => point(corner, 0))
+    const upper = corners.map((corner) => point(corner, height))
+    quad(lower[0], lower[1], lower[2], lower[3])
+    quad(upper[3], upper[2], upper[1], upper[0])
+    for (const [i, [nx, nz]] of neighbors.entries()) {
+      const exposed = (x: number, z: number): boolean => has(x, z) && !has(x + nx, z + nz)
+      if (!exposed(chunk.x, chunk.z) || exposed(chunk.x + nz, chunk.z - nx)) continue
+      // Walk runs in the same direction as the clockwise side on each tile.
+      let length = 1
+      while (exposed(chunk.x - nz * length, chunk.z + nx * length)) length++
+      const a = lower[i]
+      const d = upper[i]
+      const b = [
+        a[0] - nz * length * TERRAIN_CHUNK_SIZE,
+        0,
+        a[2] + nx * length * TERRAIN_CHUNK_SIZE
+      ]
+      const c = [b[0], height, b[2]]
+      quad(a, d, c, b)
+      lines.push(...a, ...b, ...d, ...c)
+      for (const end of [a, b]) {
+        const key = `${end[0]},${end[2]}`
+        if (verticals.has(key)) continue
+        verticals.add(key)
+        lines.push(...end, end[0], height, end[2])
+      }
+    }
+  }
+  return { fill: { origin, positions: fill }, lines: { origin, positions: lines } }
 }
 
 /** Inclusive XZ rectangle, bounded to the maximum selection size. */

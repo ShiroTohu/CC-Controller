@@ -132,7 +132,7 @@ export function Turtle({
   }, -2)
   return (
     <group
-      userData={{ viewportKind: 'turtle' }}
+      userData={{ viewportKind: 'turtle', interactive }}
       ref={body}
       position={initialPosition.current}
       onClick={(event) => {

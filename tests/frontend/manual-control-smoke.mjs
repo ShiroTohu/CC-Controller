@@ -39,7 +39,14 @@ try{
  const iso=await pose()
  assert.ok(iso.ortho&&iso.correct)
  assert.ok(iso.position[1]>iso.target[1]&&iso.position[0]>iso.target[0]&&iso.position[2]>iso.target[2],'Manual view is angled down from above, not a flat top view')
-  assert.ok(await evaluate(`(()=>{const meshes=[];manualRig().scene.traverse(mesh=>{if(mesh.userData.terrainChunk)meshes.push(mesh)});return meshes.some(mesh=>mesh.material.opacity===.1&&mesh.userData.blocks.some(block=>block.x===6))&&meshes.some(mesh=>mesh.material.opacity===1&&mesh.userData.blocks.some(block=>block.x===30))})()`),'Only the obstructing cells fade to 10%')
+   await wait(`(() => {
+     const meshes = [];
+     manualRig().scene.traverse(mesh => { if (mesh.userData.terrainChunk) meshes.push(mesh) });
+     const hasCell = (x, opacity) => meshes.some(mesh =>
+       [mesh.material].flat().every(material => material.opacity === opacity) &&
+       mesh.userData.blocks.some(block => block.x === x));
+     return hasCell(6, 0.1) && hasCell(30, 1);
+   })()`)
   await command('Input.dispatchMouseEvent',{type:'mousePressed',x:300,y:300,button:'middle',buttons:4,clickCount:1})
   await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:365,y:320,button:'middle',buttons:4})
   await command('Input.dispatchMouseEvent',{type:'mouseReleased',x:365,y:320,button:'middle',buttons:0,clickCount:1})
@@ -95,7 +102,12 @@ try{
  await evaluate(`manualFixture.setLive(false)`);await wait(`manualFixture.phase==='off'`);await frame()
  nearArray((await pose()).position,original.position);nearArray((await pose()).target,original.target)
  assert.equal((await pose()).ortho,original.ortho,'Exit restores the previous projection')
- assert.ok(await evaluate(`(()=>{const meshes=[];manualRig().scene.traverse(mesh=>{if(mesh.userData.terrainChunk)meshes.push(mesh)});return meshes.every(mesh=>mesh.material.opacity===1)})()`),'Exit restores normal block opacity')
+  await wait(`(() => {
+    const meshes = [];
+    manualRig().scene.traverse(mesh => { if (mesh.userData.terrainChunk) meshes.push(mesh) });
+    return meshes.some(mesh => mesh.userData.blocks.some(block => block.x === 6)) &&
+      meshes.every(mesh => [mesh.material].flat().every(material => material.opacity === 1));
+  })()`)
  await evaluate(`manualFixture.setLive(true)`);await frame();await enter()
  count=await moveCount();await key('KeyW');await wait(`manualFixture.moves.length===${count+1}`);await key('KeyW',false)
  const ends=await evaluate(`manualFixture.requests.filter(r=>r.body.action==='end').length`)

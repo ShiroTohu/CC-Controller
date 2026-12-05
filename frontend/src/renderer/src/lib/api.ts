@@ -1,4 +1,4 @@
-import { apiURL, getApiServer } from './apiServer'
+import { apiURL, getApiServer } from './apiServer.ts'
 
 let remoteCSRF = ''
 
@@ -26,43 +26,57 @@ export interface LoginOptions {
 }
 
 export class APIError extends Error {
-  constructor(
-    message: string,
-    public status: number
-  ) {
+  status: number
+  readonly retryAfter?: string
+
+  constructor(message: string, status: number, retryAfter?: string) {
     super(message)
+    this.status = status
+    this.retryAfter = retryAfter
   }
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export function getCsrfToken(): string | undefined {
+  if (getApiServer()) return remoteCSRF || undefined
   const cookies = document.cookie.split('; ')
-  const csrf = getApiServer()
-    ? remoteCSRF
-    : (
-        cookies.find((row) => row.startsWith('__Host-cc_csrf=')) ||
-        cookies.find((row) => row.startsWith('cc_csrf='))
-      )?.split('=')[1]
+  const token = (
+    cookies.find((row) => row.startsWith('__Host-cc_csrf=')) ||
+    cookies.find((row) => row.startsWith('cc_csrf='))
+  )?.split('=')[1]
+  return token ? decodeURIComponent(token) : undefined
+}
+
+export async function api<T>(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  session?: { csrfToken: string | undefined }
+): Promise<T> {
+  const server = getApiServer()
+  const csrf = session ? session.csrfToken : getCsrfToken()
   const response = await fetch(apiURL(path), {
     method,
-    credentials: getApiServer() ? 'include' : 'same-origin',
+    credentials: server ? 'include' : 'same-origin',
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      ...(csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {})
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {})
     },
     body: body === undefined ? undefined : JSON.stringify(body)
   })
-  if (getApiServer()) {
+  const current = server === getApiServer() && (!session || getCsrfToken() === session.csrfToken)
+  if (server && current) {
     const token = response.headers.get('X-CSRF-Token')
     if (response.ok && token) remoteCSRF = token
     if (response.status === 401 || (path === '/auth/logout' && response.ok)) remoteCSRF = ''
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
-    if (response.status === 401 && path !== '/auth/login')
+    if (response.status === 401 && path !== '/auth/login' && current)
       window.dispatchEvent(new Event('cc-auth-expired'))
     throw new APIError(
       error.error?.message || error.detail || `Request failed (${response.status})`,
-      response.status
+      response.status,
+      response.status === 429 ? (response.headers.get('Retry-After') ?? undefined) : undefined
     )
   }
   return response.status === 204 ? (undefined as T) : response.json()

@@ -87,7 +87,7 @@ export function ProgramControls({
           disabled={
             Boolean(unavailable) ||
             pending ||
-            ['exploring', 'pausing', 'busy'].includes(computer.program_status || '')
+            ['exploring', 'pausing', 'busy', 'manual'].includes(computer.program_status || '')
           }
         >
           Run
@@ -99,7 +99,8 @@ export function ProgramControls({
             Boolean(unavailable) ||
             pending ||
             computer.program_status === 'idle' ||
-            computer.program_status === 'busy'
+            computer.program_status === 'busy' ||
+            computer.program_status === 'manual'
           }
         >
           Pause

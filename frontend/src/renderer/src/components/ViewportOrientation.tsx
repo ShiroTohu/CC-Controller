@@ -12,6 +12,8 @@ import type { CameraNavigationRequest } from '../lib/cameraNavigation'
 import { numpadNavigation } from '../lib/cameraNavigation'
 import type { ViewportTool } from '../lib/chunkSelection'
 import { keybindActions, matchesKeybind } from '../lib/keybinds'
+import { MiningDisplayControl } from './MiningViewportControls'
+import type { MiningViewportControls } from './MiningViewportControls'
 
 /** Keep orientation controls inside the map even when the log/sidebar panes grow. */
 export function ViewportOrientation({
@@ -27,6 +29,8 @@ export function ViewportOrientation({
   orthographic = false,
   tool = 'cursor',
   onToolChange,
+  onAddCube,
+  mining,
   onManualControl,
   manualActive,
   manualDisabled
@@ -43,6 +47,8 @@ export function ViewportOrientation({
   orthographic?: boolean
   tool?: ViewportTool
   onToolChange?: (tool: ViewportTool) => void
+  onAddCube?: () => void
+  mining?: MiningViewportControls
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -50,6 +56,7 @@ export function ViewportOrientation({
   const container = useRef<HTMLDivElement>(null)
   const clockRow = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
+  const miningControls = active && !manualActive ? mining : undefined
   useEffect(() => {
     if (!active) return
     const changeView = (event: KeyboardEvent): void => {
@@ -124,6 +131,9 @@ export function ViewportOrientation({
       >
         <div className="viewport-clock-row" ref={clockRow}>
           <ViewportAppearanceMenu />
+          {miningControls && (miningControls.mode === 'mining' || miningControls.hasSelection) && (
+            <MiningDisplayControl {...miningControls} />
+          )}
           <ViewportClock
             computers={computers}
             status={status}
@@ -139,6 +149,8 @@ export function ViewportOrientation({
       </div>
       <ViewportIconMenu
         placement="left"
+        onAddCube={onAddCube}
+        mining={miningControls}
         onManualControl={onManualControl}
         manualActive={manualActive}
         manualDisabled={manualDisabled}

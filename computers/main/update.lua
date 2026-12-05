@@ -2,6 +2,9 @@
 local previous = shell.dir()
 shell.setDir("/")
 local ok, failure = pcall(function()
+    if fs.exists("/.controller-mine-reservation.json") then
+        error("Finish or cancel Mine and reconnect the controller before updating", 0)
+    end
     local config = dofile("/controller/config.lua")
     local base = config.server_url:gsub("/+$", "")
     print("Fetching latest controller installer...")

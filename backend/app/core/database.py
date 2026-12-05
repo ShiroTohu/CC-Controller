@@ -53,6 +53,9 @@ def create_db_and_tables():
 
         import_sqlite(source, target)
     initialize_terrain_revisions(target)
+    from app.services.mine_runtime import recover_mines
+
+    recover_mines(target)
 
 
 def initialize_schema(target):
@@ -61,15 +64,19 @@ def initialize_schema(target):
     from app.models import blocks, computers, turtle_logs  # noqa: F401
     from app.models import exploration  # noqa: F401 - register planning tables
     from app.models import explorer_folder  # noqa: F401 - register personal folders
-    from app.models import minecraft_profile  # noqa: F401 - register private skin cache
-    from app.models import terrain  # noqa: F401 - register persisted section revisions
     from app.models import gps_host  # noqa: F401 - register GPS constellation metadata
+    from app.models import minecraft_profile  # noqa: F401 - register private skin cache
+    from app.models import mining  # noqa: F401 - register new Mine tables before import
+    from app.models import terrain  # noqa: F401 - register persisted section revisions
     from app.core.migrations import (
         migrate_computer_fuel,
+        migrate_gps_layout,
+        migrate_mine_job_access,
+        migrate_mine_job_kind,
+        migrate_mine_protocol_identity,
         migrate_ownership,
         migrate_world_server,
         migrate_world_tick_speed,
-        migrate_gps_layout,
     )
 
     migrate_ownership(target)
@@ -78,6 +85,9 @@ def initialize_schema(target):
     migrate_world_server(target)
     migrate_world_tick_speed(target)
     migrate_gps_layout(target)
+    migrate_mine_job_kind(target)
+    migrate_mine_job_access(target)
+    migrate_mine_protocol_identity(target)
 
 
 def get_session():

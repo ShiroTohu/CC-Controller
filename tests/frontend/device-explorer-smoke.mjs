@@ -72,6 +72,9 @@ try {
     function check() {if(document.querySelectorAll('[data-device-id]').length===3) return resolve(true);
       if(performance.now()>deadline)return reject(new Error('Device tree did not mount'));requestAnimationFrame(check)}check();
   })`)
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Turtle details"]')`), false,
+    'The Turtle details icon is hidden without a selected turtle')
+  await act(`deviceFixture.onSelect(2)`)
   await act(`document.querySelector('.device-details-resizer').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))`)
   const railLayout = () => evaluate(`(()=>{const rail=document.querySelector('.device-selector-rail'),r=rail.getBoundingClientRect(),preview=document.querySelector('.device-preview-pane').getBoundingClientRect(),tree=document.querySelector('.device-explorer-pane').getBoundingClientRect(),details=document.querySelector('.selected-device-diagnostics').getBoundingClientRect(),groups=rail.querySelectorAll('[role="group"]'),buttons=[...rail.querySelectorAll('button')].map(button=>button.getBoundingClientRect());return r.width===38 && r.top===preview.top && r.bottom===preview.bottom && r.top>=tree.bottom && r.right===details.left && buttons.every(button=>button.left>=r.left && button.right<=r.right) && buttons[0].top<buttons[1].top && groups[1].getBoundingClientRect().top-groups[0].getBoundingClientRect().bottom>=18 && !rail.querySelector('[role="separator"]')})()`)
   assert.ok(await railLayout(),'Fixed icon-width rail groups World/Filter above Turtle without a resize handle')
@@ -99,12 +102,18 @@ try {
     await sortBlockRows(label)
     assert.deepEqual(await blockRowNames(),expected,`Block sort: ${label}`)
   }
-  assert.equal(await evaluate(`window.deviceFixture.pickFilterBlock()?.name`),'minecraft:dirt','Without a filter the front block remains inspectable')
-  assert.ok(await evaluate(`window.deviceScene.children.filter(mesh=>mesh.userData.terrainChunk).every(mesh=>mesh.material.opacity===1)`),'No selection leaves all blocks fully opaque')
+  await waitFor(`window.deviceFixture.pickFilterBlock()?.name === 'minecraft:dirt'`)
+  assert.ok(await evaluate(`window.deviceScene.children.filter(mesh=>mesh.userData.terrainChunk).every(mesh=>[mesh.material].flat().every(material=>material.opacity===1))`),'No selection leaves all blocks fully opaque')
   await act(`[...document.querySelectorAll('.block-type-filter li')].find(row=>row.textContent.includes('minecraft:stone')).querySelector('input').click()`)
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('.block-type-filter li[data-selected]')).backgroundColor`),blockRowColors[1],'Selected block type highlight overrides alternating row colors')
-  assert.ok(await evaluate(`(()=>{const meshes=window.deviceScene.children.filter(mesh=>mesh.userData.terrainChunk);return meshes.some(mesh=>mesh.material.opacity===.1 && !mesh.material.depthWrite && mesh.userData.blockPickable===false) && meshes.filter(mesh=>mesh.material.opacity===1).every(mesh=>mesh.userData.blocks.every(block=>block.name==='minecraft:stone'))})()`),'Selected types stay solid and all other types fade to 10% without depth writes')
-  assert.equal(await evaluate(`window.deviceFixture.pickFilterBlock()?.name`),'minecraft:stone','Inspection passes through faded blocks to selected terrain behind them')
+  await waitFor(`(() => {
+    const meshes = window.deviceScene.children.filter(mesh => mesh.userData.terrainChunk);
+    const faded = meshes.filter(mesh => mesh.userData.blockPickable === false);
+    const solid = meshes.filter(mesh => mesh.userData.blockPickable);
+    return faded.some(mesh => [mesh.material].flat().every(material => material.opacity === 0.1 && !material.depthWrite)) &&
+      solid.length > 0 && solid.every(mesh => mesh.userData.blocks.every(block => block.name === 'minecraft:stone'));
+  })()`)
+  await waitFor(`window.deviceFixture.pickFilterBlock()?.name === 'minecraft:stone'`)
   await sortBlockRows('Most blocks first')
   assert.deepEqual(await evaluate(`window.deviceFixture.selectedBlockTypes`),['minecraft:stone'],'Sorting does not change selected block types')
   assert.equal(await evaluate(`window.deviceFixture.pickFilterBlock()?.name`),'minecraft:stone','Sorting does not alter viewport filtering')
@@ -115,7 +124,7 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.block-type-filter li').length`),1,'Block-type search only narrows the list')
   assert.equal(await evaluate(`window.deviceFixture.pickFilterBlock()?.name`),'minecraft:stone','Searching does not alter the filter')
   await act(`[...document.querySelectorAll('.block-filter-actions button')].find(button=>button.textContent==='Show all blocks').click()`)
-  assert.equal(await evaluate(`window.deviceFixture.pickFilterBlock()?.name`),'minecraft:dirt','Clearing the selection restores opacity and inspection')
+  await waitFor(`window.deviceFixture.pickFilterBlock()?.name === 'minecraft:dirt'`)
   await act(`window.deviceFixture.setBlocks([])`)
   await act(`document.querySelector('[aria-label="Turtle details"]').click()`)
   assert.equal(await evaluate(`document.activeElement.className`),'selected-device-diagnostics')

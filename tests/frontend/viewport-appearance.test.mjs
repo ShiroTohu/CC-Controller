@@ -19,13 +19,15 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     skyColors: defaultSkyColors,
     lightingEffects: defaultLightingEffects,
     animateFluids: true,
-    showFps: false
+    showFps: false,
+    animateMiningHatches: true
   }
   assert.deepEqual(parseViewportAppearance(JSON.stringify(stored)), {
     ...stored,
     skyColors: defaultSkyColors,
     lightingEffects: defaultLightingEffects,
-    animateFluids: true
+    animateFluids: true,
+    animateMiningHatches: true
   })
   assert.deepEqual(parseViewportAppearance('{broken'), defaults)
   assert.deepEqual(
@@ -34,6 +36,7 @@ test('viewport appearance restores valid personal preferences and defaults malfo
   )
   assert.equal(parseViewportAppearance('{"animateFluids":false}').animateFluids, false)
   assert.equal(parseViewportAppearance('{"showFps":"true"}').showFps, false)
+  assert.equal(parseViewportAppearance('{"animateMiningHatches":false}').animateMiningHatches, false)
 })
 
 test('lighting effects restore independently and shadows require a time-of-day light', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chunkAtPoint, chunkCenter, chunkKey, chunkStroke, chunkRectangle, paintChunks, applyChunkBrush, MAX_SELECTED_CHUNKS } from '../../frontend/src/renderer/src/lib/chunkSelection.ts'
+import { chunkAtPoint, chunkCenter, chunkKey, chunkStroke, chunkRectangle, chunkVolumeBuffers, paintChunks, applyChunkBrush, MAX_SELECTED_CHUNKS } from '../../frontend/src/renderer/src/lib/chunkSelection.ts'
 
 test('chunk picking matches the XZ grid edges for positive and negative coordinates', () => {
   for (const [x,z,expected] of [[0,0,{x:0,z:0}],[15,15,{x:0,z:0}],[15.5,15.5,{x:1,z:1}],[-.5,-.5,{x:0,z:0}],[-.500001,-.500001,{x:-1,z:-1}],[-16,-16,{x:-1,z:-1}],[-16.50001,16,{x:-2,z:1}]]) {
@@ -24,6 +24,17 @@ test('highlight centres align exactly with the existing 16×16 grid squares', ()
   assert.deepEqual(chunkCenter({x:0,z:0}),[7.5,7.5])
   assert.deepEqual(chunkCenter({x:-1,z:2}),[-8.5,39.5])
   assert.notEqual(chunkKey({x:1,z:23}),chunkKey({x:12,z:3}))
+})
+
+test('adjacent chunk columns have only the merged exterior edges down to the bottom block', () => {
+  const { fill, lines } = chunkVolumeBuffers([{ x: -1, z: 0 }, { x: 0, z: 0 }], -64.5, 319.5)
+  assert.deepEqual(lines.origin, { x: -16.5, y: -64.5, z: -0.5 })
+  assert.equal(lines.positions.length, 12 * 6)
+  assert.equal(fill.positions.length, 8 * 18) // Four outer walls and two quads per cap.
+  const coordinates = (axis) => new Set(lines.positions.filter((_, index) => index % 3 === axis))
+  assert.deepEqual(coordinates(0), new Set([0, 32]))
+  assert.deepEqual(coordinates(1), new Set([0, 384]))
+  assert.deepEqual(coordinates(2), new Set([0, 16]))
 })
 
 test('painting adds and right-brush erases without toggling or mutating previous state', () => {

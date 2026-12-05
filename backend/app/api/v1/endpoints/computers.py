@@ -14,6 +14,7 @@ from app.services.access import RequestScope
 from app.services.computer_service import ComputerService
 from app.services.device_service import disconnect_device
 from app.services.telemetry_service import recent_logs
+from app.services.mine_runtime import pause_for_manual
 from app.schemas.program import (
     ProgramRequest,
     ProgramResponse,
@@ -58,6 +59,7 @@ async def set_equipment_lock(
     scope: RequestScope,
 ):
     turtle = owned_turtle_for_equipment(computer_id, session, scope)
+    computer_manager.require_unreserved(turtle.id)
     await computer_manager.request_equipment_lock(turtle.id, data)
     return {"side": data.side, "locked": data.locked}
 
@@ -70,6 +72,7 @@ async def equip_upgrade(
     scope: RequestScope,
 ):
     turtle = owned_turtle_for_equipment(computer_id, session, scope)
+    computer_manager.require_unreserved(turtle.id)
     await computer_manager.request_equipment_equip(turtle.id, data)
     return {"side": data.side, "item": data.item}
 
@@ -247,6 +250,8 @@ async def manual_control(
         audit(session, "manual_" + data.action + "_requested", scope.user, row.id)
     if data.action == "calibrate":
         audit(session, "position_correction_requested", scope.user, row.id)
+    if data.action == "begin":
+        pause_for_manual(row.id, row.org_id)
     return await computer_manager.manual.request(row.id, scope.user.id, data)
 
 
@@ -277,6 +282,8 @@ async def control_program_batch(
     async def deliver(computer_id):
         async with gate:
             try:
+                if data.action == "start":
+                    computer_manager.require_unreserved(computer_id)
                 return await computer_manager.request_program(computer_id, data.action)
             except HTTPException as error:
                 return {
@@ -380,6 +387,8 @@ async def control_program(
     rate_limits.consume(("program-control-device", row.id), 20, burst=4)
     audit(session, "explorer_" + data.action + "_requested", scope.user, row.id)
     try:
+        if data.action == "start":
+            computer_manager.require_unreserved(row.id)
         response = await computer_manager.request_program(row.id, data.action)
     except HTTPException:
         audit(session, "explorer_" + data.action + "_unconfirmed", scope.user, row.id)

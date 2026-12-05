@@ -30,7 +30,14 @@ export function connectionDescription(computer: ComputerData, status: StreamStat
 }
 
 export function deviceMatchesSearch(computer: ComputerData, query: string): boolean {
+  return matchesExplorerName(
+    `${deviceName(computer)} #${computer.id} ${deviceType(computer)}`,
+    query
+  )
+}
+
+export function matchesExplorerName(name: string, query: string): boolean {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const text = `${deviceName(computer)} #${computer.id} ${deviceType(computer)}`.toLowerCase()
+  const text = name.toLowerCase()
   return terms.every((term) => text.includes(term))
 }

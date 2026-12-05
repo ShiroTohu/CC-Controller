@@ -18,6 +18,7 @@ end
 positioning.on_correction(network.position_corrected)
 report_gps(positioning.setup(ender_location))
 local moves_since_gps = 0
+local mining = false
 
 local original = {}
 for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight",
@@ -32,6 +33,7 @@ local deltas = {
 for _, name in ipairs({ "inspect", "inspectUp", "inspectDown" }) do
     turtle[name] = function()
         local found, data = original[name]()
+        if mining then return found, data end
         local position = positioning.get()
         local delta = deltas[position.direction]
         if name == "inspectUp" then delta = { 0, 1, 0 }
@@ -57,7 +59,7 @@ for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight"
         if success then
             -- Never update coordinates for an unsuccessful Minecraft action.
             positioning.move(name)
-            if name ~= "turnLeft" and name ~= "turnRight" then
+            if not mining and name ~= "turnLeft" and name ~= "turnRight" then
                 moves_since_gps = moves_since_gps + 1
                 if moves_since_gps == 64 then
                     moves_since_gps = 0
@@ -68,7 +70,7 @@ for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight"
             local position = positioning.get()
             logger.debug(string.format("%s -> %d %d %d %s", name,
                 position.x, position.y, position.z, position.direction))
-            turtle.inspectAll()
+            if not mining then turtle.inspectAll() end
         else
             logger.warning(name .. " failed: " .. tostring(reason))
         end
@@ -76,4 +78,5 @@ for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight"
     end
 end
 
-return { position = positioning, logger = logger, network = network }
+return { position = positioning, logger = logger, network = network,
+    set_mining = function(active) mining = active end }

@@ -29,12 +29,15 @@ from app.services.telemetry_service import append_log, serialize, serialize_comp
 from app.websockets.events import client_events
 from app.websockets.manager import computer_manager
 from app.schemas.manual_control import ManualResult
-from app.core.rate_limits import rate_limits, MANUAL_FRAME_LIMIT
+from app.schemas.mining import MineTick
+from app.schemas.mining_scan import StationaryScanResult
+from app.core.rate_limits import MANUAL_FRAME_LIMIT, rate_limits
 from app.core.security import audit, policy
 from app.services.device_service import (
     authenticate_device,
     ingestion_limit,
 )
+from app.services.mine_runtime import mine_tick, reset_mine_connection
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -63,6 +66,9 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 "program_status",
                 "program_control",
                 "manual_control",
+                "mining_control",
+                "stationary_scan",
+                "stationary_scan_runs",
                 "filesystem",
                 "file_read",
                 "file_edit",
@@ -177,6 +183,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
     await computer_manager.connect(id, websocket)
     deadline = monotonic() + get_settings().heartbeat_timeout
     try:
+        reset_mine_connection(id, computer.org_id)
         if previous is not None:
             with Session(get_engine()) as session:
                 audit(session, "device_connection_replaced", owner, id)
@@ -218,8 +225,19 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     # 'name' was used by the old Lua client; tolerate it on upgrade.
                     data = {**data, "label": data.get("label", data.get("name", ""))}
                     registration = RegisterMessage.model_validate(data)
+                    if computer_manager.supports_mining(id):
+                        reset_mine_connection(id, device.org_id)
+                    computer_manager.set_mining_capability(
+                        id, websocket, registration.type == "turtle" and registration.mining_control == 1
+                    )
                     computer_manager.manual.set_supported(
                         id, websocket, registration.manual_control == 1
+                    )
+                    computer_manager.stationary_scan.register(
+                        id,
+                        websocket,
+                        registration.type == "turtle" and registration.stationary_scan == 1,
+                        registration.stationary_scan_runs == 1,
                     )
                     computer_manager.set_file_read(
                         id, websocket, registration.file_read == 1
@@ -261,6 +279,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                             "limits": {
                                 "blocks_per_minute": block_limit,
                                 "logs_per_minute": 120,
+                                "mining": 1 if computer_manager.supports_mining(id) else 0,
                             },
                         }
                     )
@@ -291,6 +310,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         if session.get(Computer, id) is None:
                             raise ValueError("Register before sending telemetry")
                     computer = update_computer(id, position)
+                    computer_manager.stationary_scan.observe_pose(id, websocket, position)
                     if kind == "heartbeat":
                         deadline = monotonic() + get_settings().heartbeat_timeout
                         await websocket.send_json(
@@ -370,6 +390,20 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     computer_manager.acknowledge_program(
                         id, websocket, result.request_id, result.status
                     )
+                elif kind == "stationary_scan_result":
+                    computer_manager.stationary_scan.acknowledge(
+                        id, websocket, StationaryScanResult.model_validate(data)
+                    )
+                elif kind == "mine_tick":
+                    if not computer_manager.supports_mining(id):
+                        raise ValueError("Register mining capability first")
+                    tick = MineTick.model_validate(data)
+                    computer_manager.set_mining_snapshot(id, websocket, tick)
+                    response, observations = mine_tick(
+                        device, tick, executor_idle=computer_manager.mining_executor_idle(id)
+                    )
+                    await websocket.send_json({"message": "mine_state", "data": response})
+                    await client_events.publish_batch("block", observations)
                 elif kind == "block":
                     block = await run_in_threadpool(save_block, data, device)
                     if block is not None:
@@ -516,6 +550,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
         # An old socket must never mark its newer replacement offline.
         removed = await computer_manager.disconnect(id, websocket)
         if removed:
+            reset_mine_connection(id, owner.org_id)
             computer = update_computer(id, online=False)
             if computer:
                 await client_events.publish("computer", computer)

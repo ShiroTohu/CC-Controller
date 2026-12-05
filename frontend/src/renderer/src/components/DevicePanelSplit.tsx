@@ -13,12 +13,14 @@ export function DevicePanelSplit({
   diagnostics,
   diagnosticsLabel = 'Selected device diagnostics',
   diagnosticsNavigation,
+  children,
   inert = false
 }: {
   explorer: ReactNode
   diagnostics: ReactNode
   diagnosticsLabel?: string
   diagnosticsNavigation?: ReactNode
+  children?: ReactNode
   inert?: boolean
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
@@ -124,6 +126,7 @@ export function DevicePanelSplit({
           tabIndex={-1}
           aria-label={diagnosticsLabel}
         >
+          {children}
           {diagnostics}
         </article>
       </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { Box3, OrthographicCamera, Vector3 } from 'three'
 import type { PerspectiveCamera } from 'three'
@@ -14,6 +14,56 @@ import type { RouteToolHandle } from './RouteTool'
 import { ApplicationNotice, useApplicationNotices } from './ApplicationNotice'
 import { GpsHosts } from './GpsHosts'
 import { ViewportVisibilityContext, toggleViewportHidden } from '../lib/viewportVisibility'
+import { MiningViewport } from './MiningViewport'
+import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
+import { BlocksOverlay } from './MiningViewportOverlay'
+import { MiningChunkSelection } from './MiningChunkSelection'
+import type { MiningElementMode, MiningTool, MiningViewportDisplay } from './MiningViewportControls'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { IconCopy, IconCubePlus, IconPlus, IconTrash } from '@tabler/icons-react'
+import { MiningDraftPanel } from './MiningDraftPanel'
+import type { MiningBoxEditor } from './MiningDraftPanel'
+import { MiningBatchAssignment } from './MiningBatchAssignment'
+import { MiningJobsPanel } from './MiningJobsPanel'
+import { MiningSearchPanel } from './MiningSearchPanel'
+import { MiningAreaTypes, MiningExactArea } from './MiningAreaFields'
+import { newMiningId, useScopedMiningDraft } from '../hooks/useMiningDraft'
+import type {
+  MiningDraftReference,
+  MiningEditorSelection,
+  MiningViewportMode
+} from '../hooks/useMiningDraft'
+import { useMiningJobs } from '../hooks/useMiningJobs'
+import type { MiningDraftForReview } from '../hooks/useMiningJobs'
+import { useHiddenMiningJobs } from '../hooks/useHiddenMiningJobs'
+import { canRemoveMiningJob } from '../lib/miningJobActions'
+import {
+  draftCubeBoundsError,
+  MINE_AXES,
+  MINE_LIMITS,
+  newMineCuboid,
+  validBlockId
+} from '../lib/mineSelection'
+import type { MineBrush, MineCuboid, MinePoint } from '../lib/mineSelection'
+import type { ExactQuarryPlan, PinnedMiningArea } from '../lib/miningArea'
+import {
+  boxToMesh,
+  closeMiningBoundary,
+  extrudeMiningElement,
+  loopCutLimit,
+  miningMeshEdges,
+  moveMiningFace,
+  moveMiningShape,
+  previewMiningExtrusion,
+  removeLooseMiningWires,
+  scaleMiningFace,
+  scaleMiningShape,
+  subdivideMiningCuboid,
+  triangulateMiningFaces
+} from '../lib/miningGeometry'
+import type { MiningGeometry, MiningShape } from '../lib/miningGeometry'
+import type { ViewportMeshSurface } from '../lib/miningViewport'
+import { geometryFromChunks } from '../lib/miningChunks'
 import { useManualControl } from '../hooks/useManualControl'
 import { manualOcclusionCells } from '../lib/manualView'
 import type { BlockData } from './BlockData'
@@ -30,6 +80,8 @@ import {
 import { controllerOrigin } from '../lib/apiServer'
 import { Turtle } from './Turtle'
 import { DeviceExplorer } from './DeviceExplorer'
+import { matchesExplorerName } from '../lib/devicePresentation'
+import type { MiningExplorerRow } from './DeviceTree'
 import { TurtleLogPanel } from './TurtleLogPanel'
 import { LogManager } from './LogManager'
 import { ResizableWorldLayout } from './ResizableWorldLayout'
@@ -74,6 +126,48 @@ import type { ChunkCoordinate, ViewportTool, ChunkBrushMode } from '../lib/chunk
 import { useViewportToolShortcuts } from '../hooks/useViewportToolShortcuts'
 
 const NO_MOUSE_ACTIONS = {}
+
+type AreaDraft = { id: number; pin: PinnedMiningArea; reference: MiningDraftReference } & (
+  | { kind: 'search' }
+  | { kind: 'quarry'; policy: ExactQuarryPlan['block_policy'] }
+)
+
+type MiningViewportMenu = { x: number; y: number; canvas: HTMLCanvasElement } & (
+  | { kind: 'add-job' }
+  | { kind: 'add-cube'; draftId: string }
+  | { kind: 'shape'; draftId: string; shapeId: string }
+)
+
+function transformMiningGeometry(
+  geometry: MiningGeometry,
+  edit: MiningTransform
+): MiningGeometry | undefined {
+  switch (edit.kind) {
+    case 'move-shape':
+      return moveMiningShape(geometry, edit.displacement)
+    case 'scale-shape':
+      return scaleMiningShape(geometry, edit.factor, edit.axis, edit.excludeAxis)
+    case 'scale-face':
+      return scaleMiningFace(geometry, edit.face, edit.factor, edit.axis, edit.excludeAxis)
+    case 'move': {
+      const moved = moveMiningFace(geometry, edit.face, edit.displacement)
+      return moved.ok ? moved.geometry : undefined
+    }
+    case 'extrude':
+      return undefined
+  }
+}
+
+function miningSurface(geometry: MiningGeometry): ViewportMeshSurface {
+  const mesh = geometry.kind === 'box' ? boxToMesh(geometry) : geometry
+  return { mesh, edges: miningMeshEdges(mesh), faces: triangulateMiningFaces(mesh) }
+}
+
+const EMPTY_MINING_SURFACE: ViewportMeshSurface = {
+  mesh: { kind: 'mesh', vertices: [], faces: [] },
+  edges: [],
+  faces: []
+}
 
 export function WorldCamera({
   world,
@@ -211,7 +305,8 @@ export function WorldCamera({
     const target = focus ||
       world.computers.find((row) => row.type === 'turtle') ||
       world.computers[0] ||
-      world.blocks[0] || world.terrainAnchor || { x: 0, y: SEA_LEVEL, z: 0 }
+      world.blocks[0] ||
+      world.terrainAnchor || { x: 0, y: SEA_LEVEL, z: 0 }
     if (focus) {
       transition.current = {
         advance: createTurtleFocus(currentCamera, controls.current, focus),
@@ -329,7 +424,20 @@ function Map({
   const [selectedBlockTypes, setSelectedBlockTypes] = useState<string[]>([])
   useEffect(() => setSelectedBlockTypes([]), [controlUserId, worldId, dimension])
   useEffect(() => setBackgroundColor(null), [controlUserId, worldId, dimension])
+  const [explorerSearch, setExplorerSearch] = useState('')
+  const [miningPanelDismissed, setMiningPanelDismissed] = useState(false)
+  // Null follows the viewport's active draft, including a new draft before its first cube.
+  const [miningSelection, setMiningSelection] = useState<string[] | null>(null)
+  const cubeAnchor = useRef<(() => MinePoint) | null>(null)
+  const [boxId, setBoxId] = useState<string>()
+  const [brushActive, setBrushActive] = useState(false)
+  const [elementMode, setElementMode] = useState<MiningElementMode>('face')
+  const [display, setDisplay] = useState<MiningViewportDisplay>('shape')
+  const [loopCutActive, setLoopCutActive] = useState(false)
+  const [requestedTool, setRequestedTool] = useState<{ tool: MiningTool } | null>(null)
+  const [chunkActive, setChunkActive] = useState(false)
   const [chunks, setChunks] = useState<ChunkCoordinate[]>([])
+  const [legacyChunks, setLegacyChunks] = useState<ChunkCoordinate[]>([])
   const deviceRectangle = useRef<HTMLDivElement>(null)
   const [chunkMessage, setChunkMessage] = useState('')
   const chooseChunk = useCallback((stroke: ChunkCoordinate[], mode: ChunkBrushMode): void => {
@@ -338,8 +446,35 @@ function Map({
       return
     }
     setChunkMessage('')
-    setChunks((current) => applyChunkBrush(current, stroke, mode))
+    setLegacyChunks((current) => applyChunkBrush(current, stroke, mode))
   }, [])
+  const [chunkError, setChunkError] = useState('')
+  const [chunkCommit, setChunkCommit] = useState<{ draftId: string; shapeId: string } | null>(null)
+  const [chunkAnchorRevision, resetChunkAnchor] = useState(0)
+  const paintChunks = useCallback((chunks: ChunkCoordinate[], mode: ChunkBrushMode) => {
+    setChunks((current) => applyChunkBrush(current, chunks, mode))
+    setChunkError('')
+  }, [])
+  const clearChunks = useCallback(() => {
+    setChunks([])
+    setChunkError('')
+    resetChunkAnchor((revision) => revision + 1)
+  }, [])
+  const [viewportMenu, setViewportMenu] = useState<MiningViewportMenu | null>(null)
+  const viewportMenuLabel =
+    viewportMenu?.kind === 'shape' ? 'Selected cube actions' : 'Viewport add menu'
+  const [gestureStatus, setGestureStatus] = useState('')
+  const gesturePreview = useRef(false)
+  const previewOpening = useRef(false)
+  const [area, setArea] = useState<AreaDraft | null>(null)
+  const nextAreaId = useRef(0)
+  useEffect(() => {
+    setTool('cursor')
+    setLegacyChunks([])
+    setChunkMessage('')
+    setSelectedBlockTypes([])
+    setArea(null)
+  }, [controlUserId, worldId, dimension])
   const navigation = useRef<((request: CameraNavigationRequest) => void) | null>(null)
   const navigate = useCallback(
     (request: CameraNavigationRequest) => navigation.current?.(request),
@@ -422,14 +557,597 @@ function Map({
       manualTurtle.program_control &&
       (manualTurtle.owner_id === controlUserId || sharedControl)
   )
+  const scope = new URLSearchParams({ world_id: String(worldId), dimension }).toString()
+  const viewportScope = `${controllerOrigin()}:${controlUserId}:${scope}`
+  const [draftVisibility, setDraftVisibility] = useState<{ scope: string; hidden: Set<string> }>()
+  const hiddenDrafts = draftVisibility?.scope === viewportScope ? draftVisibility.hidden : undefined
   const manual = useManualControl({
     contextKey: `${controlUserId}:${worldId}:${dimension}`,
     computer: manualTurtle,
     available: manualAvailable,
     enabled: workspaceView === 'viewport',
-    scope: new URLSearchParams({ world_id: String(worldId), dimension }).toString()
+    scope
   })
   const manualMode = manual.phase !== 'off'
+  const miningTool = !manualMode && tool === 'mine'
+  const miningActive = miningTool && workspaceView === 'viewport'
+  const draftViewportActive =
+    !manualMode && workspaceView === 'viewport' && tool !== 'route' && tool !== 'chunk-select'
+  const draft = useScopedMiningDraft(
+    worldId
+      ? { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
+      : null,
+    draftViewportActive
+  )
+  const inMiningMode = draft.mode === 'mining'
+  const activeDraft = draft.activeDraft
+  const showActiveDraft = !!activeDraft && !hiddenDrafts?.has(activeDraft.id)
+  const draftReference = draft.reference
+  const activeDraftKey = activeDraft && `mining-draft:${activeDraft.id}`
+  const unpublishedDraft = !!activeDraft && !activeDraft.listed && !activeDraft.shapes.length
+  const visibleDraft =
+    !!activeDraft && (unpublishedDraft || matchesExplorerName(activeDraft.name, explorerSearch))
+  const { hidden: hiddenMiningJobs, hide: hideMiningJobs } = useHiddenMiningJobs(
+    controlUserId,
+    scope
+  )
+  const batchDrafts = useMemo(
+    () =>
+      miningSelection && miningSelection.length > 1
+        ? draft.drafts.filter(
+            ({ id, name }) =>
+              miningSelection.includes(`mining-draft:${id}`) &&
+              matchesExplorerName(name, explorerSearch)
+          )
+        : [],
+    [draft.drafts, explorerSearch, miningSelection]
+  )
+  const batchAssignmentOpen = miningActive && !area && !draft.previewOpen && batchDrafts.length > 1
+  const mining = useMiningJobs(
+    worldId > 0 ? scope : '',
+    !miningPanelDismissed && ((miningActive && visibleDraft) || batchAssignmentOpen),
+    controlUserId,
+    { showOverlays: draftViewportActive, removedJobs: hiddenMiningJobs }
+  )
+  const draftRowsEditable = draftViewportActive && !draft.previewOpen && !area
+  const draftRows = useMemo<Extract<MiningExplorerRow, { kind: 'draft' }>[]>(
+    () =>
+      draft.drafts.flatMap((job) =>
+        job.listed || job.shapes.length
+          ? [
+              {
+                key: `mining-draft:${job.id}`,
+                name: job.name,
+                id: job.id,
+                kind: 'draft',
+                visible: !hiddenDrafts?.has(job.id),
+                visibilityDisabled: job.id === draft.selectedId && draft.previewOpen,
+                disabled: !draftRowsEditable,
+                removable: draftRowsEditable
+              }
+            ]
+          : []
+      ),
+    [draft.drafts, draft.previewOpen, draft.selectedId, draftRowsEditable, hiddenDrafts]
+  )
+  const jobRows = useMemo<Extract<MiningExplorerRow, { kind: 'job' }>[]>(
+    () =>
+      (mining.jobs ?? [])
+        .filter((job) => !canRemoveMiningJob(job.status) || !hiddenMiningJobs.has(job.id))
+        .sort((a, b) => a.id - b.id)
+        .map((job) => {
+          const region = mining.regions.get(job.id)
+          return {
+            key: `mining-job:${job.id}`,
+            name: `${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job #${job.id}`,
+            id: job.id,
+            kind: 'job',
+            visible: !mining.hiddenRegions.has(job.id),
+            visibilityError: region && 'error' in region ? region.error : undefined,
+            removable: canRemoveMiningJob(job.status)
+          }
+        }),
+    [mining.jobs, mining.regions, mining.hiddenRegions, hiddenMiningJobs]
+  )
+  const miningRows = useMemo(() => [...jobRows, ...draftRows], [jobRows, draftRows])
+  const selectedMining = miningRows.filter(({ key }) =>
+    miningSelection ? miningSelection.includes(key) : key === activeDraftKey
+  )
+  const miningIcon = selectedMining.some(({ name }) => matchesExplorerName(name, explorerSearch))
+  const miningOpen =
+    miningTool && (draft.previewOpen || (!miningPanelDismissed && (miningIcon || unpublishedDraft)))
+  const selectedJobs = (mining.jobs ?? [])
+    .filter(({ id }) => selectedMining.some((row) => row.kind === 'job' && row.id === id))
+    .sort((a, b) => a.id - b.id)
+  const selectedDraftCount = selectedMining.filter(({ kind }) => kind === 'draft').length
+  useLayoutEffect(() => {
+    previewOpening.current = false
+  }, [draftReference, draft.previewOpen])
+  const draftVersion = draftReference && { id: draftReference.draft.id, revision: draftReference }
+  const currentArea = !area || (area.reference === draftReference && !draft.previewOpen)
+  const openExactArea = (kind: AreaDraft['kind'], pin: PinnedMiningArea): void => {
+    if (
+      !draftReference ||
+      pin.draft.revision !== draftReference ||
+      !draft.isCurrent(draftReference) ||
+      previewOpening.current ||
+      gesturePreview.current
+    )
+      return
+    const base = { id: ++nextAreaId.current, pin, reference: draftReference }
+    setBrushActive(false)
+    setArea(
+      kind === 'search'
+        ? { ...base, kind }
+        : { ...base, kind, policy: { include: [], exclude: [] } }
+    )
+  }
+  const quarryPlan = useMemo(() => {
+    if (area?.kind !== 'quarry') return undefined
+    return { ...area.pin.region, block_policy: area.policy }
+  }, [area])
+  const pinnedArea: PinnedMiningArea | undefined =
+    draftVersion && activeDraft && draft.areaRuns
+      ? { draft: draftVersion, region: { runs: draft.areaRuns }, name: activeDraft.name }
+      : undefined
+  const reviewDraft: MiningDraftForReview | undefined = !area
+    ? draft.mineSelection && draftVersion && activeDraft
+      ? {
+          kind: 'mine',
+          selection: draft.mineSelection,
+          draft: draftVersion,
+          name: activeDraft.name,
+          previewOpen: draft.previewOpen
+        }
+      : undefined
+    : quarryPlan && currentArea
+      ? {
+          kind: 'quarry',
+          plan: quarryPlan,
+          draft: area.pin.draft,
+          name: area.pin.name,
+          previewOpen: draft.previewOpen
+        }
+      : undefined
+  const reviewReference = area?.reference ?? draftReference
+  const isReviewCurrent = (): boolean =>
+    miningOpen &&
+    miningActive &&
+    visibleDraft &&
+    !previewOpening.current &&
+    !gesturePreview.current &&
+    (!reviewReference || draft.isCurrent(reviewReference))
+  const worldName = worlds.find((entry) => entry.id === worldId)?.name ?? `World #${worldId}`
+  const activeShape =
+    activeDraft?.shapes.find(({ id }) => id === draft.editorSelection.shapeId) ??
+    (draft.mode === 'object' ? activeDraft?.shapes[0] : undefined)
+  const selectedElement = draft.editorSelection.element
+  const selectedFace = selectedElement?.kind === 'face' ? selectedElement.index : undefined
+  const canEnterMining = draftViewportActive && worldId > 0 && !area
+  const canEditGeometry = miningActive && !area && inMiningMode && !!activeDraft
+  const canTransformGeometry = draftViewportActive && !area && showActiveDraft && !!activeShape
+  const faceTools = inMiningMode && elementMode === 'face'
+  const canUseTransform =
+    canTransformGeometry &&
+    !draft.previewOpen &&
+    !brushActive &&
+    !chunkActive &&
+    (!faceTools || selectedFace !== undefined)
+  const canDuplicate =
+    canTransformGeometry &&
+    !!activeDraft &&
+    !draft.previewOpen &&
+    activeDraft.shapes.length < MINE_LIMITS.cubes
+  const changeDraftVisibility = (id: string, forceHidden?: boolean): void => {
+    if (
+      id === draft.selectedId &&
+      (draft.previewOpen || previewOpening.current || gesturePreview.current)
+    )
+      return
+    setDraftVisibility((current) => {
+      const hidden = new Set(current?.scope === viewportScope ? current.hidden : undefined)
+      if (forceHidden ?? !hidden.has(id)) hidden.add(id)
+      else hidden.delete(id)
+      return { scope: viewportScope, hidden }
+    })
+  }
+  const defaultCubeAnchor = (): MinePoint => cubeAnchor.current?.() ?? { x: 0, y: SEA_LEVEL, z: 0 }
+  const boxCandidate = draft.preview?.shapes?.find(({ id }) => id === boxId)
+  const stageBox = (shape: MiningShape): void => {
+    if (
+      !canEditGeometry ||
+      !activeDraft ||
+      draft.previewOpen ||
+      previewOpening.current ||
+      gesturePreview.current
+    )
+      return
+    const exists = activeDraft.shapes.some(({ id }) => id === shape.id)
+    const shapes = exists
+      ? activeDraft.shapes.map((old) => (old.id === shape.id ? shape : old))
+      : [...activeDraft.shapes, shape]
+    setBrushActive(false)
+    setChunkActive(false)
+    setBoxId(shape.id)
+    previewOpening.current = true
+    draft.stageGeometry(shapes, shape.id)
+  }
+  const addCubePreview = (): void => {
+    if (!activeDraft || activeDraft.shapes.length >= MINE_LIMITS.cubes) return
+    const { lower, upper, block_types } = newMineCuboid(defaultCubeAnchor())
+    stageBox({ id: newMiningId(), geometry: { kind: 'box', lower, upper }, block_types })
+  }
+  const canAddCube =
+    canEditGeometry && !draft.previewOpen && activeDraft.shapes.length < MINE_LIMITS.cubes
+  const addCube = (): void => {
+    if (!canAddCube || previewOpening.current || gesturePreview.current) return
+    setBrushActive(false)
+    setChunkActive(false)
+    draft.addBox(defaultCubeAnchor())
+  }
+  const changeBox = (cube: MineCuboid): void => {
+    if (!draft.preview?.shapes || !boxCandidate) return
+    const { lower, upper, block_types } = cube
+    draft.stageGeometry(
+      draft.preview.shapes.map((shape) =>
+        shape.id === boxCandidate.id
+          ? { ...shape, geometry: { kind: 'box', lower, upper }, block_types }
+          : shape
+      ),
+      boxCandidate.id
+    )
+  }
+  const boxEditor: MiningBoxEditor | undefined =
+    boxCandidate?.geometry.kind === 'box'
+      ? {
+          id: boxCandidate.id,
+          cube: { ...boxCandidate.geometry, block_types: boxCandidate.block_types },
+          editing: activeDraft?.shapes.some(({ id }) => id === boxCandidate.id) ?? false,
+          change: changeBox,
+          save: () => {
+            setBrushActive(false)
+            draft.commitPreview()
+          },
+          close: () => {
+            setBrushActive(false)
+            draft.cancelPreview()
+          }
+        }
+      : undefined
+  const chooseBrush = (brush: MineBrush): void => {
+    const active = !brushActive || draft.brush !== brush
+    setBrushActive(active)
+    if (active) {
+      setLoopCutActive(false)
+      setChunkActive(false)
+    }
+    draft.setBrush(active ? brush : 'paint')
+  }
+  const blockPick = useRef<(block: BlockData) => void>(() => {})
+  useLayoutEffect(() => {
+    blockPick.current = (block) => {
+      if (draft.brush !== 'eyedropper') {
+        draft.pick(block)
+        return
+      }
+      if (boxEditor && validBlockId(block.name)) {
+        const types = [...new Set([...(boxEditor.cube.block_types ?? []), block.name])]
+        if (types.length <= MINE_LIMITS.points)
+          boxEditor.change({ ...boxEditor.cube, block_types: types })
+      } else draft.pick(block)
+      setBrushActive(false)
+      draft.setBrush('paint')
+    }
+  })
+  const pickMiningBlock = useCallback((block: BlockData) => blockPick.current(block), [])
+  const canLeaveMining = (): boolean => {
+    if (
+      draft.previewOpen ||
+      previewOpening.current ||
+      gesturePreview.current ||
+      draft.hasOpenBoundaries
+    ) {
+      draft.setMode('object')
+      return false
+    }
+    return true
+  }
+  const changeMode = (mode: MiningViewportMode): boolean => {
+    if (mode === 'mining' && !canEnterMining) return false
+    if (mode === 'object' && !canLeaveMining()) return false
+    setBrushActive(false)
+    setLoopCutActive(false)
+    setChunkActive(false)
+    if (mode === 'mining') {
+      setMiningPanelDismissed(false)
+      setTool('mine')
+    }
+    draft.setMode(mode)
+    return true
+  }
+  const changeTool = (next: ViewportTool): boolean => {
+    if (next !== 'mine') {
+      if (!changeMode('object')) return false
+      setArea(null)
+    }
+    setTool(next)
+    return true
+  }
+  const startMiningDraft = (): void => {
+    if (draft.previewOpen || gesturePreview.current || previewOpening.current) return
+    setArea(null)
+    setElementMode('face')
+    draft.createDraft()
+    setMiningSelection(null)
+    setMiningPanelDismissed(false)
+    setTool('mine')
+  }
+  const editableDraftId = (keys: string[]): string | null => {
+    const selectedDrafts = draftRows.filter((row) => keys.includes(row.key))
+    return selectedDrafts.length === 1 ? selectedDrafts[0].id : null
+  }
+  const selectMiningRows = (keys: string[], enterMining = false): void => {
+    const nextDraft = editableDraftId(keys)
+    const nextMode = enterMining && nextDraft ? 'mining' : draft.mode
+    if (nextDraft !== draft.selectedId || nextMode !== draft.mode) {
+      draft.selectDraft(nextDraft, undefined, nextMode)
+      setArea(null)
+    }
+    setMiningSelection(keys)
+  }
+  const removeMiningRows = (keys: readonly string[]): void => {
+    const requested = new Set(keys)
+    const rows = miningRows.filter(
+      ({ key, name, removable }) =>
+        removable && requested.has(key) && matchesExplorerName(name, explorerSearch)
+    )
+    if (!rows.length) return
+    const removedKeys = new Set(rows.map(({ key }) => key))
+    const remaining = selectedMining
+      .filter(({ key }) => !removedKeys.has(key))
+      .map(({ key }) => key)
+    if (remaining.length !== selectedMining.length) {
+      selectMiningRows(remaining)
+      if (!remaining.length && !inMiningMode && miningTool) setTool('cursor')
+    }
+    const draftIds = rows.flatMap((row) => (row.kind === 'draft' ? [row.id] : []))
+    const jobIds = rows.flatMap((row) => (row.kind === 'job' ? [row.id] : []))
+    if (draftIds.length) draft.deleteDrafts(draftIds)
+    if (jobIds.length) hideMiningJobs(jobIds)
+  }
+  const elementHint =
+    canEditGeometry && !draft.previewOpen && !brushActive && !chunkActive
+      ? draft.showOpenBoundaries
+        ? 'Close the yellow boundaries before leaving Mining Mode.'
+        : selectedFace !== undefined && elementMode === 'face'
+          ? 'Face selected · E to extrude · G to move · S to scale'
+          : elementMode === 'cube' && activeShape
+            ? 'Cube selected · G to move · S to scale'
+            : activeDraft.shapes.length
+              ? `Click a ${elementMode} to select it.`
+              : 'Add a cube to begin.'
+      : inMiningMode && !activeDraft
+        ? 'Select a mining area or press Shift+A to add one.'
+        : undefined
+  useLayoutEffect(() => {
+    setBrushActive(false)
+    setLoopCutActive(false)
+    setChunkActive(false)
+    setViewportMenu(null)
+  }, [draft.selectedId, draft.mode, miningActive])
+  useLayoutEffect(() => {
+    clearChunks()
+  }, [viewportScope, draft.selectedId, clearChunks])
+  const canAddChunks = canEditGeometry && showActiveDraft && !draft.previewOpen && chunks.length > 0
+  const addChunkShapes = (): void => {
+    if (
+      !canAddChunks ||
+      !activeDraft ||
+      previewOpening.current ||
+      gesturePreview.current ||
+      chunkCommit
+    )
+      return
+    const selection = geometryFromChunks(
+      chunks,
+      dimension,
+      MINE_LIMITS.cubes - activeDraft.shapes.length
+    )
+    if (!selection.ok) {
+      setChunkError(selection.error)
+      return
+    }
+    setChunkError('')
+    const shapes = selection.geometries.map((geometry) => ({
+      id: newMiningId(),
+      geometry,
+      block_types: null
+    }))
+    setChunkCommit({ draftId: activeDraft.id, shapeId: shapes[0].id })
+    draft.addShapes(shapes)
+  }
+  useLayoutEffect(() => {
+    if (!chunkCommit) return
+    setChunkCommit(null)
+    if (
+      chunkCommit.draftId !== activeDraft?.id ||
+      !activeDraft.shapes.some(({ id }) => id === chunkCommit.shapeId)
+    )
+      return
+    setChunkActive(false)
+    setBrushActive(false)
+    setElementMode('cube')
+    clearChunks()
+  }, [activeDraft, chunkCommit, clearChunks])
+  const onGesturePreviewChange = (open: boolean): void => {
+    gesturePreview.current = open
+    if (open) {
+      previewOpening.current = true
+      draft.stageGeometry()
+    } else if (!boxEditor) draft.cancelPreview()
+  }
+  const changeElementMode = (next: MiningElementMode): void => {
+    if (!inMiningMode || area || draft.previewOpen || gesturePreview.current) return
+    setBrushActive(false)
+    setChunkActive(false)
+    if (next === 'cube') draft.setEditorSelection({ shapeId: activeShape?.id ?? null })
+    setElementMode(next)
+  }
+  const applyViewportEdit = (edit: MiningViewportEdit): string | void => {
+    const target = activeDraft?.shapes.find(({ id }) => id === edit.shapeId)
+    if (!canTransformGeometry || !target || boxEditor) return 'Select an editable shape first.'
+    if (!canEditGeometry && edit.kind !== 'move-shape' && edit.kind !== 'scale-shape')
+      return 'Enter Mining Mode to edit faces.'
+    const geometry = target.geometry
+    if (edit.kind === 'loop-cut') {
+      const cut = subdivideMiningCuboid(geometry, edit.axis, edit.cuts)
+      if (!cut) return 'No new grid cut on this cuboid.'
+      draft.commitGeometry(edit.shapeId, cut)
+      return
+    }
+    if (edit.kind !== 'extrude') {
+      const transformed = transformMiningGeometry(geometry, edit)
+      if (!transformed) return 'The selected shape cannot be transformed there.'
+      if (transformed !== geometry) draft.commitGeometry(edit.shapeId, transformed)
+      return
+    }
+    const result = extrudeMiningElement(
+      geometry,
+      { kind: 'face', index: edit.face },
+      edit.displacement
+    )
+    if (!result.ok) return result.error
+    draft.commitGeometry(edit.shapeId, result.geometry)
+  }
+  const authoredShapes = useMemo(
+    () =>
+      draft.drafts.flatMap((job) => {
+        if (hiddenDrafts?.has(job.id)) return []
+        return job.shapes.map(({ id, geometry }) => ({
+          id,
+          draftId: job.id,
+          geometry,
+          surface: miningSurface(geometry)
+        }))
+      }),
+    [draft.drafts, hiddenDrafts]
+  )
+  const boxPreview = useMemo(() => {
+    if (boxCandidate?.geometry.kind !== 'box') return undefined
+    return {
+      replacesShapeId: boxCandidate.id,
+      surface: draftCubeBoundsError(boxCandidate.geometry)
+        ? EMPTY_MINING_SURFACE
+        : miningSurface(boxCandidate.geometry)
+    }
+  }, [boxCandidate])
+  const miningViewport: MiningViewportDraft = {
+    scopeKey: draftReference?.scopeKey ?? `${controlUserId}:${scope}`,
+    draftId: draft.selectedId,
+    mode: draft.mode,
+    canEnterMining,
+    onModeChange: changeMode,
+    display,
+    shapes: area ? [] : authoredShapes,
+    activeShapeId: area || !showActiveDraft ? null : (activeShape?.id ?? null),
+    selectedFace,
+    requestedTool,
+    showOpenBoundaries: draft.showOpenBoundaries,
+    onSelect: (draftId, shapeId, face) => {
+      if (!canEnterMining || draft.previewOpen || previewOpening.current || gesturePreview.current)
+        return
+      const picked: MiningEditorSelection = {
+        shapeId,
+        element: face === undefined ? undefined : { kind: 'face', index: face }
+      }
+      draft.selectDraft(draftId, picked, 'mining')
+      setMiningSelection(null)
+      setMiningPanelDismissed(false)
+      setTool('mine')
+    },
+    onClearSelection: () => {
+      if (draft.previewOpen || previewOpening.current || gesturePreview.current) return
+      if (inMiningMode && !canLeaveMining()) return
+      if (selection.ids.length) selection.selectMany([])
+      if (activeDraft || selectedMining.length) {
+        selectMiningRows([])
+        if (!inMiningMode && miningTool) setTool('cursor')
+      }
+    },
+    onClearFace: () => draft.setEditorSelection({ shapeId: activeShape?.id ?? null }),
+    onHideDraft: () => {
+      if (inMiningMode && activeDraft) changeDraftVisibility(activeDraft.id, true)
+    },
+    onAddMenu: (point, canvas) => {
+      if (draft.previewOpen || previewOpening.current || gesturePreview.current) return
+      if (!inMiningMode || !activeDraft) setViewportMenu({ ...point, kind: 'add-job', canvas })
+      else if (canEditGeometry && draft.selectedId)
+        setViewportMenu({ ...point, kind: 'add-cube', draftId: draft.selectedId, canvas })
+    },
+    onShapeMenu: (point, shape, canvas) =>
+      setViewportMenu({
+        ...point,
+        kind: 'shape',
+        draftId: shape.draftId,
+        shapeId: shape.id,
+        canvas
+      }),
+    onHistory: (direction) => {
+      if (direction === 'undo') draft.undoGeometry()
+      else draft.redoGeometry()
+    },
+    runs:
+      showActiveDraft && !area && !draft.previewOpen && draft.result?.status === 'valid'
+        ? draft.result.unionRuns
+        : undefined,
+    boxPreview,
+    brushActive:
+      (showActiveDraft || !!boxEditor) &&
+      canEditGeometry &&
+      brushActive &&
+      (!boxEditor || draft.brush === 'eyedropper'),
+    chunkActive: showActiveDraft && chunkActive,
+    onAddChunks: addChunkShapes,
+    elementMode,
+    onElementModeChange: changeElementMode,
+    loopCutActive,
+    onLoopCutChange: setLoopCutActive,
+    cutLimit: loopCutLimit,
+    previewCut: (geometry, axis, cuts) => {
+      const cut = subdivideMiningCuboid(geometry, axis, cuts)
+      return cut && { mesh: cut, edges: miningMeshEdges(cut) }
+    },
+    previewTransform: (geometry, edit) => {
+      if (edit.kind !== 'extrude') {
+        const transformed = transformMiningGeometry(geometry, edit)
+        return transformed && transformed !== geometry ? miningSurface(transformed) : undefined
+      }
+      const preview = previewMiningExtrusion(
+        geometry,
+        { kind: 'face', index: edit.face },
+        edit.displacement
+      )
+      return preview && { mesh: preview, edges: miningMeshEdges(preview) }
+    },
+    onEdit: applyViewportEdit,
+    onStatusChange: setGestureStatus,
+    onPreviewOpenChange: onGesturePreviewChange
+  }
+  const loopAvailable =
+    activeShape && MINE_AXES.some((axis) => loopCutLimit(activeShape.geometry, axis) > 0)
+  const repairShape = (shape: MiningShape, repair: 'fill' | 'remove-wires'): void => {
+    if (shape.geometry.kind !== 'mesh' || !canEditGeometry || draft.previewOpen) return
+    if (repair === 'remove-wires' && !shape.geometry.faces.length) {
+      draft.deleteShape(shape.id)
+      return
+    }
+    const result =
+      repair === 'fill'
+        ? closeMiningBoundary(shape.geometry)
+        : removeLooseMiningWires(shape.geometry)
+    if (result.ok) draft.commitGeometry(shape.id, result.geometry)
+    else setGestureStatus(result.error)
+  }
   const viewportAppearance = useMemo(
     () => ({
       ...appearance,
@@ -437,7 +1155,10 @@ function Map({
     }),
     [appearance, workspaceView, manualMode, lookAtSky]
   )
-  useViewportToolShortcuts(workspaceView === 'viewport' && !manualMode && tool !== 'route', setTool)
+  useViewportToolShortcuts(
+    workspaceView === 'viewport' && !manualMode && tool !== 'route',
+    changeTool
+  )
   const controlledTurtle = world.computers.find((computer) => computer.id === manual.controlledId)
   useEffect(() => {
     if (!manualMode || !controlledTurtle) return
@@ -458,6 +1179,7 @@ function Map({
   )
 
   const showFps = appearance.settings.showFps && workspaceView === 'viewport'
+  const objectCursor = !manualMode && !inMiningMode && (tool === 'cursor' || tool === 'mine')
   const content = (
     <ViewportVisibilityContext.Provider value={viewportVisibility}>
       <ResizableWorldLayout
@@ -506,7 +1228,7 @@ function Map({
                 computers={visibleComputers}
                 selectedIds={selection.ids}
                 onSelect={(id) => {
-                  if (tool === 'cursor' && !manualMode) setSelectedId(id)
+                  if (objectCursor) setSelectedId(id)
                 }}
               />
               {routeIds.map((id) => {
@@ -554,7 +1276,7 @@ function Map({
               />
               <DeviceRectangleSelection
                 key={`${controlUserId}:${worldId}:${dimension}`}
-                enabled={tool === 'cursor' && workspaceView === 'viewport' && !manualMode}
+                enabled={objectCursor && workspaceView === 'viewport'}
                 computers={visibleComputers}
                 selectedIds={selection.ids}
                 onSelect={selection.selectMany}
@@ -562,7 +1284,7 @@ function Map({
               />
               <BlockHover
                 key={JSON.stringify(selectedBlockTypes)}
-                active={tool === 'cursor' && workspaceView === 'viewport' && !manualMode}
+                active={objectCursor && workspaceView === 'viewport'}
                 blocks={world.blocks}
                 computers={visibleComputers}
                 tooltip={blockTooltip}
@@ -570,9 +1292,38 @@ function Map({
               />
               <ChunkSelection
                 enabled={tool === 'chunk-select' && workspaceView === 'viewport' && !manualMode}
-                selected={chunks}
+                selected={legacyChunks}
                 onPaint={chooseChunk}
               />
+              <MiningViewport
+                enabled={draftViewportActive}
+                selection={
+                  miningActive && showActiveDraft ? activeDraft : { painted: [], keep: [] }
+                }
+                brush={draft.brush}
+                onPick={pickMiningBlock}
+                anchor={cubeAnchor}
+                draft={miningViewport}
+              />
+              {canEditGeometry && showActiveDraft && (
+                <MiningChunkSelection
+                  key={`${controlUserId}:${scope}:${draft.selectedId}:${chunkAnchorRevision}`}
+                  enabled={chunkActive && !draft.previewOpen}
+                  selected={chunks}
+                  onPaint={paintChunks}
+                  dimension={dimension}
+                />
+              )}
+              {miningActive && showActiveDraft && area && currentArea && (
+                <BlocksOverlay runs={area.pin.region.runs} />
+              )}
+              {draftViewportActive &&
+                jobRows.map((row) => {
+                  const region = row.visible && mining.regions.get(row.id)
+                  return region && 'runs' in region ? (
+                    <BlocksOverlay key={row.key} runs={region.runs} name={row.name} />
+                  ) : null
+                })}
               {turtles
                 .filter((computer) => !hiddenIds.includes(computer.id))
                 .map((computer) => (
@@ -583,7 +1334,7 @@ function Map({
                     renderedPositions={renderedTurtles}
                     live={world.status === 'live'}
                     selected={selection.ids.includes(computer.id)}
-                    interactive={tool === 'cursor' && !manualMode}
+                    interactive={objectCursor}
                     shadows={shadows}
                     onSelect={(modifiers) => selection.selectFromMap(computer.id, modifiers)}
                     onFocus={() => focusTurtle(computer)}
@@ -618,6 +1369,74 @@ function Map({
               <ViewportStatisticsSampler onChange={setStatistics} />
               {showFps && <ViewportFpsSampler label={fpsLabel} />}
             </Canvas>
+            {viewportMenu && (
+              <DropdownMenu.Root
+                open
+                onOpenChange={(open) => {
+                  if (!open) setViewportMenu(null)
+                }}
+              >
+                <DropdownMenu.Trigger
+                  className="mining-shape-menu-anchor"
+                  style={{ left: viewportMenu.x, top: viewportMenu.y }}
+                  aria-label={viewportMenuLabel}
+                  tabIndex={-1}
+                />
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    className="explorer-view-menu"
+                    aria-label={viewportMenuLabel}
+                    align="start"
+                    onCloseAutoFocus={(event) => {
+                      event.preventDefault()
+                      viewportMenu.canvas.focus({ preventScroll: true })
+                    }}
+                  >
+                    {viewportMenu.kind === 'add-job' ? (
+                      <DropdownMenu.Item
+                        className="explorer-view-option"
+                        onSelect={startMiningDraft}
+                      >
+                        <IconPlus size={18} aria-hidden="true" />
+                        Add Mining Job
+                      </DropdownMenu.Item>
+                    ) : viewportMenu.kind === 'add-cube' ? (
+                      <DropdownMenu.Item
+                        className="explorer-view-option"
+                        disabled={!canAddCube || viewportMenu.draftId !== draft.selectedId}
+                        onSelect={addCube}
+                      >
+                        <IconCubePlus size={18} aria-hidden="true" />
+                        Add Cube
+                      </DropdownMenu.Item>
+                    ) : (
+                      <>
+                        <DropdownMenu.Item
+                          className="explorer-view-option"
+                          disabled={!canDuplicate || viewportMenu.draftId !== draft.selectedId}
+                          onSelect={() => draft.duplicateShape(viewportMenu.shapeId)}
+                        >
+                          <IconCopy size={18} aria-hidden="true" />
+                          Duplicate
+                        </DropdownMenu.Item>
+                        {canEditGeometry && elementMode === 'cube' && (
+                          <DropdownMenu.Item
+                            className="explorer-view-option"
+                            disabled={
+                              draft.previewOpen || viewportMenu.draftId !== draft.selectedId
+                            }
+                            onSelect={() => draft.deleteShape(viewportMenu.shapeId)}
+                          >
+                            <IconTrash size={18} aria-hidden="true" />
+                            Remove Cube
+                          </DropdownMenu.Item>
+                        )}
+                      </>
+                    )}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+            )}
             {showFps && (
               <span ref={fpsLabel} className="viewport-fps">
                 — FPS
@@ -632,15 +1451,75 @@ function Map({
             />
             <ViewportOrientation
               onNavigate={navigate}
-              tool={tool}
+              tool={inMiningMode ? 'mine' : tool === 'mine' ? 'cursor' : tool}
               onToolChange={(next) => {
+                if (next === 'mine') {
+                  startMiningDraft()
+                  return
+                }
+                if (!changeTool(next)) return
                 manual.exit()
                 if (next === 'route' && manualTurtle)
                   setRouteIds((ids) =>
                     ids.includes(manualTurtle.id) ? ids : [...ids, manualTurtle.id]
                   )
-                setTool(next)
               }}
+              mining={
+                draftViewportActive
+                  ? {
+                      mode: draft.mode,
+                      canEnterMining,
+                      onModeChange: changeMode,
+                      display,
+                      onDisplayChange: setDisplay,
+                      elementMode,
+                      onElementModeChange: changeElementMode,
+                      onAddCube: canAddCube ? addCube : undefined,
+                      hasSelection: canTransformGeometry,
+                      onTransform: canUseTransform
+                        ? (tool) => setRequestedTool({ tool })
+                        : undefined,
+                      onExtrude:
+                        canUseTransform && faceTools
+                          ? () => setRequestedTool({ tool: 'extrude' })
+                          : undefined,
+                      onDuplicate:
+                        canDuplicate && activeShape
+                          ? () => draft.duplicateShape(activeShape.id)
+                          : undefined,
+                      onChunkSelect:
+                        canEditGeometry && showActiveDraft && !draft.previewOpen
+                          ? () => {
+                              setBrushActive(false)
+                              setChunkActive(!chunkActive)
+                            }
+                          : undefined,
+                      onAddChunks: canAddChunks ? addChunkShapes : undefined,
+                      onClearChunks: clearChunks,
+                      chunkActive,
+                      chunkCount: chunks.length,
+                      chunkError,
+                      onLoopCut:
+                        canEditGeometry && loopAvailable && (!draft.previewOpen || loopCutActive)
+                          ? () => {
+                              setBrushActive(false)
+                              setChunkActive(false)
+                              setLoopCutActive(!loopCutActive)
+                            }
+                          : undefined,
+                      loopCutActive,
+                      loopCutDisabledReason: loopAvailable
+                        ? undefined
+                        : 'Select a cuboid with an available grid cut.',
+                      onEyedropper:
+                        canEditGeometry && (boxEditor || (activeShape && !draft.previewOpen))
+                          ? () => chooseBrush('eyedropper')
+                          : undefined,
+                      eyedropperActive: brushActive && draft.brush === 'eyedropper',
+                      status: gestureStatus || elementHint
+                    }
+                  : undefined
+              }
               onManualControl={
                 manualTurtle
                   ? async () => {
@@ -651,8 +1530,7 @@ function Map({
                         try {
                           await routeHandles.current.get(id)?.stop()
                           if (selectedTurtleRef.current !== id) return
-                          setTool('cursor')
-                          manual.enter()
+                          if (changeTool('cursor')) manual.enter()
                         } catch (error) {
                           setHandoffError(
                             error instanceof Error
@@ -697,34 +1575,36 @@ function Map({
                 </button>
               </section>
             )}
-            {!manualMode && !manual.message && (tool === 'chunk-select' || chunks.length > 0) && (
-              <div className="chunk-selection-status">
-                <span role="status">
-                  {chunks.length} chunk{chunks.length === 1 ? '' : 's'} selected
-                </span>
-                {tool === 'chunk-select' && (
-                  <small>
-                    {chunks.length === MAX_SELECTED_CHUNKS
-                      ? 'Selection limit reached'
-                      : 'Left-drag to toggle · Shift-click to fill · Right-click for options'}
-                  </small>
-                )}
-                {tool === 'chunk-select' && chunkMessage && (
-                  <small role="alert">{chunkMessage}</small>
-                )}
-                {!!chunks.length && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setChunks([])
-                      setChunkMessage('')
-                    }}
-                  >
-                    Clear chunks
-                  </button>
-                )}
-              </div>
-            )}
+            {!manualMode &&
+              !manual.message &&
+              (tool === 'chunk-select' || legacyChunks.length > 0) && (
+                <div className="chunk-selection-status">
+                  <span role="status">
+                    {legacyChunks.length} chunk{legacyChunks.length === 1 ? '' : 's'} selected
+                  </span>
+                  {tool === 'chunk-select' && (
+                    <small>
+                      {legacyChunks.length === MAX_SELECTED_CHUNKS
+                        ? 'Selection limit reached'
+                        : 'Left-drag to toggle · Shift-click to fill · Right-click for options'}
+                    </small>
+                  )}
+                  {tool === 'chunk-select' && chunkMessage && (
+                    <small role="alert">{chunkMessage}</small>
+                  )}
+                  {!!legacyChunks.length && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLegacyChunks([])
+                        setChunkMessage('')
+                      }}
+                    >
+                      Clear chunks
+                    </button>
+                  )}
+                </div>
+              )}
           </ChunkContextMenu>
           <ViewportToolbar
             accountId={controlUserId}
@@ -771,6 +1651,222 @@ function Map({
           />
         </div>
         <DeviceExplorer
+          explorerSearch={{ value: explorerSearch, onChange: setExplorerSearch }}
+          mining={{
+            rows: miningRows,
+            selectedKeys: selectedMining.map(({ key }) => key),
+            selectedRemovableRows: selectedMining.filter(
+              ({ name, removable }) => removable && matchesExplorerName(name, explorerSearch)
+            ),
+            onChange: (keys, deviceIds) => {
+              const nextDraft = editableDraftId(keys)
+              const enterMining = !!nextDraft && keys.length === 1 && canEnterMining
+              if (
+                nextDraft !== draft.selectedId &&
+                (draft.previewOpen ||
+                  previewOpening.current ||
+                  gesturePreview.current ||
+                  (!nextDraft && inMiningMode && !canLeaveMining()))
+              )
+                return false
+              selection.selectMany(deviceIds)
+              selectMiningRows(keys, enterMining)
+              if (keys.length) {
+                manual.exit()
+                setMiningPanelDismissed(false)
+                setTool('mine')
+              } else if (!inMiningMode && miningTool) setTool('cursor')
+              return true
+            },
+            onRemove: removeMiningRows,
+            onToggleVisibility: (row) => {
+              if (row.kind === 'job') {
+                mining.toggleRegion(row.id)
+                return
+              }
+              changeDraftVisibility(row.id)
+            }
+          }}
+          miningIcon={miningIcon}
+          miningOpen={miningOpen}
+          miningNotice={
+            !miningOpen &&
+            mining.actionError && (
+              <p role="alert" style={{ whiteSpace: 'pre-line' }}>
+                {mining.actionError}
+              </p>
+            )
+          }
+          onMiningChange={(open) => {
+            manual.exit()
+            if (open) setTool('mine')
+            else if (!inMiningMode) changeTool('cursor')
+            setMiningPanelDismissed(!open)
+          }}
+          miningPanel={
+            miningOpen && (
+              <>
+                {area && visibleDraft ? (
+                  <section
+                    key={`area-${area.id}`}
+                    className="mining-draft"
+                    aria-label={`${area.kind === 'search' ? 'Search' : 'Quarry'} draft`}
+                  >
+                    <header>
+                      <strong>{area.kind === 'search' ? 'Search' : 'Quarry'}</strong>
+                    </header>
+                    <p>
+                      {worldName} · {dimension}
+                    </p>
+                    <div className="mining-actions">
+                      <button type="button" onClick={() => setArea(null)}>
+                        Back to Mine
+                      </button>
+                    </div>
+                    <small>
+                      {area.kind === 'search'
+                        ? 'Optional access corridors are reviewed separately after adding exact targets to Mine.'
+                        : 'Access tunnels are off for Quarry.'}
+                    </small>
+                    {!currentArea ? (
+                      <p role="status">
+                        The draft changed. Return to Mine and open the current region again.
+                      </p>
+                    ) : area.kind === 'search' ? (
+                      <MiningSearchPanel
+                        area={area.pin}
+                        previewOpen={draft.previewOpen}
+                        scope={scope}
+                        blocks={world.blocks}
+                        turtles={turtles}
+                        live={world.status === 'live'}
+                        draftTargets={area.reference.draft.painted}
+                        onTransfer={(painted, submitted) => {
+                          if (
+                            submitted.revision !== area.reference ||
+                            !draft.isCurrent(area.reference) ||
+                            previewOpening.current ||
+                            gesturePreview.current
+                          )
+                            return
+                          draft.setPainted(painted, area.reference)
+                          setArea(null)
+                        }}
+                      />
+                    ) : (
+                      <>
+                        <MiningExactArea area={area.pin} />
+                        <p>
+                          Quarry sweeps top-down. Natural and player-placed blocks of the same type
+                          are indistinguishable.
+                        </p>
+                        {(['include', 'exclude'] as const).map((rule) => (
+                          <MiningAreaTypes
+                            key={rule}
+                            label={
+                              rule === 'include' ? 'Additional allowed types' : 'Excluded types'
+                            }
+                            blocks={world.blocks}
+                            types={area.policy[rule]}
+                            onChange={(types) =>
+                              setArea({ ...area, policy: { ...area.policy, [rule]: types } })
+                            }
+                          />
+                        ))}
+                      </>
+                    )}
+                  </section>
+                ) : (
+                  (visibleDraft || draft.previewOpen) && (
+                    <MiningDraftPanel
+                      draft={draft}
+                      blocks={world.blocks}
+                      viewportTypes={selectedBlockTypes}
+                      viewportActive={miningActive}
+                      onAddCube={addCubePreview}
+                      onEditBox={stageBox}
+                      onFillHole={(shape) => repairShape(shape, 'fill')}
+                      onRemoveWires={(shape) => repairShape(shape, 'remove-wires')}
+                      boxEditor={boxEditor}
+                      brushActive={brushActive}
+                      onBrush={chooseBrush}
+                      area={pinnedArea}
+                      areaError={draft.areaError}
+                      onOpenArea={openExactArea}
+                      mineError={draft.mineError}
+                      onNewDraft={startMiningDraft}
+                    />
+                  )
+                )}
+                {batchAssignmentOpen ? (
+                  <MiningBatchAssignment
+                    key={viewportScope}
+                    drafts={batchDrafts}
+                    service={mining}
+                    blocks={world.blocks}
+                    turtles={turtles}
+                    live={world.status === 'live'}
+                    selectedId={selectedId}
+                    world={worldName}
+                    dimension={dimension}
+                    scope={scope}
+                    onSaved={(saved) => {
+                      draft.retireDrafts(saved.map(({ draft }) => draft))
+                      const jobsByDraft = new globalThis.Map(
+                        saved.map(({ draft, job }) => [
+                          `mining-draft:${draft.id}`,
+                          `mining-job:${job.id}`
+                        ])
+                      )
+                      setMiningSelection(
+                        (keys) => keys?.map((key) => jobsByDraft.get(key) ?? key) ?? keys
+                      )
+                    }}
+                  />
+                ) : (
+                  selectedDraftCount > 1 && (
+                    <p role="status">
+                      Select multiple visible mining areas to assign turtles together.
+                    </p>
+                  )
+                )}
+                {!visibleDraft && selectedDraftCount === 0 && miningActive && (
+                  <button type="button" onClick={startMiningDraft}>
+                    New mining job
+                  </button>
+                )}
+                <MiningJobsPanel
+                  key={area ? `jobs-${area.id}` : 'mine-jobs'}
+                  service={mining}
+                  selectedJobs={selectedJobs}
+                  draft={miningActive && visibleDraft ? reviewDraft : undefined}
+                  blocks={world.blocks}
+                  turtles={turtles}
+                  live={world.status === 'live'}
+                  selectedId={selectedId}
+                  world={worldName}
+                  dimension={dimension}
+                  scope={scope}
+                  isDraftCurrent={isReviewCurrent}
+                  onConfirmed={({ job, draft: submitted }) => {
+                    if (
+                      submitted &&
+                      reviewReference &&
+                      submitted.revision === reviewReference &&
+                      draft.isCurrent(reviewReference)
+                    ) {
+                      draft.retireDraft(reviewReference)
+                      setMiningSelection((keys) => [
+                        ...(keys ?? []).filter((key) => key !== `mining-draft:${submitted.id}`),
+                        `mining-job:${job.id}`
+                      ])
+                    }
+                    if (area) setArea(null)
+                  }}
+                />
+              </>
+            )
+          }
           ownerId={controlUserId}
           blocks={world.blocks}
           selectedBlockTypes={selectedBlockTypes}

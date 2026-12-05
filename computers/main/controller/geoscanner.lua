@@ -20,9 +20,9 @@ local function operation(scanner)
         scanner.getOperationCooldown and function() return scanner.getOperationCooldown("scanBlocks") end
 end
 
-local function radius_for(estimate, cap, fuel, budget)
+local function radius_for(estimate, cap, fuel, budget, minimum)
     if type(estimate) ~= "function" then return fuel == "unlimited" and cap or nil end
-    local low, high, best = 1, cap, nil
+    local low, high, best = minimum, cap, nil
     while low <= high do
         local radius = math.floor((low + high) / 2)
         local ok, cost = pcall(estimate, radius)
@@ -40,21 +40,23 @@ local function offset(value, radius)
     return type(value) == "number" and value == math.floor(value) and math.abs(value) <= radius
 end
 
-function geoscanner.new(configured_radius)
+function geoscanner.new(configured_radius, stationary)
     local cap = math.max(1, math.min(maximum_radius, math.floor(tonumber(configured_radius) or maximum_radius)))
     local last, next_attempt = nil, 0
     local cooling_until = 0
-    return function(origin, fuel, budget, now)
-        if last and math.max(math.abs(origin.x - last.x), math.abs(origin.y - last.y),
+    return function(origin, fuel, budget, now, minimum, guard)
+        minimum = minimum or 1
+        if not stationary and last and math.max(math.abs(origin.x - last.x), math.abs(origin.y - last.y),
             math.abs(origin.z - last.z)) < math.max(4, last.radius) then return nil end
+        if minimum > cap then return nil, nil, "range" end
         if now < next_attempt then
-            return nil, cooling_until > now and next_attempt - now or nil
+            return nil, (stationary or cooling_until > now) and next_attempt - now or nil
         end
         next_attempt = now + 2000
         local ok, scanner = pcall(equipped_scanner)
-        if not ok or not scanner then return nil end
+        if not ok or not scanner then return nil, nil, "missing" end
         local readable, scan, estimate, cooldown = pcall(operation, scanner)
-        if not readable or type(scan) ~= "function" then return nil end
+        if not readable or type(scan) ~= "function" then return nil, nil, "unsupported" end
         if type(cooldown) == "function" then
             local checked, remaining = pcall(cooldown)
             if checked and type(remaining) == "number" and remaining > 0 then
@@ -63,15 +65,17 @@ function geoscanner.new(configured_radius)
                 return nil, next_attempt - now
             end
         end
-        local radius = radius_for(estimate, cap, fuel, budget)
-        if not radius then return nil end
+        local radius = radius_for(estimate, cap, fuel, budget, minimum)
+        if not radius then return nil, nil, "fuel" end
+        local stopped = guard and guard()
+        if stopped then return nil, nil, stopped end
         local scanned, blocks, reason = pcall(scan, radius)
         if not scanned or type(blocks) ~= "table" then
             if tostring(reason or blocks):lower():find("cooldown", 1, true) then
                 cooling_until = next_attempt
                 return nil, next_attempt - now
             end
-            return nil
+            return nil, nil, "error"
         end
 
         -- The scanner iterates across the volume, starting at its far corner.
@@ -79,21 +83,24 @@ function geoscanner.new(configured_radius)
         local by_distance, seen, occupancy = {}, {}, {}
         local complete, origin_found = true, false
         local side = radius * 2 + 1
-        for _, block in ipairs(blocks) do
+        for index, block in ipairs(blocks) do
+            if stationary and index > side ^ 3 then break end
             if type(block) ~= "table" or block.notOnShip
                 or not offset(block.x, radius) or not offset(block.y, radius) or not offset(block.z, radius)
                 or type(block.name) ~= "string" then
                 complete = false
-            elseif not air[block.name] then
+            elseif stationary or not air[block.name] then
                 local dx, dy, dz = block.x, block.y, block.z
                 if dx == 0 and dy == 0 and dz == 0 then
                     origin_found = true -- Exclude the turtle's own cell from the obstacle mask.
                 else
-                    local index = ((dx + radius) * side + dy + radius) * side + dz + radius
-                    if not seen[index] then
-                        seen[index] = true
-                        local byte = math.floor(index / 8) + 1
-                        occupancy[byte] = (occupancy[byte] or 0) + 2 ^ (index % 8)
+                    local voxel = ((dx + radius) * side + dy + radius) * side + dz + radius
+                    if not seen[voxel] then
+                        seen[voxel] = true
+                        if not stationary then
+                            local byte = math.floor(voxel / 8) + 1
+                            occupancy[byte] = (occupancy[byte] or 0) + 2 ^ (voxel % 8)
+                        end
                         local x, y, z = origin.x + dx, origin.y + dy, origin.z + dz
                         if math.abs(x) <= 30000000 and math.abs(z) <= 30000000 and y >= -64 and y <= 320
                             and #block.name <= 100 and block.name:match("^[a-z0-9_.%-]+:[a-z0-9_./%-]+$") then
@@ -114,7 +121,7 @@ function geoscanner.new(configured_radius)
         last = { x = center.x, y = center.y, z = center.z, radius = radius }
         cooling_until = next_attempt
         local snapshot = { center = center, radius = radius, rows = rows }
-        if complete and origin_found then
+        if not stationary and complete and origin_found then
             local encoded = {}
             for i = 1, math.ceil(side ^ 3 / 8) do
                 encoded[i] = string.format("%02x", occupancy[i] or 0)

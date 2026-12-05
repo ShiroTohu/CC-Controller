@@ -17,7 +17,11 @@ local writes = 0
 local credential_writes = 0
 local credential_file = { device_id = 7, credential = "test-device-secret", server_url = "http://localhost:8000" }
 fs = {
-    exists = function(path) assert(path == "position.json" or path == "credentials.json"); return true end,
+    exists = function(path)
+        if path:match("^/%.controller%-mine%-") then return false end
+        assert(path == "position.json" or path == "credentials.json")
+        return true
+    end,
     open = function(path, mode)
         assert(path == "position.json" or path == "credentials.json")
         return {
@@ -134,6 +138,7 @@ equal(logger.offset, 0)
 
 -- Cooperative scheduler simulates CC's network/heartbeat coroutines, including
 -- a dropped connection followed by re-registration with the latest position.
+os.pullEvent = function() return coroutine.yield() end
 sleep = function(seconds) now = now + seconds * 1000; coroutine.yield() end
 parallel = {
     waitForAny = function(...)

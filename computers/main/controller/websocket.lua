@@ -15,6 +15,8 @@ local geo_retry_at = 0
 local server_exploration = false
 local program_handler, program_status, equip_handler
 local manual_handler
+local mine_tick, mine_state
+local stationary_scan_handler
 local program_results, program_order = {}, {}
 local connection_generation = 0
 function network.connection_token() return registered and connection_generation or nil end
@@ -23,6 +25,8 @@ function network.set_program_handler(handler, status, equip)
     program_handler, program_status, equip_handler = handler, status, equip
 end
 function network.set_manual_handler(handler) manual_handler = handler end
+function network.set_mining_handlers(tick, state) mine_tick, mine_state = tick, state end
+function network.set_stationary_scan_handler(handler) stationary_scan_handler = handler end
 
 function network.connected() return registered and not network.enrollment_required end
 function network.set_server_exploration(active)
@@ -270,6 +274,7 @@ function network.run()
                 local last_refill = os.epoch("utc")
                 local blocked = {}
                 local equip_revision, equipping = 0, false
+                local mine_enabled, last_mine_tick, mine_active = false, 0, false
                 local function report_items(data)
                     if equipping then return end
                     local revision = equip_revision
@@ -317,6 +322,9 @@ function network.run()
                     data.program_control = program_handler and 1 or nil
                     data.update_control = program_handler and 1 or nil
                     data.manual_control = manual_handler and 1 or nil
+                    data.mining_control = mine_tick and 1 or nil
+                    data.stationary_scan = stationary_scan_handler and 1 or nil
+                    data.stationary_scan_runs = stationary_scan_handler and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1
                     data.file_edit = filesystem.editor and 1 or nil
@@ -329,11 +337,8 @@ function network.run()
                         while true do
                             local event, target, reason, code = os.pullEvent()
                             if target == url and event == "websocket_message" then
-                                -- A manual handler yields for the independent action worker.
-                                -- CC does not replay socket events that arrive while that
-                                -- coroutine waits for controller_manual_done. Heartbeat ACKs
-                                -- must therefore be observed independently, without queueing
-                                -- or replaying any movement commands.
+                                -- Manual and scanner handlers can yield to the action worker.
+                                -- CC does not replay notices missed by that coroutine.
                                 local decoded, message = pcall(textutils.unserializeJSON, reason)
                                 if decoded and type(message) == "table" and observe_notice(message) then
                                     error("Server requested connection backoff", 0)
@@ -360,6 +365,7 @@ function network.run()
                                     if type(message.limits) == "table" then
                                         block_rate = tonumber(message.limits.blocks_per_minute) or 300
                                         log_rate = tonumber(message.limits.logs_per_minute) or 120
+                                        mine_enabled = message.limits.mining == 1
                                     end
                                 elseif message.message == "file_read" then
                                     if registered then
@@ -394,6 +400,27 @@ function network.run()
                                                 dirty = false
                                             else dirty = true end
                                             send("manual_result", result)
+                                        end
+                                    end
+                                elseif message.message == "stationary_scan" then
+                                    local command = message.data
+                                    if registered and stationary_scan_handler and type(command) == "table"
+                                        and type(command.request_id) == "string" and #command.request_id == 32
+                                        and command.request_id:match("^[a-f0-9]+$") then
+                                        local result = stationary_scan_handler(command)
+                                        send("stationary_scan_result", result)
+                                    end
+                                elseif message.message == "mine_state" then
+                                    if registered and mine_state and type(message.data) == "table" then
+                                        mine_active = message.data.active == true
+                                        mine_state(message.data)
+                                    end
+                                elseif message.message == "mine_probe" then
+                                    if registered and mine_enabled and mine_tick and type(message.data) == "table" then
+                                        local snapshot = mine_tick()
+                                        if snapshot then
+                                            snapshot.probe = message.data.id
+                                            send("mine_tick", snapshot)
                                         end
                                     end
                                 elseif message.message == "program_control" then
@@ -472,6 +499,12 @@ function network.run()
                                     last_heartbeat = now
                                 end
                                 if dirty and now >= math.max(blocked.position or 0, blocked.frame or 0) then send("position", position); dirty = false end
+                                if mine_enabled and mine_tick and now >= math.max(blocked.mine_tick or 0, blocked.frame or 0)
+                                    and now - last_mine_tick >= (mine_active and 500 or 1500) then
+                                    local mine = mine_tick()
+                                    if mine then send("mine_tick", mine) end
+                                    last_mine_tick = now
+                                end
                                 for _ = 1, 5 do
                                     if log_tokens < 1 or not logger.pending[1] or now < math.max(blocked.log or 0, blocked.frame or 0) then break end
                                     local entry = logger.pending[1]
