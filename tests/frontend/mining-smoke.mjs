@@ -1609,26 +1609,28 @@ try {
   await wait(`${btn("Animate mining hatches")}.getAttribute('aria-pressed') === 'false'`);
   await click("Animate mining hatches");
   // Toggle once per visited chunk and add an inclusive rectangle from the last anchor.
-  const openChunkMenu = async () => {
-    await evaluate(`${btn("Chunk Select")}.focus()`);
-    await key("Enter", "Enter");
-  };
-  await openChunkMenu();
-  await menuItem("Select chunks");
+  const chunkActions = `document.querySelector('[role="group"][aria-label="Chunk preview actions"]')`;
+  await click("Chunk Select");
   await text("Drag to toggle");
+  assert.equal(await evaluate(`${btn("Chunk Select")}.getAttribute('aria-pressed')`), "true");
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Chunk selection actions"]') === null`), true);
+  assert.ok(await evaluate(`(() => {
+    const group = ${chunkActions};
+    return group.parentElement.lastElementChild === group &&
+      group.getBoundingClientRect().top > group.previousElementSibling.getBoundingClientRect().bottom &&
+      [...group.querySelectorAll('button')].every(button => button.disabled);
+  })()`));
   await brush([-20, 0, -18]);
   await text("1 chunk · Preview");
   await brush([-20, 0, -18]);
   await text("0 chunks · Preview");
   await brush([5, 0, -18], [5, 0, -18], 8);
   await text("3 chunks · Preview");
-  await openChunkMenu();
-  await menuItem("Clear chunk preview");
+  await click("Clear chunk preview", chunkActions);
   await text("0 chunks · Preview");
   await brush([5, 0, -18], [5, 0, -18], 8);
   await text("1 chunk · Preview");
-  await openChunkMenu();
-  await menuItem("Clear chunk preview");
+  await click("Clear chunk preview", chunkActions);
   await text("0 chunks · Preview");
   await brush([-20, 0, -18], [5, 0, -18]);
   await text("3 chunks · Preview");
@@ -1638,9 +1640,17 @@ try {
   await text("7 chunks · Preview");
   await text("Painted blocks (0)");
   await text("Kept blocks (0)");
-  await openChunkMenu();
-  await menuItem("Clear chunk preview");
+  await click("Clear chunk preview", chunkActions);
   await text("0 chunks · Preview");
+  await brush([-20, 0, -18], [-4, 0, -18]);
+  await text("2 chunks · Preview");
+  await click("Add Chunks as Shapes", chunkActions);
+  await text("Shapes (2)");
+  await wait(`!${chunkActions}`);
+  await evaluate(`${canvas}.focus()`);
+  await key("z", "KeyZ", 2);
+  await text("Shapes (1)");
+  await click("Chunk Select");
   await brush([-20, 0, -18], [-4, 0, -18]);
   await text("2 chunks · Preview");
   await key("Enter", "Enter");
@@ -2003,7 +2013,7 @@ try {
   await text("Running");
   await text("Paused · Not started");
 
-  // Both focus gestures should frame the hovered cube, even when it starts off-center.
+  // Both focus gestures should frame the hovered shape in either selection mode.
   await evaluate(`(() => {
     const store = ${storedDrafts};
     store.drafts = [{
@@ -2017,11 +2027,13 @@ try {
     sessionStorage.setItem('mining-jobs', '[]');
   })()`);
   const shapeHover = `${canvas}.hasAttribute('data-mining-face-hover')`;
-  for (const gesture of ["double-click", "numpad"]) {
+  for (const [selectionMode, gesture] of [
+    ["cube", "double-click"], ["cube", "numpad"], ["face", "double-click"], ["face", "numpad"],
+  ]) {
     await loadPage("Page.reload");
     await clickDraft("Focus area");
     await mode("mining");
-    await selectElement("cube");
+    await selectElement(selectionMode);
     await movePointer([0, 0, 0]);
     await wait(`!${shapeHover}`);
     const point = await movePointer([19, 0, -8]);
@@ -2036,6 +2048,7 @@ try {
     }
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
     await wait(`!${shapeHover}`);
+    await evaluate(`new Promise(resolve => setTimeout(resolve, 900))`, true);
     const center = await screen([0, 0, 0]);
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: center.x + 60, y: center.y });
     await wait(shapeHover);

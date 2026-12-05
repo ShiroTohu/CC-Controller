@@ -4,6 +4,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
   IconArrowsMove,
   IconBoxMultiple,
+  IconBrush,
   IconCubePlus,
   IconDimensions,
   IconLineDashed,
@@ -229,60 +230,16 @@ export function MiningEditTools({
               </button>
             </ExplorerTooltip>
           )}
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                aria-label="Chunk Select"
-                title="Chunk Select — paint chunks to add as shapes"
-                aria-pressed={!!controls.chunkActive}
-                disabled={!controls.onChunkSelect}
-              >
-                <IconGridDots aria-hidden="true" />
-              </button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Portal>
-              <DropdownMenu.Content
-                className="explorer-view-menu"
-                aria-label="Chunk selection actions"
-                side="right"
-              >
-                <DropdownMenu.Item
-                  className="explorer-view-option"
-                  onSelect={controls.onChunkSelect}
-                >
-                  {controls.chunkActive ? 'Stop selecting chunks' : 'Select chunks'}
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className="explorer-view-option"
-                  disabled={!controls.onAddChunks}
-                  onSelect={controls.onAddChunks}
-                >
-                  Add Chunks as Shapes
-                </DropdownMenu.Item>
-                <DropdownMenu.Item
-                  className="explorer-view-option"
-                  disabled={!controls.chunkCount}
-                  onSelect={controls.onClearChunks}
-                >
-                  Clear chunk preview
-                </DropdownMenu.Item>
-              </DropdownMenu.Content>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Root>
-          {(controls.chunkActive || !!controls.chunkCount) && (
-            <small className="viewport-chunk-status" role="status">
-              {controls.chunkCount ?? 0} {controls.chunkCount === 1 ? 'chunk' : 'chunks'} · Preview
-              {controls.chunkActive &&
-                ' · Drag to toggle · Shift-drag to fill · Enter to add as shapes'}
-              {controls.chunkError && (
-                <>
-                  <br />
-                  {controls.chunkError}
-                </>
-              )}
-            </small>
-          )}
+          <button
+            type="button"
+            aria-label="Chunk Select"
+            title="Chunk Select — paint chunks to add as shapes"
+            aria-pressed={!!controls.chunkActive}
+            disabled={!controls.onChunkSelect}
+            onClick={controls.onChunkSelect}
+          >
+            <IconGridDots aria-hidden="true" />
+          </button>
         </>
       )}
       {controls?.status && (
@@ -290,6 +247,52 @@ export function MiningEditTools({
           {controls.status}
         </small>
       )}
+    </div>
+  )
+}
+
+export function MiningChunkActions({
+  mode,
+  chunkActive,
+  chunkCount = 0,
+  chunkError,
+  onAddChunks,
+  onClearChunks
+}: MiningViewportControls): React.JSX.Element | null {
+  if (mode !== 'mining' || (!chunkActive && !chunkCount)) return null
+  return (
+    <div className="viewport-chunk-actions" role="group" aria-label="Chunk preview actions">
+      <button
+        type="button"
+        className="viewport-chunk-accept"
+        aria-label="Add Chunks as Shapes"
+        aria-keyshortcuts={chunkActive ? 'Enter' : undefined}
+        title={chunkActive ? 'Add Chunks as Shapes (Enter)' : 'Add Chunks as Shapes'}
+        disabled={!onAddChunks}
+        onClick={onAddChunks}
+      >
+        <IconCheck aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="viewport-chunk-clear"
+        aria-label="Clear chunk preview"
+        title="Clear chunk preview"
+        disabled={!chunkCount || !onClearChunks}
+        onClick={onClearChunks}
+      >
+        <IconBrush aria-hidden="true" />
+      </button>
+      <small className="viewport-chunk-status" role="status">
+        {chunkCount} {chunkCount === 1 ? 'chunk' : 'chunks'} · Preview
+        {chunkActive && ' · Drag to toggle · Shift-drag to fill · Enter to add as shapes'}
+        {chunkError && (
+          <>
+            <br />
+            {chunkError}
+          </>
+        )}
+      </small>
     </div>
   )
 }

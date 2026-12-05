@@ -13,7 +13,7 @@ import type { CameraNavigationRequest } from '../lib/cameraNavigation'
 import type { ViewportTool } from '../lib/chunkSelection'
 import { bindingLabel, getBinding } from '../lib/keybinds'
 import { useKeybinds } from '../hooks/useKeybinds'
-import { MiningEditTools, MiningModeControl } from './MiningViewportControls'
+import { MiningChunkActions, MiningEditTools, MiningModeControl } from './MiningViewportControls'
 import type { MiningViewportControls } from './MiningViewportControls'
 
 /** Camera navigation on the right; reserved editing tools on the left. */
@@ -277,6 +277,7 @@ export function ViewportIconMenu({
           </button>
         </div>
       )}
+      {miningControls && <MiningChunkActions {...miningControls} />}
     </div>
   )
 }

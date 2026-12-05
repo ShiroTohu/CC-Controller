@@ -1848,6 +1848,27 @@ button.turtle-file-row {
 .viewport-mining-tools button:disabled {
   opacity: 0.45;
 }
+.viewport-chunk-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5.6px;
+  margin-top: 10px;
+  position: relative;
+}
+.viewport-icon-menu .viewport-chunk-accept {
+  color: var(--success);
+  border-color: var(--success);
+}
+.viewport-icon-menu .viewport-chunk-clear {
+  color: var(--error);
+  border-color: var(--error);
+}
+.viewport-chunk-actions button:disabled {
+  opacity: 0.45;
+}
+.viewport-chunk-actions button:not(:disabled) {
+  cursor: pointer;
+}
 .viewport-mining-status,
 .viewport-chunk-status {
   position: absolute;
@@ -1860,11 +1881,6 @@ button.turtle-file-row {
   background: var(--overlay-bg);
   border-radius: 4px;
   pointer-events: none;
-}
-.viewport-chunk-status {
-  top: calc(100% + 4px);
-  bottom: auto;
-  left: 0;
 }
 .mining-shape-menu-anchor {
   position: fixed;

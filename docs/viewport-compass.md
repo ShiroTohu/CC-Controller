@@ -58,9 +58,9 @@ together to stay inside it rather than overlapping the explorer or logs.
 
 A **separate toolbar** sits at the viewport's left edge, 10 px below the toolbar.
 **Cursor** is the default in Object Mode. **Mine** starts a mining area. In
-Mining Mode, **Chunk Select** paints whole chunks into a preview; press **Enter**
-or choose **Add Chunks as Shapes** to add the preview to the draft as editable
-shapes.
+Mining Mode, **Chunk Select** toggles the chunk brush. Use the green checkmark
+at the bottom of the toolbar or press **Enter** to add the preview as editable
+shapes. The red brush clears the preview.
 
 Selecting one turtle adds a **Manual control** gamepad button at the bottom of
 the left toolbar. It safely pauses exploration, uses an angled orthographic
@@ -78,8 +78,8 @@ unchanged. Escape, window blur, capture loss, and tool/workspace/scope changes c
 an unfinished rectangle without committing selection.
 
 **Double-click** a visible block or turtle to center and zoom the camera.
-In Mining Mode with **Cube Select** active, double-click a mining shape or
-visible job region to fit it in the viewport. In either mode, **Numpad `.`**
+In Mining Mode, double-click a mining shape or visible job region to smoothly
+fit it in the viewport in either **Cube Select** or **Face Select**. **Numpad `.`**
 does the same thing for the hovered target. With no target under the pointer,
 it frames the current device selection. Both camera projections are supported.
 
