@@ -17,6 +17,7 @@ package.loaded["controller/turtle"] = {
         set_program_handler = function(handler, status, equip_handler)
             remote, state, equip = handler, status, equip_handler
         end,
+        set_manual_handler = function() end,
         run = function() while true do coroutine.yield() end end },
 }
 package.loaded["controller/server_exploration"] = { run = function(stop, _, set_home)

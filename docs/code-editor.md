@@ -28,8 +28,9 @@ Kanagawa theme. Tab leaves the editor rather than trapping keyboard focus.
   clears them. Copy out anything you want to keep first.
 - Signed-out visitors can use the local editor after dismissing login; this does
   not open a private world stream or expose a previous account's draft.
-- A full-height **Files** panel opens on the workspace's left, below the toolbar
-  and all the way to the bottom, alongside the logs and footer. Drag its right
+- A **Files** panel opens on the workspace's left, below the toolbar
+  and alongside the logs, stopping above the full-width footer. Its resize handle
+  also stops above the footer, on desktop and mobile. Drag its right
   divider to resize; keyboard Left/Right arrows also work (Shift for larger
   steps). Double-click the divider or press Home to reset. Width is kept during
   view switches and clamped on smaller windows to leave space for the editor.

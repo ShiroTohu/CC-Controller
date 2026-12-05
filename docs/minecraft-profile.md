@@ -7,7 +7,9 @@ username.
 
 The face and **website username** form one continuous button, including the gap
 between them. Click anywhere on it (or focus it and press Enter) to
-open the same **Minecraft appearance** menu:
+open the account menu, which contains only **Account settings** and **Log out**.
+Choose **Account settings**, then expand **Minecraft appearance**, the section
+directly below **Account**:
 
 1. Enter a Java Edition Minecraft username or UUID (with or without UUID hyphens).
 2. Press **Update skin** to resolve the identity, download its skin, and save the
@@ -17,10 +19,14 @@ open the same **Minecraft appearance** menu:
    This preference is saved to your account without downloading another skin.
 4. **Use Steve** clears the stored Minecraft identity and skin, without changing
     your login or the hat preference. It does not modify your real Minecraft skin.
-5. The theme-red **Log out** action ends your website session and returns to Login, clearing private
+The top-right menu's theme-red **Log out** action ends your website session and returns to Login, clearing private
    world data and editor drafts/previews. The button prevents duplicate requests
    while pending. A failed logout reports an error and keeps the current session
-   and draft intact so you can retry. Account settings still offer logout too.
+    and draft intact so you can retry. Account settings still offer logout too.
+
+Appearance changes update the toolbar face immediately without reopening the
+menu. Separate profile instances synchronize only for the current account;
+late responses cannot update another account's face.
 
 Escape returns focus to the grouped account button. Clicking outside
 closes it without moving focus back to the toolbar.

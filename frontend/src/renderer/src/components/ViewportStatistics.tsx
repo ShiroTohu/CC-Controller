@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import type { RefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { countViewportGeometry } from '../lib/viewportStatistics'
 import type { ViewportStatistics } from '../lib/viewportStatistics'
@@ -27,6 +28,28 @@ export function ViewportStatisticsSampler({
       previous.current = next
       onChange(next)
     }
+  })
+  return null
+}
+
+export function ViewportFpsSampler({ label }: { label: RefObject<HTMLSpanElement | null> }): null {
+  const sample = useRef({ startedAt: -1, frames: 0 })
+  useFrame(({ clock }) => {
+    const current = sample.current
+    const now = clock.elapsedTime
+    if (current.startedAt < 0) {
+      current.startedAt = now
+      return
+    }
+    current.frames++
+    const elapsed = now - current.startedAt
+    if (elapsed < 0.5) return
+
+    // Update the overlay without rerendering the map.
+    const text = `${Math.round(current.frames / elapsed)} FPS`
+    if (label.current && label.current.textContent !== text) label.current.textContent = text
+    current.startedAt = now
+    current.frames = 0
   })
   return null
 }

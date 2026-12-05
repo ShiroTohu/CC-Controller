@@ -45,6 +45,10 @@ orbit target, and apparent scale at the target plane, including after zoom/pan.
 Resizing preserves the orthographic vertical framing. Scroll zoom, canvas orbit,
 gizmo/numpad views, and turtle focus continue to work in both projections.
 
+Orthographic depth extends on both sides of the camera eye so orbiting from an
+axis view does not cut the grid at the eye plane. Block inspection and chunk
+picking use that same depth range. Perspective retains its positive near plane.
+
 Tab enters the strip, Up/Down moves between slots,
 and Home/End focuses the first/last slot. Enter on Zoom zooms in; Shift+Enter zooms
 out. Shift+Up/Down also zooms when Zoom is focused, and Shift+arrow keys pan when
@@ -55,8 +59,53 @@ together to stay inside it rather than overlapping the explorer or logs.
 A **separate toolbar** sits at the viewport's left edge, 10 px below the toolbar.
 Its tools are **Cursor / Chunk select / Mine / Scale / Add cube**, using pointer-2, grid-3x3,
 box-off, dimensions, and cube-plus icons. **Add cube** is a provisional label.
-Cursor is the default highlighted tool; the others remain placeholders,
-not mining commands or scaling actions. This toolbar is **1.4× larger**:
+Cursor is the default highlighted tool. **Chunk select** highlights the hovered
+16×16 chunk on the sea-level **XZ grid plane**. Hold the **left mouse button**
+and drag to toggle chunks: selected chunks become unselected and vice versa.
+Each chunk toggles only once per held stroke, even when retracing it. A new stroke
+can toggle it again. Fast strokes fill intervening chunks rather than leaving gaps.
+Touch-drag uses the same toggle brush.
+**Shift-click** fills the inclusive rectangle from the last brushed chunk to the
+clicked chunk, adding rather than toggling its contents. Rectangles keep their
+anchor while Shift remains in use, and are limited to 4,096 chunks. Clearing the
+selection resets the anchor.
+Selected squares have themed translucent fills and outlines, aligned to the
+existing `16n − 0.5` grid edges, including negative coordinates. **Clear chunks**
+clears this region selection without changing the selected devices. Painting ends
+on release, pointer cancellation/capture loss, window blur, or a tool/workspace
+change. **Right-click** opens a themed menu containing disabled **Search** and
+**Quarry** placeholders. These never issue jobs or commands. RMB during MMB
+navigation still cancels navigation without opening the menu.
+
+Chunk selection is local and memory-only, survives switching tools/workspaces,
+and resets on account/world/dimension changes. It is limited to 4,096 chunks.
+Only intersections within the existing view distance are selectable; an edge-on
+grid produces no hover/click target. Blender navigation and the camera toolbar
+continue to work, but map-body/name-tag turtle selection and block hover inspection
+are suspended while Chunk select is active. Explorer device selection still works.
+This does not issue mining commands, change terrain, or move turtles.
+Mine, Scale, and Add cube remain placeholders.
+
+Selecting one turtle adds a **Manual control** gamepad button at the bottom of
+the left toolbar. It safely pauses exploration, uses an angled orthographic
+follow camera, and enables held W/S/A/D, Space and Shift movement after idle is
+confirmed. See [Manual control](manual-control.md) for prerequisites and safety.
+
+In Cursor mode, **left-drag a rectangle** to select turtles whose projected centres
+fall inside it. An ordinary rectangle replaces device selection; **Shift-drag**
+adds to it. An empty rectangle clears selection unless Shift is held. Selection
+is centre-based (including occluded turtles), limited to the camera frustum, and
+does not include explorer-only computers without a rendered model. The rectangle
+uses the active theme and never issues device commands. A 5px drag threshold keeps
+ordinary clicks and double-clicks intact; middle-button and touch navigation remain
+unchanged. Escape, window blur, capture loss, and tool/workspace/scope changes cancel
+an unfinished rectangle without committing selection.
+
+In Cursor mode, **double-click a block** to smoothly center and zoom the camera
+onto its cell. Faded/filtered blocks and empty space do not request focus; turtle
+double-click behavior is unchanged. Both camera projections are supported.
+
+This toolbar is **1.4× larger**:
 44.8 px buttons with 28 px icons. It has no
 shared background or border; each button retains its own surface. It scales down
 independently if needed to fit a short viewport. The original right-hand group is

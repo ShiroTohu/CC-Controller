@@ -6,6 +6,8 @@ import { ViewportMenus } from './ViewportMenus'
 import type { ViewportMenuProps } from './ViewportMenus'
 import type { WorkspaceView } from '../lib/workspace'
 import { ExplorerTooltip } from './ExplorerTooltip'
+import { useKeybinds } from '../hooks/useKeybinds'
+import { bindingLabel, getBinding } from '../lib/keybinds'
 
 /** File/Edit/View on the left, optional tools, and the account face on the right. */
 export function ViewportToolbar({
@@ -25,6 +27,7 @@ export function ViewportToolbar({
   onLogout?: () => void
 }): React.JSX.Element {
   const [workspace, setWorkspace] = useState<WorkspaceView>('viewport')
+  useKeybinds()
   return (
     <div
       className="viewport-toolbar"
@@ -44,10 +47,12 @@ export function ViewportToolbar({
         type="single"
         className="viewport-workspace-switch"
         aria-label="Workspace view"
-        aria-keyshortcuts="Control+PageUp Control+PageDown"
+        aria-keyshortcuts={['workspace.previous', 'workspace.next']
+          .map((id) => bindingLabel(getBinding(id)).replaceAll(' ', '').replace('Ctrl', 'Control'))
+          .join(' ')}
         value={workspaceView ?? workspace}
         onValueChange={(value) => {
-          if (value === 'viewport' || value === 'code-editor') {
+          if (value === 'viewport' || value === 'code-editor' || value === 'log-manager') {
             setWorkspace(value)
             onWorkspaceViewChange?.(value)
           }
@@ -61,6 +66,11 @@ export function ViewportToolbar({
         <ExplorerTooltip label="Show in active viewport" side="bottom">
           <ToggleGroup.Item value="code-editor" data-workspace-view="code-editor">
             Code editor
+          </ToggleGroup.Item>
+        </ExplorerTooltip>
+        <ExplorerTooltip label="Show in active viewport" side="bottom">
+          <ToggleGroup.Item value="log-manager" data-workspace-view="log-manager">
+            Log manager
           </ToggleGroup.Item>
         </ExplorerTooltip>
       </ToggleGroup.Root>

@@ -1,5 +1,22 @@
 # Device explorer
 
+## World animation timing
+
+World settings includes **Turtle animation → Tick speed (ticks/second)**,
+defaulting to **20**. Owners/admins can save a value between 1 and 1000; it is
+persisted per world and shared with its viewers. Lower values render slower
+movement/turns; higher values render faster. This is a visual TPS setting, not
+Minecraft's random-tick-speed gamerule and not a command-rate control.
+
+Translation and rotation use frame-rate-independent, critically damped smoothing
+with an eight-tick nominal step (400ms at 20 TPS). New telemetry retargets from
+the current rendered pose and velocity rather than resetting an animation.
+Manual follow uses that same rendered position, so the camera and turtle do not
+chase different targets. Offline snapshots, jumps over 64 blocks, and resumed-tab
+backlogs snap to authoritative state instead of replaying old movement. Logical
+coordinates, device commands, acknowledgement limits and map observations are
+unchanged. Existing worlds receive 20 TPS through an additive migration.
+
 The right-side panel contains a **React Arborist** file-explorer-style **Devices**
 tree instead of the former turtle cards. It lists **enrolled turtles and other
 ComputerCraft computers already supplied by the scoped live stream**. It does not
@@ -13,6 +30,64 @@ Devices
 ```
 
 ## Selection and diagnostics
+
+The explorer view menu offers **Tree view** (private folders) and **By type**
+(collapsible **Turtles** and **Computers** groups, each sorted by device ID).
+Switching views preserves selection and search without changing folder membership.
+Drag-and-drop folder moves are only available in Tree view. Creating a folder
+returns to Tree view automatically.
+
+In the viewport, **C** selects the chunk selector and **B** selects the regular
+cursor. These shortcuts do not run while typing, opening menus/dialogs, manually
+controlling a turtle, or viewing the editor/log manager.
+
+Cursor-mode left-drag selects a screen-space rectangle of turtles in the viewport;
+Shift-drag adds them to the existing selection. Explorer selection and group controls
+reflect the result immediately. Other computers remain selectable through the tree.
+
+A fixed 38px vertical icon rail runs down the left of only the lower turtle
+preview/diagnostics pane, without
+a resize handle. **World** replaces the lower viewer with world settings, and **Filter**
+opens the block-type filter. These share a group; the **Turtle** cube sits below a gap in its own group
+and focuses the selected-device diagnostics. The device list above stays full-width;
+the rail stays the same width on mobile.
+
+World settings currently provides a background color using React Aria Components:
+a keyboard-accessible saturation/brightness area, hue slider, and labeled hex field.
+**Use theme color** is enabled by default and follows theme changes. Disable it
+to choose a custom hex color for the viewport background and fog. The custom color
+survives pane/workspace switches in the current session, and resets when changing
+account, world, or dimension. The bottom world selector still switches worlds.
+
+**Worlds & servers → Create world** opens a name field with Create/Cancel actions.
+Organisation owners/admins can create a world; members see the action disabled.
+Successful creation selects the new world in `minecraft:overworld`, and retains
+the existing world list. Errors preserve the draft name. This creates a controller
+world entry, not a Minecraft save or server.
+
+An optional **Minecraft server address** (`hostname[:port]`, default port 25565)
+can be entered during creation or edited by owners/admins in World settings.
+World rows and the selected-world button show its Java server-list icon, with a
+cube placeholder when no icon is available. Queries are server-side, bounded to
+three seconds, cached for five minutes, and restricted to public IP addresses
+(including DNS results); LAN/loopback servers currently use the placeholder.
+No external icon service is used. Existing maps are preserved by an additive
+database migration. DNS SRV discovery and IPv6 address literals are not supported.
+
+The block filter lists known block types and counts from the currently streamed
+world/dimension. Its rows use the explorer's alternating theme colors, hover,
+selection accent, and keyboard-focus outline. It includes terrain outside the viewport.
+Search narrows only the
+list. With no checked types, all blocks stay fully opaque and inspectable. Once
+any types are checked, other types render at 10% opacity and are ignored by block
+picking, allowing inspection of selected blocks behind them. **Show all blocks**
+clears the filter. Selection survives pane/workspace changes but is session-only
+and resets across accounts, worlds, and dimensions. New observations update the
+list; selected types with no remaining observations stay listed with count zero.
+
+The **Sort** button offers **Most blocks first** (the default), **Fewest blocks first**,
+**Name A–Z**, and **Name Z–A**. Count ties use alphabetical order. Sorting and
+search never change selection or viewport opacity; live count updates reorder the list.
 
 After sign-in, profile/skin requests run independently and the stream sends an
 early device list before the terrain snapshot. The explorer is usable for
@@ -400,3 +475,22 @@ React Arborist and its required React DnD peers are frontend dependencies. After
 updating this checkout, local development needs `yarn install` in `frontend/`;
 Docker users must rebuild the frontend image (`docker compose up -d --build frontend`).
 No turtle controller update or database migration is needed for this UI change.
+## Delete a turtle
+
+Right-click a turtle row and choose **Delete turtle**, or use the red **Delete
+turtle** button in its diagnostics panel. Both open the same confirmation dialog.
+Deleting disconnects the turtle and removes its controller record, credentials,
+planner state, logs and folder membership. Saved map blocks and the physical
+Minecraft turtle are preserved. A deleted turtle needs fresh enrollment to reconnect.
+The action is shown for the owner; the API enforces management permissions and
+the current world/dimension. Failed requests remain in the dialog for retry.
+
+GPS hosts have the same red **Delete GPS host** action in their row menu and
+diagnostics panel. Removing a host clears only that host's enrollment and layout
+metadata; other hosts and map blocks remain. Its local GPS broadcaster may keep
+running after removal: stop the host program on the computer to turn it off.
+GPS rows use red as a readiness warning, not a permanent group color. With a live
+connection, four online hosts per managed setup, and confirmed configuration,
+the GPS group and host rows use normal explorer styling. Missing/offline hosts,
+unconfirmed changes or a lost live connection restore the warning. This indicates
+controller readiness; `gps locate` in Minecraft still verifies the radio fix.

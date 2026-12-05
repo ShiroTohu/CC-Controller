@@ -90,6 +90,7 @@ try {
     await wait(`document.querySelector('.world-layout').clientWidth===${width}`)
     await checkShell()
     assert.ok(await evaluate(`(()=>{const r=document.querySelector('[role="dialog"]').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight})()`), 'Login modal fits desktop and mobile')
+    assert.ok(await evaluate(`(()=>{const row=document.querySelector('.login-tools-row'),buttons=row.querySelectorAll('.auth-tools-toggle'),left=buttons[0].getBoundingClientRect(),right=buttons[1].getBoundingClientRect();return Math.abs(left.top-right.top)<1 && right.left>=left.right && right.right<=row.getBoundingClientRect().right+1})()`),'Server connection sits to the right of Account tools on desktop and mobile')
   }
   for (const mode of ['both','oidc']) {
     await command('Page.navigate', {url:`${web}/tests/signed-out-workspace.html?mode=${mode}`})

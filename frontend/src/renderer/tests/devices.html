@@ -10,6 +10,7 @@
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { DeviceExplorer } from '../src/components/DeviceExplorer'
+      import { DeviceRectangleSelection } from '../src/components/DeviceRectangleSelection'
       import { TurtleLogPanel } from '../src/components/TurtleLogPanel'
       import { ResizableWorldLayout } from '../src/components/ResizableWorldLayout'
       import { ViewportToolbar } from '../src/components/ViewportToolbar'
@@ -17,9 +18,14 @@
       import { WorldCamera } from '../src/components/Map'
       import { Turtle } from '../src/components/Turtle'
       import { WorldEnvironment, WorldGrid } from '../src/components/WorldGrid'
+      import { TerrainBlocks } from '../src/components/Block'
+      import { createBlockPicker } from '../src/lib/blockPicking'
+      import { PerspectiveCamera, Vector2 } from 'three'
       import { useDeviceSelection } from '../src/hooks/useDeviceSelection'
       import '../src/assets/app.css'
       window.programRequests = []
+      window.positionRequests = []
+      window.positionReplies = []
       window.folderRequests = []
       window.enrollmentRequests = []
       window.enrollmentReplies = []
@@ -28,6 +34,22 @@
       let folderStore = JSON.parse(sessionStorage.getItem('cc-folder-test-store') || '{}')
       const originalFetch = window.fetch
       window.fetch = (url, options) => {
+        if (String(url).includes('/manual?')) {
+          const body = JSON.parse(options.body)
+          window.positionRequests.push(body)
+          if (body.action === 'calibrate')
+            return new Promise((resolve) =>
+              window.positionReplies.push((status = 'ok', code = 200) =>
+                resolve(Response.json({ status, session_id: body.session_id }, { status: code }))
+              )
+            )
+          return Promise.resolve(
+            Response.json({
+              status: body.action === 'begin' ? 'ready' : 'released',
+              session_id: 'a'.repeat(32)
+            })
+          )
+        }
         if (String(url).includes('/computers/program-batch?')) {
           window.programBatchRequests.push({ url, body: JSON.parse(options.body) })
           return new Promise((resolve) =>
@@ -61,14 +83,19 @@
           )
         if (String(url).includes('/explorer/folders/move?')) {
           const parsed = new URL(url, location.origin)
-          const key = parsed.searchParams.get('world_id') + ':' + parsed.searchParams.get('dimension')
+          const key =
+            parsed.searchParams.get('world_id') + ':' + parsed.searchParams.get('dimension')
           const body = JSON.parse(options.body)
           window.folderRequests.push({ url, method: options.method, body })
-          if (window.failFolderMove) return Promise.resolve(Response.json({ detail: 'Test move failure' }, { status: 503 }))
+          if (window.failFolderMove)
+            return Promise.resolve(Response.json({ detail: 'Test move failure' }, { status: 503 }))
           const folders = folderStore[key] || []
-          folderStore[key] = folders.map(folder => ({ ...folder,
-            computer_ids: [...(folder.computer_ids || []).filter(id => !body.computer_ids.includes(id)),
-              ...(folder.id === body.folder_id ? body.computer_ids : [])]
+          folderStore[key] = folders.map((folder) => ({
+            ...folder,
+            computer_ids: [
+              ...(folder.computer_ids || []).filter((id) => !body.computer_ids.includes(id)),
+              ...(folder.id === body.folder_id ? body.computer_ids : [])
+            ]
           }))
           sessionStorage.setItem('cc-folder-test-store', JSON.stringify(folderStore))
           return Promise.resolve(Response.json(folderStore[key]))
@@ -85,7 +112,10 @@
               new Response(JSON.stringify({ detail: 'Folder not found' }), { status: 404 })
             )
           if (options.method === 'DELETE') {
-            if (folder.computer_ids?.length) return Promise.resolve(Response.json({ detail: 'Move devices out first' }, { status: 409 }))
+            if (folder.computer_ids?.length)
+              return Promise.resolve(
+                Response.json({ detail: 'Move devices out first' }, { status: 409 })
+              )
             folderStore[key] = folders.filter((item) => item.id !== id)
             sessionStorage.setItem('cc-folder-test-store', JSON.stringify(folderStore))
             return Promise.resolve(new Response(null, { status: 204 }))
@@ -193,6 +223,11 @@
         const [status, setStatus] = React.useState('live')
         const [accountOpen, setAccountOpen] = React.useState(false)
         const [controlAllowed, setControlAllowed] = React.useState(true)
+        const [backgroundColor, setBackgroundColor] = React.useState(null)
+        const [blocks, setBlocks] = React.useState([])
+        const [selectedBlockTypes, setSelectedBlockTypes] = React.useState([])
+        const [rectangleEnabled, setRectangleEnabled] = React.useState(true)
+        const deviceRectangle = React.useRef(null)
         const selection = useDeviceSelection(computers)
         const selectedId = selection.singleId
         const onSelect = selection.selectOne
@@ -204,6 +239,15 @@
           setFocus({ ...window.deviceFocusPoint, request: Date.now() })
         }
         window.deviceFixture = {
+          setRectangleEnabled,
+          setBlocks,
+          selectedBlockTypes,
+          pickFilterBlock: () => {
+            const camera = new PerspectiveCamera(60, 1, 0.1, 100)
+            camera.position.set(300, 63, 310)
+            camera.lookAt(300, 63, 300)
+            return createBlockPicker()(window.deviceScene, camera, new Vector2())
+          },
           setComputers,
           setStatus,
           onSelect,
@@ -221,6 +265,13 @@
               Canvas,
               { camera: { position: [50, 113, 50] }, dpr: 1, gl: { antialias: false } },
               React.createElement('ambientLight', { intensity: 1 }),
+              React.createElement(DeviceRectangleSelection, {
+                enabled: rectangleEnabled,
+                computers,
+                selectedIds: selection.ids,
+                onSelect: selection.selectMany,
+                rectangle: deviceRectangle
+              }),
               ...computers
                 .filter((c) => c.type === 'turtle')
                 .map((computer) =>
@@ -239,9 +290,16 @@
                 view: null
               }),
               React.createElement(CameraProbe),
-              React.createElement(WorldEnvironment),
-              React.createElement(WorldGrid)
+              React.createElement(WorldEnvironment, { backgroundColor }),
+              React.createElement(WorldGrid),
+              React.createElement(TerrainBlocks, { blocks, selectedTypes: selectedBlockTypes })
             ),
+            React.createElement('div', {
+              ref: deviceRectangle,
+              className: 'viewport-selection-rectangle',
+              'aria-hidden': true,
+              hidden: true
+            }),
             React.createElement(ViewportToolbar, {
               accountId: 1,
               accountUsername: 'Tester',
@@ -264,6 +322,11 @@
             )
           ),
           React.createElement(DeviceExplorer, {
+            blocks,
+            selectedBlockTypes,
+            onBlockTypesChange: setSelectedBlockTypes,
+            backgroundColor,
+            onBackgroundColorChange: setBackgroundColor,
             computers,
             status,
             selectedId,

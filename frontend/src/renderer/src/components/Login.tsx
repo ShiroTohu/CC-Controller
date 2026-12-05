@@ -6,6 +6,8 @@ import type { Account, LoginOptions } from '../lib/api'
 import { useAuthRequest } from '../hooks/useAuthRequest'
 import { AuthField } from './AuthField'
 import { AccountTools } from './AccountTools'
+import { ServerConnection } from './ServerConnection'
+import { getApiServer } from '../lib/apiServer'
 
 export function Login({
   options,
@@ -16,6 +18,7 @@ export function Login({
 }): React.JSX.Element {
   const request = useAuthRequest()
   const [tools, setTools] = useState(false)
+  const [connecting, setConnecting] = useState(false)
   const form = useRef<HTMLFormElement>(null)
   const clearPassword = (): void => {
     const password = form.current?.elements.namedItem('password') as HTMLInputElement | null
@@ -38,7 +41,7 @@ export function Login({
           className="auth-form"
           onSubmit={(event) => {
             event.preventDefault()
-            if (request.pending || options.setup_required) return
+            if (request.pending || connecting || options.setup_required) return
             const data = new FormData(event.currentTarget)
             const username = String(data.get('username') || '')
               .trim()
@@ -48,6 +51,17 @@ export function Login({
             void request.run(async () => {
               if (!username || !password) throw new Error('Enter a username and password')
               const account = await api<Account>('/auth/login', 'POST', { username, password })
+              if (getApiServer()) {
+                try {
+                  const verified = await api<Account>('/auth/me')
+                  if (verified.id !== account.id || verified.username !== account.username)
+                    throw new Error('Session mismatch')
+                } catch {
+                  throw new Error(
+                    'Login cookies were not accepted. The API may need SECURE_COOKIES=true and COOKIE_SAMESITE=none; your browser must allow cookies for this API server.'
+                  )
+                }
+              }
               if (request.active()) onLogin(account)
             })
           }}
@@ -58,7 +72,7 @@ export function Login({
             autoComplete="username"
             maxLength={64}
             required
-            disabled={request.pending || options.setup_required}
+            disabled={request.pending || connecting || options.setup_required}
           />
           <AuthField
             name="password"
@@ -67,10 +81,13 @@ export function Login({
             autoComplete="current-password"
             maxLength={256}
             required
-            disabled={request.pending || options.setup_required}
+            disabled={request.pending || connecting || options.setup_required}
           />
           <Form.Submit asChild>
-            <button className="auth-primary" disabled={request.pending || options.setup_required}>
+            <button
+              className="auth-primary"
+              disabled={request.pending || connecting || options.setup_required}
+            >
               {request.pending ? 'Logging in…' : 'Log in'}
             </button>
           </Form.Submit>
@@ -86,7 +103,7 @@ export function Login({
           <button
             type="button"
             className="auth-sso"
-            disabled={request.pending || options.setup_required}
+            disabled={request.pending || connecting || options.setup_required}
             onClick={() => {
               clearPassword()
               void request.run(async () => {
@@ -107,22 +124,32 @@ export function Login({
           {request.error}
         </p>
       )}
-      {!options.setup_required && (
-        <Collapsible.Root
-          open={tools}
-          onOpenChange={(open) => {
-            clearPassword()
-            setTools(open)
-          }}
-        >
-          <Collapsible.Trigger className="auth-tools-toggle" disabled={request.pending}>
-            {tools ? 'Close account tools' : 'Account tools'}
-          </Collapsible.Trigger>
-          <Collapsible.Content>
-            <AccountTools options={options} />
-          </Collapsible.Content>
-        </Collapsible.Root>
-      )}
+      <div className="login-tools-row">
+        {!options.setup_required && (
+          <Collapsible.Root
+            open={tools}
+            onOpenChange={(open) => {
+              clearPassword()
+              setTools(open)
+            }}
+          >
+            <Collapsible.Trigger
+              className="auth-tools-toggle"
+              disabled={request.pending || connecting}
+            >
+              {tools ? 'Close account tools' : 'Account tools'}
+            </Collapsible.Trigger>
+            <Collapsible.Content>
+              <AccountTools options={options} />
+            </Collapsible.Content>
+          </Collapsible.Root>
+        )}
+        <ServerConnection
+          disabled={request.pending}
+          onPendingChange={setConnecting}
+          onOpen={clearPassword}
+        />
+      </div>
     </section>
   )
 }

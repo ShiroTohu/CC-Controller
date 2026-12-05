@@ -25,6 +25,33 @@ export function terrainMaterialName(name: string): string {
   return name === 'bubble_column' ? 'water' : name
 }
 
+const isFoliage = (name: string): boolean => /(?:^|[:_])leaves$/.test(name)
+
+// These materials are visually open even in color mode or when a pack omits
+// the texture (or supplies an opaque image). Authored alpha takes precedence.
+function fallbackOpacity(name: string): number {
+  const id = name.slice(name.indexOf(':') + 1)
+  if (id === 'water') return 0.55
+  if (isFoliage(id)) return 0.65
+  if (/(?:^|_)glass(?:_pane)?$/.test(id)) return 0.38
+  if (['ice', 'frosted_ice', 'honey_block', 'slime_block'].includes(id)) return 0.65
+  return 1
+}
+
+export function terrainCastsShadow(name: string, opacity: number): boolean {
+  // Atlas cutouts are handled by the depth shader. Transparent volumes and
+  // color-only foliage should not become solid blockers in the shadow map.
+  return opacity === 1 && (fallbackOpacity(name) === 1 || isFoliage(name))
+}
+
+export function terrainBlocksSkylight(name: string): boolean {
+  return (
+    fallbackOpacity(terrainMaterialName(name)) === 1 &&
+    !crossPlant(name) &&
+    !/(?:^|[:_])(?:torch|lantern)$/.test(name)
+  )
+}
+
 const renderIndexes = new WeakMap<Map<string, TerrainChunk>, BlockIndex>()
 function neighborKeys(id: string) {
   const [x, y, z] = id.split(',').map(Number)
@@ -98,16 +125,18 @@ export function terrainChunks(blocks: BlockData[], previous = new Map<string, Te
 export function meshTerrain(
   chunk: TerrainChunk,
   options?: {
-    tileForFace: (block: BlockData, axis: number, sign: number) => number
+    tileForFace?: (block: BlockData, axis: number, sign: number) => number
     tileForTexture?: (name: string) => number | undefined
     transparentTiles?: ReadonlySet<number>
     blendedTiles?: ReadonlySet<number>
+    skylightAt?: (x: number, y: number, z: number) => number
   }
 ) {
   const tileForFace = options?.tileForFace
   const tileForTexture = options?.tileForTexture
   const transparentTiles = options?.transparentTiles
   const blendedTiles = options?.blendedTiles
+  const skylightAt = options?.skylightAt
   const occupied = new Map<string, BlockData>()
   for (const group of [chunk.blocks, ...chunk.neighbors])
     for (const block of group) occupied.set(key(block.x, block.y, block.z), block)
@@ -120,6 +149,7 @@ export function meshTerrain(
       layer: number
       cells: (string | undefined)[]
       tiles?: Uint16Array
+      skylight?: Uint8Array
     }
   >()
   const plants: { block: BlockData; model: CrossPlant }[] = []
@@ -136,15 +166,22 @@ export function meshTerrain(
         const neighbor = [...xyz]
         neighbor[axis] += sign
         const adjacent = occupied.get(key(neighbor[0], neighbor[1], neighbor[2]))
-        let adjacentTile: number | undefined
-        if (adjacent && !crossPlant(adjacent.name)) {
-          if (!transparentTiles?.size) continue
-          adjacentTile = tileForFace?.(adjacent, axis, -sign) ?? 0
-          if (!transparentTiles.has(adjacentTile)) continue
-        }
-        // Identical transparent faces share no seam.
         const tile = tileForFace?.(block, axis, sign) ?? 0
-        if (tile === adjacentTile) continue
+        if (adjacent && !crossPlant(adjacent.name)) {
+          const adjacentMaterial = terrainMaterialName(adjacent.name)
+          const adjacentTile = tileForFace?.(adjacent, axis, -sign) ?? 0
+          const translucentVolume = fallbackOpacity(adjacentMaterial) < 1
+          if (!translucentVolume && !transparentTiles?.has(adjacentTile)) continue
+          // Water and glass connect with their own kind. Leaf faces remain
+          // behind one another so the cutouts show the foliage inside.
+          if (
+            material === adjacentMaterial &&
+            tile === adjacentTile &&
+            !isFoliage(material) &&
+            (translucentVolume || blendedTiles?.has(tile))
+          )
+            continue
+        }
         const layer = xyz[axis] - origin[axis]
         const id = `${axis}:${sign}:${layer}`
         let plane = planes.get(id)
@@ -154,7 +191,8 @@ export function meshTerrain(
             sign,
             layer,
             cells: new Array(size * size),
-            tiles: tileForFace && new Uint16Array(size * size)
+            tiles: tileForFace && new Uint16Array(size * size),
+            skylight: skylightAt && new Uint8Array(size * size)
           }
           planes.set(id, plane)
         }
@@ -163,6 +201,9 @@ export function meshTerrain(
         const index = (xyz[v] - origin[v]) * size + xyz[u] - origin[u]
         plane.cells[index] = material
         if (plane.tiles) plane.tiles[index] = tile
+        if (plane.skylight && skylightAt) {
+          plane.skylight[index] = skylightAt(neighbor[0], neighbor[1], neighbor[2])
+        }
       }
   }
   const positions: number[] = [],
@@ -170,17 +211,22 @@ export function meshTerrain(
     opaqueIndices: number[] = [],
     blendedIndices: number[] = [],
     materials: string[] = [],
+    opacities: number[] = [],
     blockUV: number[] = [],
-    blockTile: number[] = []
-  for (const { axis, sign, layer, cells, tiles } of planes.values()) {
+    blockTile: number[] = [],
+    skylightLevels: number[] = []
+  for (const { axis, sign, layer, cells, tiles, skylight } of planes.values()) {
     const u = (axis + 1) % 3,
       v = (axis + 2) % 3
     for (let y = 0; y < size; y++)
       for (let x = 0; x < size; x++) {
         const name = cells[y * size + x]
         if (name === undefined) continue
-        const tile = tiles?.[y * size + x]
-        const matches = (index: number): boolean => cells[index] === name && tiles?.[index] === tile
+        const index = y * size + x
+        const tile = tiles?.[index]
+        const light = skylight?.[index]
+        const matches = (index: number): boolean =>
+          cells[index] === name && tiles?.[index] === tile && skylight?.[index] === light
         let width = 1,
           height = 1
         while (x + width < size && matches(y * size + x + width)) width++
@@ -222,10 +268,14 @@ export function meshTerrain(
             blockTile.push(tile)
           }
         }
-        const indices =
-          tile !== undefined && blendedTiles?.has(tile) ? blendedIndices : opaqueIndices
+        const opacity =
+          tile !== undefined && transparentTiles?.has(tile) ? 1 : fallbackOpacity(name)
+        const blended = opacity < 1 || (tile !== undefined && blendedTiles?.has(tile))
+        const indices = blended ? blendedIndices : opaqueIndices
         indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
         materials.push(name)
+        opacities.push(opacity)
+        if (light !== undefined) skylightLevels.push(light)
       }
   }
   for (const {
@@ -243,6 +293,7 @@ export function meshTerrain(
     const halfWidth = tile ? 0.45 : model.halfWidth
     const height = tile ? 1 : model.height
     const indices = blendedTiles?.has(tile) ? blendedIndices : opaqueIndices
+    const light = skylightAt?.(x, y, z)
     for (const diagonal of [1, -1]) {
       const base = positions.length / 3
       for (const [side, top] of plantCorners) {
@@ -261,6 +312,8 @@ export function meshTerrain(
       indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
       indices.push(base + 2, base + 1, base, base + 3, base + 2, base)
       materials.push(name)
+      opacities.push(1)
+      if (light !== undefined) skylightLevels.push(light)
     }
   }
   const indices = new Uint32Array(opaqueIndices.length + blendedIndices.length)
@@ -272,6 +325,8 @@ export function meshTerrain(
     indices,
     blendedIndexStart: opaqueIndices.length,
     materials,
+    opacities,
+    skylightLevels,
     blockUV: new Float32Array(blockUV),
     blockTile: new Float32Array(blockTile)
   }

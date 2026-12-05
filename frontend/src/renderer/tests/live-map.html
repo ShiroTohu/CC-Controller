@@ -10,6 +10,7 @@
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { Canvas, useThree } from '@react-three/fiber'
+      import { OrbitControls } from '@react-three/drei'
       import { TerrainBlocks } from '../src/components/Block'
       import { BlockHover } from '../src/components/BlockHover'
       import { ViewportStatisticsSampler } from '../src/components/ViewportStatistics'
@@ -20,6 +21,22 @@
       const h = React.createElement
       const versioned = new URLSearchParams(location.search).has('versioned')
       const center = { x: 0, y: 3, z: 0 }
+      window.testMeshedChunks = []
+      const BrowserWorker = window.Worker
+      window.Worker = class extends BrowserWorker {
+        postMessage(message, transfer) {
+          if (message.chunk) {
+            this.addEventListener(
+              'message',
+              () => {
+                window.testMeshedChunks.push(message.chunk.key)
+              },
+              { once: true }
+            )
+          }
+          super.postMessage(message, transfer)
+        }
+      }
       const blocks = Array.from({ length: 50000 }, (_, i) => ({
         x: (i % 224) - 112,
         y: 62,
@@ -34,13 +51,13 @@
         y: 3,
         z: 0,
         revision: 'shared:1',
-        blocks: Array.from({ length: 256 }, (_, i) => ({
+        blocks: Array.from({ length: x === 0 ? 256 : 4096 }, (_, i) => ({
           x: x * 16 + (i % 16),
-          y: 62,
-          z: Math.floor(i / 16),
-          name: 'stone',
+          y: x === 0 ? 62 : 48 + Math.floor(i / 256),
+          z: Math.floor(i / 16) % 16,
+          name: (i + Math.floor(i / 16) + Math.floor(i / 256)) % 2 ? 'stone' : 'dirt',
           direction: null
-        }))
+        })).filter((block) => x === 0 || block.name === 'stone')
       }))
       if (versioned) {
         const originalFetch = window.fetch.bind(window)
@@ -55,6 +72,9 @@
           }
           if (path.endsWith('/blocks/chunks')) {
             const { chunks } = JSON.parse(init.body)
+            if (chunks.some((request) => request.x === 20)) {
+              await new Promise((resolve) => setTimeout(resolve, 500))
+            }
             return Response.json({
               chunks: sections.filter((section) =>
                 chunks.some(
@@ -114,6 +134,7 @@
       function Probe() {
         const scene = useThree((state) => state.scene)
         window.testScene = scene
+        window.testCamera = useThree((state) => state.camera)
         return null
       }
       function Fixture() {
@@ -132,6 +153,7 @@
               { camera: { position: [40, 100, 40] }, dpr: 0.5, gl: { antialias: false } },
               h('ambientLight', { intensity: 1 }),
               h(TerrainBlocks, { blocks: world.blocks, caveShading: versioned }),
+              versioned && h(OrbitControls, { makeDefault: true }),
               h(BlockHover, { blocks: world.blocks, computers: world.computers, tooltip }),
               h(ViewportStatisticsSampler, { onChange: setStats }),
               h(Probe)

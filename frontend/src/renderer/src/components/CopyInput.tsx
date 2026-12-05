@@ -54,6 +54,7 @@ export function CopyInput({
       <span className="copy-input-shell">
         <input
           id={id}
+          aria-label={label}
           ref={inputRef}
           value={value}
           readOnly

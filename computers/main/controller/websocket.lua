@@ -14,6 +14,7 @@ local geo_scan
 local geo_retry_at = 0
 local server_exploration = false
 local program_handler, program_status, equip_handler
+local manual_handler
 local program_results, program_order = {}, {}
 local connection_generation = 0
 function network.connection_token() return registered and connection_generation or nil end
@@ -21,6 +22,7 @@ function network.connection_token() return registered and connection_generation 
 function network.set_program_handler(handler, status, equip)
     program_handler, program_status, equip_handler = handler, status, equip
 end
+function network.set_manual_handler(handler) manual_handler = handler end
 
 function network.connected() return registered and not network.enrollment_required end
 function network.set_server_exploration(active)
@@ -204,6 +206,7 @@ local function telemetry_position()
     if turtle and turtle.getFuelLevel then position.fuel = turtle.getFuelLevel() end
     position.game_time = os.time("ingame")
     if program_status then position.program_status = program_status() end
+    position.update_available = logger.update_available
     return position
 end
 
@@ -258,7 +261,7 @@ function network.run()
         else
             logger.status = "Connecting"
             local url = config.server_url:gsub("^http", "ws"):gsub("/$", "") .. "/computer/ws"
-            local ok, connection = pcall(http.websocket, url, { Authorization = "Bearer " .. credentials.credential })
+            local ok, connection, connect_error = pcall(http.websocket, url, { Authorization = "Bearer " .. credentials.credential })
             if ok and connection then
                 socket = connection
                 local last_ack, last_heartbeat = os.epoch("utc"), 0
@@ -276,19 +279,72 @@ function network.run()
                     data.inventory, data.equipped = inventory_snapshot(), equipped
                     data.equipment_locks = equipment.locks()
                 end
-                local success = pcall(function()
+                local last_error, last_error_at
+                local function observe_notice(message)
+                    local now = os.epoch("utc")
+                    if message.message == "heartbeat" then
+                        last_ack, logger.last_ack = now, now
+                    elseif message.message == "throttled" then
+                        local info = type(message.data) == "table" and message.data or {}
+                        local kind = type(info.kind) == "string" and info.kind or "frame"
+                        local wait = math.max(1, math.min(3600, tonumber(info.retry_after) or 60))
+                        local previous = blocked[kind] or 0
+                        blocked[kind] = math.max(previous, now + wait * 1000)
+                        if now >= previous then
+                            local limit = type(info.limit) == "string" and "; " .. info.limit:sub(1, 60) or ""
+                            logger.log("warning", "Upload limited (" .. kind .. limit .. "); backing off " .. wait .. "s", true)
+                        end
+                        if kind == "manual_result" or kind == "heartbeat" then
+                            blocked.position = math.max(blocked.position or 0, now + wait * 1000)
+                        end
+                        if kind == "connection" then delay = wait; return true end
+                    elseif message.message == "error" then
+                        local reason = type(message.data) == "table" and message.data.message or "No rejection reason supplied"
+                        reason = tostring(reason):gsub("[%c]", " "):sub(1, 180)
+                        if reason ~= last_error or not last_error_at or now - last_error_at >= 1000 then
+                            logger.log("warning", "Server rejected a packet: " .. reason, true)
+                            last_error, last_error_at = reason, now
+                        end
+                    end
+                    return false
+                end
+                local success, failure = pcall(function()
                     local data = telemetry_position()
                     report_items(data)
                     data.equipment_equip = equip_handler and equipment.can_equip() or nil
                     data.label = os.getComputerLabel() or ("Turtle " .. os.getComputerID())
                     data.type = "turtle"
                     data.program_control = program_handler and 1 or nil
+                    data.update_control = program_handler and 1 or nil
+                    data.manual_control = manual_handler and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1
                     data.file_edit = filesystem.editor and 1 or nil
                     local edit_file
                     send("register", data)
                     parallel.waitForAny(function()
+                        -- receive() can return nil without exposing the close reason.
+                        -- Observe the event first so its server code/reason is retained,
+                        -- including when the receiver is waiting for a turtle action.
+                        while true do
+                            local event, target, reason, code = os.pullEvent()
+                            if target == url and event == "websocket_message" then
+                                -- A manual handler yields for the independent action worker.
+                                -- CC does not replay socket events that arrive while that
+                                -- coroutine waits for controller_manual_done. Heartbeat ACKs
+                                -- must therefore be observed independently, without queueing
+                                -- or replaying any movement commands.
+                                local decoded, message = pcall(textutils.unserializeJSON, reason)
+                                if decoded and type(message) == "table" and observe_notice(message) then
+                                    error("Server requested connection backoff", 0)
+                                end
+                            elseif target == url and (event == "websocket_closed" or event == "websocket_failure") then
+                                error("WebSocket " .. (event == "websocket_closed" and "closed" or "failed")
+                                    .. (code and " (code " .. tostring(code) .. ")" or "")
+                                    .. ": " .. tostring(reason or "No close reason supplied"), 0)
+                            end
+                        end
+                    end, function()
                         while true do
                             local raw = socket.receive()
                             if not raw then error("Connection closed", 0) end
@@ -326,6 +382,20 @@ function network.run()
                                             send("directory_result", result, { unicode_strings = true })
                                         end
                                     end
+                                elseif message.message == "manual_control" then
+                                    if registered and manual_handler then
+                                        local result = manual_handler(message.data)
+                                        if result then
+                                            local now = os.epoch("utc")
+                                            -- Publish completed actions without waiting for the
+                                            -- quarter-second background telemetry tick.
+                                            if now >= math.max(blocked.position or 0, blocked.frame or 0) then
+                                                send("position", telemetry_position())
+                                                dirty = false
+                                            else dirty = true end
+                                            send("manual_result", result)
+                                        end
+                                    end
                                 elseif message.message == "program_control" then
                                     local command = message.data
                                     if type(command) == "table" and type(command.request_id) == "string"
@@ -350,13 +420,14 @@ function network.run()
                                                     status = handled and result or "error"
                                                 end
                                                 local now = os.epoch("utc")
-                                                if status == "accepted" and now >= (blocked.position or 0) then
+                                                if status == "accepted" and now >= math.max(blocked.position or 0, blocked.frame or 0) then
                                                     local position = telemetry_position()
                                                     report_items(position)
                                                     send("position", position)
                                                 end
-                                            elseif registered and program_handler and command.program == "explorer"
-                                                and (command.action == "start" or command.action == "pause") then
+                                            elseif registered and program_handler and ((command.program == "explorer"
+                                                and (command.action == "start" or command.action == "pause"))
+                                                or (command.program == "controller" and command.action == "update")) then
                                                 local handled, result = pcall(program_handler, command.action)
                                                 local allowed = { accepted=true, already_running=true, pausing=true, idle=true, busy=true }
                                                 status = handled and allowed[result] and result or "error"
@@ -369,20 +440,15 @@ function network.run()
                                         dirty = true
                                     end
                                 elseif message.message == "heartbeat" then
-                                    last_ack = os.epoch("utc")
-                                    logger.last_ack = last_ack
+                                    observe_notice(message)
                                 elseif message.message == "enrollment_required" then
                                     network.enrollment_required, credentials = true, nil
                                     logger.log("warning", "Device access revoked or invalid. Press E for a new enrollment key.", true)
                                     return
                                 elseif message.message == "throttled" then
-                                    local info = message.data or {}
-                                    local wait = math.max(1, math.min(3600, tonumber(info.retry_after) or 60))
-                                    blocked[info.kind or "frame"] = os.epoch("utc") + wait * 1000
-                                    logger.log("warning", "Upload limited; backing off " .. wait .. "s", true)
-                                    if info.kind == "connection" then delay = wait; return end
+                                    if observe_notice(message) then return end
                                 elseif message.message == "error" then
-                                    logger.log("warning", "Server rejected a packet; check data/quota in website", true)
+                                    observe_notice(message)
                                 end
                             end
                         end
@@ -405,16 +471,16 @@ function network.run()
                                     position.equipment_locks = nil
                                     last_heartbeat = now
                                 end
-                                if dirty and now >= (blocked.position or 0) then send("position", position); dirty = false end
+                                if dirty and now >= math.max(blocked.position or 0, blocked.frame or 0) then send("position", position); dirty = false end
                                 for _ = 1, 5 do
-                                    if log_tokens < 1 or not logger.pending[1] or now < (blocked.log or 0) then break end
+                                    if log_tokens < 1 or not logger.pending[1] or now < math.max(blocked.log or 0, blocked.frame or 0) then break end
                                     local entry = logger.pending[1]
                                     send("log", { level = entry.level, message = entry.message })
                                     table.remove(logger.pending, 1)
                                     log_tokens = log_tokens - 1
                                 end
                                 for _ = 1, 5 do
-                                    if block_tokens < 1 or not blocks[1] or now < (blocked.block or 0) then break end
+                                    if block_tokens < 1 or not blocks[1] or now < math.max(blocked.block or 0, blocked.frame or 0) then break end
                                     send("block", blocks[1]); table.remove(blocks, 1)
                                     block_tokens = block_tokens - 1
                                 end
@@ -423,10 +489,14 @@ function network.run()
                     end, upload_geoscans)
                 end)
                 network.close()
-                if not success then logger.warning("Disconnected; retrying automatically") end
+                if not success then
+                    local reason = tostring(failure or "Unknown socket error"):gsub("[%c]", " "):sub(1, 180)
+                    logger.warning("Disconnected: " .. reason .. "; retrying automatically")
+                end
             else
                 logger.status = "Offline"
-                logger.warning("Connection failed; check server address and network permissions")
+                local reason = tostring((ok and connect_error or connection) or "No connection returned"):gsub("[%c]", " "):sub(1, 180)
+                logger.warning("Connection failed: " .. reason .. "; check server address and network permissions")
             end
             sleep(delay)
             delay = math.min(delay * 2, 60)

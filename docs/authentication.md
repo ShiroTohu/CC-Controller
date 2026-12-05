@@ -1,5 +1,9 @@
 # Authentication and ownership
 
+For using a separately hosted API without leaving the frontend, see
+[Server connection](server-connection.md) for login-screen controls, trusted
+origins, secure cross-site cookies, and browser limitations.
+
 ## Agreed design
 
 - Each user has a user ID and initially belongs to one organisation. Server
@@ -11,7 +15,7 @@
 - Organisation map, turtle visibility, and control sharing are independent and
   default to private. Owners/admins can view all organisation resources; controlling
   another owner's turtle is a separate permission. Server settings are not exposed
-  to ordinary organisation admins. Temporary settings UI uses lil-gui.
+  to ordinary organisation admins. Settings use themed Radix primitives.
 - Enrollment keys are random, hashed in the database, single-use, and expire in
   30 minutes. The logged-in issuer becomes the turtle owner. Redemption is atomic.
 - Successful enrollment returns a server-assigned device ID and a separate,
@@ -124,8 +128,11 @@ engines do not have an automatic legacy migration in this release.
    legacy turtle, select its existing record under **Turtle credentials** and
    choose **Replacement enrollment key**. This preserves its device ID/history
    and avoids creating a second turtle in the same cell.
-3. Reinstall the Lua files and reboot the turtle. On first boot, enter its current
-   coordinates/direction, then paste the enrollment key into the masked prompt.
+3. Reinstall the Lua files and reboot the turtle. On first boot, a wireless or
+   Ender modem enables a stationary GPS lookup (up to five seconds). A valid fix
+   supplies X/Y/Z automatically; no modem, a wired modem or an unavailable/invalid
+   fix falls back to manual coordinates. Confirm facing in either case, then paste
+   the enrollment key into the masked prompt. Existing saved positions are preserved.
 4. It saves `credentials.json` and reconnects automatically afterward. That is the
    only new runtime file; no log files are created. Treat it as a password.
 

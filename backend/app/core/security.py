@@ -123,7 +123,7 @@ def issue_session(response: Response, session: Session, user: User):
         token,
         httponly=True,
         secure=settings.secure_cookies,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
         max_age=settings.session_ttl_seconds,
         path="/",
     )
@@ -132,11 +132,20 @@ def issue_session(response: Response, session: Session, user: User):
         csrf,
         httponly=False,
         secure=settings.secure_cookies,
-        samesite="lax",
+        samesite=settings.cookie_samesite,
         max_age=settings.session_ttl_seconds,
         path="/",
     )
     response.headers["Cache-Control"] = "no-store"
+    response.headers["X-CSRF-Token"] = csrf
+
+
+def expose_csrf(request: Request, response: Response, session: Session):
+    """Return this session's CSRF via CORS-readable headers, never a URL/storage token."""
+    _, record = find_session(request, session)
+    csrf = request.cookies.get(cookie_name(CSRF_COOKIE), "")
+    if csrf and secrets.compare_digest(record.csrf_hash, digest(csrf)):
+        response.headers["X-CSRF-Token"] = csrf
 
 
 def verify_password(password: str, stored: str | None) -> bool:

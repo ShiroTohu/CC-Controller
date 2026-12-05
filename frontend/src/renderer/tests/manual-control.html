@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Manual control test</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { Canvas, useThree } from '@react-three/fiber'
+      import { WorldCamera } from '../src/components/Map'
+      import { ManualCamera } from '../src/components/ManualCamera'
+      import { TerrainBlocks } from '../src/components/Block'
+      import { WorldEnvironment, WorldGrid } from '../src/components/WorldGrid'
+      import { ViewportOrientation } from '../src/components/ViewportOrientation'
+      import { CompassCamera } from '../src/components/ViewportCompass'
+      import { useManualControl } from '../src/hooks/useManualControl'
+      import { manualOcclusionCells } from '../src/lib/manualView'
+      import '../src/assets/app.css'
+      window.manualFixture = { requests: [], moves: [], keydownAt: {} }
+      window.addEventListener(
+        'keydown',
+        (event) => {
+          window.manualFixture.keydownAt[event.code] = performance.now()
+        },
+        true
+      )
+      const response = (value) =>
+        new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } })
+      window.fetch = (url, options) => {
+        const body = JSON.parse(options.body),
+          fixture = window.manualFixture
+        fixture.requests.push({ url, body, at: performance.now() })
+        if (String(url).includes('/program?'))
+          return new Promise((resolve) => {
+            fixture.replyPause = (status) => {
+              if (status === 'idle')
+                fixture.setComputer((current) => ({ ...current, program_status: 'idle' }))
+              resolve(response({ status }))
+            }
+          })
+        if (body.action === 'begin')
+          return Promise.resolve(response({ status: 'ready', session_id: 'a'.repeat(32) }))
+        if (body.action === 'ping' || body.action === 'end')
+          return Promise.resolve(
+            response({
+              status: body.action === 'end' ? 'released' : 'ok',
+              session_id: 'a'.repeat(32)
+            })
+          )
+        return new Promise((resolve) => {
+          const move = {
+            action: body.action,
+            at: performance.now(),
+            reply: (status = 'ok') => {
+              move.ackAt = performance.now()
+              resolve(
+                response({
+                  status,
+                  session_id: 'a'.repeat(32),
+                  detail: status === 'blocked' ? 'Movement obstructed' : ''
+                })
+              )
+            }
+          }
+          fixture.moves.push(move)
+        })
+      }
+      const initial = {
+        id: 1,
+        label: 'Scout',
+        type: 'turtle',
+        x: 0,
+        y: 63,
+        z: 0,
+        direction: 'north',
+        online: true,
+        owner_id: 1,
+        program_control: true,
+        manual_control: true,
+        program_status: 'exploring',
+        last_online: new Date().toISOString()
+      }
+      const blocks = [
+        { name: 'minecraft:stone', x: 6, y: 71, z: 6 },
+        { name: 'minecraft:stone', x: 30, y: 63, z: 30 }
+      ]
+      function Probe() {
+        window.manualRig = useThree((state) => state.get)
+        return null
+      }
+      function Fixture() {
+        const [computer, setComputer] = React.useState(initial),
+          [selected, setSelected] = React.useState(false),
+          [live, setLive] = React.useState(true),
+          [enabled, setEnabled] = React.useState(true),
+          [allowed, setAllowed] = React.useState(true),
+          [orthographic, setOrthographic] = React.useState(false)
+        const navigation = React.useRef(null),
+          compass = React.useRef(null)
+        const manual = useManualControl({
+          computer: selected ? computer : undefined,
+          available: selected && live && computer.online && allowed,
+          enabled,
+          scope: 'world_id=1&dimension=minecraft:overworld'
+        })
+        const active = manual.phase !== 'off'
+        const faded = React.useMemo(
+          () => (active ? manualOcclusionCells(blocks, computer) : undefined),
+          [active, computer]
+        )
+        React.useEffect(() => {
+          if (active) navigation.current?.({ type: 'begin' })
+        }, [active])
+        Object.assign(window.manualFixture, {
+          setComputer,
+          setSelected,
+          setLive,
+          setEnabled,
+          setAllowed,
+          phase: manual.phase,
+          initial
+        })
+        return React.createElement(
+          'main',
+          { className: 'world-viewport', style: { width: 800, height: 600 } },
+          React.createElement(
+            Canvas,
+            { camera: { position: [50, 113, 50], near: 0.1, far: 1536 } },
+            React.createElement(WorldEnvironment),
+            React.createElement(WorldGrid),
+            React.createElement('ambientLight'),
+            React.createElement(TerrainBlocks, { blocks, fadedCells: faded }),
+            React.createElement(WorldCamera, {
+              world: { ready: true, computers: [computer], blocks, logs: [] },
+              focus: null,
+              view: null,
+              navigation,
+              onProjectionChange: setOrthographic,
+              active: !active,
+              navigationActive: true
+            }),
+            React.createElement(ManualCamera, {
+              computer,
+              active,
+              onProjectionChange: setOrthographic
+            }),
+            React.createElement(CompassCamera, { compass }),
+            React.createElement(Probe)
+          ),
+          React.createElement(ViewportOrientation, {
+            compass,
+            xyz: true,
+            active: true,
+            onView: () => {},
+            onNavigate: (request) => navigation.current?.(request),
+            orthographic,
+            onManualControl: selected ? () => (active ? manual.exit() : manual.enter()) : undefined,
+            manualActive: active,
+            manualDisabled: !live || !allowed
+          }),
+          React.createElement(
+            'section',
+            { className: 'manual-control-status', 'aria-label': 'Manual status' },
+            manual.message,
+            active && React.createElement('button', { onClick: manual.exit }, 'Exit manual control')
+          )
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+    </script>
+  </body>
+</html>

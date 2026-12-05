@@ -1,20 +1,48 @@
 import { useContext, useEffect } from 'react'
 import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
 import { defaultSkyColors, isFixedTime, skyPhases } from '../lib/viewportAppearance'
+import type { LightingEffects } from '../lib/viewportAppearance'
 import { SkyColorPicker } from './SkyColorPicker'
 
 const phaseLabels = { dawn: 'Dawn', day: 'Day', dusk: 'Dusk', night: 'Night' }
+const terrainEffects = [
+  ['sunMoonLighting', 'Sun and moon lighting'],
+  ['skyFill', 'Sky fill'],
+  ['caveShading', 'Cave shading'],
+  ['softShadows', 'Soft shadows'],
+  ['atmosphericHaze', 'Atmospheric haze']
+] as const satisfies ReadonlyArray<readonly [keyof LightingEffects, string]>
+const skyEffects = [
+  ['horizonGlow', 'Horizon glow'],
+  ['celestialSprites', 'Sun and moon sprites'],
+  ['stars', 'Stars']
+] as const satisfies ReadonlyArray<readonly [keyof LightingEffects, string]>
 
 export function WorldLightingSettings(): React.JSX.Element | null {
   const viewport = useContext(ViewportAppearanceContext)
   const setSkyPreview = viewport?.setSkyPreview
   useEffect(() => () => setSkyPreview?.(null), [setSkyPreview])
   if (!viewport) return null
-  const { mode, timeSource, fixedTime, skyColors, animateFluids } = viewport.settings
+  const { mode, timeSource, fixedTime, skyColors, animateFluids, lightingEffects } =
+    viewport.settings
+  const effectToggle = ([key, label]: readonly [keyof LightingEffects, string]) => (
+    <label className="world-lighting-checkbox" key={key}>
+      <input
+        type="checkbox"
+        checked={lightingEffects[key]}
+        onChange={(event) =>
+          viewport.update({
+            lightingEffects: { ...lightingEffects, [key]: event.currentTarget.checked }
+          })
+        }
+      />
+      {label}
+    </label>
+  )
 
   return (
     <div className="world-lighting-settings">
-      <h3>Lighting time</h3>
+      <h3>Lighting &amp; sky</h3>
       <label>
         Time source
         <select
@@ -50,6 +78,11 @@ export function WorldLightingSettings(): React.JSX.Element | null {
         </>
       )}
       <p>Personal to this world. Live lighting uses noon when the clock is unavailable.</p>
+      <h3>Terrain lighting</h3>
+      <p>Applies in Time-of-day lighting and Skybox. Soft shadows cover nearby terrain.</p>
+      {terrainEffects.map(effectToggle)}
+      <h3>Skybox effects</h3>
+      {skyEffects.map(effectToggle)}
       <h3>Sky colors</h3>
       <div className="world-sky-colors" role="group" aria-label="Sky colors by time of day">
         <span />
@@ -92,7 +125,7 @@ export function WorldLightingSettings(): React.JSX.Element | null {
         Reset sky colors
       </button>
       <h3>Water and lava</h3>
-      <label className="world-fluid-animation">
+      <label className="world-fluid-animation world-lighting-checkbox">
         <input
           type="checkbox"
           checked={animateFluids}

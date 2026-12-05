@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
+from typing import Literal
 from pydantic import ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
@@ -27,6 +28,8 @@ class Settings(BaseSettings):
     exploration_fuel_reserve: int = Field(default=20, ge=0)
     public_base_url: str = "http://localhost:5173"
     secure_cookies: bool = False
+    cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    frontend_base_url: str = ""
     session_ttl_seconds: int = Field(default=28800, ge=300, le=604800)
     audit_retention: int = Field(default=10000, ge=1000, le=1000000)
     oidc_issuer: str = ""
@@ -54,6 +57,39 @@ class Settings(BaseSettings):
     otel_exporter_otlp_timeout: float = Field(default=5, gt=0, le=30)
     otel_traces_sampler_arg: float = Field(default=0.1, ge=0, le=1)
     otel_metric_export_interval_ms: int = Field(default=60000, ge=1000)
+
+    @model_validator(mode="after")
+    def validate_browser_connection(self):
+        if self.cookie_samesite == "none" and not self.secure_cookies:
+            raise ValueError("COOKIE_SAMESITE=none requires SECURE_COOKIES=true")
+        if "*" in self.cors_origins:
+            raise ValueError(
+                "CORS_ORIGINS must list explicit trusted frontend origins, not *"
+            )
+        if self.frontend_base_url:
+            url = urlsplit(self.frontend_base_url)
+            local = url.hostname in ("localhost", "127.0.0.1", "::1")
+            if (
+                not url.hostname
+                or url.username
+                or url.password
+                or url.query
+                or url.fragment
+                or url.path not in ("", "/")
+                or (url.scheme != "https" and not (url.scheme == "http" and local))
+            ):
+                raise ValueError(
+                    "FRONTEND_BASE_URL must be an HTTPS origin (HTTP only on loopback)"
+                )
+            if self.frontend_base_url.rstrip(
+                "/"
+            ) not in self.cors_origins and self.frontend_base_url.rstrip(
+                "/"
+            ) != self.public_base_url.rstrip("/"):
+                raise ValueError(
+                    "FRONTEND_BASE_URL must also be trusted in CORS_ORIGINS"
+                )
+        return self
 
     @model_validator(mode="after")
     def validate_otel(self):

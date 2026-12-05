@@ -1,4 +1,4 @@
-/** Drag only the supplied header; a normal click still toggles lil-gui. */
+/** Drag only the supplied header, preserving its normal click behaviour. */
 export function draggablePanel(panel: HTMLElement, header: HTMLElement): () => void {
   let drag: { id: number; x: number; y: number; left: number; top: number } | null = null
   let moved = false

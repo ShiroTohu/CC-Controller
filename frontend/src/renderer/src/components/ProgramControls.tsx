@@ -29,13 +29,15 @@ export function ProgramControls({
     []
   )
   const unavailable =
-    status !== 'live' || !computer.online
-      ? 'Turtle offline; commands are not queued.'
-      : !canControl
-        ? 'You do not have permission to control this turtle.'
-        : !computer.program_control
-          ? 'Update the turtle controller to enable remote programs.'
-          : ''
+    computer.program_status === 'manual'
+      ? 'Exit manual control before running a program.'
+      : status !== 'live' || !computer.online
+        ? 'Turtle offline; commands are not queued.'
+        : !canControl
+          ? 'You do not have permission to control this turtle.'
+          : !computer.program_control
+            ? 'Update the turtle controller to enable remote programs.'
+            : ''
   const request = async (action: 'start' | 'pause'): Promise<void> => {
     if (inFlight.current || unavailable) return
     inFlight.current = true

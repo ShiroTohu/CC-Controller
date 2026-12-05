@@ -39,7 +39,7 @@ try {
   await command('Page.navigate', {url:`${web}/tests/live-map.html`})
   await evaluate(`new Promise((resolve,reject) => {
     const deadline=performance.now()+20000;
-    function check() { if(document.querySelector('#test-status')?.dataset.blocks==='50000' && window.testScene?.children.length) return resolve(true);
+    function check() { if(document.querySelector('#test-status')?.dataset.blocks==='50000' && window.testScene?.children.filter(o=>o.userData.terrainChunk).length===196) return resolve(true);
       if(performance.now()>deadline) return reject(new Error('Fixture not ready')); requestAnimationFrame(check); } check();
   })`)
   const result = await evaluate(`new Promise(resolve => {
@@ -92,10 +92,13 @@ try {
   await command('Page.enable')
   await command('Page.navigate', { url: `${web}/tests/live-map.html?versioned` })
   await loaded
-  const versioned = await evaluate(`new Promise((resolve, reject) => {
+  const loading = evaluate(`new Promise((resolve, reject) => {
     const deadline = performance.now() + 10000
     let nearby
     let nearbyCells
+    let loadingFrames = 0
+    let previousFrame
+    let longestLoadingFrame = 0
     function check() {
       const meshes = window.testScene?.children.filter(object => object.userData.terrainChunk) ?? []
       const near = meshes.find(object => object.userData.blocks[0].x < 16)
@@ -103,20 +106,56 @@ try {
       if (!nearby && near && window.releaseDistantChunk) {
         nearby = near.geometry
         nearbyCells = window.testBlockIndex.chunks.get('0,3,0')
+        window.cameraBeforeDistantChunk = window.testCamera.position.clone()
         window.releaseDistantChunk()
       }
       if (nearby && far) return resolve({
         retained: near?.geometry === nearby,
-        indexed: window.testBlockIndex.chunks.get('0,3,0') === nearbyCells
+        indexed: window.testBlockIndex.chunks.get('0,3,0') === nearbyCells,
+        worker: window.testMeshedChunks.includes('20,3,0'),
+        loadingFrames,
+        longestLoadingFrame
       })
+      if (nearby) {
+        const now = performance.now()
+        if (previousFrame !== undefined) longestLoadingFrame = Math.max(longestLoadingFrame, now - previousFrame)
+        previousFrame = now
+        loadingFrames++
+      }
       if (performance.now() > deadline) return reject(new Error('Versioned terrain did not load'))
       requestAnimationFrame(check)
     }
     check()
   })`)
-  assert.deepEqual(versioned, { retained: true, indexed: true }, 'Distant terrain must reuse nearby chunk data and geometry')
+  await evaluate(`new Promise((resolve, reject) => {
+    const deadline = performance.now() + 10000
+    function check() {
+      if (window.cameraBeforeDistantChunk) return resolve()
+      if (performance.now() > deadline) return reject(new Error('The nearby terrain did not load'))
+      requestAnimationFrame(check)
+    }
+    check()
+  })`)
+  const point = await evaluate(`(() => {
+    const {left, top, width, height} = document.querySelector('canvas').getBoundingClientRect()
+    return {x: left + width / 2, y: top + height / 2}
+  })()`)
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+  const moved = { x: point.x + 68, y: point.y }
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...moved, buttons: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...moved, button: 'left', clickCount: 1 })
+  const movedWhileLoading = await evaluate(`new Promise(resolve => requestAnimationFrame(() => resolve(
+    window.testCamera.position.distanceTo(window.cameraBeforeDistantChunk) > 1 &&
+    !window.testScene.children.some(o => o.userData.terrainChunk && o.userData.blocks[0].x >= 320)
+  )))`)
+  assert.ok(movedWhileLoading, 'Orbit controls must respond before the pending distant terrain appears')
+  const versioned = await loading
+  assert.ok(
+    versioned.retained && versioned.indexed && versioned.worker && versioned.loadingFrames >= 2,
+    `Terrain must build off-thread while the viewport keeps drawing: ${JSON.stringify(versioned)}`
+  )
   assert.deepEqual(errors, [])
-  console.log('Live map browser stress passed:', JSON.stringify(result))
+  console.log('Live map browser stress passed:', JSON.stringify({ ...result, loading: versioned }))
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

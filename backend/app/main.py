@@ -80,6 +80,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=list({*settings.cors_origins, f"{urlsplit(settings.public_base_url).scheme}://{urlsplit(settings.public_base_url).netloc}"}),
     allow_credentials=True,
+    expose_headers=['X-CSRF-Token'],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -179,6 +180,17 @@ def get_manifest():
     
     logger.info(f"Manifest requested: {len(files)} files found")
     return {"files": files, "version": version.hexdigest()}
+
+
+@app.get('/gps-setup.lua', include_in_schema=False)
+def download_gps_setup():
+    """Public standalone helper, excluded from turtle controller installation."""
+    return download_computer_file('installer/gps-setup.lua')
+
+
+@app.get('/gps-agent.lua', include_in_schema=False)
+def download_gps_agent():
+    return download_computer_file('installer/gps-agent.lua')
 
 
 @app.get("/computers/{file_path:path}", include_in_schema=False)

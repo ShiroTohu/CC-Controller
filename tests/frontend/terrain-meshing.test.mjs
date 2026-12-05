@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { terrainChunks, meshTerrain } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
+import { TerrainSkylight } from '../../frontend/src/renderer/src/lib/terrainSkylight.ts'
+import { blockChunkKey, blockIndex, BlockEdits, materializeBlocks } from '../../frontend/src/renderer/src/lib/blockStore.ts'
 import { createBlockPicker, terrainHitCell } from '../../frontend/src/renderer/src/lib/blockPicking.ts'
 import { countViewportGeometry } from '../../frontend/src/renderer/src/lib/viewportStatistics.ts'
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
@@ -65,6 +67,32 @@ test('transparent textures keep terrain faces visible behind them across chunk b
   assert.equal(glass.blendedIndexStart, 0, 'Glass is drawn in the blended pass')
 })
 
+test('leaves and water reveal solid faces even without pack transparency', () => {
+  for (const name of ['minecraft:oak_leaves', 'minecraft:water', 'minecraft:blue_stained_glass']) {
+    const chunks = terrainChunks([block(15, 0, 0), block(16, 0, 0, name)])
+    for (const options of [undefined, { tileForFace: () => 1 }]) {
+      const stone = meshTerrain(chunks.get('0,0,0'), options)
+      const transparent = meshTerrain(chunks.get('1,0,0'), options)
+      assert.equal(stone.blendedIndexStart, 36, 'Keep the stone face behind the transparent block')
+      assert.equal(transparent.blendedIndexStart, 0)
+      assert.ok(transparent.opacities.every(alpha => alpha > 0 && alpha < 1))
+    }
+  }
+})
+
+test('same-texture leaf layers retain their interior faces and use the pack cutouts', () => {
+  const chunks = terrainChunks([
+    block(15, 0, 0, 'minecraft:oak_leaves'),
+    block(16, 0, 0, 'minecraft:oak_leaves'),
+  ])
+  const options = { tileForFace: () => 1, transparentTiles: new Set([1]) }
+  for (const chunk of chunks.values()) {
+    const mesh = meshTerrain(chunk, options)
+    assert.equal(mesh.blendedIndexStart, 36, 'A leaf behind a cutout still has all six faces')
+    assert.ok(mesh.opacities.every(alpha => alpha === 1))
+  }
+})
+
 test('crossed plants keep neighboring cube faces and use smaller shapes without textures', () => {
   const [stone, mushroom] = meshAll([block(15, 0, 0), block(16, 0, 0, 'minecraft:red_mushroom')])
   assert.equal(stone.indices.length, 36, 'Plants do not occlude an adjacent cube')
@@ -100,6 +128,58 @@ test('cavities and unknown neighbors remain exposed', () => {
   const cells = box(3,3,3).filter(b => !(b.x===1 && b.y===1 && b.z===1))
   assert.equal(meshAll(cells)[0].materials.length, 12)
   assert.equal(meshAll([block(0,0,0)])[0].materials.length, 6)
+})
+
+test('skylight fades around a cave bend across chunk boundaries and returns below a skylight', () => {
+  const blocks = []
+  for (let x = 14; x <= 24; x++) {
+    for (let z = -3; z <= 3; z++) {
+      blocks.push(block(x, 14, z), block(x, 16, z))
+      const tunnel = (x <= 18 && z === -1) || (x === 17 && z >= 0 && z <= 2)
+      if (!tunnel) blocks.push(block(x, 15, z))
+    }
+  }
+  const sky = new TerrainSkylight(blocks)
+  const samplers = new Map()
+  const at = (x, z) => {
+    const key = blockChunkKey({ x, y: 15, z })
+    if (!samplers.has(key)) samplers.set(key, sky.forChunk(key).sampler())
+    return samplers.get(key)(x, 15, z)
+  }
+  const values = [at(13, -1), at(14, -1), at(16, -1), at(17, 1), at(17, 2)]
+  assert.deepEqual(values, [255, 219, 146, 36, 0])
+
+  const edits = new BlockEdits(blockIndex(blocks))
+  edits.set(block(17, 16, 2, 'minecraft:glass'))
+  const opened = new TerrainSkylight(materializeBlocks(edits.commit()), sky)
+  assert.equal(opened.forChunk('1,0,0').sampler()(17, 15, 2), 255, 'Glass does not seal a skylight')
+  assert.equal(opened.forChunk('1,0,0').sampler()(17, 15, 1), 219)
+  assert.equal(opened.forChunk('1,0,0').sampler()(18, 15, 1), 0, 'Rock blocks the light path')
+})
+
+test('an overhead edit refreshes cave shading even far above the mesh and preserves distant regions', () => {
+  const blocks = [block(0, 0, 0), block(0, 80, 0), block(64, 0, 0)]
+  const sky = new TerrainSkylight(blocks)
+  const ground = sky.forChunk('0,0,0')
+  const distant = sky.forChunk('4,0,0')
+  assert.equal(ground.sampler()(0, 1, 0), 219, 'A high roof still blocks direct sky')
+
+  const edits = new BlockEdits(blockIndex(blocks))
+  edits.delete({ x: 0, y: 80, z: 0 })
+  const opened = new TerrainSkylight(materializeBlocks(edits.commit()), sky)
+  assert.notEqual(opened.forChunk('0,0,0'), ground)
+  assert.equal(opened.forChunk('0,0,0').sampler()(0, 1, 0), 255)
+  assert.equal(opened.forChunk('4,0,0'), distant)
+})
+
+test('greedy meshing splits faces at a skylight boundary and still merges evenly lit terrain', () => {
+  const chunk = terrainChunks([block(0, 0, 0), block(1, 0, 0)]).get('0,0,0')
+  const open = meshTerrain(chunk, { skylightAt: () => 255 })
+  assert.deepEqual(open.skylightLevels, Array(6).fill(255))
+  const cave = meshTerrain(chunk, { skylightAt: (x, y) => x === 1 && y === 1 ? 73 : 255 })
+  assert.equal(cave.materials.length, 7)
+  assert.equal(cave.skylightLevels.filter(level => level === 73).length, 1)
+  assert.equal(meshTerrain(chunk).skylightLevels.length, 0)
 })
 
 test('live boundary additions/removals invalidate both sides, not unrelated chunks', () => {

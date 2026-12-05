@@ -55,12 +55,22 @@ export function useMinecraftProfile(accountId?: number): {
   useEffect(() => {
     mounted.current = true
     reload()
+    const updated = (event: Event): void => {
+      const detail = (event as CustomEvent<{ accountId: number; profile: MinecraftProfile }>).detail
+      if (detail?.accountId !== accountId || running.current) return
+      sequence.current++
+      setProfile(detail.profile)
+      setLoading(false)
+      setError('')
+    }
+    window.addEventListener('cc-minecraft-profile-updated', updated)
     const requests = sequence
     return () => {
       mounted.current = false
+      window.removeEventListener('cc-minecraft-profile-updated', updated)
       requests.current++
     }
-  }, [reload])
+  }, [reload, accountId])
   const mutate = async (method: string, body?: unknown): Promise<boolean> => {
     if (!accountId || running.current || loading || !mounted.current) return false
     running.current = true
@@ -69,6 +79,9 @@ export function useMinecraftProfile(accountId?: number): {
     const request = ++sequence.current
     try {
       const result = await api<MinecraftProfile>('/auth/minecraft-profile', method, body)
+      window.dispatchEvent(
+        new CustomEvent('cc-minecraft-profile-updated', { detail: { accountId, profile: result } })
+      )
       if (!mounted.current || request !== sequence.current) return false
       setProfile(result)
       return true

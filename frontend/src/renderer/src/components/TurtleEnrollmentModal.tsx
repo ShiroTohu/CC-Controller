@@ -7,6 +7,7 @@ import type { Account } from '../lib/api'
 import { WorldSelector } from './WorldSelector'
 import { CopyInput } from './CopyInput'
 import { defaultInstallerServer, turtleInstallerCommand } from '../lib/installerCommand'
+import { getApiServer } from '../lib/apiServer'
 
 type EnrollmentKey = { key: string; expires_at: number }
 
@@ -33,6 +34,7 @@ export function TurtleEnrollmentModal({
   const [selectedWorldId, setSelectedWorldId] = useState(worldId)
   const [serverUrl, setServerUrl] = useState(
     () =>
+      getApiServer() ||
       import.meta.env.VITE_CONTROLLER_API_URL ||
       defaultInstallerServer(window.location.href, import.meta.env.DEV)
   )
@@ -143,6 +145,10 @@ export function TurtleEnrollmentModal({
           </p>
           <p className="enrollment-key-note">
             Existing controller configuration is preserved during reinstall.
+          </p>
+          <p className="enrollment-key-note">
+            New turtles with a wireless or Ender modem try GPS automatically. Without a GPS fix,
+            enter coordinates manually. Facing always needs confirmation.
           </p>
           {request.pending && <p role="status">Generating enrollment key…</p>}
           {request.error && <p role="alert">{request.error}</p>}

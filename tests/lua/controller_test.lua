@@ -150,7 +150,19 @@ parallel = {
     end,
 }
 local connections, sent, drop, revoke = 0, {}, false, false
+local socket_closed
+os.pullEvent = function()
+    if socket_closed then local event=socket_closed; socket_closed=nil; return table.unpack(event) end
+    return coroutine.yield()
+end
 local inbound, program_calls = nil, 0
+local manual_completed_at
+controller.network.set_manual_handler(function(command)
+    equal(command.action, "forward")
+    turtle.forward()
+    manual_completed_at = now
+    return { request_id=command.request_id, status="ok", detail="" }
+end)
 controller.network.set_program_handler(function(action)
     program_calls = program_calls + 1
     return action == "start" and "accepted" or "pausing"
@@ -179,7 +191,12 @@ http = {
             receive = function()
                 while #incoming == 0 do
                     if revoke then revoke = false; return { message = "enrollment_required" } end
-                    if drop then drop = false; return nil end
+                    if drop then
+                        drop = false
+                        socket_closed = {"websocket_closed", url, "Repeated invalid or excessive uploads", 1008}
+                        coroutine.yield()
+                        return nil
+                    end
                     coroutine.yield()
                 end
                 return table.remove(incoming, 1)
@@ -230,6 +247,7 @@ equal(sent[1].data.inventory["1"], nil)
 equal(sent[1].data.equipped.left, "minecraft:diamond_pickaxe")
 equal(sent[1].data.equipped.nbt, nil)
 equal(sent[1].data.program_control, 1)
+equal(sent[1].data.manual_control, 1)
 equal(sent[1].data.filesystem, 1)
 equal(sent[1].data.file_read, 1)
 equal(sent[1].data.game_time, 12)
@@ -249,6 +267,17 @@ equal(command(string.rep("b",32), "pause", now+5000), "pausing")
 equal(command(string.rep("c",32), "start", now-1), "expired")
 equal(command(string.rep("d",32), "start", now+5000, "shell"), "unsupported")
 equal(program_calls, 2)
+local manual_id = string.rep("9",32)
+inbound[#inbound + 1] = { message="manual_control", data={request_id=manual_id, action="forward"} }
+for _ = 1, 10 do assert(coroutine.resume(task)) end
+local manual_reply, immediate_pose
+for _,packet in ipairs(sent) do
+    if packet.message=="manual_result" and packet.data.request_id==manual_id then manual_reply=packet end
+    if packet.message=="position" and packet._at==manual_completed_at then immediate_pose=packet end
+end
+assert(manual_reply and immediate_pose,"Manual acknowledgement and completed position must both be published")
+equal(manual_reply._at,manual_completed_at)
+equal(immediate_pose.data.z,saved.z)
 local previous_exists = fs.exists
 fs.exists = function(path) return path == "/" end
 fs.isDir = function(path) return path == "/" end
@@ -303,6 +332,12 @@ for _ = 1, 200 do
     assert(ok, failure)
 end
 equal(connections, 2)
+local diagnosed = false
+for _,entry in ipairs(logger.entries) do
+    if entry.message:find("Disconnected:",1,true) and entry.message:find("1008",1,true)
+        and entry.message:find("Repeated invalid or excessive uploads",1,true) then diagnosed=true end
+end
+assert(diagnosed, "Disconnect logs must preserve the server close code and reason")
 assert(controller.network.connection_token() ~= first_connection_token)
 local latest
 for _, packet in ipairs(sent) do

@@ -37,6 +37,8 @@
       }
       let signedIn = false
       window.accountFixture = { sockets: 0, requests: [], pendingSnapshots: [] }
+      window.accountFixture.account = account
+      window.accountFixture.options = options
       const originalFetch = window.fetch
       window.fetch = async (url, init) => {
         if (!String(url).startsWith('/api/v1/')) return originalFetch(url, init)
@@ -45,6 +47,15 @@
           method: init?.method || 'GET',
           body: init?.body || null
         })
+        if (window.accountFixture.failSettingsPath === String(url))
+          return new Response(JSON.stringify({ detail: 'Synthetic settings failure' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' }
+          })
+        if (window.accountFixture.holdSettingsPath === String(url))
+          await new Promise((resolve) => {
+            window.accountFixture.replySettings = resolve
+          })
         let body,
           status = 200
         if (url === '/api/v1/auth/options') body = options
@@ -72,12 +83,72 @@
             signedIn = false
             status = 204
           }
+        } else if (/\/auth\/worlds\/\d+\/icon$/.test(url)) {
+          body = { icon: window.accountFixture.serverIcon || null }
+        } else if (/\/auth\/worlds\/\d+\/(server|animation)$/.test(url)) {
+          const world = account.worlds.find(
+            (world) => world.id === Number(String(url).split('/').at(-2))
+          )
+          Object.assign(world, JSON.parse(init.body))
+          body = world
+        } else if (url === '/api/v1/auth/worlds') {
+          const permitted = signedIn && ['owner', 'admin'].includes(account.role)
+          const requestedName = JSON.parse(init.body).name
+          if (window.accountFixture.holdWorldCreate)
+            await new Promise((resolve) => {
+              window.accountFixture.replyWorldCreate = resolve
+            })
+          if (!permitted) {
+            status = 403
+            body = { detail: 'Administrator permission required' }
+          } else if (window.accountFixture.failWorldCreate) {
+            status = 409
+            body = { detail: 'World limit reached' }
+          } else {
+            body = {
+              id: Math.max(...account.worlds.map((world) => world.id)) + 1,
+              name: requestedName,
+              server_address: JSON.parse(init.body).server_address || ''
+            }
+            account.worlds.push(body)
+            status = 201
+          }
         } else if (url === '/api/v1/auth/me') {
           status = signedIn ? 200 : 401
           body = signedIn ? account : { detail: 'Not logged in' }
         } else if (url === '/api/v1/enrollment-keys')
           body = { key: 'synthetic-settings-enrollment-key', expires_at: Date.now() / 1000 + 1800 }
-        else if (url.startsWith('/api/v1/computers/')) body = []
+        else if (url === '/api/v1/auth/members')
+          body = window.accountFixture.members || [
+            { id: 2, username: 'member', role: 'member', enabled: true }
+          ]
+        else if (/\/auth\/members\/\d+$/.test(url)) {
+          body = JSON.parse(init.body)
+          window.accountFixture.members = [{ id: 2, username: 'member', ...body }]
+        } else if (url === '/api/v1/auth/server')
+          body = {
+            registration_mode: 'invite',
+            login_mode: 'password',
+            blocks_per_minute: 30000,
+            devices_per_user: 10,
+            devices_per_org: 100,
+            blocks_per_user: 100000,
+            blocks_per_org: 1000000
+          }
+        else if (url === '/api/v1/auth/organisation') {
+          Object.assign(account.organisation, JSON.parse(init.body))
+          body = account.organisation
+        } else if (url === '/api/v1/auth/invitations' || /\/auth\/password-reset\/\d+$/.test(url))
+          body = { key: 'synthetic-admin-key', expires_at: Date.now() / 1000 + 600 }
+        else if (
+          url === '/api/v1/auth/users' ||
+          /\/auth\/oidc\/users\/\d+$/.test(url) ||
+          /\/devices\/\d+\/revoke$/.test(url) ||
+          url === '/api/v1/enrollment-keys/revoke'
+        )
+          body = { ok: true }
+        else if (url.startsWith('/api/v1/computers/'))
+          body = window.accountFixture.settingsDevices || []
         else if (url.startsWith('/api/v1/explorer/folders?')) {
           const world = new URL(url, location.origin).searchParams.get('world_id')
           body =
@@ -95,6 +166,7 @@
         constructor(url) {
           if (!String(url).includes('/client/ws')) return new NativeSocket(url)
           window.accountFixture.sockets++
+          window.accountFixture.latestSocket = this
           setTimeout(() => {
             if (this.closed) return
             this.onopen?.({})

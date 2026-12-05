@@ -1,7 +1,7 @@
 local sent, hosting, closed = {}, 0, 0
 local now=0
 local config={server_url='http://fixture',credential='private',x=100,y=70,z=100}
-fs={open=function()return{readAll=function()return config end,close=function()end}end}
+fs={open=function(path)return{readAll=function()return path=='/gps-agent.lua' and '-- installed' or config end,close=function()end}end}
 textutils={unserializeJSON=function(x)return x end,serializeJSON=function(x)return x end}
 os.epoch=function()return now end
 os.getComputerLabel=function()return'GPS north'end

@@ -2,21 +2,27 @@ import { useMemo } from 'react'
 import { Color, DoubleSide } from 'three'
 import { AXIS_COLORS } from '../lib/compass'
 import { useThemeColors } from '../hooks/useTheme'
+import { TERRAIN_CHUNK_SIZE } from '../lib/terrainMeshing'
 
 export const SEA_LEVEL = 63
-export const CHUNK_SIZE = 16
+export const CHUNK_SIZE = TERRAIN_CHUNK_SIZE
 export const VIEW_DISTANCE = CHUNK_SIZE * 48
 export function WorldEnvironment({
-  backgroundColor
+  backgroundColor,
+  fog = 'distance'
 }: {
   backgroundColor?: string | null
+  fog?: 'distance' | 'haze' | 'none'
 }): React.JSX.Element {
   const theme = useThemeColors()
   const background = backgroundColor ?? theme.background
   return (
     <>
       <color attach="background" args={[background]} />
-      <fog attach="fog" args={[background, VIEW_DISTANCE / 3, VIEW_DISTANCE]} />
+      {fog === 'distance' && (
+        <fog attach="fog" args={[background, VIEW_DISTANCE / 3, VIEW_DISTANCE]} />
+      )}
+      {fog === 'haze' && <fogExp2 attach="fog" args={[background, 1.85 / VIEW_DISTANCE]} />}
     </>
   )
 }

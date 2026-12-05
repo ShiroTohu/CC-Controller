@@ -8,6 +8,7 @@ from fastapi import HTTPException, WebSocket
 from starlette.websockets import WebSocketDisconnect
 from app.core.logging import get_logger
 from app.schemas.filesystem import NamedFileEdit, SaveFile
+from app.websockets.manual_control import ManualControl
 
 logger = get_logger(__name__)
 PROGRAM_ACK_SECONDS = 5
@@ -22,6 +23,7 @@ class ComputerConnectionManager:
         self._lock = asyncio.Lock()
         self._program_info = {}
         self._program_pending = {}
+        self.manual = ManualControl(self)
         self._game_times = {}
         self._turtle_items = {}
         self._filesystem = set()
@@ -366,11 +368,25 @@ class ComputerConnectionManager:
     def program_info(self, computer_id):
         info = self._program_info.get(computer_id, {})
         return {
+            "manual_control": self.manual.supported(computer_id),
             "program_control": info.get("supported", False),
             "program_status": info.get("status"),
+            "update_control": info.get("update_supported", False),
+            "update_available": info.get("update_available", False),
+            "gps_config_control": info.get("gps_config_control", False),
         }
 
-    def set_program_info(self, computer_id, websocket, *, supported=None, status=None):
+    def set_program_info(
+        self,
+        computer_id,
+        websocket,
+        *,
+        supported=None,
+        status=None,
+        update_supported=None,
+        update_available=None,
+        gps_config_control=None,
+    ):
         if self.get_connection(computer_id) is not websocket:
             return
         info = self._program_info.setdefault(computer_id, {})
@@ -378,6 +394,12 @@ class ComputerConnectionManager:
             info["supported"] = supported
         if status is not None:
             info["status"] = status
+        if update_supported is not None:
+            info["update_supported"] = update_supported
+        if update_available is not None:
+            info["update_available"] = update_available
+        if gps_config_control is not None:
+            info["gps_config_control"] = gps_config_control
 
     def acknowledge_program(self, computer_id, websocket, request_id, status):
         pending = self._program_pending.get(computer_id)
@@ -390,6 +412,8 @@ class ComputerConnectionManager:
             pending[2].set_result(status)
 
     async def request_program(self, computer_id, action):
+        if self.manual.active(computer_id) or computer_id in self.manual._pending:
+            raise HTTPException(409, "End manual control before running a program")
         websocket = self.get_connection(computer_id)
         if websocket is None:
             raise HTTPException(409, "Turtle is offline; commands are not queued")
@@ -401,13 +425,23 @@ class ComputerConnectionManager:
             raise HTTPException(
                 409, "A program request is already awaiting acknowledgement"
             )
-        program = "explorer"
+        if action == "update":
+            info = self.program_info(computer_id)
+            if not info["update_control"]:
+                raise HTTPException(
+                    409, "Update this device manually once to enable website updates"
+                )
+            if info["program_status"] != "idle":
+                raise HTTPException(
+                    409, "Pause the turtle and wait for idle before updating"
+                )
+        program = "controller" if action == "update" else "explorer"
         request_id, status = await self._send_program_request(
             computer_id, websocket, program, {"action": action}
         )
         expected = (
             {"accepted", "already_running"}
-            if action == "start"
+            if action in {"start", "update"}
             else {"pausing", "idle"}
         )
         if (
@@ -473,7 +507,11 @@ class ComputerConnectionManager:
             or slot.get("name") != data.item
         ):
             raise HTTPException(409, "The inventory or equipment changed; try again")
-        if self.program_info(computer_id)["program_status"] != "idle":
+        if (
+            self.program_info(computer_id)["program_status"] != "idle"
+            or self.manual.active(computer_id)
+            or computer_id in self.manual._pending
+        ):
             raise HTTPException(409, "Stop turtle activity before changing equipment")
         _, status = await self._send_program_request(
             computer_id,
@@ -547,6 +585,7 @@ class ComputerConnectionManager:
         await websocket.accept()
         async with self._lock:
             self._cancel_program(computer_id)
+            self.manual.cancel(computer_id)
             self._cancel_directory(computer_id)
             self._program_info.pop(computer_id, None)
             self._game_times.pop(computer_id, None)
@@ -575,6 +614,7 @@ class ComputerConnectionManager:
                 self._game_times.pop(computer_id, None)
                 self._turtle_items.pop(computer_id, None)
                 self._cancel_program(computer_id)
+                self.manual.cancel(computer_id)
                 self._cancel_directory(computer_id)
                 logger.info(
                     f"Computer {computer_id} disconnected. Total active: {len(self._active_connections)}"

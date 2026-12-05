@@ -67,6 +67,26 @@ test('projection toggling preserves target-plane framing, viewing direction, lay
   }
 })
 
+test('orbiting out of Y/top orthographic view does not clip the near half of the grid', () => {
+  const {camera,controls}=rig()
+  const distance=camera.position.distanceTo(controls.target)
+  camera.position.copy(controls.target).add(new Vector3(0,distance,0))
+  controls.update()
+  const ortho=toggleCameraProjection(camera,camera,controls,1.5)
+  const height=cameraViewHeight(ortho,controls.target)
+  orbitCamera(ortho,controls,.4,Math.PI/2-.1)
+  const horizontal=ortho.position.clone().sub(controls.target).setY(0).normalize()
+  const point=controls.target.clone().addScaledVector(horizontal,distance*2)
+  assert.ok(point.clone().applyMatrix4(ortho.matrixWorldInverse).z>0,'Regression point lies behind the camera eye but inside the parallel view')
+  const projected=point.clone().project(ortho)
+  assert.ok(Math.abs(projected.x)<1 && Math.abs(projected.y)<1)
+  assert.ok(Math.abs(projected.z)<1,'Grid inside the viewport must remain inside its depth range')
+  close(cameraViewHeight(ortho,controls.target),height)
+  const perspective=toggleCameraProjection(ortho,camera,controls,1.5)
+  close(perspective.near,.1)
+  close(perspective.far,1500)
+})
+
 test('invalid drag measurements cannot corrupt the camera', () => {
   const {camera,controls}=rig(), position=camera.position.clone()
   zoomCamera(camera,controls,NaN)

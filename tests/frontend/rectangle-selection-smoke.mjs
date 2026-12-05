@@ -1,0 +1,88 @@
+// Frontend-only device fixture: Vite :15173 and Chromium debugging :19222.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+const require=createRequire(new URL('../../frontend/package.json',import.meta.url))
+const {WebSocket}=require('ws')
+const web=process.env.SMOKE_WEB||'http://127.0.0.1:15173',debug=process.env.SMOKE_DEBUGGER||'http://127.0.0.1:19222'
+const tab=await(await fetch(`${debug}/json/new?about:blank`,{method:'PUT'})).json()
+const socket=new WebSocket(tab.webSocketDebuggerUrl)
+await new Promise(resolve=>socket.on('open',resolve))
+let id=0
+const pending=new Map(),errors=[]
+socket.on('message',raw=>{
+  const event=JSON.parse(raw)
+  if(event.method==='Runtime.exceptionThrown')errors.push(event.params.exceptionDetails.text)
+  const entry=pending.get(event.id);if(!entry)return
+  pending.delete(event.id);clearTimeout(entry.timer)
+  event.error?entry.reject(new Error(JSON.stringify(event.error))):entry.resolve(event.result)
+})
+function command(method,params={}) {return new Promise((resolve,reject)=>{const current=++id,timer=setTimeout(()=>reject(new Error('Timeout '+method)),15000);pending.set(current,{resolve,reject,timer});socket.send(JSON.stringify({id:current,method,params}))})}
+async function evaluate(expression) {const result=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});assert.ok(!result.exceptionDetails,JSON.stringify(result.exceptionDetails));return result.result.value}
+const frame=()=>evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`)
+const wait=condition=>evaluate(`new Promise((resolve,reject)=>{const deadline=performance.now()+10000;function check(){if(${condition})return resolve(true);if(performance.now()>deadline)return reject(new Error('Rectangle selection did not settle: '+${JSON.stringify(condition)}));requestAnimationFrame(check)}check()})`)
+const selected=()=>evaluate(`[...window.deviceFixture.selectedIds].sort((a,b)=>a-b)`)
+const pose=()=>evaluate(`({position:window.deviceCamera.position.toArray(),quaternion:window.deviceCamera.quaternion.toArray()})`)
+const area=ids=>evaluate(`(()=>{const r=document.querySelector('.world-viewport canvas').getBoundingClientRect(),points=window.deviceFixture.initial.filter(row=>${JSON.stringify(ids)}.includes(row.id)).map(row=>{const p=window.deviceCamera.position.clone().set(row.x,row.y,row.z).project(window.deviceCamera);return{x:r.left+(p.x+1)*r.width/2,y:r.top+(1-p.y)*r.height/2}});return{from:{x:Math.min(...points.map(p=>p.x))-16,y:Math.max(...points.map(p=>p.y))+18},to:{x:Math.max(...points.map(p=>p.x))+16,y:Math.min(...points.map(p=>p.y))-18}}})()`)
+async function startDrag(box,modifiers=0) {
+  assert.equal(await evaluate(`document.elementFromPoint(${box.from.x},${box.from.y})?.tagName`),'CANVAS','Rectangle must start on the canvas, not a label or toolbar')
+  await command('Input.dispatchMouseEvent',{type:'mousePressed',...box.from,button:'left',buttons:1,clickCount:1,modifiers})
+  await command('Input.dispatchMouseEvent',{type:'mouseMoved',...box.to,button:'left',buttons:1,modifiers})
+  await frame()
+  assert.ok(await evaluate(`!document.querySelector('.viewport-selection-rectangle').hidden`),'Drag displays the themed rectangle')
+}
+async function endDrag(box,modifiers=0) {
+  await command('Input.dispatchMouseEvent',{type:'mouseReleased',...box.to,button:'left',buttons:0,clickCount:1,modifiers})
+  await frame()
+  assert.ok(await evaluate(`document.querySelector('.viewport-selection-rectangle').hidden`))
+}
+try {
+  await command('Runtime.enable');await command('Page.bringToFront')
+  await command('Emulation.setDeviceMetricsOverride',{width:1200,height:900,deviceScaleFactor:1,mobile:false})
+  await command('Page.navigate',{url:`${web}/tests/devices.html`})
+  await wait(`window.deviceFixture && window.deviceCamera && document.querySelectorAll('.turtle-label').length===2`)
+  await frame()
+  const both=await area([2,11]),one=await area([2]),other=await area([11]),initialPose=await pose()
+  await startDrag(both);await endDrag(both)
+  assert.deepEqual(await selected(),[2,11],'Rectangle selects both rendered turtles, not the co-located explorer-only computer')
+  assert.deepEqual(await pose(),initialPose,'Rectangle selection does not orbit or zoom the camera')
+  await startDrag(one);await endDrag(one)
+  assert.deepEqual(await selected(),[2],'Unmodified rectangle replaces the selection')
+  await startDrag(other,8);await endDrag(other,8)
+  assert.deepEqual(await selected(),[2,11],'Shift rectangle adds without dropping the current selection')
+  const empty=await evaluate(`(()=>{const r=document.querySelector('.world-viewport canvas').getBoundingClientRect();return{from:{x:r.left+25,y:r.bottom-25},to:{x:r.left+90,y:r.bottom-80}}})()`)
+  await startDrag(empty);await endDrag(empty)
+  assert.deepEqual(await selected(),[],'Empty rectangle clears selection')
+  await evaluate(`window.deviceFixture.onSelect(7)`);await frame()
+  await startDrag(empty,8);await endDrag(empty,8)
+  assert.deepEqual(await selected(),[7],'Empty Shift rectangle preserves an explorer-selected device')
+  await startDrag(both)
+  await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
+  await command('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
+  await endDrag(both)
+  assert.deepEqual(await selected(),[7],'Escape cancels without committing or firing a stray click')
+  await startDrag(both)
+  await evaluate(`window.dispatchEvent(new Event('blur'))`)
+  await endDrag(both)
+  assert.deepEqual(await selected(),[7],'Window blur cancels the rectangle')
+  await startDrag(both)
+  await evaluate(`document.querySelector('.world-viewport canvas').dispatchEvent(new Event('lostpointercapture'))`)
+  await endDrag(both)
+  assert.deepEqual(await selected(),[7],'Capture loss cancels without changing selection')
+  await startDrag(both)
+  await evaluate(`window.deviceFixture.setRectangleEnabled(false)`);await frame()
+  await endDrag(empty)
+  assert.deepEqual(await selected(),[7],'Leaving cursor mode cancels the in-flight rectangle')
+  await evaluate(`window.deviceFixture.setRectangleEnabled(true)`);await frame()
+  const beforeOrbit=await pose()
+  await command('Input.dispatchMouseEvent',{type:'mousePressed',...empty.from,button:'middle',buttons:4,clickCount:1})
+  await command('Input.dispatchMouseEvent',{type:'mouseMoved',x:empty.from.x+30,y:empty.from.y-20,button:'middle',buttons:4})
+  await command('Input.dispatchMouseEvent',{type:'mouseReleased',x:empty.from.x+30,y:empty.from.y-20,button:'middle',buttons:0,clickCount:1})
+  await frame()
+  assert.notDeepEqual((await pose()).quaternion,beforeOrbit.quaternion,'MMB navigation is unchanged')
+  assert.deepEqual(await selected(),[7])
+  await evaluate(`document.querySelector('.turtle-label').click()`);await frame()
+  assert.equal((await selected()).length,1,'Ordinary device clicks still work after brushing')
+  assert.equal(await evaluate(`window.programRequests.length+window.programBatchRequests.length`),0,'Rectangle selection never issues turtle commands')
+  assert.deepEqual(errors,[])
+  console.log('Cursor rectangle passed: replace/add, empty selection, click suppression, Escape/blur/tool cancellation and MMB navigation')
+} finally {socket.close();await fetch(`${debug}/json/close/${tab.id}`)}

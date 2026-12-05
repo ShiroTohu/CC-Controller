@@ -1,4 +1,4 @@
-export type WorkspaceView = 'viewport' | 'code-editor'
+export type WorkspaceView = 'viewport' | 'code-editor' | 'log-manager'
 
 export interface WorkspaceProps {
   workspaceView?: WorkspaceView

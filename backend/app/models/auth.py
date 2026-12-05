@@ -17,6 +17,8 @@ class World(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     org_id: int = Field(foreign_key="organisation.id", index=True)
     name: str = Field(max_length=120)
+    server_address: str = Field(default="", max_length=253)
+    tick_speed: float = Field(default=20, ge=1, le=1000)
 
 
 class User(SQLModel, table=True):

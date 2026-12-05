@@ -13,12 +13,26 @@ export const defaultSkyColors: SkyColors = {
   night: { horizon: '#0a0c16', zenith: '#05070c' }
 }
 
+export const defaultLightingEffects = {
+  sunMoonLighting: true,
+  skyFill: true,
+  caveShading: true,
+  softShadows: false,
+  atmosphericHaze: true,
+  horizonGlow: true,
+  celestialSprites: true,
+  stars: true
+}
+export type LightingEffects = typeof defaultLightingEffects
+
 export interface ViewportAppearanceSettings {
   mode: ViewportMode
   timeSource: 'live' | 'fixed'
   fixedTime: string
   skyColors: SkyColors
+  lightingEffects: LightingEffects
   animateFluids: boolean
+  showFps: boolean
 }
 
 const DEFAULT_TIME = '12:00'
@@ -27,11 +41,21 @@ const defaults: ViewportAppearanceSettings = {
   timeSource: 'live',
   fixedTime: DEFAULT_TIME,
   skyColors: defaultSkyColors,
-  animateFluids: true
+  lightingEffects: defaultLightingEffects,
+  animateFluids: true,
+  showFps: false
 }
 
 export function isViewportMode(value: unknown): value is ViewportMode {
   return viewportModes.some((mode) => mode === value)
+}
+
+export function hasTimeOfDayLighting(mode: ViewportMode): boolean {
+  return mode === 'lighting' || mode === 'skybox'
+}
+
+export function usesViewportShadows(mode: ViewportMode, effects: LightingEffects): boolean {
+  return hasTimeOfDayLighting(mode) && effects.sunMoonLighting && effects.softShadows
 }
 
 export function isFixedTime(value: unknown): value is string {
@@ -53,12 +77,19 @@ export function parseViewportAppearance(raw: string | null): ViewportAppearanceS
         zenith: isSkyColor(zenith) ? zenith.toLowerCase() : defaultSkyColors[phase].zenith
       }
     }
+    const lightingEffects = { ...defaultLightingEffects }
+    for (const key of Object.keys(lightingEffects) as (keyof LightingEffects)[]) {
+      const stored = value?.lightingEffects?.[key]
+      if (typeof stored === 'boolean') lightingEffects[key] = stored
+    }
     return {
       mode: isViewportMode(value?.mode) ? value.mode : defaults.mode,
       timeSource: value?.timeSource === 'fixed' ? 'fixed' : defaults.timeSource,
       fixedTime: isFixedTime(value?.fixedTime) ? value.fixedTime : DEFAULT_TIME,
       skyColors,
-      animateFluids: value?.animateFluids !== false
+      lightingEffects,
+      animateFluids: value?.animateFluids !== false,
+      showFps: value?.showFps === true
     }
   } catch {
     return defaults
@@ -92,22 +123,27 @@ export function skyColorBlend(hours: number): { from: SkyPhase; to: SkyPhase; we
   return { from, to, weight: progress * progress * (3 - 2 * progress) }
 }
 
+function smoothstep(start: number, end: number, value: number): number {
+  const t = Math.max(0, Math.min(1, (value - start) / (end - start)))
+  return t * t * (3 - 2 * t)
+}
+
 export function daylightAt(hours: number): {
   sun: [number, number, number]
   daylight: number
   twilight: number
-  ambient: number
-  directional: number
+  sunlight: number
+  moonlight: number
+  starlight: number
 } {
   const angle = ((hours - 6) * Math.PI) / 12
   const height = Math.sin(angle)
-  const amount = Math.max(0, Math.min(1, (height + 0.1) / 0.65))
-  const daylight = amount * amount * (3 - 2 * amount)
   return {
     sun: [Math.cos(angle), height, -0.25],
-    daylight,
-    twilight: Math.max(0, 1 - Math.abs(height) * 5),
-    ambient: 0.82 + daylight * 0.12,
-    directional: 0.25 + daylight * 0.85
+    daylight: smoothstep(-0.28, 0.5, height),
+    twilight: 1 - smoothstep(0, 0.38, Math.abs(height)),
+    sunlight: smoothstep(0, 0.24, height) * (1.55 + 0.9 * Math.max(0, height)),
+    moonlight: smoothstep(0, 0.36, -height) * 0.38,
+    starlight: 1 - smoothstep(-0.34, -0.06, height)
   }
 }

@@ -218,7 +218,9 @@ export function toggleCameraProjection(
   } else {
     const half = height / 2
     next = Object.assign(
-      new OrthographicCamera(-half * aspect, half * aspect, half, -half, camera.near, camera.far),
+      // Orthographic orbit must not slice the grid at the eye plane. Unlike a
+      // perspective frustum, parallel projection can show geometry behind the eye.
+      new OrthographicCamera(-half * aspect, half * aspect, half, -half, -camera.far, camera.far),
       { manual: true }
     )
     next.position.copy(camera.position)

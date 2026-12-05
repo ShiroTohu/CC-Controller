@@ -7,7 +7,7 @@ from sqlalchemy import func, text
 from sqlmodel import Session, select
 
 from app.core.database import get_engine
-from app.core.rate_limits import block_upload_burst, rate_limits
+from app.core.rate_limits import block_upload_burst, rate_limits, MANUAL_TELEMETRY_LIMIT
 from app.core.security import audit, digest, policy
 from app.models.auth import DeviceCredential, User
 from app.models.blocks import Block
@@ -41,7 +41,16 @@ def authenticate_device(session: Session, authorization: str | None):
     return computer, user
 
 
-def enroll(session: Session, key: str, minecraft_id: int, pose: dict):
+def enroll(
+    session: Session,
+    key: str,
+    minecraft_id: int,
+    pose: dict,
+    *,
+    device_type="turtle",
+    gps_layout=None,
+    gps_setup_id=None,
+):
     config = policy(session)
     token = consume_token(session, key, "enroll")
     owner = session.get(User, token.user_id or token.issuer_id)
@@ -80,7 +89,7 @@ def enroll(session: Session, key: str, minecraft_id: int, pose: dict):
             world_id=token.world_id,
             dimension=token.dimension,
             minecraft_id=minecraft_id,
-            type="turtle",
+            type=device_type,
             **pose,
         )
         session.add(computer)
@@ -88,6 +97,25 @@ def enroll(session: Session, key: str, minecraft_id: int, pose: dict):
     else:
         computer.minecraft_id = minecraft_id
         session.add(computer)
+    if gps_layout is not None:
+        from app.models.gps_host import GPSHost
+
+        layout = session.get(GPSHost, computer.id) or GPSHost(
+            computer_id=computer.id,
+            center_x=gps_layout.center.x,
+            center_y=gps_layout.center.y,
+            center_z=gps_layout.center.z,
+            role=gps_layout.role,
+        )
+        layout.center_x, layout.center_y, layout.center_z = (
+            gps_layout.center.x,
+            gps_layout.center.y,
+            gps_layout.center.z,
+        )
+        layout.role = gps_layout.role
+        layout.rotation = gps_layout.rotation
+        layout.setup_id = gps_setup_id
+        session.add(layout)
     secret = secrets.token_urlsafe(32)
     credential = session.get(DeviceCredential, computer.id)
     if credential:
@@ -133,9 +161,14 @@ def ingestion_limit(session: Session, computer: Computer, kind: str):
         ]:
             rate_limits.consume(("logs-" + name, value), limit, burst=min(limit, 30))
     else:
-        rate_limits.consume(("telemetry", computer.id), 600, burst=60)
-        rate_limits.consume(("telemetry-user", computer.owner_id), 3000, burst=120)
-        rate_limits.consume(("telemetry-org", computer.org_id), 12000, burst=240)
+        limit = (
+            MANUAL_TELEMETRY_LIMIT
+            if computer_manager.manual.active(computer.id)
+            else 600
+        )
+        rate_limits.consume(("telemetry", computer.id), limit, burst=60)
+        rate_limits.consume(("telemetry-user", computer.owner_id), limit * 5, burst=120)
+        rate_limits.consume(("telemetry-org", computer.org_id), limit * 20, burst=240)
 
 
 def lock_terrain_writes(session: Session, org_id: int):

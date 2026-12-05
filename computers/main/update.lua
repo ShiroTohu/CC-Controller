@@ -22,3 +22,4 @@ local ok, failure = pcall(function()
 end)
 shell.setDir(previous)
 if not ok then printError(tostring(failure)) end
+return ok

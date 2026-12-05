@@ -1,4 +1,4 @@
-import { CanvasTexture, NearestFilter, SRGBColorSpace } from 'three'
+import { CanvasTexture, MeshDepthMaterial, NearestFilter, SRGBColorSpace } from 'three'
 import type { MeshStandardMaterial, Vector4 } from 'three'
 import type { BlockData } from '../components/BlockData'
 import { terrainMaterialName } from './terrainMeshing'
@@ -200,7 +200,7 @@ const positiveSide = ['east', 'up', 'south']
 const negativeSide = ['west', 'down', 'north']
 
 export function terrainFaceTile(
-  atlas: TerrainAtlas,
+  atlas: Pick<TerrainAtlas, 'tiles'>,
   { name, direction }: BlockData,
   axis: number,
   sign: number
@@ -231,16 +231,74 @@ export function updateFluidFrames(atlas: TerrainAtlas, uniforms: Vector4[], tick
   })
 }
 
-export function applyTerrainAtlas(
-  material: MeshStandardMaterial,
-  atlas: TerrainAtlas,
-  fluidFrames: Vector4[]
+export function configureTerrainMaterial(
+  material: MeshStandardMaterial | MeshDepthMaterial,
+  atlas: TerrainAtlas | null,
+  fluidFrames: Vector4[],
+  caveShading = false
 ): void {
-  // Discard clear pixels before the depth write, including in the faded terrain layer.
-  material.alphaTest = 0.0001
+  const depth = material instanceof MeshDepthMaterial
+  if (!depth && atlas) {
+    // Discard clear pixels before the depth write, including in the faded terrain layer.
+    material.alphaTest = 0.0001
+  }
   const animationCount = fluidFrames.length
-  material.customProgramCacheKey = () => `terrain-atlas-${animationCount}`
+  const textureChunk = depth ? '#include <map_fragment>' : '#include <color_fragment>'
+  material.customProgramCacheKey = () =>
+    `terrain-${depth}-${Boolean(atlas)}-${animationCount}-${caveShading}`
   material.onBeforeCompile = (shader) => {
+    if (depth) {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nattribute float shadowCaster;\nvarying float vShadowCaster;'
+        )
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvShadowCaster = shadowCaster;'
+        )
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vShadowCaster;')
+        .replace(
+          '#include <alphatest_fragment>',
+          'if (vShadowCaster < 0.5 || diffuseColor.a < 0.5) discard;'
+        )
+    }
+    if (caveShading) {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           attribute float skylight;
+           varying float vSkylight;
+           varying float vCaveFill;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vSkylight = skylight;
+           vCaveFill = 0.24 + 0.06 * normal.y;`
+        )
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nvarying float vSkylight;\nvarying float vCaveFill;'
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+           float directExposure = smoothstep(0.34, 1.0, vSkylight);
+           reflectedLight.directDiffuse *= directExposure;
+           reflectedLight.directSpecular *= directExposure;
+           reflectedLight.indirectDiffuse = mix(
+             vCaveFill * BRDF_Lambert(material.diffuseColor),
+             reflectedLight.indirectDiffuse,
+             vSkylight
+           );
+           reflectedLight.indirectSpecular *= vSkylight;`
+        )
+    }
+    if (!atlas) return
     shader.uniforms.terrainAtlas = { value: atlas.texture }
     shader.uniforms.terrainColumns = { value: atlas.columns }
     if (animationCount) shader.uniforms.terrainFluids = { value: fluidFrames }
@@ -275,8 +333,8 @@ export function applyTerrainAtlas(
           }`
       )
       .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
+        textureChunk,
+        `${textureChunk}
           float tile = floor(vBlockTile + 0.5);
           if (tile > 0.0) {
             ${

@@ -5,11 +5,25 @@ import type { NodeRendererProps, RowRendererProps, TreeApi } from 'react-arboris
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import type { ExplorerFolder } from '../hooks/useExplorerFolders'
-import { IconFolder, IconTerminal2, IconPencil, IconTrash } from '@tabler/icons-react'
+import {
+  IconFolder,
+  IconSatellite,
+  IconTerminal2,
+  IconPencil,
+  IconTrash,
+  IconDownload,
+  IconEye,
+  IconEyeOff
+} from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
+import { matchesKeybind } from '../lib/keybinds'
+import { ViewportVisibilityContext } from '../lib/viewportVisibility'
+import { gpsExplorerReady } from '../lib/gpsHealth'
+import { TurtleUpdateButton } from './TurtleUpdateButton'
 
 import {
   EXPLORER_ROW_HEIGHT,
+  GPS_GROUP_NAME,
   deviceName,
   deviceType,
   connectionDescription,
@@ -22,6 +36,7 @@ type DeviceNode = {
   computer?: ComputerData
   folder?: ExplorerFolder
   deviceCount?: number
+  gpsGroup?: boolean
   children?: DeviceNode[]
 }
 export type FolderActions = {
@@ -35,9 +50,13 @@ export type FolderActions = {
   remove: (folder: ExplorerFolder) => void
 }
 const DeviceTreeContext = createContext<{
+  updateScope?: { worldId: number; dimension: string; ownerId?: number }
+  gpsReady?: boolean
   status: StreamStatus
   onFocus: (computer: ComputerData) => void
   folderActions?: FolderActions
+  onDeleteComputer?: (computer: ComputerData) => void
+  canDeleteComputer?: (computer: ComputerData) => boolean
 }>({ status: 'connecting', onFocus: () => {} })
 
 function DeviceRow({
@@ -46,16 +65,24 @@ function DeviceRow({
   innerRef,
   children
 }: RowRendererProps<DeviceNode>): React.JSX.Element {
-  const { status, onFocus, folderActions } = useContext(DeviceTreeContext)
+  const { status, onFocus, folderActions, onDeleteComputer, canDeleteComputer, gpsReady } =
+    useContext(DeviceTreeContext)
   const editingFromMenu = useRef(false)
   const computer = node.data.computer
   const folder = node.data.folder
   const root = !computer && !folder
+  const deletable =
+    !!computer &&
+    ['turtle', 'gps'].includes(computer.type) &&
+    !!onDeleteComputer &&
+    !!canDeleteComputer?.(computer)
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger
         asChild
-        disabled={!folder || !folderActions || !!folderActions.editing || folderActions.busy}
+        disabled={
+          !deletable && (!folder || !folderActions || !!folderActions.editing || folderActions.busy)
+        }
       >
         <div
           {...attrs}
@@ -64,13 +91,18 @@ function DeviceRow({
           className={`device-tree-row ${root ? 'device-tree-root' : `device-row-${node.rowIndex !== null && node.rowIndex % 2 === 0 ? 'dark' : 'light'}`} ${node.isFocused ? 'focused' : ''} ${node.willReceiveDrop ? 'device-drop-target' : ''} ${node.isDragging ? 'device-dragging' : ''}`}
           data-device-id={computer?.id}
           data-device-root={root ? true : undefined}
+          data-gps-group={node.data.gpsGroup || undefined}
+          data-gps-row={node.data.gpsGroup || computer?.type === 'gps' || undefined}
+          data-gps-warning={
+            ((node.data.gpsGroup || computer?.type === 'gps') && !gpsReady) || undefined
+          }
           data-explorer-folder-id={folder?.id}
           aria-label={
             computer
               ? `${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connectionDescription(computer, status)}`
               : folder
                 ? `Folder ${folder.name}`
-                : 'Devices'
+                : node.data.name
           }
           aria-expanded={node.isInternal ? node.isOpen : undefined}
           title={
@@ -104,11 +136,9 @@ function DeviceRow({
           }}
           onKeyDown={(event) => {
             if (
-              folder &&
-              folderActions &&
-              !folderActions.busy &&
-              !folderActions.editing &&
-              (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))
+              (deletable ||
+                (folder && folderActions && !folderActions.busy && !folderActions.editing)) &&
+              (event.key === 'ContextMenu' || matchesKeybind('explorer.context', event))
             ) {
               event.preventDefault()
               event.stopPropagation()
@@ -121,7 +151,12 @@ function DeviceRow({
                 })
               )
             }
-            if (folder && folderActions && event.key === 'F2' && !folderActions.busy) {
+            if (
+              folder &&
+              folderActions &&
+              matchesKeybind('explorer.rename', event) &&
+              !folderActions.busy
+            ) {
               event.preventDefault()
               event.stopPropagation()
               folderActions.begin(folder)
@@ -131,6 +166,31 @@ function DeviceRow({
           {children}
         </div>
       </ContextMenu.Trigger>
+      {deletable && computer && (
+        <ContextMenu.Portal>
+          <ContextMenu.Content
+            className="explorer-view-menu"
+            aria-label={`${computer.type === 'gps' ? 'GPS host' : 'Turtle'} ${deviceName(computer)}`}
+            onCloseAutoFocus={(event) => {
+              if (editingFromMenu.current) {
+                event.preventDefault()
+                editingFromMenu.current = false
+              }
+            }}
+          >
+            <ContextMenu.Item
+              className="explorer-view-option delete-turtle-action"
+              onSelect={() => {
+                editingFromMenu.current = true
+                onDeleteComputer?.(computer)
+              }}
+            >
+              <IconTrash size={18} aria-hidden="true" />
+              <span>{computer.type === 'gps' ? 'Delete GPS host' : 'Delete turtle'}</span>
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      )}
       {folder && folderActions && (
         <ContextMenu.Portal>
           <ContextMenu.Content
@@ -206,12 +266,53 @@ function InlineFolderName({ actions }: { actions: FolderActions }): React.JSX.El
   )
 }
 
+function nodeComputerIds(row: DeviceNode): number[] {
+  return row.computer ? [row.computer.id] : (row.children || []).flatMap(nodeComputerIds)
+}
+
+function VisibilityToggle({ node }: { node: DeviceNode }): React.JSX.Element {
+  const { hiddenIds, toggle } = useContext(ViewportVisibilityContext)
+  const ids = nodeComputerIds(node)
+  const hidden = ids.length > 0 && ids.every((id) => hiddenIds.includes(id))
+  const mixed = !hidden && ids.some((id) => hiddenIds.includes(id))
+  const label = `${hidden || mixed ? 'Show' : 'Hide'} ${node.name} in viewport`
+  return (
+    <ExplorerTooltip label={label}>
+      <button
+        type="button"
+        className="device-visibility-toggle"
+        aria-label={label}
+        aria-pressed={mixed ? 'mixed' : !hidden}
+        disabled={!ids.length}
+        onPointerDown={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+        }}
+        onClick={(event) => {
+          event.stopPropagation()
+          toggle(ids)
+        }}
+      >
+        {hidden ? (
+          <IconEyeOff size={20} aria-hidden="true" />
+        ) : (
+          <IconEye size={20} aria-hidden="true" />
+        )}
+      </button>
+    </ExplorerTooltip>
+  )
+}
+
 function DeviceNodeContent({
   node,
   style,
   dragHandle
 }: NodeRendererProps<DeviceNode>): React.JSX.Element {
-  const { status, folderActions } = useContext(DeviceTreeContext)
+  const { status, folderActions, updateScope } = useContext(DeviceTreeContext)
+  const { hiddenIds } = useContext(ViewportVisibilityContext)
+  const computerIds = nodeComputerIds(node.data)
+  const hidden = computerIds.length > 0 && computerIds.every((id) => hiddenIds.includes(id))
   const computer = node.data.computer
   // Keep content aligned with the padded sidebar while row backgrounds run edge-to-edge.
   const indent =
@@ -219,13 +320,29 @@ function DeviceNodeContent({
   const contentStyle = { ...style, paddingLeft: `calc(${indent} + 12px)` }
   if (!computer)
     return (
-      <div className="device-tree-root-row" style={contentStyle}>
+      <div
+        className="device-tree-root-row"
+        data-viewport-hidden={hidden || undefined}
+        style={contentStyle}
+      >
         <span aria-hidden="true" className="device-tree-chevron">
           {node.isOpen ? '▾' : '▸'}
         </span>
-        <ExplorerTooltip label={node.data.folder ? 'Explorer folder' : 'Devices'}>
+        <ExplorerTooltip
+          label={
+            node.data.gpsGroup
+              ? 'Built-in GPS hosts group'
+              : node.data.folder
+                ? 'Explorer folder'
+                : 'Devices'
+          }
+        >
           <span className="device-icon-label">
-            <IconFolder className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+            {node.data.gpsGroup ? (
+              <IconSatellite className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+            ) : (
+              <IconFolder className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+            )}
           </span>
         </ExplorerTooltip>
         {node.data.folder && folderActions?.editing?.id === node.data.folder.id ? (
@@ -233,25 +350,62 @@ function DeviceNodeContent({
         ) : (
           <span className="device-tree-name">{node.data.name}</span>
         )}
-        {!node.data.folder && <span className="device-count">{node.data.deviceCount || 0}</span>}
+        <span className="device-row-trailing">
+          <VisibilityToggle node={node.data} />
+          <span className="device-count">
+            {node.data.deviceCount ?? node.data.children?.length ?? 0}
+          </span>
+        </span>
       </div>
     )
   return (
-    <div className="device-tree-item" style={contentStyle} ref={dragHandle}>
+    <div
+      className="device-tree-item"
+      data-viewport-hidden={hidden || undefined}
+      style={contentStyle}
+      ref={dragHandle}
+    >
       <ExplorerTooltip label={`${deviceType(computer)} #${computer.id}`}>
         <span className="device-icon-label">
           <IconTerminal2 className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
         </span>
       </ExplorerTooltip>
       <span className="device-tree-name">{deviceName(computer)}</span>
-      <ExplorerTooltip label={connectionDescription(computer, status)}>
-        <span
-          className={`device-connection ${status !== 'live' ? 'unknown' : computer.online ? 'online' : 'offline'}`}
-          tabIndex={0}
-          role="img"
-          aria-label={connectionDescription(computer, status)}
+      {updateScope && ['turtle', 'gps'].includes(computer.type) ? (
+        <TurtleUpdateButton
+          compact
+          computers={[computer]}
+          live={status === 'live'}
+          {...updateScope}
         />
-      </ExplorerTooltip>
+      ) : (
+        ['turtle', 'gps'].includes(computer.type) &&
+        computer.update_available &&
+        status === 'live' &&
+        computer.online && (
+          <ExplorerTooltip label="Controller update available">
+            <span
+              className="device-update-available"
+              role="img"
+              aria-label="Controller update available"
+              tabIndex={0}
+            >
+              <IconDownload size={16} aria-hidden="true" />
+            </span>
+          </ExplorerTooltip>
+        )
+      )}
+      <span className="device-row-trailing">
+        <VisibilityToggle node={node.data} />
+        <ExplorerTooltip label={connectionDescription(computer, status)}>
+          <span
+            className={`device-connection ${status !== 'live' ? 'unknown' : computer.online ? 'online' : 'offline'}`}
+            tabIndex={0}
+            role="img"
+            aria-label={connectionDescription(computer, status)}
+          />
+        </ExplorerTooltip>
+      </span>
     </div>
   )
 }
@@ -267,7 +421,11 @@ export function DeviceTree({
   search = '',
   folders = [],
   folderActions,
-  onMove
+  onMove,
+  view = 'tree',
+  onDeleteComputer,
+  canDeleteComputer,
+  updateScope
 }: {
   computers: ComputerData[]
   status: StreamStatus
@@ -280,6 +438,10 @@ export function DeviceTree({
   folders?: ExplorerFolder[]
   folderActions?: FolderActions
   onMove?: (computerIds: number[], folderId: number | null) => Promise<void>
+  view?: 'tree' | 'type'
+  onDeleteComputer?: (computer: ComputerData) => void
+  canDeleteComputer?: (computer: ComputerData) => boolean
+  updateScope?: { worldId: number; dimension: string; ownerId?: number }
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const tree = useRef<TreeApi<DeviceNode>>(null)
@@ -305,7 +467,7 @@ export function DeviceTree({
     syncing.current = false
     // The canonical key tracks selection independently of array identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedKey, computers])
+  }, [selectedKey, computers, view])
   const editingFolderId = folderActions?.editing?.id
   useLayoutEffect(() => {
     if (editingFolderId !== undefined) {
@@ -330,36 +492,71 @@ export function DeviceTree({
       name: deviceName(computer),
       computer
     }))
+    const gps = devices.filter((node) => node.computer.type === 'gps')
+    const gpsGroup: DeviceNode = {
+      id: 'group:gps',
+      name: GPS_GROUP_NAME,
+      gpsGroup: true,
+      deviceCount: gps.length,
+      children: gps
+    }
+    const regular = devices.filter((node) => node.computer.type !== 'gps')
+    if (view === 'type')
+      return [
+        {
+          id: 'type:turtle',
+          name: 'Turtles',
+          deviceCount: devices.filter((node) => node.computer.type === 'turtle').length,
+          children: devices.filter((node) => node.computer.type === 'turtle')
+        },
+        {
+          id: 'type:computer',
+          name: 'Computers',
+          deviceCount: regular.filter((node) => node.computer.type !== 'turtle').length,
+          children: regular.filter((node) => node.computer.type !== 'turtle')
+        },
+        ...(gps.length ? [gpsGroup] : [])
+      ]
     return [
       {
         id: 'devices',
         name: 'Devices',
         deviceCount: computers.length,
         children: [
+          ...(gps.length ? [gpsGroup] : []),
           ...folders.map((folder) => ({
             id: `folder:${folder.id}`,
             name: folder.name,
             folder,
-            children: devices.filter((node) => assigned.get(node.computer.id) === folder.id)
+            children: regular.filter((node) => assigned.get(node.computer.id) === folder.id)
           })),
-          ...devices.filter((node) => !assigned.has(node.computer.id))
+          ...regular.filter((node) => !assigned.has(node.computer.id))
         ]
       }
     ]
-  }, [computers, folders])
+  }, [computers, folders, view])
   const context = useMemo(
-    () => ({ status, onFocus, folderActions }),
-    [status, onFocus, folderActions]
+    () => ({
+      status,
+      onFocus,
+      folderActions,
+      onDeleteComputer,
+      canDeleteComputer,
+      updateScope,
+      gpsReady: gpsExplorerReady(computers, status === 'live')
+    }),
+    [status, onFocus, folderActions, onDeleteComputer, canDeleteComputer, computers, updateScope]
   )
   const hasMatches =
     computers.some((computer) => deviceMatchesSearch(computer, search)) ||
-    folders.some((folder) =>
-      search
-        .trim()
-        .toLowerCase()
-        .split(/\s+/)
-        .every((term) => folder.name.toLowerCase().includes(term))
-    )
+    (view === 'tree' &&
+      folders.some((folder) =>
+        search
+          .trim()
+          .toLowerCase()
+          .split(/\s+/)
+          .every((term) => folder.name.toLowerCase().includes(term))
+      ))
   return (
     <DeviceTreeContext.Provider value={context}>
       {(computers.length > 0 || folders.length > 0) && !hasMatches && (
@@ -434,9 +631,15 @@ export function DeviceTree({
           disableSelect={(node) => !node.computer}
           disableEdit
           disableDrag={(node) =>
-            !onMove || !node.computer || !!folderActions?.busy || !!folderActions?.editing
+            view === 'type' ||
+            !onMove ||
+            !node.computer ||
+            node.computer.type === 'gps' ||
+            !!folderActions?.busy ||
+            !!folderActions?.editing
           }
           disableDrop={({ parentNode, dragNodes }) =>
+            view === 'type' ||
             !onMove ||
             !!folderActions?.busy ||
             !!folderActions?.editing ||
@@ -445,11 +648,11 @@ export function DeviceTree({
               (parentNode.data.folder && parentNode.data.folder.id > 0)
             ) ||
             !dragNodes.length ||
-            dragNodes.some((node) => !node.data.computer) ||
+            dragNodes.some((node) => !node.data.computer || node.data.computer.type === 'gps') ||
             dragNodes.every((node) => node.parent?.id === parentNode.id)
           }
           onMove={async ({ dragNodes, parentNode }) => {
-            if (!onMove || !parentNode) return
+            if (view === 'type' || !onMove || !parentNode) return
             const computerIds = dragNodes.flatMap((node) =>
               node.data.computer ? [node.data.computer.id] : []
             )

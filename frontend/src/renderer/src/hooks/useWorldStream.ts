@@ -1,6 +1,7 @@
 import { startTransition, useEffect, useReducer, useRef, useState } from 'react'
 import { initialWorld, worldBatchReducer } from '../lib/worldState'
 import type { WorldEvent, WorldState } from '../lib/worldState'
+import { worldSocketURL } from '../lib/apiServer'
 import { terrainChunks } from '../lib/terrainChunks'
 import type { Section } from '../lib/terrainChunks'
 import type { BlockData } from '../components/BlockData'
@@ -42,23 +43,20 @@ export function useWorldStream(
     }
     let pending: WorldEvent[] = []
     let batchTimer: ReturnType<typeof setTimeout> | undefined
-    const clearBatch = () => {
+    const clearBatch = (): void => {
       if (batchTimer) clearTimeout(batchTimer)
       batchTimer = undefined
       pending = []
     }
-    const flush = () => {
+    const flush = (): void => {
       batchTimer = undefined
       if (pending.length && !stopped) dispatch(pending)
       pending = []
     }
 
-    const connect = () => {
+    const connect = (): void => {
       let accepting = true
-      const url =
-        window.location.protocol === 'file:'
-          ? 'ws://localhost:8000/client/ws'
-          : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/client/ws`
+      const url = worldSocketURL()
       socket = new WebSocket(`${url}?${scope}&progressive=true&terrain=true`)
       socket.onopen = () => {
         if (!stopped) setStatus('syncing')

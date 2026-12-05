@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import steveTexture from '../assets/steve_texture.png'
 import type { MinecraftProfile } from '../hooks/useMinecraftProfile'
+import { apiURL } from '../lib/apiServer'
 
 /** Face pixels (8,8)..(15,15), plus the transparent hat layer at (40,8). */
 export function MinecraftFace({
@@ -12,7 +13,7 @@ export function MinecraftFace({
 }): React.JSX.Element {
   const requested =
     profile.has_skin && profile.skin_version
-      ? `/api/v1/auth/minecraft-profile/skin?v=${encodeURIComponent(profile.skin_version)}`
+      ? apiURL(`/auth/minecraft-profile/skin?v=${encodeURIComponent(profile.skin_version)}`)
       : steveTexture
   const [failed, setFailed] = useState('')
   const source = failed === requested ? steveTexture : requested

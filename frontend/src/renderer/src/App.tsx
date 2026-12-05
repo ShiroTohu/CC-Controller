@@ -5,6 +5,8 @@ import { SettingsModal } from './components/SettingsModal'
 import { api } from './lib/api'
 import type { Account, LoginOptions } from './lib/api'
 import type { WorkspaceView } from './lib/workspace'
+import { ServerConnection } from './components/ServerConnection'
+import { matchesKeybind } from './lib/keybinds'
 
 function App(): React.JSX.Element {
   const [user, setUser] = useState<Account | null>(null)
@@ -19,7 +21,9 @@ function App(): React.JSX.Element {
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('viewport')
   const [codeDraft, setCodeDraft] = useState('')
   const workspaceOwner = useRef<number | null>(null)
+  const workspaceEpoch = useRef(0)
   const resetWorkspace = useCallback((): void => {
+    workspaceEpoch.current++
     setWorkspaceView('viewport')
     setCodeDraft('')
   }, [])
@@ -67,22 +71,47 @@ function App(): React.JSX.Element {
     [refresh]
   )
 
+  const createWorld = useCallback(async (name: string, server_address?: string): Promise<void> => {
+    const owner = workspaceOwner.current,
+      epoch = workspaceEpoch.current
+    if (owner === null) throw new Error('Log in to create a world.')
+    const world = await api<Account['worlds'][number]>('/auth/worlds', 'POST', {
+      name,
+      server_address
+    })
+    if (workspaceOwner.current !== owner || workspaceEpoch.current !== epoch) return
+    setUser((current) =>
+      current?.id === owner
+        ? { ...current, worlds: [...current.worlds.filter((row) => row.id !== world.id), world] }
+        : current
+    )
+    setWorldId(world.id)
+    setDimension('minecraft:overworld')
+  }, [])
+
   useEffect(() => {
     const cycleWorkspace = (event: KeyboardEvent): void => {
       if (
-        !event.ctrlKey ||
-        event.altKey ||
-        event.metaKey ||
+        event.defaultPrevented ||
         event.isComposing ||
         event.repeat ||
-        !['PageUp', 'PageDown'].includes(event.key) ||
+        (!matchesKeybind('workspace.previous', event) &&
+          !matchesKeybind('workspace.next', event)) ||
         document.querySelector('[role="dialog"], [role="alertdialog"]')
+      )
+        return
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]'
+        ) &&
+        !(event.ctrlKey && ['PageUp', 'PageDown'].includes(event.code))
       )
         return
       event.preventDefault()
       event.stopPropagation()
-      const views: WorkspaceView[] = ['viewport', 'code-editor']
-      const step = event.key === 'PageUp' ? 1 : -1
+      const views: WorkspaceView[] = ['viewport', 'code-editor', 'log-manager']
+      const step = matchesKeybind('workspace.next', event) ? 1 : -1
       const next = views[(views.indexOf(workspaceView) + step + views.length) % views.length]
       setWorkspaceView(next)
       requestAnimationFrame(() =>
@@ -137,12 +166,19 @@ function App(): React.JSX.Element {
     }
   }, [refresh, resetWorkspace])
 
-  if (loading) return <main className="login-page">Connecting…</main>
+  if (loading)
+    return (
+      <main className="login-page">
+        <p>Connecting…</p>
+        <ServerConnection />
+      </main>
+    )
   if (!options)
     return (
       <main className="login-page">
         <p role="alert">{error || 'Server unavailable'}</p>
         <button onClick={() => window.location.reload()}>Retry</button>
+        <ServerConnection />
       </main>
     )
   if (!user)
@@ -176,6 +212,7 @@ function App(): React.JSX.Element {
           onCompassXYZChange={setCompassXYZ}
           sharedControl={user.organisation.share_control}
           worlds={user.worlds}
+          onCreateWorld={user.role === 'owner' || user.role === 'admin' ? createWorld : undefined}
           onWorldChange={(world) => changeView(world, dimension)}
           workspaceView={workspaceView}
           onWorkspaceViewChange={setWorkspaceView}

@@ -68,16 +68,3 @@
   --overlay-bg: color-mix(in srgb, var(--surface-bg) 80%, transparent);
   --overlay-border: color-mix(in srgb, var(--border-strong) 60%, transparent);
 }
-
-/* lil-gui inserts its stylesheet at runtime; scoped variables override its defaults. */
-:root .lil-gui {
-  --background-color: var(--panel-bg);
-  --text-color: var(--fg);
-  --title-background-color: var(--surface-bg);
-  --title-text-color: var(--fg);
-  --widget-color: var(--button-bg);
-  --hover-color: var(--hover-bg);
-  --focus-color: var(--selection);
-  --number-color: var(--accent);
-  --string-color: var(--success);
-}

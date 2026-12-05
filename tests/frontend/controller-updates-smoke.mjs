@@ -60,7 +60,8 @@ try{
  await evaluate(`updateFixture.setRow({online:true,update_available:false})`)
  await wait(`!document.querySelector('.turtle-update-button')`)
  await command('Page.navigate',{url:`${web}/tests/gps-preview.html`})
- await wait(`window.gpsPreview && document.body.textContent.includes('GPS above')`)
+  await wait(`window.gpsPreview && document.querySelector('[data-gps-host-label]')`)
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-gps-host-label]')].map(label=>[label.dataset.gpsHostLabel,label.textContent])`),[['1','GPS']],'Only the center host shows the GPS folder name')
  assert.deepEqual(await evaluate(`(()=>{let hosts=0,links=0,red=true;gpsPreview.scene.traverse(o=>{if(o.userData.gpsHostId)hosts++;if(o.userData.gpsGroupLink){links++;red=red&&o.material.color.getHexString()==='d35f5f'}});return{hosts,links,red}})()`),{hosts:4,links:3,red:true},'GPS constellation preview has four placeholders and three red center connections')
  console.log('Controller updates browser passed: icon order, selection, serialized delivery, busy/old-controller gating, indicator clearing')
 }finally{await fetch(`${debug}/json/close/${tab.id}`);socket.close()}

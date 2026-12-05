@@ -10,3 +10,7 @@ __pycache__/
 *.db
 *.db.*.bak
 *.pre-auth-*.bak
+
+# Local Firefox profiler exports (may contain private browsing data)
+Firefox*profile.json*
+*.fxsnapshot

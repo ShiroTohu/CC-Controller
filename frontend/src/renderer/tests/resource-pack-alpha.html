@@ -13,6 +13,7 @@
       import { Vector3 } from 'three'
       import { TerrainBlocks } from '../src/components/Block'
 
+      const textured = new URLSearchParams(location.search).get('mode') !== 'colors'
       const blocks = [
         { name: 'minecraft:stone', x: 0, y: 0, z: 0, direction: null },
         { name: 'minecraft:glass', x: 0, y: 0, z: 1, direction: null },
@@ -21,14 +22,14 @@
         { name: 'minecraft:water', x: 2, y: 0, z: 1, direction: null },
         { name: 'minecraft:bubble_column', x: 3, y: 0, z: 1, direction: null },
         { name: 'minecraft:lava', x: 4, y: 0, z: 1, direction: null },
-        { name: 'minecraft:spruce_leaves', x: 5, y: 0, z: 1, direction: null },
+        { name: textured ? 'minecraft:spruce_leaves' : 'minecraft:oak_leaves', x: 5, y: 0, z: 1, direction: null },
         { name: 'minecraft:magma_block', x: 6, y: 0, z: 1, direction: null }
       ]
 
       function inspectTerrain({ gl, camera, scene }) {
         camera.lookAt(2.5, 0, 0)
         window.terrainAlpha = {
-          ready: () => scene.children.some((object) => object.geometry?.getAttribute('blockTile')),
+          ready: () => scene.children.some((object) => object.geometry?.getAttribute(textured ? 'blockTile' : 'color')),
           sample(x, y = 0) {
             gl.render(scene, camera)
             const point = new Vector3(x, y, 1.5).project(camera)
@@ -60,7 +61,7 @@
             onCreated: inspectTerrain
           },
           React.createElement('ambientLight', { intensity: Math.PI }),
-          React.createElement(TerrainBlocks, { blocks })
+          React.createElement(TerrainBlocks, { blocks, textured })
         )
       )
     </script>

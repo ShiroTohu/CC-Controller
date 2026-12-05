@@ -1,3 +1,7 @@
+import { apiURL, getApiServer } from './apiServer'
+
+let remoteCSRF = ''
+
 export interface Account {
   id: number
   username: string
@@ -11,7 +15,7 @@ export interface Account {
     share_turtles: boolean
     share_control: boolean
   }
-  worlds: { id: number; name: string }[]
+  worlds: { id: number; name: string; server_address?: string; tick_speed?: number }[]
 }
 
 export interface LoginOptions {
@@ -32,19 +36,26 @@ export class APIError extends Error {
 
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const cookies = document.cookie.split('; ')
-  const csrf = (
-    cookies.find((row) => row.startsWith('__Host-cc_csrf=')) ||
-    cookies.find((row) => row.startsWith('cc_csrf='))
-  )?.split('=')[1]
-  const response = await fetch(`/api/v1${path}`, {
+  const csrf = getApiServer()
+    ? remoteCSRF
+    : (
+        cookies.find((row) => row.startsWith('__Host-cc_csrf=')) ||
+        cookies.find((row) => row.startsWith('cc_csrf='))
+      )?.split('=')[1]
+  const response = await fetch(apiURL(path), {
     method,
-    credentials: 'same-origin',
+    credentials: getApiServer() ? 'include' : 'same-origin',
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(csrf ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {})
     },
     body: body === undefined ? undefined : JSON.stringify(body)
   })
+  if (getApiServer()) {
+    const token = response.headers.get('X-CSRF-Token')
+    if (response.ok && token) remoteCSRF = token
+    if (response.status === 401 || (path === '/auth/logout' && response.ok)) remoteCSRF = ''
+  }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
     if (response.status === 401 && path !== '/auth/login')

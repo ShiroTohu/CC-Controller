@@ -7,21 +7,37 @@ import {
   IconCubePlus,
   IconZoomIn,
   IconArrowsMove,
-  IconPerspective
+  IconPerspective,
+  IconDeviceGamepad3,
+  IconRouteSquare2
 } from '@tabler/icons-react'
 import type { CameraNavigationRequest } from '../lib/cameraNavigation'
+import type { ViewportTool } from '../lib/chunkSelection'
+import { bindingLabel, getBinding } from '../lib/keybinds'
+import { useKeybinds } from '../hooks/useKeybinds'
 
 /** Camera navigation on the right; reserved editing tools on the left. */
 export function ViewportIconMenu({
   placement = 'gizmo',
   onNavigate,
-  orthographic = false
+  orthographic = false,
+  tool = 'cursor',
+  onToolChange,
+  onManualControl,
+  manualActive = false,
+  manualDisabled = false
 }: {
   placement?: 'gizmo' | 'left'
   onNavigate?: (request: CameraNavigationRequest) => void
   orthographic?: boolean
+  tool?: ViewportTool
+  onToolChange?: (tool: ViewportTool) => void
+  onManualControl?: () => void
+  manualActive?: boolean
+  manualDisabled?: boolean
 }): React.JSX.Element {
   const [focused, setFocused] = useState(0)
+  useKeybinds()
   const root = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(1)
   const drag = useRef<{
@@ -96,7 +112,10 @@ export function ViewportIconMenu({
       onClick={(event) => event.stopPropagation()}
       onWheel={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
-        const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+        if (event.code.startsWith('Numpad')) return
+        const buttons = Array.from(event.currentTarget.querySelectorAll('button')).filter(
+          (button) => !button.disabled
+        )
         const index = buttons.indexOf(event.target as HTMLButtonElement)
         if (index < 0) return
         const next =
@@ -121,9 +140,20 @@ export function ViewportIconMenu({
           type="button"
           aria-label={label}
           aria-disabled={
-            placement === 'left' ? (index === 0 ? undefined : true) : !enabled || undefined
+            placement === 'left'
+              ? index === 0 || (index === 1 && onToolChange)
+                ? undefined
+                : true
+              : !enabled || undefined
           }
-          aria-pressed={placement === 'left' ? index === 0 : index === 2 ? orthographic : undefined}
+          aria-pressed={
+            placement === 'left'
+              ? !manualActive &&
+                ((index === 0 && tool === 'cursor') || (index === 1 && tool === 'chunk-select'))
+              : index === 2
+                ? orthographic
+                : undefined
+          }
           data-navigation-tool={
             placement === 'gizmo' ? ['zoom', 'pan', 'projection'][index] : undefined
           }
@@ -135,8 +165,10 @@ export function ViewportIconMenu({
                   orthographic ? 'Switch to perspective view' : 'Switch to orthographic view'
                 ][index]
               : index === 0
-                ? 'Cursor — default tool'
-                : `${label} — not implemented yet`
+                ? `Cursor (${bindingLabel(getBinding('tool.cursor'))}) — click to select; drag a rectangle; Shift-drag to add; double-click a block to focus`
+                : index === 1 && onToolChange
+                  ? `Chunk select (${bindingLabel(getBinding('tool.chunks'))}) — left-drag to toggle chunks; Shift-click to fill; right-click for options`
+                  : `${label} — not implemented yet`
           }
           tabIndex={focused === index ? 0 : -1}
           onFocus={() => setFocused(index)}
@@ -172,6 +204,10 @@ export function ViewportIconMenu({
           onPointerCancel={finishDrag}
           onLostPointerCapture={finishDrag}
           onClick={(event) => {
+            if (placement === 'left' && index <= 1) {
+              onToolChange?.(index === 0 ? 'cursor' : 'chunk-select')
+              return
+            }
             if (!enabled) return
             if (index === 2) onNavigate?.({ type: 'projection' })
             else if (index === 0 && event.detail === 0) {
@@ -180,6 +216,7 @@ export function ViewportIconMenu({
             }
           }}
           onKeyDown={(event) => {
+            if (event.code.startsWith('Numpad')) return
             if (event.key === 'Escape' && drag.current) {
               event.preventDefault()
               event.stopPropagation()
@@ -198,6 +235,36 @@ export function ViewportIconMenu({
           <Icon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
         </button>
       ))}
+      {placement === 'left' && onManualControl && (
+        <div className="viewport-turtle-tools" role="group" aria-label="Turtle tools">
+          <button
+            type="button"
+            aria-label="Route"
+            aria-pressed={tool === 'route' && !manualActive}
+            title="Route — place waypoints; Enter confirms; routes continue after leaving this tool"
+            disabled={!onToolChange}
+            onClick={() => onToolChange?.('route')}
+          >
+            <IconRouteSquare2 size={28} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Manual control"
+            title={
+              manualActive
+                ? 'Exit manual control — program stays stopped'
+                : manualDisabled
+                  ? 'Manual control needs an online turtle, control permission, and an updated controller'
+                  : 'Manual control — W/S move, A/D turn, Space up, Shift down'
+            }
+            aria-pressed={manualActive}
+            disabled={manualDisabled && !manualActive}
+            onClick={onManualControl}
+          >
+            <IconDeviceGamepad3 size={28} aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </div>
   )
 }

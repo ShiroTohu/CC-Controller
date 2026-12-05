@@ -187,6 +187,10 @@ try {
     assertPixel(shadedSpruce, [49, 77, 49], 'The tint preserves spruce texture shading')
     const magma = await evaluate('terrainAlpha.sample(6, -0.375)')
     assertPixel(magma, [255, 51, 0], 'Magma blocks use the first frame of magma.png')
+    await navigate('/tests/resource-pack-alpha.html?mode=colors')
+    await wait('window.terrainAlpha?.ready()')
+    const [leavesOverStone, leavesOverSky] = await evaluate('[1.125, 5.125].map(x=>terrainAlpha.sample(x))')
+    assert.notDeepEqual(leavesOverStone, leavesOverSky, 'Untextured leaves reveal the block behind them')
   }
   await navigate()
   await openSettings()

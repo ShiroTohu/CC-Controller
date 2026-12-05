@@ -1,0 +1,30 @@
+import type { BlockData } from '../components/BlockData'
+import { buildTerrainMesh, unpackBlocks } from './terrainMeshData'
+import type { MeshAtlas, MeshRequest } from './terrainMeshData'
+import { SkylightRegion } from './terrainSkylight'
+
+const groups = new Map<number, BlockData[]>()
+let atlas: MeshAtlas | null = null
+const blocksFor = (id: number): BlockData[] => {
+  const blocks = groups.get(id)
+  if (!blocks) throw new Error('Terrain worker received a missing block group.')
+  return blocks
+}
+
+self.addEventListener('message', ({ data }: MessageEvent<MeshRequest>) => {
+  for (const id of data.removed) groups.delete(id)
+  for (const [id, blocks, styles] of data.added) groups.set(id, unpackBlocks(blocks, styles))
+  if (data.atlas !== undefined) atlas = data.atlas
+  const { key, blocks, neighbors } = data.chunk
+  const result = buildTerrainMesh({
+    chunk: { key, blocks: blocksFor(blocks), neighbors: neighbors.map(blocksFor) },
+    atlas,
+    skylight: data.skylight && SkylightRegion.fromSnapshot(data.skylight, blocksFor)
+  })
+  const transfer: ArrayBuffer[] = []
+  for (const value of Object.values(result)) {
+    if (ArrayBuffer.isView(value) && value.buffer instanceof ArrayBuffer)
+      transfer.push(value.buffer)
+  }
+  self.postMessage(result, { transfer })
+})

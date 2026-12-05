@@ -11,10 +11,14 @@ import {
 export function DevicePanelSplit({
   explorer,
   diagnostics,
+  diagnosticsLabel = 'Selected device diagnostics',
+  diagnosticsNavigation,
   inert = false
 }: {
   explorer: ReactNode
   diagnostics: ReactNode
+  diagnosticsLabel?: string
+  diagnosticsNavigation?: ReactNode
   inert?: boolean
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
@@ -112,13 +116,17 @@ export function DevicePanelSplit({
           }
         }}
       />
-      <article
-        id={diagnosticsId}
-        className="selected-device-diagnostics"
-        aria-label="Selected device diagnostics"
-      >
-        {diagnostics}
-      </article>
+      <div className="device-preview-pane">
+        {diagnosticsNavigation}
+        <article
+          id={diagnosticsId}
+          className="selected-device-diagnostics"
+          tabIndex={-1}
+          aria-label={diagnosticsLabel}
+        >
+          {diagnostics}
+        </article>
+      </div>
     </div>
   )
 }

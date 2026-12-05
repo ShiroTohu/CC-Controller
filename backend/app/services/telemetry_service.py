@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 from app.core.database import get_engine
 from app.core.observability import observed
 from app.models.computers import Computer
+from app.models.gps_host import GPSHost, GPSSetup
 from app.models.exploration import ExplorationJob
 from app.models.turtle_logs import TurtleLog
 from app.services.access import Scope
@@ -30,6 +31,22 @@ def serialize_computer(session, computer):
     result.update(computer_manager.game_time_info(computer.id))
     if computer.type == "turtle":
         result.update(computer_manager.turtle_items(computer.id))
+    if computer.type == "gps":
+        layout = session.get(GPSHost, computer.id)
+        if layout:
+            result["gps_center"] = {
+                "x": layout.center_x,
+                "y": layout.center_y,
+                "z": layout.center_z,
+            }
+            result["gps_role"] = layout.role
+            result["gps_rotation"] = layout.rotation
+            result["gps_setup_id"] = layout.setup_id
+            setup = session.get(GPSSetup, layout.setup_id) if layout.setup_id else None
+            if setup:
+                result["gps_revision"] = setup.revision
+                result["gps_applied_revision"] = layout.revision
+                result["gps_pending"] = setup.revision != layout.revision
     job = session.get(ExplorationJob, computer.id)
     if job:
         result["exploration_status"] = job.status

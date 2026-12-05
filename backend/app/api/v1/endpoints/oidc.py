@@ -160,7 +160,7 @@ async def start(
         state,
         httponly=True,
         secure=settings.secure_cookies,
-        samesite="lax",
+        samesite="none" if settings.cookie_samesite == "none" else "lax",
         max_age=600,
         path="/",
     )
@@ -266,7 +266,8 @@ async def callback(
             409, "Account or identity already exists; explicitly link from your account"
         )
     response = RedirectResponse(
-        settings.public_base_url.rstrip("/") + "/", status_code=303
+        (settings.frontend_base_url or settings.public_base_url).rstrip("/") + "/",
+        status_code=303,
     )
     response.delete_cookie(
         cookie_name("cc_oidc"), path="/", secure=settings.secure_cookies

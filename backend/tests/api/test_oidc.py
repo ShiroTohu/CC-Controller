@@ -98,7 +98,11 @@ def mock_provider(monkeypatch, session, provider):
     return observed
 
 
-def test_oidc_linking_and_state_replay(client, session, provider, monkeypatch):
+@pytest.mark.parametrize("frontend", ["", "http://localhost:5174"])
+def test_oidc_linking_and_state_replay(
+    client, session, provider, monkeypatch, frontend
+):
+    monkeypatch.setattr(get_settings(), "frontend_base_url", frontend)
     row = policy(session)
     row.login_mode = "both"
     session.add(row)
@@ -119,6 +123,10 @@ def test_oidc_linking_and_state_replay(client, session, provider, monkeypatch):
         follow_redirects=False,
     )
     assert result.status_code == 303, result.text
+    assert (
+        result.headers["location"]
+        == (frontend or get_settings().public_base_url).rstrip("/") + "/"
+    )
     assert "code_verifier=" in observed["body"]
     identity = session.exec(select(OIDCIdentity)).one()
     assert identity.user_id == 1 and identity.subject == "subject-123"

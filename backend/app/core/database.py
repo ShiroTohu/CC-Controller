@@ -63,11 +63,21 @@ def initialize_schema(target):
     from app.models import explorer_folder  # noqa: F401 - register personal folders
     from app.models import minecraft_profile  # noqa: F401 - register private skin cache
     from app.models import terrain  # noqa: F401 - register persisted section revisions
-    from app.core.migrations import migrate_computer_fuel, migrate_ownership
+    from app.models import gps_host  # noqa: F401 - register GPS constellation metadata
+    from app.core.migrations import (
+        migrate_computer_fuel,
+        migrate_ownership,
+        migrate_world_server,
+        migrate_world_tick_speed,
+        migrate_gps_layout,
+    )
 
     migrate_ownership(target)
     SQLModel.metadata.create_all(target)
     migrate_computer_fuel(target)
+    migrate_world_server(target)
+    migrate_world_tick_speed(target)
+    migrate_gps_layout(target)
 
 
 def get_session():

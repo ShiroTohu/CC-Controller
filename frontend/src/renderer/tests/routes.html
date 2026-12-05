@@ -1,0 +1,50 @@
+<!doctype html><html><head><meta charset="UTF-8"><title>Routes fixture</title></head><body style="margin:0"><div id="root"></div><script type="module">
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import { Canvas } from '@react-three/fiber'
+import { RouteTool } from '../src/components/RouteTool'
+import { TerrainBlocks } from '../src/components/Block'
+import { ApplicationNotice, useApplicationNotices } from '../src/components/ApplicationNotice'
+import { ViewportIconMenu } from '../src/components/ViewportIconMenu'
+import '../src/assets/app.css'
+const computer={id:77,x:0,y:63,z:0,direction:'north',online:true,program_status:'idle',manual_control:true,program_control:true,type:'turtle',owner_id:1}
+const fixture=window.routeFixture={moves:[],requests:[],blocked:false,closed:false}
+window.fetch=async (url,options)=>{
+ const body=JSON.parse(options?.body||'{}');fixture.requests.push({url,body})
+ let result={}
+  if(String(url).includes('route-preview')) {
+   if(fixture.previewDelay){const delay=fixture.previewDelay;fixture.previewDelay=0;await new Promise(r=>setTimeout(r,delay))}
+   if(body.blocked?.length && !fixture.allowDetour)return new Response(JSON.stringify({detail:'No route around obstruction'}),{status:409,headers:{'Content-Type':'application/json'}})
+   result={path:body.blocked?.length ? [{x:0,y:computer.y,z:computer.z},{x:0,y:computer.y+1,z:computer.z},{x:0,y:computer.y+1,z:computer.z-1}] : [{x:0,y:computer.y,z:computer.z},{x:0,y:computer.y,z:computer.z-1},{x:0,y:computer.y,z:computer.z-2}],unknown:[false,true,true],direction:'north'}
+ }
+  else if(String(url).includes('/program')){
+    if(fixture.deferPause)await new Promise(resolve=>{fixture.resumePause=resolve})
+    result={status:'pausing'}
+  }
+ else if(body.action==='begin')result={status:'ready',session_id:'a'.repeat(32)}
+ else if(body.action==='end')result={status:'released'}
+ else if(body.action==='ping')result={status:'ok'}
+ else if(body.action==='inspect'){
+   result={status:'ok',position:{...computer},observations:[{x:0,y:computer.y,z:computer.z-1,name:fixture.inspectSolid?'minecraft:stone':'minecraft:air'},{x:0,y:computer.y+1,z:computer.z,name:'minecraft:air'},{x:0,y:computer.y-1,z:computer.z,name:'minecraft:air'}]};fixture.inspectSolid=false
+ }
+ else return new Promise(resolve=>fixture.moves.push({action:body.action,reply:()=>{if(!fixture.blocked){if(body.action==='up')computer.y++;else if(body.action==='down')computer.y--;else computer.z--;}resolve(new Response(JSON.stringify({status:fixture.blocked?'blocked':'ok',detail:'Movement obstructed',position:{...computer}}),{status:200,headers:{'Content-Type':'application/json'}}))}}))
+ return new Response(JSON.stringify(result),{status:200,headers:{'Content-Type':'application/json'}})
+}
+const stackedBlocks=[{x:-3,y:63,z:0,name:'minecraft:stone'},{x:-3,y:64,z:0,name:'minecraft:stone'}]
+const blockedCell={x:-3,y:63,z:1,name:'minecraft:stone'}
+const fadedCells=new Set(['-3,63,1'])
+function App(){
+  const [editing,setEditing]=React.useState(true),[selected,setSelected]=React.useState(false)
+  const [terrain,setTerrain]=React.useState(null)
+  const blocks=terrain==='occupied'?[...stackedBlocks,blockedCell]:terrain==='clear'?stackedBlocks:[]
+  const notifications=useApplicationNotices();fixture.notify=notifications.notify
+  fixture.setEditing=setEditing;fixture.setSelected=setSelected;fixture.setTerrain=setTerrain
+ return React.createElement('div',{className:'world-viewport',style:{width:'100vw',height:'100vh',position:'relative'}},
+ React.createElement(ApplicationNotice,{notices:notifications.notices,onDismiss:notifications.dismiss}),
+ React.createElement(ViewportIconMenu,{placement:'left',onToolChange:()=>setEditing(true),onManualControl:selected?async()=>{await fixture.handle.stop();fixture.manualTaken=true}:undefined}),
+  React.createElement(Canvas,{camera:{position:[8,75,12],fov:60},onCreated:({camera,scene})=>{camera.lookAt(0,63,0);window.routeScene=scene;window.routeCamera=camera}},
+    React.createElement(TerrainBlocks,{blocks,fadedCells}),
+    React.createElement(RouteTool,{ref:h=>fixture.handle=h,editing,computer,available:true,scope:'world_id=1',contextKey:'fixture',blocks,computers:[computer],onConfirmed:()=>notifications.notify('Route confirmed'),onClose:()=>{fixture.closed=true;setEditing(false)}})))
+}
+createRoot(document.getElementById('root')).render(React.createElement(App))
+</script></body></html>

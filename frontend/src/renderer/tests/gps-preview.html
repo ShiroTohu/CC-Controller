@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="UTF-8"><title>GPS preview</title></head><body style="margin:0"><div id="root"></div><script type="module">
+import React from 'react'
+import {createRoot} from 'react-dom/client'
+import {Canvas} from '@react-three/fiber'
+import {GpsHosts} from '../src/components/GpsHosts'
+const center={x:100,y:70,z:100}
+const hosts=[['center',100,70,100],['east',108,70,100],['south',100,70,108],['above',100,78,100]].map(([role,x,y,z],i)=>({id:i+1,type:'gps',gps_center:center,gps_role:role,owner_id:1,x,y,z,online:true,label:'GPS '+role}))
+createRoot(document.getElementById('root')).render(React.createElement('div',{style:{width:'100vw',height:'100vh'}},React.createElement(Canvas,{camera:{position:[120,94,120],fov:60},onCreated:({scene,camera})=>{camera.lookAt(104,74,104);window.gpsPreview={scene,camera}}},React.createElement('ambientLight',{intensity:1}),React.createElement(GpsHosts,{computers:hosts,selectedIds:[],onSelect:id=>window.gpsSelected=id}))))
+</script></body></html>

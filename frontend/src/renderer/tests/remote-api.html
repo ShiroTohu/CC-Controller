@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Remote API integration fixture</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import App from '../src/App'
+      import '../src/assets/app.css'
+      const nativeFetch = window.fetch
+      window.fetch = (url, options) =>
+        String(url).startsWith('/api/')
+          ? Promise.resolve(
+              new Response(JSON.stringify({ detail: 'No local API in this fixture' }), {
+                status: 503,
+                headers: { 'Content-Type': 'application/json' }
+              })
+            )
+          : nativeFetch(url, options)
+      createRoot(document.getElementById('root')).render(React.createElement(App))
+    </script>
+  </body>
+</html>

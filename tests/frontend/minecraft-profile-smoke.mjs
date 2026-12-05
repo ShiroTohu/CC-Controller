@@ -50,11 +50,18 @@ const screenshot=async()=>{
   return (await command('Page.captureScreenshot',{format:'png',clip})).data
 }
 const profile={uuid:'0123456789abcdef0123456789abcdef',username:'MinecraftName',show_hat:true,has_skin:true,skin_version:'cached-1',updated_at:123}
-const updateButton=`[...document.querySelectorAll('.minecraft-profile-panel button')].find(button=>button.textContent==='Update skin')`
+const updateButton=`[...document.querySelectorAll('.minecraft-appearance button')].find(button=>button.textContent==='Update skin')`
 async function openProfile(){
   await act(`document.querySelector('[data-minecraft-profile-trigger]').focus()`)
   await key('Enter')
-  await waitFor(`document.querySelector('.minecraft-profile-panel input[aria-label="Minecraft username or UUID"]') && !document.querySelector('.minecraft-profile-panel input[aria-label="Minecraft username or UUID"]').disabled`)
+  await waitFor(`document.querySelector('.minecraft-profile-panel')`)
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.minecraft-profile-panel button')].map(button=>button.textContent)`),['Account settings','Log out'],'Profile menu contains only account settings and logout')
+  await act(`[...document.querySelectorAll('.minecraft-profile-panel button')].find(button=>button.textContent==='Account settings').click()`)
+  await waitFor(`document.querySelector('#access-settings')`)
+  assert.equal(await evaluate(`document.querySelector('.settings-navigation [aria-checked="true"]').textContent`),'Account','Profile menu opens the dedicated Account view')
+  assert.ok(await evaluate(`(()=>{const headings=[...document.querySelectorAll('.settings-section h3 button')].map(button=>button.textContent);return headings.indexOf('Minecraft appearance')===headings.indexOf('Account')+1})()`),'Minecraft appearance is directly below Account in Settings')
+  await act(`[...document.querySelectorAll('.settings-section h3 button')].find(button=>button.textContent==='Minecraft appearance').click()`)
+  await waitFor(`document.querySelector('.minecraft-appearance input[aria-label="Minecraft username or UUID"]') && !document.querySelector('.minecraft-appearance input[aria-label="Minecraft username or UUID"]').disabled`)
 }
 try {
   await command('Runtime.enable');await command('Page.enable');await command('Network.enable')
@@ -70,10 +77,11 @@ try {
   const steve=await screenshot()
   assert.equal(await evaluate(`window.profileRequests.filter(request=>request.method==='PUT').length`),0)
   await openProfile()
+  assert.ok(await evaluate(`!document.querySelector('.minecraft-appearance').textContent.includes('Java Edition appearance only') && !document.querySelector('.minecraft-profile-note')`),'Appearance omits the removed explanatory note')
   await act(`(()=>{const input=document.querySelector('[aria-label="Minecraft username or UUID"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'MinecraftName');input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
   await act(`${updateButton}.click();${updateButton}?.click()`)
   assert.equal(await evaluate(`window.profileRequests.filter(request=>request.method==='PUT').length`),1,'Duplicate clicks must not issue multiple skin updates')
-  assert.equal(await evaluate(`document.querySelector('.minecraft-profile-panel button[type="submit"]').disabled`),true)
+  assert.equal(await evaluate(`document.querySelector('.minecraft-appearance button[type="submit"]').disabled`),true)
   await act(`window.replyProfileUpdate(${JSON.stringify(profile)})`)
   await waitFor(`document.querySelector('[data-minecraft-profile-trigger] img').getAttribute('src').includes('/api/v1/auth/minecraft-profile/skin')`)
   await imageReady()
@@ -82,12 +90,12 @@ try {
   const withHat=await screenshot()
   assert.notEqual(withHat,steve,'Cached skin must replace the Steve face')
   await act(`document.querySelector('.minecraft-hat-option input').click()`)
-  await waitFor(`!document.querySelector('.minecraft-profile-panel input[type="checkbox"]').disabled && !document.querySelector('[data-minecraft-profile-trigger] .minecraft-face-hat')`)
+  await waitFor(`!document.querySelector('.minecraft-appearance input[type="checkbox"]').disabled && !document.querySelector('[data-minecraft-profile-trigger] .minecraft-face-hat')`)
   const withoutHat=await screenshot()
   assert.notEqual(withoutHat,withHat,'Hat toggle must change the rendered pixels')
   await act(`${updateButton}.click()`)
   await act(`window.replyProfileUpdate({detail:'Mojang unavailable'},503)`)
-  await waitFor(`document.querySelector('.minecraft-profile-panel [role="alert"]')`)
+  await waitFor(`document.querySelector('.minecraft-appearance [role="alert"]')`)
   assert.equal(await screenshot(),withoutHat,'Failed updates must preserve the cached face')
   await key('Escape')
   const reloaded=new Promise(resolve=>{onLoad=resolve})
@@ -96,7 +104,7 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('[data-minecraft-profile-trigger] .minecraft-face-hat').length`),0,'Hat choice must survive reload')
   assert.equal(await evaluate(`window.profileRequests.filter(request=>request.method==='PUT').length`),0,'Reload must read the database cache, not update the skin')
   await openProfile()
-  await act(`[...document.querySelectorAll('.minecraft-profile-panel button')].find(button=>button.textContent==='Use Steve').click()`)
+  await act(`[...document.querySelectorAll('.minecraft-appearance button')].find(button=>button.textContent==='Use Steve').click()`)
   await waitFor(`document.querySelector('[data-minecraft-profile-trigger] img').getAttribute('src').includes('steve_texture')`)
   await imageReady()
   await act(`document.querySelector('.minecraft-hat-option input').click()`)

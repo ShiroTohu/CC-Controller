@@ -7,6 +7,36 @@ from sqlalchemy import inspect, text
 from sqlalchemy.schema import CreateTable
 
 
+def migrate_gps_layout(engine):
+    inspector = inspect(engine)
+    if not inspector.has_table("gpshost"):
+        return
+    columns = {column["name"] for column in inspector.get_columns("gpshost")}
+    with engine.begin() as connection:
+        if "rotation" not in columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE gpshost ADD COLUMN rotation INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+        if "setup_id" not in columns:
+            connection.execute(text("ALTER TABLE gpshost ADD COLUMN setup_id VARCHAR"))
+        if "revision" not in columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE gpshost ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+        if inspector.has_table("gpssetup") and "revision" not in {
+            c["name"] for c in inspector.get_columns("gpssetup")
+        }:
+            connection.execute(
+                text(
+                    "ALTER TABLE gpssetup ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+
+
 def migrate_computer_fuel(engine):
     """Add last-reported fuel without rewriting existing accounts/maps/devices."""
     inspector = inspect(engine)
@@ -15,6 +45,32 @@ def migrate_computer_fuel(engine):
     }:
         with engine.begin() as connection:
             connection.execute(text("ALTER TABLE computer ADD COLUMN fuel JSON"))
+
+
+def migrate_world_server(engine):
+    inspector = inspect(engine)
+    if inspector.has_table("world") and "server_address" not in {
+        c["name"] for c in inspector.get_columns("world")
+    }:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE world ADD COLUMN server_address VARCHAR(253) NOT NULL DEFAULT ''"
+                )
+            )
+
+
+def migrate_world_tick_speed(engine):
+    inspector = inspect(engine)
+    if inspector.has_table("world") and "tick_speed" not in {
+        column["name"] for column in inspector.get_columns("world")
+    }:
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE world ADD COLUMN tick_speed FLOAT NOT NULL DEFAULT 20"
+                )
+            )
 
 
 def migrate_ownership(engine):

@@ -10,6 +10,7 @@
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { ViewportToolbar } from '../src/components/ViewportToolbar'
+      import { SettingsModal } from '../src/components/SettingsModal'
       import '../src/assets/app.css'
       const empty = {
         uuid: null,
@@ -23,6 +24,7 @@
       window.profileRequests = []
       const originalFetch = window.fetch
       window.fetch = (url, init) => {
+        if (String(url).startsWith('/api/v1/computers/')) return Promise.resolve(Response.json([]))
         if (!String(url).endsWith('/api/v1/auth/minecraft-profile')) return originalFetch(url, init)
         const account = activeAccount,
           key = 'cc-minecraft-fixture-' + account
@@ -51,6 +53,7 @@
       }
       function Fixture() {
         const [account, setAccount] = React.useState(1)
+        const [settings, setSettings] = React.useState(false)
         activeAccount = account
         window.switchProfileAccount = setAccount
         return React.createElement(
@@ -64,8 +67,32 @@
           },
           React.createElement(ViewportToolbar, {
             accountId: account,
-            accountUsername: account === 1 ? 'SignInName' : 'SecondAccount'
-          })
+            accountUsername: account === 1 ? 'SignInName' : 'SecondAccount',
+            onAccount: () => setSettings(true)
+          }),
+          settings &&
+            React.createElement(SettingsModal, {
+              user: {
+                id: account,
+                username: account === 1 ? 'SignInName' : 'SecondAccount',
+                role: 'member',
+                organisation: { name: 'Fixture' },
+                worlds: [{ id: 1, name: 'World' }]
+              },
+              options: {
+                login_mode: 'password',
+                registration_mode: 'admin',
+                oidc_available: false
+              },
+              worldId: 1,
+              dimension: 'minecraft:overworld',
+              refresh: async () => {},
+              close: () => setSettings(false),
+              onLogout: () => {},
+              onViewChange: () => {},
+              compassXYZ: true,
+              onCompassXYZChange: () => {}
+            })
         )
       }
       createRoot(document.getElementById('root')).render(

@@ -32,6 +32,7 @@ export function ViewportAccountControls({
           accountId={accountId}
           accountUsername={accountUsername}
           onLogout={onLogout}
+          onSettings={onOpen}
         />
       )}
     </div>

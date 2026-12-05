@@ -12,9 +12,16 @@
       import { Canvas, useThree } from '@react-three/fiber'
       import { WorldCamera } from '../src/components/Map'
       import { ViewportOrientation } from '../src/components/ViewportOrientation'
+      import { useViewportToolShortcuts } from '../src/hooks/useViewportToolShortcuts'
       import { CompassCamera } from '../src/components/ViewportCompass'
       import { TerrainBlocks } from '../src/components/Block'
       import { BlockHover } from '../src/components/BlockHover'
+      import { DeviceRectangleSelection } from '../src/components/DeviceRectangleSelection'
+      import { ChunkSelection } from '../src/components/ChunkSelection'
+      import { ChunkContextMenu } from '../src/components/ChunkContextMenu'
+      import { applyChunkBrush } from '../src/lib/chunkSelection'
+      import { WorldGrid } from '../src/components/WorldGrid'
+      import { setTheme } from '../src/lib/theme'
       import '../src/assets/app.css'
       const world = { ready: true, computers: [], blocks: [], logs: [] }
       const hoverBlocks = [{ x: 0, y: 63, z: 0, name: 'minecraft:stone' }]
@@ -27,11 +34,22 @@
         const compass = React.useRef(null),
           navigation = React.useRef(null)
         const tooltip = React.useRef(null)
+        const deviceRectangle = React.useRef(null)
         const [orthographic, setOrthographic] = React.useState(false)
         const [view, setView] = React.useState(null)
+        const [focus, setFocus] = React.useState(null)
         const [active, setActive] = React.useState(true)
         const [data, setData] = React.useState(world)
         const [selectedIds, setSelectedIds] = React.useState([])
+        const [tool, setTool] = React.useState('cursor')
+        useViewportToolShortcuts(true, setTool)
+        const [chunks, setChunks] = React.useState([])
+        const chooseChunk = React.useCallback(
+          (stroke, mode) => setChunks((current) => applyChunkBrush(current, stroke, mode)),
+          []
+        )
+        window.selectedChunks = chunks
+        window.setNavigationTheme = setTheme
         window.setNavigationWorld = setData
         window.setNavigationSelection = setSelectedIds
         const navigate = React.useCallback((request) => navigation.current?.(request), [])
@@ -45,28 +63,62 @@
             onPointerDown: () => (window.mapPointerDown = (window.mapPointerDown || 0) + 1)
           },
           React.createElement(
-            Canvas,
-            { camera: { position: [50, 113, 50], fov: 75, near: 0.1, far: 1536 } },
-            React.createElement(TerrainBlocks, { blocks: hoverBlocks }),
-            React.createElement(BlockHover, { blocks: hoverBlocks, computers: [], tooltip }),
-            React.createElement(WorldCamera, {
-              world: data,
-              focus: null,
-              view,
-              navigation,
-              onProjectionChange: setOrthographic,
-              active,
-              selectedIds
-            }),
-            React.createElement(CompassCamera, { compass }),
-            React.createElement(Probe)
+            ChunkContextMenu,
+            { enabled: active && tool === 'chunk-select', className: 'viewport-scene' },
+            React.createElement(
+              Canvas,
+              { camera: { position: [50, 113, 50], fov: 75, near: 0.1, far: 1536 } },
+              React.createElement(TerrainBlocks, { blocks: hoverBlocks }),
+              React.createElement(WorldGrid),
+              React.createElement(DeviceRectangleSelection, {
+                enabled: active && tool === 'cursor',
+                computers: data.computers,
+                selectedIds,
+                onSelect: setSelectedIds,
+                rectangle: deviceRectangle
+              }),
+              React.createElement(BlockHover, {
+                blocks: hoverBlocks,
+                computers: [],
+                tooltip,
+                active: tool === 'cursor',
+                onFocus: (block) => {
+                  window.blockFocusCount = (window.blockFocusCount || 0) + 1
+                  setFocus({ ...block, request: performance.now() })
+                }
+              }),
+              React.createElement(ChunkSelection, {
+                enabled: active && tool === 'chunk-select',
+                selected: chunks,
+                onPaint: chooseChunk
+              }),
+              React.createElement(WorldCamera, {
+                world: data,
+                focus,
+                view,
+                navigation,
+                onProjectionChange: setOrthographic,
+                active,
+                selectedIds
+              }),
+              React.createElement(CompassCamera, { compass }),
+              React.createElement(Probe)
+            )
           ),
           React.createElement('div', { ref: tooltip, className: 'block-tooltip', hidden: true }),
+          React.createElement('div', {
+            ref: deviceRectangle,
+            className: 'viewport-selection-rectangle',
+            'aria-hidden': true,
+            hidden: true
+          }),
           React.createElement(ViewportOrientation, {
             compass,
             xyz: true,
             active,
             onNavigate: navigate,
+            tool,
+            onToolChange: setTool,
             orthographic,
             onView: (direction, toggleOpposite) => setView({ direction, toggleOpposite })
           })

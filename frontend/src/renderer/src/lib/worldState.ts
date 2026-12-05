@@ -25,10 +25,21 @@ export interface ComputerData {
   equipment_equip?: boolean
   owner_id?: number
   program_control?: boolean
+  manual_control?: boolean
+  update_control?: boolean
+  update_available?: boolean
+  gps_center?: { x: number; y: number; z: number }
+  gps_role?: 'center' | 'east' | 'south' | 'above'
+  gps_rotation?: 0 | 90 | 180 | 270
+  gps_setup_id?: string | null
+  gps_revision?: number
+  gps_applied_revision?: number
+  gps_pending?: boolean
+  gps_config_control?: boolean
   filesystem?: boolean
   file_read?: boolean
   file_edit?: boolean
-  program_status?: 'idle' | 'exploring' | 'pausing' | 'busy' | null
+  program_status?: 'idle' | 'exploring' | 'pausing' | 'busy' | 'manual' | null
   online: boolean
   last_online: string
   game_time?: number

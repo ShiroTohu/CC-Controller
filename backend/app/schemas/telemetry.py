@@ -18,6 +18,7 @@ class PositionMessage(BaseModel):
     turn_duration_ms: int | None = Field(default=None, strict=True, ge=1, le=60000)
     fuel: FuelValue | None = None
     program_status: ProgramState | None = None
+    update_available: bool | None = Field(default=None, strict=True)
     game_time: float | None = Field(
         default=None, strict=True, ge=0, lt=24, allow_inf_nan=False
     )
@@ -62,12 +63,15 @@ class TurtleTelemetry(PositionMessage):
 
 class RegisterMessage(TurtleTelemetry):
     equipment_equip: bool | None = Field(default=None, strict=True)
+    gps_config_control: int | None = Field(default=None, strict=True, ge=1, le=1)
+    update_control: int | None = Field(default=None, strict=True, ge=1, le=1)
+    manual_control: int | None = Field(default=None, strict=True, ge=1, le=1)
     filesystem: int | None = Field(default=None, strict=True, ge=1, le=1)
     file_read: int | None = Field(default=None, strict=True, ge=1, le=1)
     file_edit: int | None = Field(default=None, strict=True, ge=1, le=1)
     program_control: int | None = Field(default=None, strict=True, ge=1, le=1)
     label: str = Field(default="", max_length=100)
-    type: Literal["turtle", "computer", "pocket"] = "turtle"
+    type: Literal["turtle", "computer", "pocket", "gps"] = "turtle"
 
 
 class LogMessage(BaseModel):

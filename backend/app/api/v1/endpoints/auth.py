@@ -19,6 +19,7 @@ from app.core.security import (
     cookie_name,
     digest,
     issue_session,
+    expose_csrf,
     passwords,
     policy,
     require_admin,
@@ -97,6 +98,21 @@ class MemberUpdate(BaseModel):
 
 class WorldCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+    server_address: str = Field(default="", max_length=253)
+
+    @field_validator("server_address")
+    @classmethod
+    def valid_server(cls, value):
+        from app.services.server_icon import address
+
+        address(value)
+        return value.strip()
+
+
+class WorldServer(BaseModel):
+    server_address: str = Field(max_length=253)
+
+    _valid_server = field_validator("server_address")(WorldCreate.valid_server.__func__)
 
 
 def limit(request: Request, kind: str, maximum: int = 10, period=60):
@@ -146,8 +162,9 @@ async def login(
 
 
 @router.get("/me")
-def me(user: CurrentUser, response: Response, session: SessionDep):
+def me(user: CurrentUser, request: Request, response: Response, session: SessionDep):
     response.headers["Cache-Control"] = "no-store"
+    expose_csrf(request, response, session)
     return user_info(session, user)
 
 
@@ -332,11 +349,61 @@ async def create_world(data: WorldCreate, user: CurrentUser, session: SessionDep
     require_admin(user)
     if len(session.exec(select(World).where(World.org_id == user.org_id)).all()) >= 100:
         raise HTTPException(409, "World limit reached")
-    world = World(org_id=user.org_id, name=data.name)
+    world = World(
+        org_id=user.org_id, name=data.name, server_address=data.server_address
+    )
     session.add(world)
     session.commit()
     session.refresh(world)
     audit(session, "world_created", user, world.id)
+    session.refresh(world)
+    return world
+
+
+@router.put("/worlds/{world_id}/server")
+def update_world_server(
+    world_id: int, data: WorldServer, user: CurrentUser, session: SessionDep
+):
+    require_admin(user)
+    world = session.get(World, world_id)
+    if not world or world.org_id != user.org_id:
+        raise HTTPException(404, "World not found")
+    world.server_address = data.server_address
+    session.add(world)
+    session.commit()
+    session.refresh(world)
+    audit(session, "world_server_updated", user, world.id)
+    return world
+
+
+@router.get("/worlds/{world_id}/icon")
+async def world_icon(world_id: int, user: CurrentUser, session: SessionDep):
+    from app.services.server_icon import server_icon
+
+    world = session.get(World, world_id)
+    if not world or world.org_id != user.org_id:
+        raise HTTPException(404, "World not found")
+    rate_limits.consume(("world-icon", user.id), 120, burst=100)
+    return {"icon": await server_icon(world.server_address)}
+
+
+class WorldAnimation(BaseModel):
+    tick_speed: float = Field(strict=True, ge=1, le=1000, allow_inf_nan=False)
+
+
+@router.put("/worlds/{world_id}/animation")
+def update_world_animation(
+    world_id: int, data: WorldAnimation, user: CurrentUser, session: SessionDep
+):
+    require_admin(user)
+    world = session.get(World, world_id)
+    if not world or world.org_id != user.org_id:
+        raise HTTPException(404, "World not found")
+    world.tick_speed = data.tick_speed
+    session.add(world)
+    session.commit()
+    session.refresh(world)
+    audit(session, "world_animation_updated", user, world.id)
     session.refresh(world)
     return world
 

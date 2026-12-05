@@ -7,15 +7,37 @@ import { OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { TerrainBlocks } from './Block'
 import { BlockHover } from './BlockHover'
+import { DeviceRectangleSelection } from './DeviceRectangleSelection'
+import { ManualCamera } from './ManualCamera'
+import { RouteTool } from './RouteTool'
+import type { RouteToolHandle } from './RouteTool'
+import { ApplicationNotice, useApplicationNotices } from './ApplicationNotice'
+import { GpsHosts } from './GpsHosts'
+import { ViewportVisibilityContext, toggleViewportHidden } from '../lib/viewportVisibility'
+import { useManualControl } from '../hooks/useManualControl'
+import { manualOcclusionCells } from '../lib/manualView'
+import type { BlockData } from './BlockData'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { ViewportLighting } from './ViewportLighting'
 import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
-import { daylightAt, skyPreviewHours, viewportLightTime } from '../lib/viewportAppearance'
+import {
+  daylightAt,
+  hasTimeOfDayLighting,
+  skyPreviewHours,
+  usesViewportShadows,
+  viewportLightTime
+} from '../lib/viewportAppearance'
+import { controllerOrigin } from '../lib/apiServer'
 import { Turtle } from './Turtle'
 import { DeviceExplorer } from './DeviceExplorer'
 import { TurtleLogPanel } from './TurtleLogPanel'
+import { LogManager } from './LogManager'
 import { ResizableWorldLayout } from './ResizableWorldLayout'
-import { ViewportStatisticsFooter, ViewportStatisticsSampler } from './ViewportStatistics'
+import {
+  ViewportFpsSampler,
+  ViewportStatisticsFooter,
+  ViewportStatisticsSampler
+} from './ViewportStatistics'
 import { CompassCamera } from './ViewportCompass'
 import { ViewportToolbar } from './ViewportToolbar'
 import { ViewportOrientation } from './ViewportOrientation'
@@ -45,6 +67,11 @@ import {
 } from '../lib/cameraNavigation'
 import type { CameraNavigationRequest, NavigationCamera } from '../lib/cameraNavigation'
 import { blenderMouseNavigation } from '../lib/blenderMouseNavigation'
+import { ChunkSelection } from './ChunkSelection'
+import { ChunkContextMenu } from './ChunkContextMenu'
+import { applyChunkBrush, MAX_SELECTED_CHUNKS } from '../lib/chunkSelection'
+import type { ChunkCoordinate, ViewportTool, ChunkBrushMode } from '../lib/chunkSelection'
+import { useViewportToolShortcuts } from '../hooks/useViewportToolShortcuts'
 
 const NO_MOUSE_ACTIONS = {}
 
@@ -56,6 +83,7 @@ export function WorldCamera({
   onProjectionChange,
   selectedIds = [],
   active = true,
+  navigationActive = active,
   onTerrainSection
 }: {
   world: WorldState & { terrainAnchor?: Section | null }
@@ -65,6 +93,7 @@ export function WorldCamera({
   onProjectionChange?: (orthographic: boolean) => void
   selectedIds?: number[]
   active?: boolean
+  navigationActive?: boolean
   onTerrainSection?: (section: Section) => void
 }): React.JSX.Element {
   const controls = useRef<OrbitControlsImpl>(null)
@@ -153,13 +182,13 @@ export function WorldCamera({
   }, [navigation, get, set, onProjectionChange, world.computers, world.blocks, selectedIds])
 
   useEffect(() => {
-    if (!active) return
+    if (!navigationActive) return
     return blenderMouseNavigation(
       canvas,
       () => ({ camera: get().camera as NavigationCamera, controls: controls.current }),
       (request) => execute.current(request)
     )
-  }, [active, canvas, get])
+  }, [navigationActive, canvas, get])
 
   useEffect(() => {
     if (camera instanceof OrthographicCamera && size.width > 0 && size.height > 0) {
@@ -171,26 +200,34 @@ export function WorldCamera({
   }, [camera, size.width, size.height])
 
   useEffect(() => {
-    if (!world.ready || !controls.current || (framed.current && lastFocus.current === focus)) return
+    if (
+      !active ||
+      !world.ready ||
+      !controls.current ||
+      (framed.current && lastFocus.current === focus)
+    )
+      return
+    const currentCamera = get().camera
     const target = focus ||
       world.computers.find((row) => row.type === 'turtle') ||
+      world.computers[0] ||
       world.blocks[0] || world.terrainAnchor || { x: 0, y: SEA_LEVEL, z: 0 }
     if (focus) {
       transition.current = {
-        advance: createTurtleFocus(camera, controls.current, focus),
+        advance: createTurtleFocus(currentCamera, controls.current, focus),
         elapsed: 0,
         duration: TURTLE_FOCUS_SECONDS
       }
     } else {
       transition.current = null
       controls.current.target.set(target.x, target.y, target.z)
-      camera.position.set(target.x + 50, target.y + 50, target.z + 50)
+      currentCamera.position.set(target.x + 50, target.y + 50, target.z + 50)
       controls.current.update()
     }
     framed.current = true
     lastFocus.current = focus
     // Frame once per initial snapshot or explicit Focus request, never on movement.
-  }, [world.ready, world.computers, world.blocks, world.terrainAnchor, focus, camera])
+  }, [world.ready, world.computers, world.blocks, world.terrainAnchor, focus, camera, active, get])
 
   useEffect(() => {
     if (view && view !== lastView.current && controls.current) {
@@ -238,6 +275,7 @@ export function WorldCamera({
       enablePan
       enableZoom
       enableRotate
+      enabled={navigationActive}
       maxDistance={VIEW_DISTANCE * 0.75}
     />
   )
@@ -257,6 +295,7 @@ function Map({
   sharedControl,
   worlds,
   onWorldChange,
+  onCreateWorld,
   workspaceView = 'viewport',
   onWorkspaceViewChange,
   codeDraft = '',
@@ -275,12 +314,32 @@ function Map({
   sharedControl: boolean
   worlds: Account['worlds']
   onWorldChange: (id: number) => void
+  onCreateWorld?: (name: string, serverAddress?: string) => Promise<void>
 } & WorkspaceProps): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
   const blockTooltip = useRef<HTMLDivElement>(null)
+  const fpsLabel = useRef<HTMLSpanElement>(null)
   const [statistics, setStatistics] = useState({ blocks: 0, turtles: 0, vertices: 0 })
   const [editorLoading, setEditorLoading] = useState(false)
   const [orthographic, setOrthographic] = useState(false)
+  const [tool, setTool] = useState<ViewportTool>('cursor')
+  const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
+  const tickSpeed = worlds.find((world) => world.id === worldId)?.tick_speed ?? 20
+  const renderedTurtles = useMemo(() => new globalThis.Map<number, Vector3>(), [worldId, dimension])
+  const [selectedBlockTypes, setSelectedBlockTypes] = useState<string[]>([])
+  useEffect(() => setSelectedBlockTypes([]), [controlUserId, worldId, dimension])
+  useEffect(() => setBackgroundColor(null), [controlUserId, worldId, dimension])
+  const [chunks, setChunks] = useState<ChunkCoordinate[]>([])
+  const deviceRectangle = useRef<HTMLDivElement>(null)
+  const [chunkMessage, setChunkMessage] = useState('')
+  const chooseChunk = useCallback((stroke: ChunkCoordinate[], mode: ChunkBrushMode): void => {
+    if (!stroke.length) {
+      setChunkMessage('Rectangle too large: select at most 4,096 chunks.')
+      return
+    }
+    setChunkMessage('')
+    setChunks((current) => applyChunkBrush(current, stroke, mode))
+  }, [])
   const navigation = useRef<((request: CameraNavigationRequest) => void) | null>(null)
   const navigate = useCallback(
     (request: CameraNavigationRequest) => navigation.current?.(request),
@@ -293,13 +352,16 @@ function Map({
   } | null>(null)
   const [terrainSection, setTerrainSection] = useState<Section | null>(null)
   const world = useWorldStream(worldId, dimension, terrainSection)
-  const appearance = useViewportAppearance(window.location.origin, controlUserId, worldId)
+  const appearance = useViewportAppearance(controllerOrigin(), controlUserId, worldId)
   const [liveGameTime, setLiveGameTime] = useState<number | null>(null)
   const lightingTime = viewportLightTime(
     appearance.settings,
     world.status === 'live' ? liveGameTime : null
   )
   const previewTime = appearance.skyPreview ? skyPreviewHours[appearance.skyPreview.phase] : null
+  const lightingMode = previewTime === null ? appearance.settings.mode : 'skybox'
+  const lightingEffects = appearance.settings.lightingEffects
+  const shadows = usesViewportShadows(lightingMode, lightingEffects)
   const lookAtSky = useCallback(() => {
     const { sun } = daylightAt(lightingTime)
     const side = sun[1] < 0 ? -1 : 1
@@ -308,10 +370,21 @@ function Map({
       direction: [sun[0] * side, Math.max(0.04, sun[1] * side), sun[2] * side]
     })
   }, [lightingTime, navigate])
-  const viewportAppearance = useMemo(
-    () => ({ ...appearance, lookAtSky: workspaceView === 'viewport' ? lookAtSky : undefined }),
-    [appearance, workspaceView, lookAtSky]
-  )
+  const visibilityScope = `${controlUserId}:${worldId}:${dimension}`
+  const [visibility, setVisibility] = useState<{ scope: string; ids: number[] }>({
+    scope: visibilityScope,
+    ids: []
+  })
+  const hiddenIds = visibility.scope === visibilityScope ? visibility.ids : []
+  const visibleComputers = world.computers.filter((computer) => !hiddenIds.includes(computer.id))
+  const viewportVisibility = {
+    hiddenIds,
+    toggle: (ids: number[]): void =>
+      setVisibility((current) => ({
+        scope: visibilityScope,
+        ids: toggleViewportHidden(current.scope === visibilityScope ? current.ids : [], ids)
+      }))
+  }
   const selection = useDeviceSelection(world.computers)
   const selectedId = selection.singleId
   const setSelectedId = selection.selectOne
@@ -331,151 +404,407 @@ function Map({
     setSelectedId(computer.id)
     setFocus({ x: computer.x, y: computer.y, z: computer.z, request: Date.now() })
   }
+  const focusBlock = useCallback((block: BlockData): void => {
+    setFocus({ x: block.x, y: block.y, z: block.z, request: performance.now() })
+  }, [])
+  const manualTurtle = turtles.find((computer) => computer.id === selectedId)
+  const [routeIds, setRouteIds] = useState<number[]>([])
+  const routeHandles = useRef(new globalThis.Map<number, RouteToolHandle>())
+  const selectedTurtleRef = useRef(manualTurtle?.id)
+  selectedTurtleRef.current = manualTurtle?.id
+  const [handoffError, setHandoffError] = useState('')
+  const notifications = useApplicationNotices()
+  const manualAvailable = Boolean(
+    manualTurtle &&
+      world.status === 'live' &&
+      manualTurtle.online &&
+      manualTurtle.manual_control &&
+      manualTurtle.program_control &&
+      (manualTurtle.owner_id === controlUserId || sharedControl)
+  )
+  const manual = useManualControl({
+    contextKey: `${controlUserId}:${worldId}:${dimension}`,
+    computer: manualTurtle,
+    available: manualAvailable,
+    enabled: workspaceView === 'viewport',
+    scope: new URLSearchParams({ world_id: String(worldId), dimension }).toString()
+  })
+  const manualMode = manual.phase !== 'off'
+  const viewportAppearance = useMemo(
+    () => ({
+      ...appearance,
+      lookAtSky: workspaceView === 'viewport' && !manualMode ? lookAtSky : undefined
+    }),
+    [appearance, workspaceView, manualMode, lookAtSky]
+  )
+  useViewportToolShortcuts(workspaceView === 'viewport' && !manualMode && tool !== 'route', setTool)
+  const controlledTurtle = world.computers.find((computer) => computer.id === manual.controlledId)
+  useEffect(() => {
+    if (!manualMode || !controlledTurtle) return
+    const section = sectionAt(controlledTurtle)
+    setTerrainSection((previous) =>
+      previous && sectionKey(previous) === sectionKey(section) ? previous : section
+    )
+  }, [manualMode, controlledTurtle])
+  useEffect(() => {
+    if (manualMode) navigate({ type: 'begin' })
+  }, [manualMode, navigate])
+  const manualFaded = useMemo(
+    () =>
+      manualMode && controlledTurtle
+        ? manualOcclusionCells(world.blocks, controlledTurtle)
+        : undefined,
+    [manualMode, controlledTurtle, world.blocks]
+  )
 
+  const showFps = appearance.settings.showFps && workspaceView === 'viewport'
   const content = (
-    <ResizableWorldLayout
-      filesActive={workspaceView === 'code-editor'}
-      filesPanel={
-        <TurtleFileTree
-          active={workspaceView === 'code-editor'}
-          source={fileSource}
-          onOpenFile={(path) => void turtleFile.open(path)}
-          onRename={turtleFile.rename}
-          onDelete={turtleFile.deleted}
-          openedPath={turtleFile.file?.path}
-          openingFile={turtleFile.loading}
-          savingFile={turtleFile.saving}
-          fileError={turtleFile.error}
-        />
-      }
-    >
-      <div className="world-viewport">
-        <div className="viewport-scene" hidden={workspaceView !== 'viewport'}>
-          <Canvas
-            frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
-            camera={{
-              position: [50, SEA_LEVEL + 50, 50],
-              fov: 75,
-              near: 0.1,
-              far: VIEW_DISTANCE * 2
-            }}
+    <ViewportVisibilityContext.Provider value={viewportVisibility}>
+      <ResizableWorldLayout
+        filesActive={workspaceView === 'code-editor'}
+        filesPanel={
+          <TurtleFileTree
+            active={workspaceView === 'code-editor'}
+            source={fileSource}
+            onOpenFile={(path) => void turtleFile.open(path)}
+            onRename={turtleFile.rename}
+            onDelete={turtleFile.deleted}
+            openedPath={turtleFile.file?.path}
+            openingFile={turtleFile.loading}
+            savingFile={turtleFile.saving}
+            fileError={turtleFile.error}
+          />
+        }
+      >
+        <div className="world-viewport">
+          <ApplicationNotice notices={notifications.notices} onDismiss={notifications.dismiss} />
+          {handoffError && (
+            <section className="manual-control-status" role="alert">
+              {handoffError}
+              <button type="button" onClick={() => setHandoffError('')}>
+                Dismiss
+              </button>
+            </section>
+          )}
+          <ChunkContextMenu
+            enabled={tool === 'chunk-select' && workspaceView === 'viewport' && !manualMode}
+            className="viewport-scene"
+            hidden={workspaceView !== 'viewport'}
           >
-            <ViewportLighting
-              mode={previewTime === null ? appearance.settings.mode : 'skybox'}
-              hours={previewTime ?? lightingTime}
-              skyColors={appearance.settings.skyColors}
-            />
-            <WorldGrid />
-            <TerrainBlocks
-              blocks={world.blocks}
-              textured={appearance.settings.mode !== 'colors'}
-              animateFluids={appearance.settings.animateFluids}
-            />
-            <BlockHover blocks={world.blocks} computers={world.computers} tooltip={blockTooltip} />
-            {turtles.map((computer) => (
-              <Turtle
-                key={computer.id}
-                computer={computer}
-                live={world.status === 'live'}
-                selected={selection.ids.includes(computer.id)}
-                onSelect={(modifiers) => selection.selectFromMap(computer.id, modifiers)}
-                onFocus={() => focusTurtle(computer)}
+            <Canvas
+              frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
+              shadows={shadows && 'percentage'}
+              camera={{
+                position: [50, SEA_LEVEL + 50, 50],
+                fov: 75,
+                near: 0.1,
+                far: VIEW_DISTANCE * 2
+              }}
+            >
+              <WorldGrid />
+              <GpsHosts
+                computers={visibleComputers}
+                selectedIds={selection.ids}
+                onSelect={(id) => {
+                  if (tool === 'cursor' && !manualMode) setSelectedId(id)
+                }}
               />
-            ))}
-            <WorldCamera
-              world={world}
-              focus={focus}
-              view={view}
-              navigation={navigation}
-              onProjectionChange={setOrthographic}
-              selectedIds={selection.ids}
-              active={workspaceView === 'viewport'}
-              onTerrainSection={setTerrainSection}
+              {routeIds.map((id) => {
+                const routeComputer = turtles.find((row) => row.id === id)
+                return (
+                  <RouteTool
+                    key={`${controlUserId}:${worldId}:${dimension}:${id}`}
+                    ref={(handle) => {
+                      if (handle) routeHandles.current.set(id, handle)
+                      else routeHandles.current.delete(id)
+                    }}
+                    editing={
+                      tool === 'route' &&
+                      selectedId === id &&
+                      workspaceView === 'viewport' &&
+                      !manualMode
+                    }
+                    computer={routeComputer}
+                    available={Boolean(
+                      routeComputer &&
+                        world.status === 'live' &&
+                        routeComputer.online &&
+                        routeComputer.manual_control &&
+                        routeComputer.program_control &&
+                        (routeComputer.owner_id === controlUserId || sharedControl)
+                    )}
+                    scope={new URLSearchParams({ world_id: String(worldId), dimension }).toString()}
+                    contextKey={`${controlUserId}:${worldId}:${dimension}`}
+                    blocks={world.blocks}
+                    computers={world.computers}
+                    onClose={() => setTool('cursor')}
+                    onConfirmed={() => notifications.notify(`Route confirmed · #${id}`)}
+                  />
+                )
+              })}
+              <TerrainBlocks
+                key={`${controlUserId}:${worldId}:${dimension}`}
+                blocks={world.blocks}
+                selectedTypes={selectedBlockTypes}
+                fadedCells={manualFaded}
+                textured={appearance.settings.mode !== 'colors'}
+                animateFluids={appearance.settings.animateFluids}
+                caveShading={hasTimeOfDayLighting(lightingMode) && lightingEffects.caveShading}
+                shadows={shadows}
+              />
+              <DeviceRectangleSelection
+                key={`${controlUserId}:${worldId}:${dimension}`}
+                enabled={tool === 'cursor' && workspaceView === 'viewport' && !manualMode}
+                computers={visibleComputers}
+                selectedIds={selection.ids}
+                onSelect={selection.selectMany}
+                rectangle={deviceRectangle}
+              />
+              <BlockHover
+                key={JSON.stringify(selectedBlockTypes)}
+                active={tool === 'cursor' && workspaceView === 'viewport' && !manualMode}
+                blocks={world.blocks}
+                computers={visibleComputers}
+                tooltip={blockTooltip}
+                onFocus={focusBlock}
+              />
+              <ChunkSelection
+                enabled={tool === 'chunk-select' && workspaceView === 'viewport' && !manualMode}
+                selected={chunks}
+                onPaint={chooseChunk}
+              />
+              {turtles
+                .filter((computer) => !hiddenIds.includes(computer.id))
+                .map((computer) => (
+                  <Turtle
+                    key={computer.id}
+                    computer={computer}
+                    tickSpeed={tickSpeed}
+                    renderedPositions={renderedTurtles}
+                    live={world.status === 'live'}
+                    selected={selection.ids.includes(computer.id)}
+                    interactive={tool === 'cursor' && !manualMode}
+                    shadows={shadows}
+                    onSelect={(modifiers) => selection.selectFromMap(computer.id, modifiers)}
+                    onFocus={() => focusTurtle(computer)}
+                  />
+                ))}
+              <WorldCamera
+                world={world}
+                focus={focus}
+                view={view}
+                navigation={navigation}
+                onProjectionChange={setOrthographic}
+                selectedIds={selection.ids}
+                active={workspaceView === 'viewport' && !manualMode}
+                navigationActive={workspaceView === 'viewport'}
+                onTerrainSection={setTerrainSection}
+              />
+              <ManualCamera
+                tickSpeed={tickSpeed}
+                renderedPositions={renderedTurtles}
+                active={manualMode}
+                computer={controlledTurtle}
+                onProjectionChange={setOrthographic}
+              />
+              <ViewportLighting
+                mode={lightingMode}
+                hours={previewTime ?? lightingTime}
+                skyColors={appearance.settings.skyColors}
+                effects={lightingEffects}
+                backgroundColor={backgroundColor}
+              />
+              <CompassCamera compass={compass} />
+              <ViewportStatisticsSampler onChange={setStatistics} />
+              {showFps && <ViewportFpsSampler label={fpsLabel} />}
+            </Canvas>
+            {showFps && (
+              <span ref={fpsLabel} className="viewport-fps">
+                — FPS
+              </span>
+            )}
+            <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
+            <div
+              ref={deviceRectangle}
+              className="viewport-selection-rectangle"
+              aria-hidden="true"
+              hidden
             />
-            <CompassCamera compass={compass} />
-            <ViewportStatisticsSampler onChange={setStatistics} />
-          </Canvas>
-          <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
-          <ViewportOrientation
-            onNavigate={navigate}
-            orthographic={orthographic}
-            active={workspaceView === 'viewport'}
-            onSelectTurtle={(computer) => {
-              setSelectedId(computer.id)
-              focusTurtle(computer)
-              document.getElementById('device-explorer')?.focus()
-            }}
+            <ViewportOrientation
+              onNavigate={navigate}
+              tool={tool}
+              onToolChange={(next) => {
+                manual.exit()
+                if (next === 'route' && manualTurtle)
+                  setRouteIds((ids) =>
+                    ids.includes(manualTurtle.id) ? ids : [...ids, manualTurtle.id]
+                  )
+                setTool(next)
+              }}
+              onManualControl={
+                manualTurtle
+                  ? async () => {
+                      if (manualMode) manual.exit()
+                      else {
+                        const id = manualTurtle.id
+                        setHandoffError('')
+                        try {
+                          await routeHandles.current.get(id)?.stop()
+                          if (selectedTurtleRef.current !== id) return
+                          setTool('cursor')
+                          manual.enter()
+                        } catch (error) {
+                          setHandoffError(
+                            error instanceof Error
+                              ? error.message
+                              : 'Cannot take manual control yet.'
+                          )
+                        }
+                      }
+                    }
+                  : undefined
+              }
+              manualActive={manualMode}
+              manualDisabled={!manualAvailable}
+              orthographic={orthographic}
+              active={workspaceView === 'viewport'}
+              onSelectTurtle={(computer) => {
+                setSelectedId(computer.id)
+                focusTurtle(computer)
+                document.getElementById('device-explorer')?.focus()
+              }}
+              computers={world.computers}
+              status={world.status}
+              onGameTimeChange={setLiveGameTime}
+              compass={compass}
+              xyz={compassXYZ}
+              onView={(direction, toggleOpposite) => {
+                setView({ direction, toggleOpposite })
+              }}
+            />
+            {(manualMode || manual.message) && (
+              <section className="manual-control-status" aria-label="Manual turtle control">
+                <strong>
+                  {manual.phase === 'stopping'
+                    ? 'Preparing manual control'
+                    : manualMode
+                      ? `Manual control · #${manual.controlledId}`
+                      : 'Manual control stopped'}
+                </strong>
+                <p role="status">{manual.message}</p>
+                <button type="button" onClick={manual.exit}>
+                  {manualMode ? 'Exit manual control' : 'Dismiss'}
+                </button>
+              </section>
+            )}
+            {!manualMode && !manual.message && (tool === 'chunk-select' || chunks.length > 0) && (
+              <div className="chunk-selection-status">
+                <span role="status">
+                  {chunks.length} chunk{chunks.length === 1 ? '' : 's'} selected
+                </span>
+                {tool === 'chunk-select' && (
+                  <small>
+                    {chunks.length === MAX_SELECTED_CHUNKS
+                      ? 'Selection limit reached'
+                      : 'Left-drag to toggle · Shift-click to fill · Right-click for options'}
+                  </small>
+                )}
+                {tool === 'chunk-select' && chunkMessage && (
+                  <small role="alert">{chunkMessage}</small>
+                )}
+                {!!chunks.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChunks([])
+                      setChunkMessage('')
+                    }}
+                  >
+                    Clear chunks
+                  </button>
+                )}
+              </div>
+            )}
+          </ChunkContextMenu>
+          <ViewportToolbar
+            accountId={controlUserId}
+            accountUsername={accountUsername}
+            onLogout={onLogout}
+            worldId={worldId}
+            dimension={dimension}
+            onRestoreWorld={onRestoreWorld}
+            onAccount={onAccount}
+            accountOpen={accountOpen}
+            compassXYZ={compassXYZ}
+            onCompassXYZChange={onCompassXYZChange}
+            onFocusExplorer={() => document.getElementById('device-explorer')?.focus()}
+            workspaceView={workspaceView}
+            onWorkspaceViewChange={onWorkspaceViewChange}
+          />
+          <WorkspaceEditor
+            active={workspaceView === 'code-editor'}
+            code={codeDraft}
+            onChange={(value) => onCodeDraftChange?.(value)}
+            onLoadingChange={setEditorLoading}
+            file={turtleFile.file}
+            onCloseFile={turtleFile.close}
+            onChangeFile={turtleFile.change}
+            onSaveFile={() => void turtleFile.save()}
+            savingFile={turtleFile.saving}
+            openingFile={turtleFile.loading}
+            saveError={turtleFile.saveError}
+          />
+          <LogManager
+            active={workspaceView === 'log-manager'}
+            logs={world.logs}
             computers={world.computers}
-            status={world.status}
-            onGameTimeChange={setLiveGameTime}
-            compass={compass}
-            xyz={compassXYZ}
-            onView={(direction, toggleOpposite) => setView({ direction, toggleOpposite })}
+            selectedId={selectedId}
+            selectedIds={selection.ids}
+            onSelect={setSelectedId}
+          />
+          <ViewportLoading
+            loading={
+              workspaceView === 'viewport'
+                ? world.status !== 'live' || assetsLoading
+                : workspaceView === 'code-editor' && (editorLoading || turtleFile.loading)
+            }
           />
         </div>
-        <ViewportToolbar
-          accountId={controlUserId}
-          accountUsername={accountUsername}
-          onLogout={onLogout}
+        <DeviceExplorer
+          ownerId={controlUserId}
+          blocks={world.blocks}
+          selectedBlockTypes={selectedBlockTypes}
+          onBlockTypesChange={setSelectedBlockTypes}
+          backgroundColor={backgroundColor}
+          onBackgroundColorChange={setBackgroundColor}
+          computers={world.computers}
+          status={world.status}
+          selectedId={selectedId}
+          selectedIds={selection.ids}
+          onSelectionChange={selection.selectMany}
+          onSelect={setSelectedId}
+          onFocus={focusTurtle}
+          canControl={(computer) => computer.owner_id === controlUserId || sharedControl}
           worldId={worldId}
           dimension={dimension}
-          onRestoreWorld={onRestoreWorld}
-          onAccount={onAccount}
-          accountOpen={accountOpen}
-          compassXYZ={compassXYZ}
-          onCompassXYZChange={onCompassXYZChange}
-          onFocusExplorer={() => document.getElementById('device-explorer')?.focus()}
-          workspaceView={workspaceView}
-          onWorkspaceViewChange={onWorkspaceViewChange}
+          worlds={worlds}
+          onCreateWorld={onCreateWorld}
+          onWorldChange={onWorldChange}
         />
-        <WorkspaceEditor
-          active={workspaceView === 'code-editor'}
-          code={codeDraft}
-          onChange={(value) => onCodeDraftChange?.(value)}
-          onLoadingChange={setEditorLoading}
-          file={turtleFile.file}
-          onCloseFile={turtleFile.close}
-          onChangeFile={turtleFile.change}
-          onSaveFile={() => void turtleFile.save()}
-          savingFile={turtleFile.saving}
-          openingFile={turtleFile.loading}
-          saveError={turtleFile.saveError}
+        <TurtleLogPanel
+          logs={world.logs}
+          computers={world.computers}
+          selectedId={selectedId}
+          selectedIds={selection.ids}
+          onSelect={setSelectedId}
         />
-        <ViewportLoading
-          loading={
-            workspaceView === 'viewport'
-              ? world.status !== 'live' || assetsLoading
-              : editorLoading || turtleFile.loading
+        <ViewportStatisticsFooter
+          statistics={
+            workspaceView === 'viewport' ? statistics : { blocks: 0, turtles: 0, vertices: 0 }
           }
         />
-      </div>
-      <DeviceExplorer
-        computers={world.computers}
-        status={world.status}
-        selectedId={selectedId}
-        selectedIds={selection.ids}
-        onSelectionChange={selection.selectMany}
-        onSelect={setSelectedId}
-        onFocus={focusTurtle}
-        canControl={(computer) => computer.owner_id === controlUserId || sharedControl}
-        worldId={worldId}
-        dimension={dimension}
-        worlds={worlds}
-        onWorldChange={onWorldChange}
-      />
-      <TurtleLogPanel
-        logs={world.logs}
-        computers={world.computers}
-        selectedId={selectedId}
-        selectedIds={selection.ids}
-        onSelect={setSelectedId}
-      />
-      <ViewportStatisticsFooter
-        statistics={
-          workspaceView === 'viewport' ? statistics : { blocks: 0, turtles: 0, vertices: 0 }
-        }
-      />
-    </ResizableWorldLayout>
+      </ResizableWorldLayout>
+    </ViewportVisibilityContext.Provider>
   )
   return (
     <ViewportAppearanceContext.Provider value={viewportAppearance}>

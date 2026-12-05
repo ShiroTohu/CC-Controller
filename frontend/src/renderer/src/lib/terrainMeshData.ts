@@ -1,0 +1,85 @@
+import { Box3, BufferAttribute, Color, Sphere } from 'three'
+import type { BlockData } from '../components/BlockData'
+import { meshTerrain, terrainCastsShadow } from './terrainMeshing'
+import type { TerrainChunk } from './terrainMeshing'
+import { terrainFaceTile } from './terrainAtlas'
+import type { TerrainAtlas } from './terrainAtlas'
+import type { SkylightRegion, SkylightSnapshot } from './terrainSkylight'
+
+export type MeshAtlas = Pick<TerrainAtlas, 'tiles' | 'transparentTiles' | 'blendedTiles'>
+export interface MeshInput {
+  chunk: TerrainChunk
+  atlas: MeshAtlas | null
+  skylight?: SkylightRegion
+}
+
+export type PackedBlocks = [number, Int32Array, [string, string | null][]]
+export interface MeshRequest {
+  chunk: { key: string; blocks: number; neighbors: number[] }
+  added: PackedBlocks[]
+  removed: number[]
+  atlas?: MeshAtlas | null
+  skylight?: SkylightSnapshot
+}
+
+export function buildTerrainMesh({ chunk, atlas, skylight }: MeshInput) {
+  const { materials, opacities, skylightLevels, ...mesh } = meshTerrain(chunk, {
+    tileForFace: atlas
+      ? (block, axis, sign) => terrainFaceTile(atlas, block, axis, sign)
+      : undefined,
+    tileForTexture: atlas ? (name) => atlas.tiles.get(name) : undefined,
+    transparentTiles: atlas?.transparentTiles,
+    blendedTiles: atlas?.blendedTiles,
+    skylightAt: skylight?.sampler()
+  })
+  const vertices = mesh.positions.length / 3
+  const colors = new Float32Array(vertices * 4)
+  const shadowCasters = new Uint8Array(vertices)
+  const light = skylight && new Uint8Array(vertices)
+  const color = new Color()
+  materials.forEach((name, quad) => {
+    blockColor(name, color)
+    const castsShadow = terrainCastsShadow(name, opacities[quad])
+    for (let vertex = quad * 4; vertex < quad * 4 + 4; vertex++) {
+      color.toArray(colors, vertex * 4)
+      colors[vertex * 4 + 3] = opacities[quad]
+      shadowCasters[vertex] = Number(castsShadow)
+      if (light) light[vertex] = skylightLevels[quad]
+    }
+  })
+  const bounds = new Box3().setFromBufferAttribute(new BufferAttribute(mesh.positions, 3))
+  const sphere = bounds.getBoundingSphere(new Sphere())
+  return {
+    ...mesh,
+    colors,
+    shadowCasters,
+    light,
+    min: bounds.min.toArray(),
+    max: bounds.max.toArray(),
+    center: sphere.center.toArray(),
+    radius: sphere.radius
+  }
+}
+
+export type TerrainMeshData = ReturnType<typeof buildTerrainMesh>
+
+const blockColors = new Map<string, Color>()
+export function blockColor(name: string, color: Color): Color {
+  let cached = blockColors.get(name)
+  if (!cached) {
+    let hash = 0
+    for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash)
+    cached = new Color(`hsl(${Math.abs(hash) % 360}, 70%, 60%)`)
+    blockColors.set(name, cached)
+  }
+  return color.copy(cached)
+}
+
+export function unpackBlocks(data: Int32Array, styles: PackedBlocks[2]): BlockData[] {
+  const blocks: BlockData[] = []
+  for (let i = 0; i < data.length; i += 4) {
+    const [name, direction] = styles[data[i + 3]]
+    blocks.push({ x: data[i], y: data[i + 1], z: data[i + 2], name, direction })
+  }
+  return blocks
+}

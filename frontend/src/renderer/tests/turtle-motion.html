@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Turtle motion fixture</title>
+  </head>
+  <body style="margin: 0">
+    <div id="root" style="width: 900px; height: 700px"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { Canvas, useThree } from '@react-three/fiber'
+      import { OrbitControls } from '@react-three/drei'
+      import { Turtle } from '../src/components/Turtle'
+      import { ManualCamera } from '../src/components/ManualCamera'
+      const noop = () => {}
+      const initial = {
+        id: 1,
+        type: 'turtle',
+        label: 'Smooth turtle',
+        x: 0,
+        y: 63,
+        z: 0,
+        direction: 'north',
+        online: true,
+        last_online: new Date().toISOString()
+      }
+      function Rig({ computer, tickSpeed, manual, live, positions }) {
+        const state = useThree()
+        window.motionRig = () => state
+        return React.createElement(
+          React.Fragment,
+          null,
+          React.createElement('ambientLight', { intensity: 2 }),
+          React.createElement(OrbitControls, { makeDefault: true, target: [0, 63, 0] }),
+          React.createElement(Turtle, {
+            computer,
+            tickSpeed,
+            live,
+            renderedPositions: positions,
+            selected: false,
+            onSelect: noop,
+            onFocus: noop
+          }),
+          React.createElement(ManualCamera, {
+            computer,
+            tickSpeed,
+            active: manual,
+            renderedPositions: positions,
+            onProjectionChange: noop
+          })
+        )
+      }
+      function Fixture() {
+        const [computer, setComputer] = React.useState(initial),
+          [tickSpeed, setTickSpeed] = React.useState(20),
+          [manual, setManual] = React.useState(false),
+          [live, setLive] = React.useState(true)
+        const positions = React.useMemo(() => new Map(), [])
+        window.motionFixture = { initial, setComputer, setTickSpeed, setManual, setLive }
+        return React.createElement(
+          Canvas,
+          { camera: { position: [6, 68, 6], near: 0.1, far: 1000 } },
+          React.createElement(Rig, { computer, tickSpeed, manual, live, positions })
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+    </script>
+  </body>
+</html>

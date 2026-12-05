@@ -1,16 +1,23 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { IconWorld } from '@tabler/icons-react'
-import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
-import { WorldSettings } from './WorldSettings'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import {
+  IconWorld,
+  IconFilter,
+  IconCube,
+  IconBackpack,
+  IconSatellite,
+  IconTrash
+} from '@tabler/icons-react'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import { DevicePanelSplit } from './DevicePanelSplit'
 import { TurtlePreview } from './TurtlePreview'
+import { TurtleInventory } from './TurtleInventory'
 import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
 import { ProgramControls } from './ProgramControls'
+import { TurtlePositionEditor } from './TurtlePositionEditor'
 import { ExplorerViewMenu } from './ExplorerViewMenu'
 import { ExplorerAddMenu } from './ExplorerAddMenu'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
@@ -19,8 +26,16 @@ import type { Account } from '../lib/api'
 import { TurtleEnrollmentModal } from './TurtleEnrollmentModal'
 import { CopyInput } from './CopyInput'
 import { GpsSetupModal } from './GpsSetupModal'
+import { GpsRotationPanel } from './GpsRotationPanel'
+import { DeleteTurtleDialog } from './DeleteTurtleDialog'
 import { GroupProgramControls } from './GroupProgramControls'
 import { MoveToFolderMenu } from './MoveToFolderMenu'
+import { TurtleUpdateButton } from './TurtleUpdateButton'
+import { WorldSettings } from './WorldSettings'
+import { BlockTypeFilter } from './BlockTypeFilter'
+import type { BlockData } from './BlockData'
+
+const noBlocks: BlockData[] = []
 
 function SelectedDeviceDiagnostics({
   computer,
@@ -114,11 +129,23 @@ function SelectedDeviceDiagnostics({
         <p>Planner: {computer.exploration_status}</p>
       )}
       {computer.type === 'turtle' && computer.exploration_reason && (
-        <p>{computer.exploration_reason}</p>
+        <p className="exploration-notice" data-status={computer.exploration_status} role="status">
+          {computer.exploration_reason}
+        </p>
+      )}
+      {computer.type === 'turtle' && (
+        <TurtlePositionEditor
+          key={`position:${computer.id}`}
+          computer={computer}
+          status={status}
+          canControl={canControl}
+          worldId={worldId}
+          dimension={dimension}
+        />
       )}
       {computer.type === 'turtle' && (
         <ProgramControls
-          key={computer.id}
+          key={`program:${computer.id}`}
           computer={computer}
           status={status}
           canControl={canControl}
@@ -141,10 +168,17 @@ export function DeviceExplorer({
   signedIn = true,
   accountContent,
   canControl,
+  ownerId,
   worldId = 0,
   dimension = 'minecraft:overworld',
   worlds,
-  onWorldChange
+  onWorldChange,
+  onCreateWorld,
+  backgroundColor,
+  onBackgroundColorChange,
+  blocks = noBlocks,
+  selectedBlockTypes,
+  onBlockTypesChange
 }: {
   computers: ComputerData[]
   status: StreamStatus
@@ -156,25 +190,67 @@ export function DeviceExplorer({
   signedIn?: boolean
   accountContent?: ReactNode
   canControl?: (computer: ComputerData) => boolean
+  ownerId?: number
   worldId?: number
   dimension?: string
   worlds?: Account['worlds']
   onWorldChange?: (id: number) => void
+  onCreateWorld?: (name: string, serverAddress?: string) => Promise<void>
+  backgroundColor?: string | null
+  onBackgroundColorChange?: (color: string | null) => void
+  blocks?: BlockData[]
+  selectedBlockTypes?: string[]
+  onBlockTypesChange?: (names: string[]) => void
 }): React.JSX.Element {
   const devices = useMemo(() => [...computers].sort((a, b) => a.id - b.id), [computers])
-  const selected = devices.find((computer) => computer.id === selectedId)
   const selection = selectedIds ?? (selectedId === null ? [] : [selectedId])
   const selectedDevices = devices.filter((row) => selection.includes(row.id))
+  const selectionKey = selectedDevices.map((row) => row.id).join(',')
+  const gpsSelected =
+    selectedDevices.length > 0 && selectedDevices.every((row) => row.type === 'gps')
+  const deviceDetailsLabel = gpsSelected ? 'GPS details' : 'Turtle details'
+  const selected = selectedDevices.find((row) => row.id === selectedId)
+  const turtleSelected = selected?.type === 'turtle'
   const [search, setSearch] = useState('')
+  const [explorerView, setExplorerView] = useState<'tree' | 'type'>('tree')
+  const [detailsView, setDetailsView] = useState<'device' | 'inventory' | 'world' | 'filter'>(
+    'device'
+  )
+  const [localBlockTypes, setLocalBlockTypes] = useState<string[]>([])
+  const [localBackgroundColor, setLocalBackgroundColor] = useState<string | null>(null)
+  const explorer = useRef<HTMLElement>(null)
+  const openDevicePanel = (view: 'device' | 'inventory'): void => {
+    setDetailsView(view)
+    explorer.current?.querySelector<HTMLElement>('.selected-device-diagnostics')?.focus()
+  }
   const [worldPanelOpen, setWorldPanelOpen] = useState(false)
-  const [showWorldSettings, setShowWorldSettings] = useState(false)
-  const hasViewport = useContext(ViewportAppearanceContext) !== null
   const [enrollment, setEnrollment] = useState<{ worldId: number; dimension: string } | null>(null)
   const [gps, setGps] = useState<{ worldId: number; dimension: string } | null>(null)
+  const [deletingTurtle, setDeletingTurtle] = useState<{
+    computer: ComputerData
+    worldId: number
+    dimension: string
+  } | null>(null)
+  const canDeleteTurtle = (computer: ComputerData): boolean =>
+    signedIn &&
+    ['turtle', 'gps'].includes(computer.type) &&
+    (ownerId === undefined ? !!canControl?.(computer) : computer.owner_id === ownerId)
+  const askDeleteTurtle = (computer: ComputerData): void => {
+    if (canDeleteTurtle(computer)) setDeletingTurtle({ computer, worldId, dimension })
+  }
   useEffect(() => {
     setEnrollment(null)
     setGps(null)
+    setDeletingTurtle(null)
+    setDetailsView('device')
+    setLocalBackgroundColor(null)
+    setLocalBlockTypes([])
   }, [worldId, dimension, signedIn])
+  useEffect(() => {
+    if (gpsSelected) setDetailsView('device')
+    else if (!turtleSelected)
+      setDetailsView((current) => (current === 'inventory' ? 'device' : current))
+  }, [selectionKey, gpsSelected, turtleSelected])
   const folders = useExplorerFolders(worldId, dimension)
   const [editingFolder, setEditingFolder] = useState<{ id: number; name: string } | null>(null)
   const [folderError, setFolderError] = useState('')
@@ -251,6 +327,7 @@ export function DeviceExplorer({
 
   return (
     <aside
+      ref={explorer}
       id="device-explorer"
       tabIndex={-1}
       className="turtle-diagnostics device-explorer"
@@ -258,21 +335,70 @@ export function DeviceExplorer({
     >
       <DevicePanelSplit
         inert={worldPanelOpen}
+        diagnosticsLabel={detailsView === 'device' && gpsSelected ? deviceDetailsLabel : undefined}
+        diagnosticsNavigation={
+          <nav
+            className="device-selector-rail"
+            aria-label="Device panel navigation"
+            inert={worldPanelOpen}
+          >
+            <div role="group" aria-label="World and filtering">
+              <button
+                type="button"
+                aria-label="World settings"
+                title="World settings"
+                aria-pressed={detailsView === 'world'}
+                onClick={() => setDetailsView('world')}
+              >
+                <IconWorld size={18} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Filter blocks"
+                title="Filter blocks"
+                aria-pressed={detailsView === 'filter'}
+                onClick={() => setDetailsView('filter')}
+              >
+                <IconFilter size={18} aria-hidden="true" />
+              </button>
+            </div>
+            <div role="group" aria-label="Device details">
+              <button
+                type="button"
+                aria-label={deviceDetailsLabel}
+                title={deviceDetailsLabel}
+                aria-pressed={detailsView === 'device'}
+                onClick={() => openDevicePanel('device')}
+              >
+                {gpsSelected ? (
+                  <IconSatellite size={18} aria-hidden="true" />
+                ) : (
+                  <IconCube size={18} aria-hidden="true" />
+                )}
+              </button>
+              {turtleSelected && (
+                <button
+                  type="button"
+                  aria-label="Turtle inventory"
+                  title="Turtle inventory"
+                  aria-pressed={detailsView === 'inventory'}
+                  onClick={() => openDevicePanel('inventory')}
+                >
+                  <IconBackpack size={18} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </nav>
+        }
         explorer={
           <>
             <div className="device-explorer-controls">
-              {hasViewport && (
-                <button
-                  type="button"
-                  aria-label="World settings"
-                  aria-pressed={showWorldSettings}
-                  title="World settings"
-                  onClick={() => setShowWorldSettings((open) => !open)}
-                >
-                  <IconWorld size={18} aria-hidden="true" />
-                </button>
-              )}
-              <ExplorerViewMenu />
+              <ExplorerViewMenu
+                view={explorerView}
+                onChange={(view) => {
+                  if (!editingFolder) setExplorerView(view)
+                }}
+              />
               <ExplorerAddMenu
                 disabled={worldId <= 0 || folders.loading || creatingFolder || !!editingFolder}
                 onFolder={() => {
@@ -285,6 +411,7 @@ export function DeviceExplorer({
                   )
                   while (names.has(name.toLowerCase())) name = `New folder (${suffix++})`
                   setEditingFolder({ id: -1, name })
+                  setExplorerView('tree')
                 }}
                 onDevice={
                   signedIn && worldId > 0 ? () => setEnrollment({ worldId, dimension }) : undefined
@@ -326,6 +453,7 @@ export function DeviceExplorer({
               </p>
             )}
             <DeviceTree
+              view={explorerView}
               computers={devices}
               status={status}
               selectedId={selectedId}
@@ -333,6 +461,9 @@ export function DeviceExplorer({
               onSelectionChange={onSelectionChange}
               onSelect={onSelect}
               onFocus={onFocus}
+              onDeleteComputer={askDeleteTurtle}
+              canDeleteComputer={canDeleteTurtle}
+              updateScope={{ worldId, dimension, ownerId }}
               onMove={
                 folders.loading || worldId <= 0
                   ? undefined
@@ -370,78 +501,149 @@ export function DeviceExplorer({
             />
           </>
         }
-        diagnostics={showWorldSettings ? <WorldSettings /> : (
-          <>
-            {!!selectedDevices.length && (
-              <MoveToFolderMenu
-                folders={folders.folders}
-                count={selectedDevices.length}
-                disabled={folders.loading || creatingFolder || !!editingFolder}
-                onMove={(id) => void moveSelection(id)}
-              />
-            )}
-            {moveMessage && <p role="status">{moveMessage}</p>}
-            {selectedDevices.length > 1 ? (
-              <section className="device-selection-summary" aria-label="Selected devices">
-                <header>
-                  <strong>
-                    {selectedDevices.length}{' '}
-                    {selectedDevices.every((row) => row.type === 'turtle') ? 'turtles' : 'devices'}{' '}
-                    selected
-                  </strong>
-                </header>
-                <p>
-                  {selectedDevices.filter((row) => status === 'live' && row.online).length} online ·{' '}
-                  {selectedDevices.length -
-                    selectedDevices.filter((row) => status === 'live' && row.online).length}{' '}
-                  offline/unavailable
-                </p>
-                <ul>
-                  {selectedDevices.map((row) => (
-                    <li key={row.id}>
-                      #{row.id} {deviceName(row)} · {connection(row, status)}
-                    </li>
-                  ))}
-                </ul>
-                <p>
-                  Select a single turtle for teleport, file browsing, and individual diagnostics.
-                </p>
-                {selectedDevices.every((row) => row.type === 'turtle') ? (
-                  <GroupProgramControls
-                    key={`${worldId}:${dimension}:${selectedDevices.map((row) => row.id).join(',')}`}
+        diagnostics={
+          detailsView === 'filter' ? (
+            <BlockTypeFilter
+              blocks={blocks}
+              selected={selectedBlockTypes ?? localBlockTypes}
+              onChange={onBlockTypesChange ?? setLocalBlockTypes}
+            />
+          ) : detailsView === 'world' ? (
+            <WorldSettings
+              key={worldId}
+              world={worlds?.find((world) => world.id === worldId)}
+              canEdit={Boolean(onCreateWorld)}
+              color={backgroundColor === undefined ? localBackgroundColor : backgroundColor}
+              onChange={onBackgroundColorChange ?? setLocalBackgroundColor}
+            />
+          ) : detailsView === 'inventory' && turtleSelected ? (
+            <TurtleInventory
+              key={selected.id}
+              computer={selected}
+              status={status}
+              canLock={
+                ownerId === undefined ? !!canControl?.(selected) : selected.owner_id === ownerId
+              }
+              worldId={worldId}
+              dimension={dimension}
+            />
+          ) : (
+            <>
+              {gpsSelected && <strong>{deviceDetailsLabel}</strong>}
+              {selectedDevices.length > 0 && (
+                <div className="device-selection-actions">
+                  <MoveToFolderMenu
+                    folders={folders.folders}
+                    count={selectedDevices.length}
+                    disabled={
+                      folders.loading ||
+                      creatingFolder ||
+                      !!editingFolder ||
+                      selectedDevices.some((row) => row.type === 'gps')
+                    }
+                    onMove={(id) => void moveSelection(id)}
+                  />
+                  <TurtleUpdateButton
+                    key={selection.join(',')}
                     computers={selectedDevices}
-                    status={status}
-                    canControl={(row) => canControl?.(row) || false}
+                    ownerId={ownerId}
+                    live={status === 'live'}
                     worldId={worldId}
                     dimension={dimension}
                   />
-                ) : (
-                  <p>No shared program controls for this mixed device selection.</p>
-                )}
-              </section>
-            ) : selected ? (
-              <SelectedDeviceDiagnostics
-                computer={selected}
-                status={status}
-                onFocus={onFocus}
-                canControl={canControl?.(selected) || false}
-                worldId={worldId}
-                dimension={dimension}
-              />
-            ) : (
-              <>
-                <strong>Diagnostics</strong>
-                <p>
-                  {selectedId === null
-                    ? 'Select a device to view diagnostics.'
-                    : 'Selected device is no longer available in this view.'}
-                </p>
-              </>
-            )}
-          </>
-        )}
+                </div>
+              )}
+              {!gpsSelected && moveMessage && <p role="status">{moveMessage}</p>}
+              {selectedDevices.length > 1 ? (
+                <section className="device-selection-summary" aria-label="Selected devices">
+                  <header>
+                    <strong>
+                      {selectedDevices.length}{' '}
+                      {selectedDevices.every((row) => row.type === 'turtle')
+                        ? 'turtles'
+                        : 'devices'}{' '}
+                      selected
+                    </strong>
+                  </header>
+                  <p>
+                    {selectedDevices.filter((row) => status === 'live' && row.online).length} online
+                    ·{' '}
+                    {selectedDevices.length -
+                      selectedDevices.filter((row) => status === 'live' && row.online).length}{' '}
+                    offline/unavailable
+                  </p>
+                  <ul>
+                    {selectedDevices.map((row) => (
+                      <li key={row.id}>
+                        #{row.id} {deviceName(row)} · {connection(row, status)}
+                      </li>
+                    ))}
+                  </ul>
+                  <p>
+                    {gpsSelected
+                      ? 'Select a single GPS host for individual diagnostics.'
+                      : 'Select a single turtle for teleport, file browsing, and individual diagnostics.'}
+                  </p>
+                  {selectedDevices.every((row) => row.type === 'turtle') ? (
+                    <GroupProgramControls
+                      key={`${worldId}:${dimension}:${selectedDevices.map((row) => row.id).join(',')}`}
+                      computers={selectedDevices}
+                      status={status}
+                      canControl={(row) => canControl?.(row) || false}
+                      worldId={worldId}
+                      dimension={dimension}
+                    />
+                  ) : !gpsSelected ? (
+                    <p>No shared program controls for this mixed device selection.</p>
+                  ) : null}
+                </section>
+              ) : selected ? (
+                <>
+                  <SelectedDeviceDiagnostics
+                    computer={selected}
+                    status={status}
+                    onFocus={onFocus}
+                    canControl={canControl?.(selected) || false}
+                    worldId={worldId}
+                    dimension={dimension}
+                  />
+                  {canDeleteTurtle(selected) && (
+                    <button
+                      type="button"
+                      className="delete-turtle-action turtle-panel-delete"
+                      onClick={() => askDeleteTurtle(selected)}
+                    >
+                      <IconTrash size={18} aria-hidden="true" />{' '}
+                      {selected.type === 'gps' ? 'Delete GPS host' : 'Delete turtle'}
+                    </button>
+                  )}
+                  {selected.type === 'gps' && selected.gps_setup_id && (
+                    <GpsRotationPanel
+                      key={`${worldId}:${dimension}:${selected.gps_setup_id}`}
+                      computer={selected}
+                      computers={computers}
+                      worldId={worldId}
+                      dimension={dimension}
+                      ownerId={ownerId}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  <strong>Diagnostics</strong>
+                  <p>
+                    {selectedId === null
+                      ? 'Select a device to view diagnostics.'
+                      : 'Selected device is no longer available in this view.'}
+                  </p>
+                </>
+              )}
+            </>
+          )
+        }
       />
       <WorldPullupPanel
+        onCreateWorld={onCreateWorld}
         signedIn={signedIn}
         worlds={worlds}
         worldId={worldId}
@@ -459,11 +661,32 @@ export function DeviceExplorer({
       )}
       {signedIn && gps?.worldId === worldId && gps.dimension === dimension && (
         <GpsSetupModal
+          worldId={worldId}
+          computers={computers}
+          ownerId={ownerId}
           worldName={worlds?.find((world) => world.id === worldId)?.name || `World ${worldId}`}
           dimension={dimension}
           onClose={() => setGps(null)}
         />
       )}
+      {signedIn &&
+        deletingTurtle?.worldId === worldId &&
+        deletingTurtle.dimension === dimension && (
+          <DeleteTurtleDialog
+            key={`${worldId}:${dimension}:${deletingTurtle.computer.id}`}
+            computer={deletingTurtle.computer}
+            worldId={worldId}
+            dimension={dimension}
+            onClose={() => setDeletingTurtle(null)}
+            onDeleted={() => {
+              if (selection.includes(deletingTurtle.computer.id)) {
+                if (onSelectionChange)
+                  onSelectionChange(selection.filter((id) => id !== deletingTurtle.computer.id))
+                else onSelect(null)
+              }
+            }}
+          />
+        )}
     </aside>
   )
 }

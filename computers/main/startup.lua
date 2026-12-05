@@ -7,9 +7,54 @@ local busy, stopping, quitting = false, false, false
 local program = "Idle"
 local active_action, active_connection
 local active_equipment
+local manual_sequence, active_manual = 0, nil
+local manual = require("controller/manual").new({
+    now = function() return os.epoch("utc") end,
+    connection = network.connection_token,
+    available = function() return not busy and not quitting end,
+    pose = controller.position.get,
+    inspect = function()
+        local p = controller.position.get()
+        local deltas = {north={0,0,-1},east={1,0,0},south={0,0,1},west={-1,0,0}}
+        local rows = {}
+        for _, entry in ipairs({{"inspect",deltas[p.direction]}, {"inspectUp",{0,1,0}}, {"inspectDown",{0,-1,0}}}) do
+            local found, block = turtle[entry[1]]()
+            local d = entry[2]
+            if p.y+d[2] >= -64 and p.y+d[2] <= 320 and math.abs(p.x+d[1]) <= 30000000 and math.abs(p.z+d[3]) <= 30000000 then
+                rows[#rows+1] = {x=p.x+d[1],y=p.y+d[2],z=p.z+d[3],name=found and block.name or "minecraft:air"}
+            end
+        end
+        return rows
+    end,
+    correct = function(position)
+        local success, reason = controller.position.correct(position)
+        if success then
+            network.position_changed()
+            logger.warning("Position corrected manually; existing map observations were not relocated")
+        end
+        return success, reason
+    end,
+    execute = function(action)
+        -- The worker outlives a socket receiver. A disconnect must not abandon
+        -- an in-flight turtle API call before dead-reckoning records its result.
+        manual_sequence = manual_sequence + 1
+        local sequence = manual_sequence
+        busy, program, active_action = true, "Manual " .. action, action
+        active_connection, active_manual = network.connection_token(), sequence
+        os.queueEvent("controller_action", action)
+        while true do
+            local _, completed, ok, success, reason = os.pullEvent("controller_manual_done")
+            if completed == sequence then
+                if not ok then error(success, 0) end
+                return success, reason
+            end
+        end
+    end,
+})
+network.set_manual_handler(manual.handle)
 
 local function launch(action, connection, set_home)
-    if busy or quitting then return false end
+    if busy or quitting or manual.active() then return false end
     busy, stopping, active_action = true, false, action
     active_connection = connection
     os.queueEvent("controller_action", action, set_home)
@@ -17,7 +62,12 @@ local function launch(action, connection, set_home)
 end
 
 network.set_program_handler(function(action)
+    if manual.active() then return "busy" end
     if quitting then return "busy" end
+    if action == "update" then
+        if busy or not network.connected() then return "busy" end
+        return launch("update", network.connection_token()) and "accepted" or "busy"
+    end
     if action == "pause" then
         if busy and active_action == "scan" then stopping = true; return "pausing" end
         return busy and "busy" or "idle"
@@ -26,6 +76,7 @@ network.set_program_handler(function(action)
     if not network.connected() then return "busy" end
     return launch("scan", network.connection_token()) and "accepted" or "busy"
 end, function()
+    if manual.active() then return "manual" end
     if not busy then return "idle" end
     if active_action == "scan" then return stopping and "pausing" or "exploring" end
     return "busy"
@@ -47,7 +98,7 @@ local function dashboard()
     local timer = os.startTimer(0.25)
     local home_confirmation
     while true do
-        logger.draw(controller.position.get(), program)
+        logger.draw(controller.position.get(), manual.active() and "Manual control" or program)
         if quitting and not busy then return end
         local event, value, held = os.pullEvent()
         if event == "timer" and value == timer then timer = os.startTimer(0.25)
@@ -57,8 +108,8 @@ local function dashboard()
             if value == keys.pageUp then logger.scroll(8)
             elseif value == keys.pageDown then logger.scroll(-8)
             elseif value == keys["end"] then logger.offset = 0
-            elseif value == keys.x then stopping = true
-            elseif value == keys.q then stopping, quitting = true, true
+            elseif value == keys.x then stopping = true; manual.clear()
+            elseif value == keys.q then stopping, quitting = true, true; manual.clear()
             elseif value == keys.e and not busy and not held then network.enroll()
             elseif value == keys.h and not busy and not held and network.connected() then
                 local now = os.epoch("utc")
@@ -84,8 +135,15 @@ local function worker()
     while true do
         local _, action, set_home = os.pullEvent("controller_action")
         program = action == "scan" and "World explorer" or action
-        local ok, failure = pcall(function()
-            if action == "scan" then
+        local ok, success, reason = pcall(function()
+            if action == "update" then
+                if active_connection ~= network.connection_token() then return false, "Update cancelled: connection changed" end
+                logger.info("Installing controller update; rebooting after successful installation")
+                local install, failure = loadfile("/update.lua", nil, _ENV)
+                if not install then error(failure, 0) end
+                if install() == true then os.reboot(); return true end
+                logger.error("Controller update failed; existing state preserved; retry from the turtle")
+            elseif action == "scan" then
                 if active_connection and network.connection_token() ~= active_connection then
                     logger.warning("Remote start cancelled: connection changed before execution")
                     return
@@ -103,15 +161,20 @@ local function worker()
                     or active_equipment.expires_at_ms <= os.epoch("utc") then return "expired" end
                 return equipment.equip(active_equipment)
             else
-                turtle[action]()
+                if active_manual and (active_connection ~= network.connection_token() or not manual.active()) then
+                    return false, "Manual control expired before execution"
+                end
+                return turtle[action]()
             end
         end)
-        if not ok then logger.error(failure) end
+        if not ok then logger.error(success) end
+        local completed = active_manual
         local completed_equipment = active_equipment
         busy, program, active_action, active_connection = false, "Idle", nil, nil
-        active_equipment = nil
+        active_manual, active_equipment = nil, nil
+        if completed then os.queueEvent("controller_manual_done", completed, ok, success, reason) end
         if completed_equipment then
-            os.queueEvent("controller_equipment_done", completed_equipment.request_id, ok and failure or "error")
+            os.queueEvent("controller_equipment_done", completed_equipment.request_id, ok and success or "error")
         end
     end
 end

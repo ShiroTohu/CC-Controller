@@ -11,13 +11,18 @@ import { VIEW_DISTANCE } from './WorldGrid'
 export function BlockHover({
   blocks,
   computers,
-  tooltip
+  tooltip,
+  onFocus,
+  active = true
 }: {
   blocks: BlockData[]
   computers: ComputerData[]
   tooltip: RefObject<HTMLDivElement | null>
+  active?: boolean
+  onFocus?: (block: BlockData) => void
 }): React.JSX.Element {
   const canvas = useThree((state) => state.gl.domElement)
+  const get = useThree((state) => state.get)
   const outline = useRef<LineSegments>(null)
   const pointer = useRef({ inside: false, dragging: false, x: 0, y: 0, dirty: true })
   const elapsed = useRef(0)
@@ -29,12 +34,37 @@ export function BlockHover({
 
   useEffect(() => () => box.dispose(), [box])
   useEffect(() => {
+    if (!active || !onFocus) return
+    const focus = (event: MouseEvent): void => {
+      if (event.button !== 0) return
+      const bounds = canvas.getBoundingClientRect()
+      if (!bounds.width || !bounds.height) return
+      normalized.set(
+        ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+        -((event.clientY - bounds.top) / bounds.height) * 2 + 1
+      )
+      const { scene, camera } = get()
+      const block = pick(scene, camera, normalized)
+      if (!block) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      onFocus(block)
+    }
+    canvas.addEventListener('dblclick', focus, true)
+    return () => canvas.removeEventListener('dblclick', focus, true)
+  }, [active, canvas, get, normalized, onFocus, pick])
+  useEffect(() => {
     pointer.current.dirty = true
   }, [blocks, computers])
   useEffect(() => {
     const hide = () => {
       if (outline.current) outline.current.visible = false
       if (tooltip.current) tooltip.current.hidden = true
+    }
+    if (!active) {
+      pointer.current.inside = false
+      hide()
+      return
     }
     const move = (event: PointerEvent) => {
       const state = pointer.current
@@ -69,7 +99,7 @@ export function BlockHover({
       canvas.removeEventListener('pointercancel', leave)
       hide()
     }
-  }, [canvas, tooltip])
+  }, [canvas, tooltip, active])
 
   useFrame((_, delta) => {
     if (outline.current?.visible) {

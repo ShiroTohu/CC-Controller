@@ -31,6 +31,9 @@ from app.schemas.filesystem import (
 )
 from app.schemas.telemetry import EquipmentEquipRequest, EquipmentLockRequest
 from app.websockets.manager import computer_manager
+from app.schemas.manual_control import ManualRequest
+from app.schemas.route import RouteRequest
+from app.schemas.gps import GPSLayout, GPSRotationRequest
 
 router = APIRouter(prefix="/computers", tags=["computers"])
 
@@ -69,6 +72,182 @@ async def equip_upgrade(
     turtle = owned_turtle_for_equipment(computer_id, session, scope)
     await computer_manager.request_equipment_equip(turtle.id, data)
     return {"side": data.side, "item": data.item}
+
+
+@router.post("/{computer_id}/gps-rotation")
+async def configure_gps_rotation(
+    computer_id: int, data: GPSRotationRequest, session: SessionDep, scope: RequestScope
+):
+    from app.models.gps_host import GPSHost, GPSSetup
+    from app.services.gps_setup import submit_rotation, desired_config
+    from app.services.telemetry_service import serialize_computer
+    from app.websockets.events import client_events
+
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "GPS host not found")
+    if row.owner_id != scope.user.id:
+        raise HTTPException(403, "Only the GPS owner can change rotation")
+    host = session.get(GPSHost, row.id)
+    setup = session.get(GPSSetup, host.setup_id) if host and host.setup_id else None
+    if not setup or row.type != "gps":
+        raise HTTPException(409, "This host has no managed GPS setup")
+    if data.expected_revision != setup.revision:
+        raise HTTPException(409, "GPS configuration changed; refresh the preview")
+    rate_limits.consume(("gps-rotation", scope.user.id), 12, burst=2)
+    hosts = submit_rotation(session, setup, data.rotation)
+    audit(session, "gps_rotation_submitted", scope.user, row.id)
+    for computer, _ in hosts:
+        await client_events.publish("computer", serialize_computer(session, computer))
+        socket = computer_manager.get_connection(computer.id)
+        if socket:
+            try:
+                await socket.send_json(
+                    {
+                        "message": "gps_config",
+                        "data": desired_config(session, computer.id),
+                    }
+                )
+            except Exception:
+                pass  # Reconnection/heartbeats deliver the saved desired config.
+    return {"revision": setup.revision, "rotation": setup.rotation}
+
+
+@router.post("/{computer_id}/gps-layout")
+async def assign_gps_layout(
+    computer_id: int, data: GPSLayout, session: SessionDep, scope: RequestScope
+):
+    from app.models.gps_host import GPSHost
+    from app.services.telemetry_service import serialize_computer
+
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "GPS host not found")
+    if row.owner_id != scope.user.id:
+        raise HTTPException(403, "Only the GPS host owner can assign its constellation")
+    if row.type != "gps" or any(
+        getattr(row, axis) != value for axis, value in data.position().items()
+    ):
+        raise HTTPException(
+            409, "GPS host position does not match that role and center"
+        )
+    rate_limits.consume(("gps-layout-user", scope.user.id), 30, burst=8)
+    layout = session.get(GPSHost, row.id) or GPSHost(
+        computer_id=row.id,
+        center_x=data.center.x,
+        center_y=data.center.y,
+        center_z=data.center.z,
+        role=data.role,
+    )
+    layout.center_x, layout.center_y, layout.center_z = (
+        data.center.x,
+        data.center.y,
+        data.center.z,
+    )
+    layout.role = data.role
+    layout.rotation = data.rotation
+    session.add(layout)
+    session.commit()
+    audit(session, "gps_constellation_assigned", scope.user, row.id)
+    result = serialize_computer(session, row)
+    from app.websockets.events import client_events
+
+    await client_events.publish("computer", result)
+    return result
+
+
+@router.post("/{computer_id}/update")
+async def update_controller(computer_id: int, session: SessionDep, scope: RequestScope):
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "Turtle not found")
+    if row.owner_id != scope.user.id:
+        raise HTTPException(403, "Only the device owner can update its software")
+    if row.type not in {"turtle", "gps"}:
+        raise HTTPException(
+            409, "Controller updates are only supported on turtles and GPS hosts"
+        )
+    rate_limits.consume(("controller-update-user", scope.user.id), 20, burst=4)
+    rate_limits.consume(("controller-update-device", row.id), 6, burst=1)
+    audit(session, "controller_update_requested", scope.user, row.id)
+    return await computer_manager.request_program(row.id, "update")
+
+
+@router.post("/{computer_id}/route-preview")
+def preview_route(
+    computer_id: int, data: RouteRequest, session: SessionDep, scope: RequestScope
+):
+    from app.core.config import get_settings
+    from app.services.exploration_planner import (
+        PlanningLimit,
+        search,
+        coordinates,
+    )
+
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "Turtle not found")
+    if row.owner_id != scope.user.id and not scope.org.share_control:
+        raise HTTPException(403, "Turtle control is not shared")
+    if row.type != "turtle":
+        raise HTTPException(409, "Select a turtle to create a route")
+    rate_limits.consume(("route-preview-user", scope.user.id), 120, burst=12)
+    start = (row.x, row.y, row.z)
+    from app.services.route_planner import RouteWorld
+
+    world = RouteWorld(
+        session,
+        scope,
+        row.id,
+        start,
+        get_settings(),
+        blocked=[(p.x, p.y, p.z) for p in data.blocked],
+    )
+    path = [start]
+    try:
+        for waypoint in data.waypoints:
+            segment = search(world, path[-1], (waypoint.x, waypoint.y, waypoint.z))
+            if segment is None:
+                raise HTTPException(
+                    409,
+                    "No route around known obstacles; move the waypoint or clear the obstruction",
+                )
+            path.extend(segment)
+            if len(path) > 2048:
+                raise HTTPException(422, "Route exceeds 2,048 cells")
+        unknown = [world.known(cell) is None for cell in path]
+    except PlanningLimit:
+        raise HTTPException(409, "Route planning limit reached; use closer waypoints")
+    return {
+        "path": [coordinates(cell) for cell in path],
+        "unknown": unknown,
+        "direction": row.direction,
+    }
+
+
+@router.post("/{computer_id}/manual")
+async def manual_control(
+    computer_id: int,
+    data: ManualRequest,
+    session: SessionDep,
+    scope: RequestScope,
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    row = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if row is None:
+        raise HTTPException(404, "Turtle not found")
+    if row.type != "turtle":
+        raise HTTPException(409, "Manual control is only supported on turtles")
+    if row.owner_id != scope.user.id and not scope.org.share_control:
+        raise HTTPException(403, "Turtle control is not shared")
+    rate_limits.consume(("manual-user", scope.user.id), 720, burst=12)
+    rate_limits.consume(("manual-device", row.id), 600, burst=10)
+    if data.action in {"begin", "end"}:
+        audit(session, "manual_" + data.action + "_requested", scope.user, row.id)
+    if data.action == "calibrate":
+        audit(session, "position_correction_requested", scope.user, row.id)
+    return await computer_manager.manual.request(row.id, scope.user.id, data)
 
 
 @router.post("/program-batch", response_model=BatchProgramResponse)

@@ -10,6 +10,7 @@ import type { WorkspaceProps } from '../lib/workspace'
 import { WorkspaceEditor } from './WorkspaceEditor'
 import { ViewportLoading } from './ViewportLoading'
 import { TurtleFileTree } from './TurtleFileTree'
+import { LogManager } from './LogManager'
 
 const noop = (): void => {}
 
@@ -54,6 +55,13 @@ export function SignedOutWorkspace({
               onLoadingChange={setEditorLoading}
             />
             <ViewportLoading loading={workspaceView === 'code-editor' && editorLoading} />
+            <LogManager
+              active={workspaceView === 'log-manager'}
+              logs={[]}
+              computers={[]}
+              selectedId={null}
+              onSelect={noop}
+            />
           </div>
           <DeviceExplorer
             signedIn={false}

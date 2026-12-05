@@ -5,6 +5,11 @@ from time import monotonic
 from threading import RLock
 from fastapi import HTTPException
 
+# Manual actions produce an acknowledgement, an immediate pose and occasionally
+# background poses, while bounded block/log uploads and heartbeats continue.
+MANUAL_FRAME_LIMIT = 3200
+MANUAL_TELEMETRY_LIMIT = 2000
+
 
 @dataclass
 class Bucket:
@@ -81,7 +86,9 @@ class RateLimits:
         if bucket.tokens < amount:
             retry = max(1, int((amount - bucket.tokens) * period / limit) + 1)
             raise HTTPException(
-                429, "Rate limit exceeded", headers={"Retry-After": str(retry)}
+                429,
+                "Rate limit exceeded",
+                headers={"Retry-After": str(retry), "X-RateLimit-Scope": str(key[0])},
             )
         bucket.tokens -= amount
 

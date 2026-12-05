@@ -1,3 +1,5 @@
+import { apiURL, getApiServer } from './apiServer.ts'
+
 export const MAX_BACKUP_BYTES = 64 * 1024 * 1024
 export type BackupPreview = {
   exists: boolean
@@ -48,8 +50,10 @@ export async function chooseBackupFile(filename: string): Promise<SaveHandle | n
 
 export async function exportWorldBackup(worldId: number, dimension: string): Promise<Blob> {
   const response = await fetch(
-    `/api/v1/world-backups/export?${new URLSearchParams({ world_id: String(worldId), dimension })}`,
-    { credentials: 'same-origin' }
+    apiURL(
+      `/world-backups/export?${new URLSearchParams({ world_id: String(worldId), dimension })}`
+    ),
+    { credentials: getApiServer() ? 'include' : 'same-origin' }
   )
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))

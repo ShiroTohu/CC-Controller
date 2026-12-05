@@ -49,7 +49,13 @@ def device_lock(computer_id):
 
 def pose_data(request):
     return request.pose.model_dump(
-        exclude={"turn_duration_ms", "fuel", "program_status", "game_time"}
+        exclude={
+            "turn_duration_ms",
+            "fuel",
+            "program_status",
+            "game_time",
+            "update_available",
+        }
     )
 
 

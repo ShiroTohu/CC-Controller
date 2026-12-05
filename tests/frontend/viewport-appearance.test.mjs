@@ -2,24 +2,29 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   daylightAt,
+  defaultLightingEffects,
   defaultSkyColors,
   parseViewportAppearance,
   skyColorBlend,
+  usesViewportShadows,
   viewportLightTime
 } from '../../frontend/src/renderer/src/lib/viewportAppearance.ts'
 
 test('viewport appearance restores valid personal preferences and defaults malformed values', () => {
-  const stored = { mode: 'skybox', timeSource: 'fixed', fixedTime: '23:59' }
+  const stored = { mode: 'skybox', timeSource: 'fixed', fixedTime: '23:59', showFps: true }
   const defaults = {
     mode: 'textures',
     timeSource: 'live',
     fixedTime: '12:00',
     skyColors: defaultSkyColors,
-    animateFluids: true
+    lightingEffects: defaultLightingEffects,
+    animateFluids: true,
+    showFps: false
   }
   assert.deepEqual(parseViewportAppearance(JSON.stringify(stored)), {
     ...stored,
     skyColors: defaultSkyColors,
+    lightingEffects: defaultLightingEffects,
     animateFluids: true
   })
   assert.deepEqual(parseViewportAppearance('{broken'), defaults)
@@ -28,6 +33,24 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     defaults
   )
   assert.equal(parseViewportAppearance('{"animateFluids":false}').animateFluids, false)
+  assert.equal(parseViewportAppearance('{"showFps":"true"}').showFps, false)
+})
+
+test('lighting effects restore independently and shadows require a time-of-day light', () => {
+  const { lightingEffects } = parseViewportAppearance(
+    '{"lightingEffects":{"softShadows":true,"stars":false,"caveShading":false,"atmosphericHaze":"false"}}'
+  )
+  assert.deepEqual(lightingEffects, {
+    ...defaultLightingEffects,
+    softShadows: true,
+    stars: false,
+    caveShading: false
+  })
+  assert.equal(usesViewportShadows('skybox', lightingEffects), true)
+  assert.equal(usesViewportShadows('lighting', lightingEffects), true)
+  assert.equal(usesViewportShadows('textures', lightingEffects), false)
+  assert.equal(usesViewportShadows('skybox', { ...lightingEffects, sunMoonLighting: false }), false)
+  assert.equal(usesViewportShadows('skybox', defaultLightingEffects), false)
 })
 
 test('personal sky colors restore valid swatches and fall back individually', () => {
@@ -75,11 +98,19 @@ test('lighting follows the selected time and falls back to noon without live tel
   assert.equal(viewportLightTime({ ...live, timeSource: 'fixed', fixedTime: '19:30' }, 8), 19.5)
 })
 
-test('the day-night cycle retains brighter ambient fill than the regular viewport', () => {
+test('sunlight and moonlight trade off at the horizon and stars fade through twilight', () => {
   for (let minute = 0; minute < 1440; minute++) {
-    assert.ok(daylightAt(minute / 60).ambient >= 0.7)
+    const { sun, sunlight, moonlight, starlight } = daylightAt(minute / 60)
+    assert.equal(sun[1] > 0 ? moonlight : sunlight, 0)
+    assert.ok(starlight >= 0 && starlight <= 1)
   }
-  assert.ok(daylightAt(0).directional < daylightAt(12).directional)
+  assert.ok(daylightAt(0).moonlight > 0)
+  assert.ok(daylightAt(12).sunlight > daylightAt(0).moonlight)
+  assert.ok(daylightAt(6.5).sunlight < daylightAt(12).sunlight)
   assert.ok(daylightAt(6).sun[0] > 0)
   assert.ok(daylightAt(18).sun[0] < 0)
+  assert.equal(daylightAt(0).starlight, 1)
+  assert.equal(daylightAt(12).starlight, 0)
+  assert.ok(daylightAt(5).starlight > daylightAt(5.5).starlight)
+  assert.ok(daylightAt(18.5).starlight < daylightAt(19).starlight)
 })
