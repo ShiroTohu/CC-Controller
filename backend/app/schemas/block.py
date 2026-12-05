@@ -1,12 +1,29 @@
 """Block schemas for API validation."""
-from pydantic import BaseModel, Field, field_validator
+from typing import Annotated
+from pydantic import BaseModel, Field, StrictBool, StringConstraints, field_validator
 from pydantic_core import PydanticCustomError
+
+
+BlockState = Annotated[
+    dict[
+        Annotated[
+            str,
+            StringConstraints(strict=True, min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$"),
+        ],
+        StrictBool
+        | Annotated[int, Field(strict=True, ge=-2147483648, le=2147483647)]
+        | Annotated[str, StringConstraints(strict=True, max_length=128)],
+    ],
+    Field(max_length=64),
+]
+FACINGS = frozenset(("north", "south", "east", "west", "up", "down"))
 
 
 class BlockBase(BaseModel):
     """Base block schema with shared properties."""
     name: str = Field(..., min_length=1, max_length=100, description="Block type name")
     direction: str | None = Field(None, pattern="^(north|south|east|west|up|down)$", description="Block facing direction")
+    state: BlockState | None = None
 
 
 class BlockCreate(BlockBase):
@@ -30,6 +47,7 @@ class BlockUpdate(BaseModel):
     """Schema for updating a block. All fields are optional."""
     name: str | None = Field(None, min_length=1, max_length=100)
     direction: str | None = Field(None, pattern="^(north|south|east|west|up|down)$") # TODO: Verify this is correct
+    state: BlockState | None = None
     
     @field_validator('name')
     @classmethod
@@ -50,4 +68,3 @@ class BlockResponse(BlockBase):
     z: int
     
     model_config = {"from_attributes": True}
-

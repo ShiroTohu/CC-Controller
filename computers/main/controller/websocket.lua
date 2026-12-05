@@ -230,21 +230,29 @@ local function equipped_snapshot()
     return { left = left and left.name, right = right and right.name }
 end
 
-function network.block(name, x, y, z, direction)
+function network.block(name, x, y, z, direction, state)
     if server_exploration then return end -- The planner report carries the six observations durably.
     if y < -64 or y > 320 then return end
     local key, value = x .. "," .. y .. "," .. z, name .. ":" .. (direction or "")
+    if state then
+        local properties = {}
+        for property, entry in pairs(state) do
+            properties[#properties + 1] = property .. "=" .. type(entry) .. ":" .. string.format("%q", tostring(entry))
+        end
+        table.sort(properties)
+        value = value .. ":" .. table.concat(properties, ",")
+    end
     if observations[key] == value then return end
     if observation_count >= 8192 then observations, observation_count = {}, 0 end
     if not observations[key] then observation_count = observation_count + 1 end
     observations[key] = value
     for _, block in ipairs(blocks) do
         if block.x == x and block.y == y and block.z == z then
-            block.name, block.direction = name, direction
+            block.name, block.direction, block.state = name, direction, state
             return
         end
     end
-    blocks[#blocks + 1] = { name = name, x = x, y = y, z = z, direction = direction }
+    blocks[#blocks + 1] = { name = name, x = x, y = y, z = z, direction = direction, state = state }
     if #blocks > config.block_queue_limit then
         local dropped = table.remove(blocks, 1)
         observations[dropped.x .. "," .. dropped.y .. "," .. dropped.z] = nil

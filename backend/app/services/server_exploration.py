@@ -506,11 +506,12 @@ def upload_geoscan(authorization: str | None, data: GeoScanBatch):
         if any(
             row.name in ("minecraft:air", "minecraft:cave_air", "minecraft:void_air")
             or row.direction
+            or row.state is not None
             for row in data.observations
         ):
             raise HTTPException(
                 422,
-                "Geo Scanner uploads describe solid or liquid blocks without facing",
+                "Geo Scanner uploads describe solid or liquid blocks without facing or state",
             )
 
         limit = policy(session).blocks_per_minute

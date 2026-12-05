@@ -23,6 +23,12 @@ local function simulation(options)
     for _, name in ipairs({"inspect","inspectUp","inspectDown"}) do
         bot[name] = function()
             if options.solid and name == "inspect" then return true,{name="minecraft:oak_log"} end
+            if options.stateful and name == "inspectDown" and current.x == 0 then
+                return true, {name="minecraft:oak_slab", state={type="top",waterlogged=false}}
+            end
+            if options.stateful and name == "inspect" and current.x == 1 and current.direction == "north" then
+                return true, {name="minecraft:oak_stairs", state={facing="west",half="top",shape="inner_left"}}
+            end
             if name == "inspectDown" then return true,{name="minecraft:stone"} end
             return false,"No block to inspect"
         end
@@ -116,6 +122,24 @@ assert(blocked_scan.calls[3].result.observations[1].name == "minecraft:oak_log",
 local older_backend = simulation({geo_fuel=0})
 executor.run(function() return false end,older_backend.services)
 assert(#older_backend.calls[2].result.observations == 6 and not older_backend.calls[2].result.geo)
+peripheral.wrap = function() return {
+    cost = function() return 0 end,
+    scan = function() return {
+        {x=0,y=0,z=0,name="computercraft:turtle_advanced"},
+        {x=0,y=-1,z=0,name="minecraft:oak_slab"},
+        {x=1,y=0,z=-1,name="minecraft:oak_stairs"},
+        {x=1,y=2,z=1,name="minecraft:oak_door"},
+    } end,
+} end
+local verifying = simulation({geo_fuel=0,geo_route=true,stateful=true})
+executor.run(function() return false end,verifying.services)
+local slab = verifying.calls[2].result.observations[1]
+assert(slab.y == 62 and slab.state.type == "top" and slab.state.waterlogged == false)
+local stairs = verifying.calls[3].result.observations[1]
+assert(stairs.x == 1 and stairs.z == -1 and stairs.direction == "west" and stairs.state.shape == "inner_left")
+assert(verifying.calls[3].pose.direction == "east" and verifying.turns() == 3)
+assert(not verifying.scans[1].rows[1].state and #verifying.scans[1].rows == 3,
+    "Distant scan rows stay unverified; nearby inspection does not alter the scan")
 peripheral = nil
 local invalid = simulation({invalid=true})
 executor.run(function() return false end,invalid.services)

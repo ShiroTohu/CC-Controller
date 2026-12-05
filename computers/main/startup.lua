@@ -1,5 +1,6 @@
 -- Boot into a persistent dashboard, not the terrain scanner.
 local controller = require("controller/turtle")
+local observation = require("controller/block_observation")
 local logger, network = controller.logger, controller.network
 local updater = require("controller/update")
 local equipment = require("controller/equipment")
@@ -23,7 +24,7 @@ local manual = require("controller/manual").new({
             local found, block = turtle[entry[1]]()
             local d = entry[2]
             if p.y+d[2] >= -64 and p.y+d[2] <= 320 and math.abs(p.x+d[1]) <= 30000000 and math.abs(p.z+d[3]) <= 30000000 then
-                rows[#rows+1] = {x=p.x+d[1],y=p.y+d[2],z=p.z+d[3],name=found and block.name or "minecraft:air"}
+                rows[#rows+1] = observation.at(p.x+d[1], p.y+d[2], p.z+d[3], found, block)
             end
         end
         return rows

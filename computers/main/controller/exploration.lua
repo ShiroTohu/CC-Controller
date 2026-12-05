@@ -99,7 +99,7 @@ function explorer.run(stopping, services)
             or type(block.name) ~= "string" then error("Invalid pending map checkpoint", 0) end
         if network.block then
             if not wait_upload() then return end
-            network.block(block.name, block.x, block.y, block.z, block.direction)
+            network.block(block.name, block.x, block.y, block.z, block.direction, block.state)
         end
     end
     local function scan()

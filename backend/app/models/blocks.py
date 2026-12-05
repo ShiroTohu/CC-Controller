@@ -1,5 +1,6 @@
 from sqlmodel import SQLModel, Field
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import JSON, Column, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 
 
 class Block(SQLModel, table=True):
@@ -16,3 +17,9 @@ class Block(SQLModel, table=True):
     z: int = Field(index=True)
     name: str = Field(max_length=100, index=True)
     direction: str | None = Field(default=None, max_length=10)
+    state: dict[str, bool | int | str] | None = Field(
+        default=None,
+        sa_column=Column(
+            JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+        ),
+    )

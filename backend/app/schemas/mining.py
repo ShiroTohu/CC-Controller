@@ -7,6 +7,7 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.block import BlockState
 from app.schemas.exploration import WorldPoint
 from app.schemas.mining_region import (
     MAX_MINING_RUNS,
@@ -289,6 +290,7 @@ class MineResult(MineReceipt):
     status: Literal["ok", "blocked", "stopped", "uncertain"]
     pose: MinePose
     observed: BlockType | None = None
+    observed_state: BlockState | None = None
     # Waterlogged or flowing blocks are never safe route cells.
     hazard: bool = Field(default=False, strict=True)
     unexecuted: Literal["before_native", "fenced_before_start"] | None = None

@@ -30,6 +30,7 @@ local deltas = {
     north = { 0, 0, -1 }, east = { 1, 0, 0 }, south = { 0, 0, 1 }, west = { -1, 0, 0 },
 }
 
+local observation = require("controller/block_observation")
 for _, name in ipairs({ "inspect", "inspectUp", "inspectDown" }) do
     turtle[name] = function()
         local found, data = original[name]()
@@ -38,8 +39,8 @@ for _, name in ipairs({ "inspect", "inspectUp", "inspectDown" }) do
         local delta = deltas[position.direction]
         if name == "inspectUp" then delta = { 0, 1, 0 }
         elseif name == "inspectDown" then delta = { 0, -1, 0 } end
-        network.block(found and data.name or "minecraft:air", position.x + delta[1],
-            position.y + delta[2], position.z + delta[3], found and data.state and data.state.facing or nil)
+        local row = observation.at(position.x + delta[1], position.y + delta[2], position.z + delta[3], found, data)
+        network.block(row.name, row.x, row.y, row.z, row.direction, row.state)
         return found, data
     end
 end

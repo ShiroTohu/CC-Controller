@@ -9,7 +9,7 @@ from sqlmodel import Session, select
 from app.core.security import policy
 from app.models.blocks import Block
 from app.models.computers import Computer
-from app.schemas.block import BlockCreate
+from app.schemas.block import FACINGS, BlockCreate
 from app.services.device_service import check_block_quota, lock_terrain_writes
 
 
@@ -44,9 +44,9 @@ def store_observations(
     if not rows:
         return []
     previous = {
-        (row.x, row.y, row.z): (row.name, row.direction)
+        (row.x, row.y, row.z): (row.name, row.direction, row.state)
         for row in session.exec(
-            select(Block.x, Block.y, Block.z, Block.name, Block.direction)
+            select(Block.x, Block.y, Block.z, Block.name, Block.direction, Block.state)
             .filter_by(**owned)
             .where(tuple_(Block.x, Block.y, Block.z).in_(list(rows)))
         )
@@ -54,12 +54,33 @@ def store_observations(
     missing = len(rows.keys() - previous.keys())
     if missing:
         check_block_quota(session, computer.owner_id, computer.org_id, count=missing)
-    changed = [
-        {**row.model_dump(), **owned}
-        for cell, row in rows.items()
-        if cell not in previous
-        or (not fill_only and previous[cell] != (row.name, row.direction))
-    ]
+    changed = []
+    for cell, row in rows.items():
+        old = previous.get(cell)
+        if old and fill_only:
+            continue
+        direction, state = row.direction, row.state
+        if state is not None:
+            facing = state.get("facing")
+            if facing in FACINGS:
+                direction = facing
+        elif old and old[0] == row.name:
+            # A scanner or older controller cannot confirm properties. Keep a
+            # same-name inspection unless new facing information contradicts it.
+            if direction is None or direction == old[1]:
+                direction, state = old[1], old[2]
+        if old != (row.name, direction, state):
+            changed.append(
+                {
+                    **owned,
+                    "x": row.x,
+                    "y": row.y,
+                    "z": row.z,
+                    "name": row.name,
+                    "direction": direction,
+                    "state": state,
+                }
+            )
     if not changed:
         return []
     insert = (
@@ -77,6 +98,7 @@ def store_observations(
             set_={
                 "name": statement.excluded.name,
                 "direction": statement.excluded.direction,
+                "state": statement.excluded.state,
             },
         )
     return list(session.exec(statement.returning(Block)).scalars())

@@ -117,6 +117,7 @@ def read_chunks(session: Session, scope: Scope, requests):
                     "z": row.z,
                     "name": row.name,
                     "direction": row.direction,
+                    **({"state": row.state} if row.state is not None else {}),
                 }
                 for row in cells.values()
                 if row.name not in AIR

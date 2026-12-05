@@ -884,7 +884,9 @@ def _settle(session, device, job, journal, state, plan, progress, result):
                         device,
                         [
                             BlockCreate(
-                                **named_target.model_dump(), name=result.observed
+                                **named_target.model_dump(),
+                                name=result.observed,
+                                state=result.observed_state,
                             )
                         ],
                         skip_occupied=True,

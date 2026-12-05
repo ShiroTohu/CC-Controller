@@ -1,5 +1,6 @@
 -- Execute exactly one checked instruction; the server owns all Mine planning.
 local mining = {}
+local observation = require("controller/block_observation")
 local headings = { north = {0, 0, -1}, east = {1, 0, 0}, south = {0, 0, 1}, west = {-1, 0, 0} }
 local journal_path = "/.controller-mine-action.json"
 local result_path = "/.controller-mine-result.json"
@@ -155,7 +156,8 @@ function mining.new(options)
     local function inspect(method)
         local found, data = bot[method]()
         if found and type(data) == "table" and type(data.name) == "string" then
-            return data.name, not not (fluids[data.name] or (data.state and data.state.waterlogged))
+            return data.name, not not (fluids[data.name] or (data.state and data.state.waterlogged)),
+                observation.state(data)
         end
         if found == false and data == "No block to inspect" then return "minecraft:air", false end
     end
@@ -182,26 +184,26 @@ function mining.new(options)
         local inspection, translation, digging = operations(current, command.target)
         if not inspection then return "stopped" end
         if command.kind == "dig" and free_slots() < 2 then return "stopped" end
-        local observed, hazard = inspect(inspection)
-        if command.kind == "inspect" then return observed and "ok" or "blocked", observed, hazard end
-        if not alive() or not same(pose(), current) then return "stopped", observed, hazard end
+        local observed, hazard, state = inspect(inspection)
+        if command.kind == "inspect" then return observed and "ok" or "blocked", observed, hazard, state end
+        if not alive() or not same(pose(), current) then return "stopped", observed, hazard, state end
         if command.kind == "move" then
             local fuel = bot.getFuelLevel()
             if not observed or not AIR[observed] or hazard
                 or (fuel ~= "unlimited" and (type(fuel) ~= "number" or fuel < 1)) then
-                return "blocked", observed, hazard
+                return "blocked", observed, hazard, state
             end
             local moved, _, corrected = bot[translation]()
-            return corrected and "uncertain" or moved and "ok" or "blocked", observed, hazard
+            return corrected and "uncertain" or moved and "ok" or "blocked", observed, hazard, state
         end
         if command.kind ~= "dig" or not observed or not permitted[observed] or hazard
             or command.block_type ~= observed then
-            return "blocked", observed, hazard
+            return "blocked", observed, hazard, state
         end
         local success = bot[digging](tool)
-        local inspected, after, exposed_hazard = pcall(inspect, inspection)
-        if not inspected then after, exposed_hazard = nil, nil end
-        return success and "ok" or "blocked", after, exposed_hazard
+        local inspected, after, exposed_hazard, exposed_state = pcall(inspect, inspection)
+        if not inspected then after, exposed_hazard, exposed_state = nil, nil, nil end
+        return success and "ok" or "blocked", after, exposed_hazard, exposed_state
     end
 
     local function bound(command)
@@ -230,12 +232,12 @@ function mining.new(options)
         return save(marker, nil)
     end
 
-    local function save_result(marker, status, observed, hazard, stopped_proof)
+    local function save_result(marker, status, observed, hazard, state, stopped_proof)
         return save(marker, {
             job_id = marker.job_id, sequence = marker.sequence, job_token = marker.job_token,
             action_token = marker.action_token, journal_id = marker.journal_id,
             pose = pose(), status = status,
-            observed = observed, hazard = hazard or false,
+            observed = observed, hazard = hazard or false, observed_state = state,
             -- "stopped" is only returned before the requested native call.
             unexecuted = status == "stopped" and (stopped_proof or "before_native") or nil,
         })
@@ -247,9 +249,9 @@ function mining.new(options)
         -- Store the start fence before touching any native operation.
         receipt.started = true
         if not save(receipt, nil) then return end
-        local ok, status, observed, hazard = true, "stopped"
-        if available then ok, status, observed, hazard = pcall(run, command, connection) end
-        save_result(receipt, ok and status or "uncertain", observed, hazard)
+        local ok, status, observed, hazard, state = true, "stopped"
+        if available then ok, status, observed, hazard, state = pcall(run, command, connection) end
+        save_result(receipt, ok and status or "uncertain", observed, hazard, state)
     end
 
     local function on_state(state)
@@ -301,7 +303,7 @@ function mining.new(options)
             -- A missing receipt is only evidence for a server-unarmed action.
             -- For an armed action require the exact prepared receipt and a
             -- durable fence against any delayed execute packet.
-            save_result(receipt, "stopped", nil, nil, "fenced_before_start")
+            save_result(receipt, "stopped", nil, nil, nil, "fenced_before_start")
         end
     end
 
@@ -320,13 +322,13 @@ function mining.new(options)
             and reservation and reservation.job_token == receipt.job_token and same(current, receipt.expected) then
             local method = operations(current, receipt.target)
             if method then
-                local observed, hazard = inspect(method)
+                local observed, hazard, state = inspect(method)
                 if observed then
                     local evidence = {
                         job_id = receipt.job_id, sequence = receipt.sequence, pose = pose(),
                         job_token = receipt.job_token, action_token = receipt.action_token,
                         journal_id = receipt.journal_id,
-                        status = "uncertain", observed = observed, hazard = hazard or false,
+                        status = "uncertain", observed = observed, hazard = hazard or false, observed_state = state,
                         rechecked = true,
                     }
                     if not save(receipt, evidence) then result = evidence end

@@ -4,6 +4,8 @@ from app.models.auth import DeviceCredential
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.models.exploration import ExplorationJob, ExplorationScan, ExplorationVisit
+from app.schemas.block import BlockCreate
+from app.services.observations import store_observations
 from sqlmodel import select
 
 
@@ -100,6 +102,7 @@ def test_geo_scan_batches_fill_unknown_blocks_and_reserve_planner_capacity(
         {"observations": [rows[0], rows[0]]},
         {"observations": [rows[0] | {"x": 17}]},
         {"observations": [rows[0] | {"name": "minecraft:air"}]},
+        {"observations": [rows[0] | {"state": {"open": True}}]},
     ]:
         assert (
             client.post(path, headers=headers, json=batch | invalid).status_code == 422
@@ -127,6 +130,46 @@ def test_geo_scan_batches_fill_unknown_blocks_and_reserve_planner_capacity(
         },
     )
     assert call(client, headers, report)["command"] is not None
+
+
+def test_inspection_state_reaches_terrain_and_survives_unverified_reports(client, session):
+    headers = device(session)
+    command = ready(client, headers)["command"]
+    door = {"x": 0, "y": 63, "z": 1, "name": "minecraft:oak_door"}
+    scan = {"run": "run-1", "center": {"x": 0, "y": 63, "z": 0}, "radius": 2, "observations": [door]}
+    assert client.post("/api/v1/device/exploration/scan", headers=headers, json=scan).status_code == 200
+    chunk = {"x": 0, "y": 3, "z": 0}
+
+    def fetch(revision=None):
+        response = client.post(
+            "/api/v1/blocks/chunks", json={"chunks": [{**chunk, "revision": revision}]}
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["chunks"]
+
+    unknown = fetch()[0]
+    assert unknown["blocks"] == [{**door, "direction": None}]
+    observed = {"open": False, "hinge": "right", "half": "lower", "facing": "south"}
+    call(client, headers, payload("step", 2, result={
+        "command_id": command["id"], "success": True, "observations": [door | {"state": observed}],
+    }))
+    verified = fetch(unknown["revision"])[0]
+    assert verified["blocks"] == [{**door, "direction": "south", "state": observed}]
+
+    turtle = session.get(Computer, 81)
+    assert store_observations(session, turtle, [BlockCreate(**door)]) == []
+    session.commit()
+    assert fetch(verified["revision"]) == []
+    opened = observed | {"open": True}
+    assert store_observations(session, turtle, [BlockCreate(**door, state=opened)])
+    session.commit()
+    changed = fetch(verified["revision"])[0]
+    assert changed["blocks"][0]["state"] == opened
+    assert store_observations(session, turtle, [BlockCreate(**(door | {"name": "minecraft:stone"}))])
+    session.commit()
+    assert fetch(changed["revision"])[0]["blocks"] == [
+        {**door, "name": "minecraft:stone", "direction": None}
+    ]
 
 
 def test_rpc_reports_root_fuel_without_changing_pose_fencing(client, session):

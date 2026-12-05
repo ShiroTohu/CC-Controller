@@ -69,6 +69,7 @@ def initialize_schema(target):
     from app.models import mining  # noqa: F401 - register new Mine tables before import
     from app.models import terrain  # noqa: F401 - register persisted section revisions
     from app.core.migrations import (
+        migrate_block_state,
         migrate_computer_fuel,
         migrate_gps_layout,
         migrate_mine_job_access,
@@ -81,6 +82,7 @@ def initialize_schema(target):
 
     migrate_ownership(target)
     SQLModel.metadata.create_all(target)
+    migrate_block_state(target)
     migrate_computer_fuel(target)
     migrate_world_server(target)
     migrate_world_tick_speed(target)

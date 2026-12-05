@@ -65,7 +65,10 @@ class BlockService:
         row = self.get_block_by_position(x, y, z, owned=True)
         if row is None:
             raise HTTPException(404, "Block not found")
-        for key, value in data.model_dump(exclude_unset=True).items():
+        changes = data.model_dump(exclude_unset=True)
+        if changes.get("name", row.name) != row.name:
+            changes.setdefault("state", None)
+        for key, value in changes.items():
             if key == "name" and value is None:
                 raise HTTPException(422, "Name cannot be null")
             setattr(row, key, value)

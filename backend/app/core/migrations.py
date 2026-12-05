@@ -8,6 +8,13 @@ from sqlalchemy import inspect, text
 from sqlalchemy.schema import CreateTable
 
 
+def migrate_block_state(engine):
+    if "state" not in {column["name"] for column in inspect(engine).get_columns("block")}:
+        column_type = "JSONB" if engine.dialect.name == "postgresql" else "JSON"
+        with engine.begin() as connection:
+            connection.execute(text(f"ALTER TABLE block ADD COLUMN state {column_type}"))
+
+
 def migrate_gps_layout(engine):
     inspector = inspect(engine)
     if not inspector.has_table("gpshost"):

@@ -1,9 +1,15 @@
 -- Thin executor: one command, up to six inspections and an optional Geo Scanner sweep.
 local executor = {}
 local geoscanner = require("controller/geoscanner")
+local observation = require("controller/block_observation")
+local directions = { "north", "east", "south", "west" }
 local headings = { north = 1, east = 2, south = 3, west = 4 }
 local deltas = { north = { 0, 0, -1 }, east = { 1, 0, 0 }, south = { 0, 0, 1 }, west = { -1, 0, 0 } }
 local run_counter = 0
+
+local function cell_key(x, y, z)
+    return x .. "," .. y .. "," .. z
+end
 
 local function point(value)
     if type(value) ~= "table" then return false end
@@ -28,7 +34,7 @@ function executor.run(stopping, services, set_home)
     if not scope then logger.warning("Enroll the turtle before server exploration"); return end
     local run
     local sequence, last, pending, executed = 0, nil, nil, -1
-    local scan, geo_routing
+    local scan, geo_routing, geo_candidates
     local last_reason
     local function begin_run()
         run_counter = run_counter + 1
@@ -36,6 +42,7 @@ function executor.run(stopping, services, set_home)
         sequence, last, pending, executed = 0, nil, nil, -1
         scan = geoscanner.new(settings.geo_radius)
         geo_routing = false
+        geo_candidates = {}
     end
     local function alive() return not stopping() and network.connected() and network.identity() == scope end
     local function wait(seconds)
@@ -77,20 +84,35 @@ function executor.run(stopping, services, set_home)
             end
         end
     end
-    local function survey()
-        local rows = {}
-        local function inspect(action, delta)
+    local function face(heading)
+        while pose.get().direction ~= heading do
             if not alive() then return false end
-            local found, block = bot[action]()
-            local current = pose.get()
+            local difference = (headings[heading] - headings[pose.get().direction]) % 4
+            if not bot[difference == 3 and "turnLeft" or "turnRight"]() then error("Cannot turn on server route", 0) end
+        end
+        return true
+    end
+    local function survey(candidates, obstruction)
+        local rows = obstruction and { obstruction } or {}
+        local current = pose.get()
+        local function inspect(action, delta, heading)
             local x, y, z = current.x + delta[1], current.y + delta[2], current.z + delta[3]
-            if math.abs(x) <= 30000000 and math.abs(z) <= 30000000 and y >= -64 and y <= 320 then
-                rows[#rows + 1] = { x = x, y = y, z = z, name = found and block.name or "minecraft:air",
-                    direction = found and block.state and block.state.facing or nil }
-            end
+            if math.abs(x) > 30000000 or math.abs(z) > 30000000 or y < -64 or y > 320 then return true end
+            if candidates and not candidates[cell_key(x, y, z)] then return true end
+            if obstruction and x == obstruction.x and y == obstruction.y and z == obstruction.z then return true end
+            if not alive() or (heading and not face(heading)) then return false end
+            local found, block = bot[action]()
+            rows[#rows + 1] = observation.at(x, y, z, found, block)
             return true
         end
         if not inspect("inspectUp", {0,1,0}) or not inspect("inspectDown", {0,-1,0}) then return false, rows end
+        if candidates then
+            for i = 0, 3 do
+                local heading = directions[(headings[current.direction] - 1 + i) % 4 + 1]
+                if not inspect("inspect", deltas[heading], heading) then return false, rows end
+            end
+            return face(current.direction), rows
+        end
         for _ = 1, 4 do
             if not inspect("inspect", deltas[pose.get().direction]) or not alive() then return false, rows end
             if not bot.turnRight() then error("Cannot turn while surveying; paused", 0) end
@@ -112,11 +134,7 @@ function executor.run(stopping, services, set_home)
                 action, inspect = target.y > current.y and "up" or "down", target.y > current.y and "inspectUp" or "inspectDown"
             else
                 local heading = target.x > current.x and "east" or target.x < current.x and "west" or target.z > current.z and "south" or "north"
-                while pose.get().direction ~= heading do
-                    if not alive() then return false, {} end
-                    local difference = (headings[heading] - headings[pose.get().direction]) % 4
-                    if not bot[difference == 3 and "turnLeft" or "turnRight"]() then error("Cannot turn on server route", 0) end
-                end
+                if not face(heading) then return false, {} end
             end
             moved = false
             for attempt = 1, 3 do
@@ -125,8 +143,7 @@ function executor.run(stopping, services, set_home)
                 if type(fuel) == "number" and fuel < 1 then error("Out of fuel; paused before movement", 0) end
                 local found, block = bot[inspect]()
                 if found then
-                    obstruction = { x = target.x, y = target.y, z = target.z, name = block.name,
-                        direction = block.state and block.state.facing or nil }
+                    obstruction = observation.at(target.x, target.y, target.z, true, block)
                     break -- No digging or entry into inspected liquids/blocks.
                 end
                 if not alive() then return false, {} end
@@ -151,11 +168,15 @@ function executor.run(stopping, services, set_home)
         end
         if command.geo_route and snapshot and snapshot.occupied then
             geo_routing = true
-            return moved, obstruction and { obstruction } or {}, false, snapshot
+            geo_candidates = {}
+            for _, row in ipairs(snapshot.rows) do
+                if observation.scan_candidate(row.name) then geo_candidates[cell_key(row.x, row.y, row.z)] = true end
+            end
         end
-        if command.geo_route and geo_routing and command.kind == "move" then
-            -- If the server runs out of scan coverage it sends a separate survey.
-            return moved, obstruction and { obstruction } or {}, false, snapshot
+        if command.geo_route and geo_routing and ((snapshot and snapshot.occupied) or command.kind == "move") then
+            -- Inspect nearby stateful candidates without leaving the assigned route.
+            local scanned, rows = survey(geo_candidates, obstruction)
+            return moved and scanned, rows, false, snapshot
         end
         local scanned, rows = survey()
         return moved and scanned, rows, false, snapshot
