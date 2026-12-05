@@ -140,13 +140,14 @@ export class TerrainMesher {
       const data = new Int32Array(blocks.length * 4)
       const styles: PackedBlocks[2] = []
       const styleIds = new Map<string, number>()
-      blocks.forEach(({ x, y, z, name, direction }, i) => {
-        const key = `${name}\0${direction ?? ''}`
+      blocks.forEach(({ x, y, z, name, direction, state }, i) => {
+        const properties = state ? JSON.stringify(Object.entries(state).sort()) : ''
+        const key = `${name}\0${direction ?? ''}\0${properties}`
         let style = styleIds.get(key)
         if (style === undefined) {
           style = styles.length
           styleIds.set(key, style)
-          styles.push([name, direction])
+          styles.push([name, direction, state ?? undefined])
         }
         const start = i * 4
         data[start] = x

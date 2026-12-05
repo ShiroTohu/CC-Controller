@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { terrainChunks, meshTerrain } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
+import { terrainBlockBoxes } from '../../frontend/src/renderer/src/lib/terrainBlockShapes.ts'
 import { TerrainSkylight } from '../../frontend/src/renderer/src/lib/terrainSkylight.ts'
 import { blockChunkKey, blockIndex, BlockEdits, materializeBlocks } from '../../frontend/src/renderer/src/lib/blockStore.ts'
 import { createBlockPicker, terrainHitCell } from '../../frontend/src/renderer/src/lib/blockPicking.ts'
@@ -192,6 +193,35 @@ test('live boundary additions/removals invalidate both sides, not unrelated chun
   const third = terrainChunks(cells,second)
   assert.notEqual(third.get('0,0,0'),second.get('0,0,0'))
   assert.equal(meshTerrain(third.get('0,0,0')).materials.length,5)
+})
+
+test('state-only section changes move slabs between halves and invalidate neighboring meshes', () => {
+  const slab = { ...block(15, 0, 0, 'minecraft:oak_slab'), state: { type: 'bottom' } }
+  const cells = [slab, block(16, 0, 0)]
+  const before = terrainChunks(cells)
+  const edits = new BlockEdits(blockIndex(cells))
+  edits.replaceChunk('0,0,0', [{ ...slab, state: { type: 'top' } }])
+  const after = terrainChunks(materializeBlocks(edits.commit()), before)
+  assert.notEqual(after.get('1,0,0'), before.get('1,0,0'))
+  const ys = (chunk) => [...meshTerrain(chunk).positions].filter((_, index) => index % 3 === 1)
+  assert.deepEqual([...new Set(ys(before.get('0,0,0')))].sort(), [-0.5, 0])
+  assert.deepEqual([...new Set(ys(after.get('0,0,0')))].sort(), [0, 0.5])
+  assert.equal(meshTerrain(after.get('1,0,0')).materials.length, 6, 'the visible part of the full neighbor remains')
+})
+
+test('stairs use half, facing and corner shape; doors and trapdoors use live open state', () => {
+  const shapes = (name, state) => terrainBlockBoxes({ ...block(0, 0, 0, `minecraft:${name}`), state })
+  assert.deepEqual(shapes('oak_stairs', { half: 'top', facing: 'north', shape: 'outer_left' }), [
+    [0, 8, 0, 16, 16, 16], [0, 0, 0, 8, 8, 8]
+  ])
+  assert.equal(shapes('oak_stairs', { half: 'bottom', facing: 'east', shape: 'inner_right' }).length, 4)
+  assert.deepEqual(shapes('oak_door', { facing: 'east', open: false }), [[0, 0, 0, 3, 16, 16]])
+  assert.deepEqual(shapes('oak_door', { facing: 'east', open: true, hinge: 'left' }), [[0, 0, 0, 16, 16, 3]])
+  assert.deepEqual(shapes('oak_door', { facing: 'east', open: true, hinge: 'right' }), [[0, 0, 13, 16, 16, 16]])
+  assert.deepEqual(shapes('oak_trapdoor', { open: false, half: 'top' }), [[0, 13, 0, 16, 16, 16]])
+  assert.deepEqual(shapes('oak_trapdoor', { open: true, facing: 'north' }), [[0, 0, 13, 16, 16, 16]])
+  assert.equal(shapes('oak_slab', undefined), undefined)
+  assert.equal(shapes('oak_slab', { type: 'double' }), undefined)
 })
 
 test('merged surfaces match a naive exposed-face reference, with outward winding', () => {

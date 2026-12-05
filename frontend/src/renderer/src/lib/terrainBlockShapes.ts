@@ -1,0 +1,185 @@
+import type { BlockData, BlockState } from '../components/BlockData'
+
+// Minecraft model units, with the block extending from 0 to 16 on each axis.
+type Bounds = [number, number, number, number, number, number]
+const directions = ['north', 'east', 'south', 'west']
+const offsets = [
+  [0, -1],
+  [1, 0],
+  [0, 1],
+  [-1, 0]
+]
+
+function rotate([x, y, z, right, top, back]: Bounds, facing: number): Bounds {
+  switch (facing % 4) {
+    case 1:
+      return [16 - back, y, x, 16 - z, top, right]
+    case 2:
+      return [16 - right, y, 16 - back, 16 - x, top, 16 - z]
+    case 3:
+      return [z, y, 16 - right, back, top, 16 - x]
+    default:
+      return [x, y, z, right, top, back]
+  }
+}
+
+function stairs(state: BlockState, facing: number): Bounds[] | undefined {
+  if (facing < 0 || (state.half !== 'top' && state.half !== 'bottom')) return undefined
+  const base = state.half === 'top' ? 8 : 0
+  const step = 8 - base
+  const boxes: Bounds[] = [[0, base, 0, 16, base + 8, 16]]
+  const shape = typeof state.shape === 'string' ? state.shape : 'straight'
+  const [dx, dz] = offsets[facing]
+  const [sx, sz] = offsets[(facing + (shape.endsWith('_left') ? 3 : 1)) % 4]
+  for (const x of [-1, 1])
+    for (const z of [-1, 1]) {
+      const forward = x * dx + z * dz > 0
+      const side = x * sx + z * sz > 0
+      const filled = shape.startsWith('outer_')
+        ? forward && side
+        : forward || (shape.startsWith('inner_') && side)
+      if (filled) boxes.push([x * 4 + 4, step, z * 4 + 4, x * 4 + 12, step + 8, z * 4 + 12])
+    }
+  return boxes
+}
+
+function fenceGate(open: boolean, facing: number, lowered: boolean): Bounds[] {
+  const height = lowered ? 3 : 0
+  const boxes: Bounds[] = [
+    [0, 5 - height, 7, 2, 16 - height, 9],
+    [14, 5 - height, 7, 16, 16 - height, 9]
+  ]
+  for (const y of [6 - height, 12 - height]) {
+    if (open) boxes.push([0, y, 0, 2, y + 3, 7], [14, y, 0, 16, y + 3, 7])
+    else boxes.push([2, y, 7, 14, y + 3, 9])
+  }
+  return boxes.map((box) => rotate(box, facing))
+}
+
+function connections(state: BlockState, kind: string): Bounds[] {
+  const boxes: Bounds[] = []
+  const pane = kind === 'pane' || kind === 'bars'
+  const wall = kind === 'wall'
+  const half = pane ? 1 : wall ? 3 : 2
+  if (!wall || state.up !== false) {
+    const post = wall ? 4 : half
+    boxes.push([8 - post, 0, 8 - post, 8 + post, 16, 8 + post])
+  }
+  directions.forEach((direction, side) => {
+    const connected = state[direction]
+    if (connected !== true && connected !== 'low' && connected !== 'tall') return
+    if (pane || wall) {
+      boxes.push(
+        rotate([8 - half, 0, 0, 8 + half, wall && connected !== 'tall' ? 14 : 16, 8], side)
+      )
+    } else {
+      for (const y of [6, 12]) boxes.push(rotate([7, y, 0, 9, y + 3, 8], side))
+    }
+  })
+  return boxes
+}
+
+/** Full and unverified blocks keep the existing cube; partial geometry uses observed properties. */
+export function terrainBlockBoxes({ name, state }: BlockData): Bounds[] | undefined {
+  if (!state) return undefined
+  const kind = name
+    .slice(name.indexOf(':') + 1)
+    .split('_')
+    .at(-1)
+  const facing = typeof state.facing === 'string' ? directions.indexOf(state.facing) : -1
+  switch (kind) {
+    case 'slab':
+      if (state.type === 'top') return [[0, 8, 0, 16, 16, 16]]
+      if (state.type === 'bottom') return [[0, 0, 0, 16, 8, 16]]
+      return undefined
+    case 'stairs':
+      return stairs(state, facing)
+    case 'door': {
+      if (facing < 0 || typeof state.open !== 'boolean') return undefined
+      const offset = state.open
+        ? state.hinge === 'left'
+          ? 3
+          : state.hinge === 'right'
+            ? 1
+            : -1
+        : 2
+      return offset < 0 ? undefined : [rotate([0, 0, 0, 16, 16, 3], facing + offset)]
+    }
+    case 'trapdoor':
+      if (state.open === true && facing >= 0) return [rotate([0, 0, 13, 16, 16, 16], facing)]
+      if (state.open === false && (state.half === 'bottom' || state.half === 'top')) {
+        const lower = state.half === 'top' ? 13 : 0
+        return [[0, lower, 0, 16, lower + 3, 16]]
+      }
+      return undefined
+    case 'gate':
+      if (name.endsWith('_fence_gate') && facing >= 0 && typeof state.open === 'boolean')
+        return fenceGate(state.open, facing, state.in_wall === true)
+      return undefined
+    case 'fence':
+    case 'wall':
+    case 'pane':
+    case 'bars':
+      if (directions.some((direction) => Object.hasOwn(state, direction))) {
+        const boxes = connections(state, kind)
+        return boxes.length ? boxes : undefined
+      }
+      return undefined
+    case 'ladder':
+      return facing < 0 ? undefined : [rotate([0, 0, 14, 16, 16, 16], facing)]
+    case 'snow':
+      if (typeof state.layers === 'number' && state.layers >= 1 && state.layers < 8)
+        return [[0, 0, 0, 16, state.layers * 2, 16]]
+      return undefined
+    default:
+      return undefined
+  }
+}
+
+/** Emit just the outside rectangles of a union of boxes. Internal faces never enter the mesh. */
+export function forEachBlockShapeFace(
+  boxes: Bounds[],
+  emit: (
+    axis: number,
+    sign: number,
+    plane: number,
+    u0: number,
+    v0: number,
+    u1: number,
+    v1: number
+  ) => void
+): void {
+  const grid = [0, 1, 2].map((axis) =>
+    [...new Set(boxes.flatMap((box) => [box[axis], box[axis + 3]]))].sort((a, b) => a - b)
+  )
+  const occupied = (cell: number[]): boolean =>
+    boxes.some((box) =>
+      cell.every(
+        (index, axis) => grid[axis][index] >= box[axis] && grid[axis][index + 1] <= box[axis + 3]
+      )
+    )
+  for (let x = 0; x + 1 < grid[0].length; x++)
+    for (let y = 0; y + 1 < grid[1].length; y++)
+      for (let z = 0; z + 1 < grid[2].length; z++) {
+        const cell = [x, y, z]
+        if (!occupied(cell)) continue
+        for (let axis = 0; axis < 3; axis++) {
+          const u = (axis + 1) % 3
+          const v = (axis + 2) % 3
+          for (const sign of [-1, 1]) {
+            const adjacent = [...cell]
+            adjacent[axis] += sign
+            if (occupied(adjacent)) continue
+            emit(
+              axis,
+              sign,
+              grid[axis][cell[axis] + Number(sign > 0)],
+              grid[u][cell[u]],
+              grid[v][cell[v]],
+              grid[u][cell[u] + 1],
+              grid[v][cell[v] + 1]
+            )
+          }
+        }
+      }
+}

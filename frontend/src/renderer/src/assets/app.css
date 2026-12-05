@@ -477,6 +477,7 @@ button:focus-visible,
   color: var(--fg);
   font: 12px monospace;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .turtle-diagnostics {
   grid-area: diagnostics;

@@ -53,6 +53,7 @@ try {
     window.accountFixture.mapBlocks=[
       {x:0,y:63,z:0,name:'minecraft:stone'},
       {x:55,y:113,z:50,name:'minecraft:water'},
+      {x:51,y:109,z:46,name:'minecraft:oak_slab',state:{type:'bottom',waterlogged:false}},
     ];
     localStorage.removeItem('cc-controller.viewport-appearance.v1:' + location.origin + ':1:1');
     window.accountFixture.profile={uuid:'0123456789abcdef0123456789abcdef',username:'EarlySkin',has_skin:true,show_hat:true,skin_version:'loading-order',updated_at:null};
@@ -103,13 +104,26 @@ try {
   await evaluate(`${underwaterToggle}.click()`)
   await wait(tintedViewport)
 
+  await evaluate(`document.querySelector('button[aria-label="World settings"]').click()`)
+  const center = await evaluate(`(() => {
+    const r = document.querySelector('.viewport-scene canvas').getBoundingClientRect();
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  })()`)
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...center })
+  const label = `document.querySelector('.block-tooltip:not([hidden])')`
+  await wait(`${label}?.textContent.includes('type=bottom')`)
+  await evaluate(`window.accountFixture.latestSocket.onmessage({ data: JSON.stringify({
+    message: 'block', data: {x:51,y:109,z:46,name:'minecraft:oak_slab',direction:null,state:{type:'top',waterlogged:false}}
+  }) })`)
+  await wait(`${label}?.textContent.includes('type=top')`)
+
   await evaluate(`document.querySelector('[data-minecraft-profile-trigger]').click()`)
   await wait(`document.querySelector('.minecraft-profile-account-actions button')`)
   await evaluate(`document.querySelector('.minecraft-profile-account-actions button').click()`)
   await wait(`document.querySelector('.signed-out-workspace')`)
   assert.equal(await evaluate(`!!document.querySelector('[data-device-id="501"]') || !!document.querySelector('[data-minecraft-profile-trigger]')`), false, 'Logout clears early device/profile state')
   assert.deepEqual(errors, [])
-  console.log('Sign-in loading and underwater tint passed: delayed terrain, camera movement, world toggle, and logout isolation')
+  console.log('Sign-in loading, underwater tint and inspected block state passed')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

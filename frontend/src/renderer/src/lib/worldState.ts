@@ -4,7 +4,8 @@ import {
   blockIndex,
   indexedBlock,
   isAirBlock,
-  materializeBlocks
+  materializeBlocks,
+  sameBlockAppearance
 } from './blockStore.ts'
 
 export interface ComputerData {
@@ -113,11 +114,7 @@ export function worldBatchReducer(state: WorldState, events: WorldEvent[]): Worl
         const previous = findBlock(block)
         if (isAirBlock(block)) {
           if (previous) editBlocks().delete(block)
-        } else if (
-          !previous ||
-          previous.name !== block.name ||
-          previous.direction !== block.direction
-        ) {
+        } else if (!previous || !sameBlockAppearance(previous, block)) {
           editBlocks().set(block)
         }
         break

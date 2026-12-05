@@ -13,6 +13,17 @@ const indexes = new WeakMap<BlockData[], BlockIndex>()
 const chunkArrays = new WeakMap<Cells, BlockData[]>()
 const air = new Set(['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'])
 export const isAirBlock = (block: BlockData) => air.has(block.name)
+
+export function sameBlockAppearance(a: BlockData, b: BlockData): boolean {
+  if (a.name !== b.name || a.direction !== b.direction) return false
+  if (a.state === b.state) return true
+  const keys = Object.keys(a.state ?? {})
+  return (
+    keys.length === Object.keys(b.state ?? {}).length &&
+    keys.every((key) => a.state?.[key] === b.state?.[key])
+  )
+}
+
 export const blockChunkKey = (point: { x: number; y: number; z: number }) =>
   `${Math.floor(point.x / 16)},${Math.floor(point.y / 16)},${Math.floor(point.z / 16)}`
 const cellKey = (point: { x: number; y: number; z: number }) =>
@@ -118,7 +129,7 @@ export class BlockEdits {
     if (unchanged) {
       for (const [key, block] of cells) {
         const old = previous?.get(key)
-        if (!old || old.name !== block.name || old.direction !== block.direction) {
+        if (!old || !sameBlockAppearance(old, block)) {
           unchanged = false
           break
         }

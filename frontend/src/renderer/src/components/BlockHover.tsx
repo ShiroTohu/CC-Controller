@@ -135,7 +135,11 @@ export function BlockHover({
     if (!block) return
     targetPosition.set(block.x, block.y, block.z)
     if (!alreadyVisible) edges.position.copy(targetPosition)
-    if (label.textContent !== block.name) label.textContent = block.name
+    const properties = Object.entries(block.state ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, value]) => `${name}=${value}`)
+    const text = properties.length ? `${block.name}\n${properties.join(' · ')}` : block.name
+    if (label.textContent !== text) label.textContent = text
     const left = Math.max(8, Math.min(x + 14, bounds.width - label.offsetWidth - 8))
     const top = Math.max(
       8,

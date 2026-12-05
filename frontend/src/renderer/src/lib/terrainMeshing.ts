@@ -3,6 +3,7 @@ import { blockIndex, chunkBlocks } from './blockStore.ts'
 import type { BlockIndex } from './blockStore.ts'
 import { crossPlant } from './terrainPlants.ts'
 import type { CrossPlant } from './terrainPlants.ts'
+import { forEachBlockShapeFace, terrainBlockBoxes } from './terrainBlockShapes.ts'
 
 export const TERRAIN_CHUNK_SIZE = 16
 const size = TERRAIN_CHUNK_SIZE
@@ -138,8 +139,13 @@ export function meshTerrain(
   const blendedTiles = options?.blendedTiles
   const skylightAt = options?.skylightAt
   const occupied = new Map<string, BlockData>()
+  const shapes = new Map<BlockData, NonNullable<ReturnType<typeof terrainBlockBoxes>>>()
   for (const group of [chunk.blocks, ...chunk.neighbors])
-    for (const block of group) occupied.set(key(block.x, block.y, block.z), block)
+    for (const block of group) {
+      occupied.set(key(block.x, block.y, block.z), block)
+      const boxes = terrainBlockBoxes(block)
+      if (boxes) shapes.set(block, boxes)
+    }
   const origin = chunk.key.split(',').map((value) => Number(value) * size)
   const planes = new Map<
     string,
@@ -154,6 +160,7 @@ export function meshTerrain(
   >()
   const plants: { block: BlockData; model: CrossPlant }[] = []
   for (const block of chunk.blocks) {
+    if (shapes.has(block)) continue
     const model = crossPlant(block.name)
     if (model) {
       plants.push({ block, model })
@@ -167,7 +174,7 @@ export function meshTerrain(
         neighbor[axis] += sign
         const adjacent = occupied.get(key(neighbor[0], neighbor[1], neighbor[2]))
         const tile = tileForFace?.(block, axis, sign) ?? 0
-        if (adjacent && !crossPlant(adjacent.name)) {
+        if (adjacent && !shapes.has(adjacent) && !crossPlant(adjacent.name)) {
           const adjacentMaterial = terrainMaterialName(adjacent.name)
           const adjacentTile = tileForFace?.(adjacent, axis, -sign) ?? 0
           const translucentVolume = fallbackOpacity(adjacentMaterial) < 1
@@ -215,9 +222,64 @@ export function meshTerrain(
     blockUV: number[] = [],
     blockTile: number[] = [],
     skylightLevels: number[] = []
+  const quad = (
+    anchor: number[],
+    axis: number,
+    sign: number,
+    plane: number,
+    [left, bottom, right, top]: [number, number, number, number],
+    material: string,
+    tile: number | undefined,
+    light: number | undefined,
+    partial = false
+  ): void => {
+    const u = (axis + 1) % 3
+    const v = (axis + 2) % 3
+    const base = positions.length / 3
+    const corners =
+      sign === 1
+        ? [
+            [left, bottom],
+            [right, bottom],
+            [right, top],
+            [left, top]
+          ]
+        : [
+            [left, bottom],
+            [left, top],
+            [right, top],
+            [right, bottom]
+          ]
+    const normal = [0, 0, 0]
+    normal[axis] = sign
+    for (const [x, y] of corners) {
+      const point = [...anchor]
+      point[axis] += plane
+      point[u] += x
+      point[v] += y
+      positions.push(...point)
+      normals.push(...normal)
+      if (tile !== undefined) {
+        const du = partial ? x + 0.5 : x - left
+        const dv = partial ? y + 0.5 : y - bottom
+        const width = partial ? 1 : right - left
+        const height = partial ? 1 : top - bottom
+        if (axis === 0) blockUV.push(sign > 0 ? height - dv : dv, width - du)
+        else if (axis === 1) blockUV.push(dv, du)
+        else blockUV.push(sign > 0 ? du : width - du, height - dv)
+        blockTile.push(tile)
+      }
+    }
+    const opacity =
+      tile !== undefined && transparentTiles?.has(tile) ? 1 : fallbackOpacity(material)
+    const blended = opacity < 1 || (tile !== undefined && blendedTiles?.has(tile))
+    const indices = blended ? blendedIndices : opaqueIndices
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+    materials.push(material)
+    opacities.push(opacity)
+    if (light !== undefined) skylightLevels.push(light)
+  }
   for (const { axis, sign, layer, cells, tiles, skylight } of planes.values()) {
-    const u = (axis + 1) % 3,
-      v = (axis + 2) % 3
     for (let y = 0; y < size; y++)
       for (let x = 0; x < size; x++) {
         const name = cells[y * size + x]
@@ -236,47 +298,52 @@ export function meshTerrain(
         }
         for (let dy = 0; dy < height; dy++)
           for (let dx = 0; dx < width; dx++) cells[(y + dy) * size + x + dx] = undefined
-        const base = positions.length / 3
-        const corners =
-          sign === 1
-            ? [
-                [0, 0],
-                [width, 0],
-                [width, height],
-                [0, height]
-              ]
-            : [
-                [0, 0],
-                [0, height],
-                [width, height],
-                [width, 0]
-              ]
-        for (const [du, dv] of corners) {
-          const point = [...origin]
-          point[axis] += layer + sign * 0.5
-          point[u] += x + du - 0.5
-          point[v] += y + dv - 0.5
-          positions.push(...point)
-          const normal = [0, 0, 0]
-          normal[axis] = sign
-          normals.push(...normal)
-          if (tile !== undefined) {
-            // Use block units so the shader repeats the texture over the merged quad.
-            if (axis === 0) blockUV.push(sign > 0 ? height - dv : dv, width - du)
-            else if (axis === 1) blockUV.push(dv, du)
-            else blockUV.push(sign > 0 ? du : width - du, height - dv)
-            blockTile.push(tile)
-          }
-        }
-        const opacity =
-          tile !== undefined && transparentTiles?.has(tile) ? 1 : fallbackOpacity(name)
-        const blended = opacity < 1 || (tile !== undefined && blendedTiles?.has(tile))
-        const indices = blended ? blendedIndices : opaqueIndices
-        indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
-        materials.push(name)
-        opacities.push(opacity)
-        if (light !== undefined) skylightLevels.push(light)
+        // Use block units so the shader repeats the texture over the merged quad.
+        quad(
+          origin,
+          axis,
+          sign,
+          layer + sign * 0.5,
+          [x - 0.5, y - 0.5, x + width - 0.5, y + height - 0.5],
+          name,
+          tile,
+          light
+        )
       }
+  }
+  const modelPoint = (value: number) => value / 16 - 0.5
+  for (const block of chunk.blocks) {
+    const boxes = shapes.get(block)
+    if (!boxes) continue
+    const anchor = [block.x, block.y, block.z]
+    const material = terrainMaterialName(block.name)
+    forEachBlockShapeFace(boxes, (axis, sign, plane, left, bottom, right, top) => {
+      const outside = plane === (sign > 0 ? 16 : 0)
+      const lightPoint = [...anchor]
+      if (outside) {
+        lightPoint[axis] += sign
+        const adjacent = occupied.get(key(lightPoint[0], lightPoint[1], lightPoint[2]))
+        if (adjacent && !shapes.has(adjacent) && !crossPlant(adjacent.name)) {
+          const adjacentTile = tileForFace?.(adjacent, axis, -sign) ?? 0
+          if (
+            fallbackOpacity(terrainMaterialName(adjacent.name)) === 1 &&
+            !transparentTiles?.has(adjacentTile)
+          )
+            return
+        }
+      } else if (axis === 1 && sign > 0) lightPoint[1]++
+      quad(
+        anchor,
+        axis,
+        sign,
+        modelPoint(plane),
+        [modelPoint(left), modelPoint(bottom), modelPoint(right), modelPoint(top)],
+        material,
+        tileForFace?.(block, axis, sign),
+        skylightAt?.(lightPoint[0], lightPoint[1], lightPoint[2]),
+        true
+      )
+    })
   }
   for (const {
     block: { x, y, z, name },

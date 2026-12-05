@@ -201,7 +201,7 @@ const negativeSide = ['west', 'down', 'north']
 
 export function terrainFaceTile(
   atlas: Pick<TerrainAtlas, 'tiles'>,
-  { name, direction }: BlockData,
+  { name, direction, state }: BlockData,
   axis: number,
   sign: number
 ): number {
@@ -209,16 +209,39 @@ export function terrainFaceTile(
   const tiles = atlas.tiles
   const tile = (suffix: string): number | undefined => tiles.get(id + suffix)
   if (fluidBlocks.has(id)) return tile('') ?? tile('_still') ?? tile('_flow') ?? 0
+  if (id.endsWith('_door')) {
+    const panel = tile(state?.half === 'upper' ? '_top' : '_bottom')
+    if (panel) return panel
+  }
   const face = (sign > 0 ? positiveSide : negativeSide)[axis]
-  const front = direction === face ? tile('_front') : undefined
+  const front =
+    (state?.facing ?? direction) === face
+      ? ((state?.lit === true ? tile('_front_on') : undefined) ?? tile('_front'))
+      : undefined
   if (front) return front
-  if (axis === 1) {
+  const pillarAxis = state?.axis
+  if (pillarAxis === 'x' || pillarAxis === 'y' || pillarAxis === 'z') {
+    if ('xyz'[axis] === pillarAxis) {
+      const end = tile('_end') ?? tile('_top') ?? tile('_bottom')
+      if (end) return end
+    }
+  } else if (axis === 1) {
     if (sign < 0 && bottomDirt.has(id)) return tiles.get('minecraft:dirt') ?? 0
     const vertical = tile(sign > 0 ? '_top' : '_bottom') ?? tile('_end') ?? tile('_top')
     if (vertical) return vertical
   }
   const alias = id === 'minecraft:magma_block' ? tiles.get('minecraft:magma') : undefined
-  return tile('_side') ?? tile('') ?? alias ?? 0
+  const own = tile('_side') ?? (state?.lit === true ? tile('_on') : undefined) ?? tile('') ?? alias
+  if (own) return own
+  const base = id.replace(/_(?:slab|stairs|fence_gate|fence|wall|pane)$/, '')
+  if (base === id) return 0
+  return (
+    (axis === 1 ? tiles.get(`${base}_top`) : undefined) ??
+    tiles.get(`${base}_side`) ??
+    tiles.get(base) ??
+    tiles.get(`${base}_planks`) ??
+    0
+  )
 }
 
 export function updateFluidFrames(atlas: TerrainAtlas, uniforms: Vector4[], ticks: number): void {

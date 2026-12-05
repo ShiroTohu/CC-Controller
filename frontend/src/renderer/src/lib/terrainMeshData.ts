@@ -1,5 +1,5 @@
 import { Box3, BufferAttribute, Color, Sphere } from 'three'
-import type { BlockData } from '../components/BlockData'
+import type { BlockData, BlockState } from '../components/BlockData'
 import { meshTerrain, terrainCastsShadow } from './terrainMeshing'
 import type { TerrainChunk } from './terrainMeshing'
 import { terrainFaceTile } from './terrainAtlas'
@@ -13,7 +13,7 @@ export interface MeshInput {
   skylight?: SkylightRegion
 }
 
-export type PackedBlocks = [number, Int32Array, [string, string | null][]]
+export type PackedBlocks = [number, Int32Array, [string, string | null, BlockState?][]]
 export interface MeshRequest {
   chunk: { key: string; blocks: number; neighbors: number[] }
   added: PackedBlocks[]
@@ -78,8 +78,8 @@ export function blockColor(name: string, color: Color): Color {
 export function unpackBlocks(data: Int32Array, styles: PackedBlocks[2]): BlockData[] {
   const blocks: BlockData[] = []
   for (let i = 0; i < data.length; i += 4) {
-    const [name, direction] = styles[data[i + 3]]
-    blocks.push({ x: data[i], y: data[i + 1], z: data[i + 2], name, direction })
+    const [name, direction, state] = styles[data[i + 3]]
+    blocks.push({ x: data[i], y: data[i + 1], z: data[i + 2], name, direction, state })
   }
   return blocks
 }

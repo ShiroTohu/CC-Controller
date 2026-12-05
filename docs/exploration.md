@@ -147,6 +147,16 @@ mask recognizes air only inside a valid scanner sweep; background map uploads
 don't write air or overwrite newer close-range observations.
 Without a scanner, exploration still maps surfaces next to reachable air.
 
+Direct turtle inspections record block properties. On scanner-guided routes,
+the turtle also inspects likely stateful blocks when they become adjacent,
+without taking detours. Distant scans provide block IDs and locations. A later
+scan does not replace verified properties with guesses.
+
+The viewport uses these observations for slab halves, stair shapes and facing,
+open doors and trapdoors, and other supported models. Hover a block to see all
+its recorded properties. Older observations gain this detail when a turtle
+running the updated controller inspects those blocks again.
+
 The server writes each accepted scanner or survey batch in one transaction.
 Changed terrain advances the relevant 16×16×16 section revisions in that same
 transaction. The viewport loads terrain near its focus (or the turtle under

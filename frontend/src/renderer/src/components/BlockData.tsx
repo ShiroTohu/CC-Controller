@@ -1,7 +1,10 @@
+export type BlockState = Readonly<Record<string, string | number | boolean>>
+
 export interface BlockData {
-    name: string
-    x: number
-    y: number
-    z: number
-    direction: string | null
+  name: string
+  x: number
+  y: number
+  z: number
+  direction: string | null
+  state?: BlockState | null
 }
