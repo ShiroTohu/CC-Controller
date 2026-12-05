@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, APIError, getCsrfToken } from '../lib/api.ts'
-import type { MinePoint, MineSelection } from '../lib/mineSelection'
+import type { MinePoint, MineSelection, MiningDraft } from '../lib/mineSelection'
 import type {
   ChunkQuarryPlan,
   ExactQuarryPlan,
@@ -62,6 +62,16 @@ export type MiningConfirmation = {
 export interface MiningConfirmed {
   job: MiningJob
   draft?: MiningDraftRevision
+}
+
+export interface BatchMineAssignment {
+  draft: MiningDraft
+  request: { kind: 'mine'; computer_id: number; expected_home: MinePoint; selection: MineSelection }
+}
+
+export interface BatchMineSaved {
+  draft: MiningDraft
+  job: MiningJob
 }
 
 interface MiningReviewOperation {
@@ -148,6 +158,10 @@ export function useMiningJobs(
     confirmation: MiningConfirmation,
     review?: MiningReviewOperation
   ) => Promise<MiningConfirmed | undefined>
+  startBatch: (
+    assignments: readonly BatchMineAssignment[],
+    isCurrent: (assignment: BatchMineAssignment) => boolean
+  ) => Promise<BatchMineSaved[] | undefined>
   control: (jobs: readonly MiningJob[], action: MiningAction) => Promise<void>
   abandon: (job: MiningJob, recovery: MiningRecoveryAction) => Promise<void>
 } {
@@ -415,6 +429,71 @@ export function useMiningJobs(
     }
     return undefined
   }
+  const startBatch = async (
+    assignments: readonly BatchMineAssignment[],
+    isCurrent: (assignment: BatchMineAssignment) => boolean
+  ): Promise<BatchMineSaved[] | undefined> => {
+    if (
+      !assignments.length ||
+      new Set(assignments.map(({ request }) => request.computer_id)).size !== assignments.length ||
+      new Set(assignments.map(({ draft }) => draft.id)).size !== assignments.length
+    )
+      return
+    const ticket = beginMutation()
+    if (!ticket) return
+    const csrf = getCsrfToken()
+    const sameSession = (): boolean => mutation.current === ticket && csrf === getCsrfToken()
+    const saved: BatchMineSaved[] = []
+    const errors: string[] = []
+    try {
+      for (const [index, assignment] of assignments.entries()) {
+        if (!sameSession()) return
+        const { draft, request } = assignment
+        const current = (): boolean => sameSession() && isCurrent(assignment)
+        const submit = (): ReturnType<typeof submitMiningJob> =>
+          submitMiningJob(scope, request, current, csrf)
+        try {
+          const result = await submit().catch(async (error: unknown) => {
+            const delay =
+              error instanceof APIError && error.status === 429
+                ? controlRetryDelay(error.retryAfter)
+                : undefined
+            if (delay === undefined || delay > maxControlWait) throw error
+            await new Promise<void>((resolve) => window.setTimeout(resolve, delay))
+            return submit()
+          })
+          if (!sameSession()) return
+          if (!result) {
+            errors.push(`${draft.name}: The review changed before submission.`)
+            continue
+          }
+          putJob(result.job)
+          saved.push({ draft, job: result.job })
+          if (!result.started) {
+            errors.push(
+              `${draft.name}: ${result.error ?? `Job #${result.job.id} was saved but the review changed before it could start.`}`
+            )
+          }
+        } catch (error) {
+          if (!sameSession()) return
+          const rejected =
+            error instanceof APIError && [400, 403, 404, 409, 422].includes(error.status)
+          errors.push(
+            `${draft.name}: ${rejected ? messageOf(error) : `Creation was not confirmed. ${messageOf(error)} Check Mining jobs before submitting again.`}`
+          )
+          if (!rejected) {
+            if (index + 1 < assignments.length) errors.push('Remaining assignments were not sent.')
+            break
+          }
+        }
+      }
+      if (!sameSession()) return
+      setActionError(errors.join('\n'))
+      return saved
+    } finally {
+      endMutation(ticket)
+    }
+  }
   const control = async (selected: readonly MiningJob[], action: MiningAction): Promise<void> => {
     if (jobError || !commonMiningActions(selected).includes(action)) return
     const ids = [...new Set(selected.map(({ id }) => id))]
@@ -516,6 +595,7 @@ export function useMiningJobs(
     refresh: (): void => setReload((value) => value + 1),
     previewQuarryEntry,
     start,
+    startBatch,
     control,
     abandon
   }

@@ -202,6 +202,7 @@ export interface ScopedMiningDraft {
   renameDraft: (id: string, name: string) => void
   deleteDrafts: (ids: readonly string[]) => void
   retireDraft: (expected: MiningDraftReference) => void
+  retireDrafts: (expected: readonly MiningDraft[]) => void
   setEditorSelection: (selection: MiningEditorSelection) => void
   stageGeometry: (shapes?: MiningShape[], shapeId?: string | null) => void
   cancelPreview: () => void
@@ -614,6 +615,13 @@ export function useScopedMiningDraft(
     update((current) => deleteDraftEntries(current, ids))
   const retireDraft = (expected: MiningDraftReference): void =>
     updateActive((current, draft) => deleteDraftEntries(current, [draft.id]), { expected })
+  const retireDrafts = (expected: readonly MiningDraft[]): void =>
+    update((current) =>
+      deleteDraftEntries(
+        current,
+        expected.filter((draft) => current.store.drafts.includes(draft)).map(({ id }) => id)
+      )
+    )
   const setEditorSelection = (selection: MiningEditorSelection): void =>
     updateActive(
       (current, draft) =>
@@ -803,6 +811,7 @@ export function useScopedMiningDraft(
     renameDraft,
     deleteDrafts,
     retireDraft,
+    retireDrafts,
     setEditorSelection,
     stageGeometry,
     cancelPreview,
