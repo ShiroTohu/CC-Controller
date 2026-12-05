@@ -112,6 +112,9 @@ function installFixture() {
       return Response.json([
         { computer_id: 7, ready: true, reason: null },
         { computer_id: 8, ready: false, reason: "Controller update required" },
+        ...(sessionStorage.getItem("batch-assignment")
+          ? [{ computer_id: 9, ready: true, reason: null }]
+          : []),
       ]);
     if (route === "/mining/jobs" && !body) return Response.json(saved);
     const regionJob = saved.find(({ id }) => route === `/mining/jobs/${id}/region`);
@@ -121,6 +124,12 @@ function installFixture() {
       return Response.json({ runs: [{ y: 62, z: 0, min_x: 3, max_x: 5 }] });
     }
     if (route === "/mining/access-preview") {
+      if (sessionStorage.getItem("batch-assignment"))
+        return Response.json({
+          air_only: { ore_targets: 1, moves: 12, host_rock_digs: 0 },
+          with_corridor: null,
+          corridor: null,
+        });
       const previews = requests.filter((request) => request.route === route);
       if (previews.length === 1)
         await new Promise((resolve) => {
@@ -347,6 +356,8 @@ function installFixture() {
       return Response.json(recoveryJob);
     }
     const job = saved.find((row) => route === `/mining/jobs/${row.id}/control`);
+    if (sessionStorage.getItem("batch-assignment") && job?.computer_id === 7 && body.action === "resume")
+      return Response.json({ detail: "Fixture turtle lost readiness before starting" }, { status: 409 });
     if (job?.id === 201 && body.action === "pause") {
       (window.bulkPauseTimes ??= []).push(Date.now());
       if (window.bulkPauseTimes.length === 1)
@@ -1182,7 +1193,7 @@ try {
   await clickDraft("Mining job 2");
   await text("Shapes (3)");
   await evaluate(`${draftRow("Mining job 1")}.dispatchEvent(new MouseEvent('click', {bubbles: true, shiftKey: true}))`);
-  await text("Select a single mining draft to edit or review it.");
+  await text("Assign turtles to mining areas");
   await mode("mining");
   assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
   await clickDraft("Mining job 2");
@@ -1909,8 +1920,69 @@ try {
   await wait(jobRow(303));
   assert.equal(await evaluate(`!!(${jobRow(301)} || ${jobRow(302)})`), false);
   assert.equal(await evaluate(`JSON.parse(sessionStorage.getItem('mining-jobs')).filter(job => [301, 302].includes(job.id)).length`), 2);
+
+  // Batch assignment uses one named turtle per reviewed area and keeps unassigned areas editable.
+  await evaluate(`(() => {
+    const store = ${storedDrafts};
+    for (let index = 1; index <= 3; index++) {
+      const x = 20 + index;
+      store.drafts.push({
+        id: 'assignment-area-' + index,
+        name: 'Assignment area ' + index,
+        shapes: [{id: 'assignment-shape-' + index, geometry: {
+          kind: 'box', lower: {x, y: 62, z: 0}, upper: {x, y: 63, z: 0}
+        }, block_types: null}],
+        painted: [], keep: [], include_unmapped: true
+      });
+    }
+    store.rememberedId = null;
+    localStorage.setItem('mining-drafts:' + JSON.stringify([location.origin, "1", "4", "minecraft:overworld"]), JSON.stringify(store));
+    sessionStorage.setItem('batch-assignment', 'true');
+    sessionStorage.setItem('mining-jobs', '[]');
+  })()`);
+  await loadPage("Page.reload");
+  await searchExplorer("Assignment area");
+  await clickExplorerRow(draftRow("Assignment area 1"));
+  await clickExplorerRow(draftRow("Assignment area 3"), 8);
+  const batchPanel = `document.querySelector('[aria-label="Assign turtles to mining areas"]')`;
+  const assignmentRow = (i) => `[...${batchPanel}.querySelectorAll('fieldset')].find(row => row.querySelector('legend').textContent === 'Assignment area ${i}')`;
+  const assignmentPick = (i) => `(${assignmentRow(i)}).querySelector('select')`;
+  await wait(`${batchPanel} && !!(${assignmentRow(3)}) && ${assignmentPick(1)}.options.length === 4`);
+  assert.equal(await evaluate(`${assignmentPick(1)}.querySelector('[value="8"]').textContent.includes('Controller update required')`), true);
+  const beforeBatch = (await mutations()).length;
+  await click("Suggest turtle", `(${assignmentRow(1)})`);
+  await text("Mapped air approach to a target");
+  assert.equal(await evaluate(`${assignmentPick(1)}.value`), "");
+  await click("Use Scout (#9)", `(${assignmentRow(1)})`);
+  await wait(`${assignmentPick(1)}.value === '9'`);
+  assert.equal(await evaluate(`${assignmentPick(2)}.querySelector('[value="9"]').disabled`), true);
+  await field("Named turtle", 7, "select", `(${assignmentRow(2)})`);
+  assert.equal(await evaluate(`${assignmentPick(3)}.value`), "");
+  await click("Review assignments");
+  await text("Review 2 Mine jobs");
+  await evaluate("window.moveMiningTurtle(2)");
+  await text("An area or turtle changed. Review the assignments again.");
+  assert.equal(await evaluate(`${btn("Confirm and start 2 jobs")}.disabled`), true);
+  assert.deepEqual((await mutations()).slice(beforeBatch).map(({ route }) => route), ["/mining/access-preview"]);
+  await searchExplorer("");
+  await click("Review assignments");
+  await click("Confirm and start 2 jobs");
+  await text("Fixture turtle lost readiness before starting");
+  await wait(`!${draftRow("Assignment area 1")} && !${draftRow("Assignment area 2")} && ${draftRow("Assignment area 3")}`);
+  const batchRequests = (await mutations()).slice(beforeBatch);
+  assert.deepEqual(batchRequests.map(({ route }) => route), [
+    "/mining/access-preview", "/mining/jobs", "/mining/jobs/101/control",
+    "/mining/jobs", "/mining/jobs/102/control",
+  ]);
+  const created = batchRequests.filter(({ route }) => route === "/mining/jobs");
+  assert.deepEqual(created.map(({ body }) => [body.computer_id, body.expected_home.x, body.selection.cuboids[0].lower.x]), [
+    [9, 3, 21], [7, 2, 22],
+  ]);
+  assert.ok(created.every(({ body }) => !("confirmed_access" in body)));
+  await text("Running");
+  await text("Paused · Not started");
   console.log(
-    "Mining browser smoke passed: mixed selection, bulk controls and removal, viewport editing and history, chunk preview, Search, Quarry, recovery, and exact mining payloads",
+    "Mining browser smoke passed: batch assignment, mixed selection, bulk controls and removal, viewport editing and history, chunk preview, Search, Quarry, recovery, and exact mining payloads",
   );
 } catch (error) {
   console.error(

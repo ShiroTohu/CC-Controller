@@ -287,6 +287,12 @@ off-filter blocks.
   job views and device requests by existing account, world and dimension
   permissions. Optional tags only filter candidates; no silent reassignment
   or queue-based dispatcher in core.
+- **Assign multiple areas:** Select several editable mining areas in the
+  Explorer and give each area you want to start a different named turtle.
+  **Suggest turtle** checks mapped air approaches and leaves the choice to the
+  operator. Review the exact targets and home positions together, then confirm
+  the assigned jobs. Unassigned areas stay editable. Batch confirmation does
+  not approve access tunnels; use the individual Mine review for that.
 - **Live gear:** Reuse the equipped-side, lock and inventory snapshot. Show
   both upgrades, fuel, free inventory and the reason a candidate is blocked
   (including missing or unknown gear, busy, offline, or update required).

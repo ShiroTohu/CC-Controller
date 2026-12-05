@@ -503,7 +503,7 @@ function QuarryEntryPreview({
   )
 }
 
-function MineReviewSelection({
+export function MineReviewSelection({
   selection,
   blocks
 }: {

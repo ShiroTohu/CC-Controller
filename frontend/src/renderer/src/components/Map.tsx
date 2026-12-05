@@ -17,6 +17,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { IconCopy, IconCubePlus, IconPlus, IconTrash } from '@tabler/icons-react'
 import { MiningDraftPanel } from './MiningDraftPanel'
 import type { MiningBoxEditor } from './MiningDraftPanel'
+import { MiningBatchAssignment } from './MiningBatchAssignment'
 import { MiningJobsPanel } from './MiningJobsPanel'
 import { MiningSearchPanel } from './MiningSearchPanel'
 import { MiningAreaTypes, MiningExactArea } from './MiningAreaFields'
@@ -505,9 +506,21 @@ function Map({
     controlUserId,
     scope
   )
+  const batchDrafts = useMemo(
+    () =>
+      miningSelection && miningSelection.length > 1
+        ? draft.drafts.filter(
+            ({ id, name }) =>
+              miningSelection.includes(`mining-draft:${id}`) &&
+              matchesExplorerName(name, explorerSearch)
+          )
+        : [],
+    [draft.drafts, explorerSearch, miningSelection]
+  )
+  const batchAssignmentOpen = miningActive && !area && !draft.previewOpen && batchDrafts.length > 1
   const mining = useMiningJobs(
     worldId > 0 ? scope : '',
-    miningActive && visibleDraft && !miningPanelDismissed,
+    !miningPanelDismissed && ((miningActive && visibleDraft) || batchAssignmentOpen),
     controlUserId,
     { showOverlays: draftViewportActive, removedJobs: hiddenMiningJobs }
   )
@@ -1542,8 +1555,37 @@ function Map({
                   />
                 )
               )}
-              {selectedDraftCount > 1 && (
-                <p role="status">Select a single mining draft to edit or review it.</p>
+              {batchAssignmentOpen ? (
+                <MiningBatchAssignment
+                  key={viewportScope}
+                  drafts={batchDrafts}
+                  service={mining}
+                  blocks={world.blocks}
+                  turtles={turtles}
+                  live={world.status === 'live'}
+                  selectedId={selectedId}
+                  world={worldName}
+                  dimension={dimension}
+                  scope={scope}
+                  onSaved={(saved) => {
+                    draft.retireDrafts(saved.map(({ draft }) => draft))
+                    const jobsByDraft = new globalThis.Map(
+                      saved.map(({ draft, job }) => [
+                        `mining-draft:${draft.id}`,
+                        `mining-job:${job.id}`
+                      ])
+                    )
+                    setMiningSelection(
+                      (keys) => keys?.map((key) => jobsByDraft.get(key) ?? key) ?? keys
+                    )
+                  }}
+                />
+              ) : (
+                selectedDraftCount > 1 && (
+                  <p role="status">
+                    Select multiple visible mining areas to assign turtles together.
+                  </p>
+                )
               )}
               {!visibleDraft && selectedDraftCount === 0 && miningActive && (
                 <button type="button" onClick={startMiningDraft}>
