@@ -69,6 +69,7 @@ import { manualOcclusionCells } from '../lib/manualView'
 import type { BlockData } from './BlockData'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { ViewportLighting } from './ViewportLighting'
+import { ViewportWaterTint } from './ViewportWaterTint'
 import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
 import {
   daylightAt,
@@ -421,6 +422,7 @@ function Map({
   onCreateWorld?: (name: string, serverAddress?: string) => Promise<void>
 } & WorkspaceProps): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
+  const viewportScene = useRef<HTMLDivElement>(null)
   const blockTooltip = useRef<HTMLDivElement>(null)
   const fpsLabel = useRef<HTMLSpanElement>(null)
   const [statistics, setStatistics] = useState({ blocks: 0, turtles: 0, vertices: 0 })
@@ -1210,7 +1212,7 @@ function Map({
               </button>
             </section>
           )}
-          <div className="viewport-scene" hidden={workspaceView !== 'viewport'}>
+          <div ref={viewportScene} className="viewport-scene" hidden={workspaceView !== 'viewport'}>
             <Canvas
               frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
               shadows={shadows && 'percentage'}
@@ -1370,6 +1372,9 @@ function Map({
                 effects={lightingEffects}
                 backgroundColor={backgroundColor}
               />
+              {appearance.settings.underwaterTint && (
+                <ViewportWaterTint blocks={world.blocks} viewport={viewportScene} />
+              )}
               <CompassCamera compass={compass} />
               <ViewportStatisticsSampler onChange={setStatistics} />
               {showFps && <ViewportFpsSampler label={fpsLabel} />}

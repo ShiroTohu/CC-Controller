@@ -23,7 +23,7 @@ export function WorldLightingSettings(): React.JSX.Element | null {
   const setSkyPreview = viewport?.setSkyPreview
   useEffect(() => () => setSkyPreview?.(null), [setSkyPreview])
   if (!viewport) return null
-  const { mode, timeSource, fixedTime, skyColors, animateFluids, lightingEffects } =
+  const { mode, timeSource, fixedTime, skyColors, animateFluids, underwaterTint, lightingEffects } =
     viewport.settings
   const effectToggle = ([key, label]: readonly [keyof LightingEffects, string]) => (
     <label className="world-lighting-checkbox" key={key}>
@@ -134,6 +134,14 @@ export function WorldLightingSettings(): React.JSX.Element | null {
         Animate water and lava
       </label>
       <p>Uses the active resource pack’s animations in textured modes.</p>
+      <label className="world-lighting-checkbox">
+        <input
+          type="checkbox"
+          checked={underwaterTint}
+          onChange={(event) => viewport.update({ underwaterTint: event.currentTarget.checked })}
+        />
+        Underwater tint
+      </label>
     </div>
   )
 }

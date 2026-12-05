@@ -19,6 +19,7 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     skyColors: defaultSkyColors,
     lightingEffects: defaultLightingEffects,
     animateFluids: true,
+    underwaterTint: true,
     showFps: false,
     animateMiningHatches: true
   }
@@ -27,6 +28,7 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     skyColors: defaultSkyColors,
     lightingEffects: defaultLightingEffects,
     animateFluids: true,
+    underwaterTint: true,
     animateMiningHatches: true
   })
   assert.deepEqual(parseViewportAppearance('{broken'), defaults)
@@ -35,6 +37,7 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     defaults
   )
   assert.equal(parseViewportAppearance('{"animateFluids":false}').animateFluids, false)
+  assert.equal(parseViewportAppearance('{"underwaterTint":false}').underwaterTint, false)
   assert.equal(parseViewportAppearance('{"showFps":"true"}').showFps, false)
   assert.equal(parseViewportAppearance('{"animateMiningHatches":false}').animateMiningHatches, false)
 })

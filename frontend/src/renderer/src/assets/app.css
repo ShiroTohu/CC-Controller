@@ -627,6 +627,14 @@ button:focus-visible,
   position: absolute;
   inset: 0;
 }
+.viewport-scene[data-underwater]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: rgb(10 88 184 / 0.46);
+  pointer-events: none;
+}
 .viewport-fps {
   position: absolute;
   z-index: 2;

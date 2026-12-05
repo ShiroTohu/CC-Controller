@@ -49,7 +49,12 @@ try {
   await evaluate(`(() => {
     window.accountFixture.holdSnapshots=true;
     window.accountFixture.earlyComputers=[{id:501,label:'Early Scout',type:'turtle',x:5,y:63,z:0,direction:'north',online:true,owner_id:1,last_online:new Date().toISOString()}];
-    window.accountFixture.mapBlocks=[{x:0,y:63,z:0,name:'minecraft:stone'}];
+    // WorldCamera starts 50 blocks up and out from the first turtle.
+    window.accountFixture.mapBlocks=[
+      {x:0,y:63,z:0,name:'minecraft:stone'},
+      {x:55,y:113,z:50,name:'minecraft:water'},
+    ];
+    localStorage.removeItem('cc-controller.viewport-appearance.v1:' + location.origin + ':1:1');
     window.accountFixture.profile={uuid:'0123456789abcdef0123456789abcdef',username:'EarlySkin',has_skin:true,show_hat:true,skin_version:'loading-order',updated_at:null};
     const form=document.querySelector('#login-controls form');form.elements.namedItem('username').value='tester';form.elements.namedItem('password').value='fixture-password';form.requestSubmit();
   })()`)
@@ -58,6 +63,8 @@ try {
   assert.equal(await evaluate(`window.accountFixture.pendingSnapshots.length`), 1)
   assert.ok(await evaluate(`!!document.querySelector('.viewport-loading[data-state="open"]')`), 'Map loading stays visible while devices and the real skin are ready')
   assert.ok(await evaluate(`document.querySelector('.world-footer').textContent.includes('Blocks: 0')`))
+  const tintedViewport = `document.querySelector('.viewport-scene[data-underwater]')`
+  assert.equal(await evaluate(`!!${tintedViewport}`), false, 'No tint until water is mapped')
   await evaluate(`document.querySelector('[data-device-id="501"]').click()`)
   await wait(`document.querySelector('.selected-device-diagnostics').textContent.includes('Early Scout')`)
   await wait(`document.querySelector('.turtle-label')?.disabled===false`)
@@ -65,13 +72,44 @@ try {
   await wait(`!document.querySelector('.viewport-loading[data-state="open"]')`)
   assert.equal(await evaluate(`document.querySelector('[data-device-id="501"]').getAttribute('aria-selected')`), 'true', 'Terrain completion preserves early device selection')
   assert.ok(await evaluate(`document.querySelector('[data-minecraft-profile-trigger] img').src.includes('loading-order')`))
+  await wait(tintedViewport)
+  assert.deepEqual(await evaluate(`(() => {
+    const tint = getComputedStyle(${tintedViewport}, '::after');
+    return [tint.backgroundColor, tint.pointerEvents];
+  })()`), ['rgba(10, 88, 184, 0.46)', 'none'])
+
+  const zoom = async (dy) => {
+    const {x, y} = await evaluate(`(() => {
+      const r = document.querySelector('.viewport-scene canvas').getBoundingClientRect();
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    })()`)
+    await command('Input.dispatchMouseEvent', {type:'mousePressed', x, y, button:'middle', buttons:4, clickCount:1, modifiers:2})
+    await command('Input.dispatchMouseEvent', {type:'mouseMoved', x, y:y+dy, button:'middle', buttons:4, modifiers:2})
+    await command('Input.dispatchMouseEvent', {type:'mouseReleased', x, y:y+dy, button:'middle', clickCount:1, modifiers:2})
+  }
+  await zoom(70)
+  await wait(`!${tintedViewport}`)
+  await zoom(-70)
+  await wait(tintedViewport)
+
+  await evaluate(`document.querySelector('button[aria-label="World settings"]').click()`)
+  const underwaterToggle = `[...document.querySelectorAll('.world-lighting-checkbox')].find(label =>
+    label.textContent.trim() === 'Underwater tint')?.querySelector('input')`
+  await wait(`${underwaterToggle}?.checked`)
+  await evaluate(`${underwaterToggle}.click()`)
+  await wait(`!${tintedViewport}`)
+  const savedTint = `JSON.parse(localStorage.getItem('cc-controller.viewport-appearance.v1:' + location.origin + ':1:1')).underwaterTint`
+  assert.equal(await evaluate(savedTint), false, 'World settings remember the disabled tint')
+  await evaluate(`${underwaterToggle}.click()`)
+  await wait(tintedViewport)
+
   await evaluate(`document.querySelector('[data-minecraft-profile-trigger]').click()`)
   await wait(`document.querySelector('.minecraft-profile-account-actions button')`)
   await evaluate(`document.querySelector('.minecraft-profile-account-actions button').click()`)
   await wait(`document.querySelector('.signed-out-workspace')`)
   assert.equal(await evaluate(`!!document.querySelector('[data-device-id="501"]') || !!document.querySelector('[data-minecraft-profile-trigger]')`), false, 'Logout clears early device/profile state')
   assert.deepEqual(errors, [])
-  console.log('Sign-in loading passed: device list and cached skin render before terrain; selection and logout isolation preserved')
+  console.log('Sign-in loading and underwater tint passed: delayed terrain, camera movement, world toggle, and logout isolation')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)
