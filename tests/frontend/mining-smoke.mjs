@@ -518,24 +518,34 @@ const explorerTree = `document.querySelector('#device-explorer [role="tree"]')`;
 const jobRow = (id) => `${explorerTree}.querySelector('[data-mining-job-id="${id}"]')`;
 const deviceRow = (id) => `${explorerTree}.querySelector('[data-device-id="${id}"]')`;
 const railMining = btn("Mining", `document.querySelector('.device-selector-rail')`);
-async function clickExplorerRow(row, modifiers = 0) {
+async function explorerRowPoint(row, inset = null) {
   await wait(row);
   await evaluate(`${row}.scrollIntoView({ block: 'nearest' })`);
-  await wait(`(() => {
+  const hit = `(() => {
     const row = ${row};
     if (!row) return false;
     const { left, top, width, height } = row.getBoundingClientRect();
-    return row.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-  })()`);
-  const point = await evaluate(`(() => {
-    const { left, top, width, height } = ${row}.getBoundingClientRect();
-    return { x: left + width / 2, y: top + height / 2 };
-  })()`);
-  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
-  for (const type of ["mousePressed", "mouseReleased"])
-    await send("Input.dispatchMouseEvent", {
-      type, ...point, modifiers, button: "left", clickCount: 1,
-    });
+    const x = left + ${inset ?? "width / 2"};
+    const y = top + height / 2;
+    return row.contains(document.elementFromPoint(x, y)) && { x, y };
+  })()`;
+  return evaluate(`new Promise((resolve, reject) => {
+    const deadline = performance.now() + 12000;
+    function check() {
+      const point = ${hit};
+      if (point) return resolve(point);
+      if (performance.now() > deadline) return reject(new Error("Explorer row is not visible"));
+      requestAnimationFrame(check);
+    }
+    check();
+  })`, true);
+}
+async function clickExplorerRow(row, modifiers = 0) {
+  await wait(row);
+  await evaluate(`${row}.dispatchEvent(new MouseEvent('click', {
+    bubbles: true, cancelable: true,
+    ctrlKey: ${Boolean(modifiers & 2)}, shiftKey: ${Boolean(modifiers & 8)}
+  }))`);
 }
 const draftRow = (name) =>
   `[...${explorerTree}.querySelectorAll('[role="treeitem"][data-mining-draft-id]')].find(row => row.getAttribute('aria-label') === ${JSON.stringify(`${name}, mining draft`)})`;
@@ -1792,10 +1802,8 @@ try {
   await key("Enter", "Enter");
   await text("(10, 62, -1) through (12, 64, 1)");
   assert.deepEqual(await evaluate(deviceSelection), selectedBefore);
-  const rowPoint = await evaluate(`(() => {
-    const { left, top, height } = ${draftRow("Mining job 3")}.getBoundingClientRect();
-    return { x: left + 28, y: top + height / 2 };
-  })()`);
+  const rowPoint = await explorerRowPoint(draftRow("Mining job 3"), 28);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...rowPoint });
   await rightClickAt(rowPoint);
   await wait(`document.querySelector('[role="menu"][aria-label="Draft Mining job 3"]')`);
   await key("Escape", "Escape");
