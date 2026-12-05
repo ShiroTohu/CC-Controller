@@ -197,6 +197,8 @@ export function WorldCamera({
   const lastFocus = useRef(focus)
   const camera = useThree((state) => state.camera)
   const perspective = useRef(camera as PerspectiveCamera)
+  // Keep the axis-view policy with the camera so a cancelled drag restores it.
+  const axisCameras = useRef(new WeakSet<OrthographicCamera>())
   const get = useThree((state) => state.get)
   const set = useThree((state) => state.set)
   const size = useThree((state) => state.size)
@@ -216,7 +218,6 @@ export function WorldCamera({
       if (request.type === 'zoom') zoomCamera(current, orbit, request.dy)
       if (request.type === 'pan')
         panCamera(current, orbit, request.dx, request.dy, get().size.height)
-      if (request.type === 'orbit') orbitCamera(current, orbit, request.yaw, request.pitch)
       if (request.type === 'look') {
         const distance = Math.max(1, current.position.distanceTo(orbit.target))
         const direction = new Vector3(...request.direction).normalize()
@@ -224,10 +225,16 @@ export function WorldCamera({
         current.up.set(0, 1, 0)
         orbit.update()
       }
+      const orbitFromAxis =
+        request.type === 'orbit' &&
+        request.fromDrag &&
+        current instanceof OrthographicCamera &&
+        axisCameras.current.has(current)
       if (
         request.type === 'projection' ||
         (request.type === 'axis' && !(current instanceof OrthographicCamera)) ||
-        (request.type === 'dolly' && current instanceof OrthographicCamera)
+        (request.type === 'dolly' && current instanceof OrthographicCamera) ||
+        orbitFromAxis
       ) {
         const { width, height } = get().size
         const next = toggleCameraProjection(
@@ -240,10 +247,17 @@ export function WorldCamera({
         current = next
         onProjectionChange?.(next instanceof OrthographicCamera)
       }
+      if (request.type === 'orbit') orbitCamera(current, orbit, request.yaw, request.pitch)
       if (request.type === 'dolly') dollyCamera(current, orbit, request.dy)
       if (request.type === 'axis') {
+        if (current instanceof OrthographicCamera) axisCameras.current.add(current)
         transition.current = {
-          advance: createCompassTransition(current, orbit, request.direction, false),
+          advance: createCompassTransition(
+            current,
+            orbit,
+            request.direction,
+            request.toggleOpposite ?? false
+          ),
           elapsed: 0,
           duration: 0.45
         }
@@ -327,16 +341,11 @@ export function WorldCamera({
   useEffect(() => {
     if (view && view !== lastView.current && controls.current) {
       lastView.current = view
-      transition.current = {
-        advance: createCompassTransition(
-          camera,
-          controls.current,
-          view.direction,
-          view.toggleOpposite
-        ),
-        elapsed: 0,
-        duration: 0.45
-      }
+      execute.current({
+        type: 'axis',
+        direction: view.direction,
+        toggleOpposite: view.toggleOpposite ?? true
+      })
     }
   }, [view, camera])
 

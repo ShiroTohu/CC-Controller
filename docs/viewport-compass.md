@@ -45,9 +45,9 @@ orbit target, and apparent scale at the target plane, including after zoom/pan.
 Resizing preserves the orthographic vertical framing. Scroll zoom, canvas orbit,
 gizmo/numpad views, and turtle focus continue to work in both projections.
 
-Orthographic depth extends on both sides of the camera eye so orbiting from an
-axis view does not cut the grid at the eye plane. Block inspection and chunk
-picking use that same depth range. Perspective retains its positive near plane.
+Orthographic depth extends on both sides of the camera eye so the grid is not
+cut at the eye plane. Block inspection and chunk picking use that same depth
+range. Perspective retains its positive near plane.
 
 Tab enters the strip, Up/Down moves between slots,
 and Home/End focuses the first/last slot. Enter on Zoom zooms in; Shift+Enter zooms
@@ -101,7 +101,10 @@ With the Viewport workspace active, **Numpad 1** views from **+Z** (front),
 **Numpad 3** from **+X** (right), and **Numpad 7** from **+Y** (top).
 Hold **Ctrl** for **−Z / −X / −Y** (back / left / bottom). Minecraft is Y-up,
 so these preserve Blender's front/right/top positions rather than its Z-up axes.
-These axis shortcuts switch to orthographic projection, as in Blender.
+These axis shortcuts and the gyroscope's axis buttons switch to orthographic
+projection. A middle-button drag to orbit away from the axis view returns to
+perspective, preserving the pivot and apparent scale. Pan and zoom keep the
+current projection.
 The existing smooth camera transition preserves the orbit target and zoom.
 Repeating a shortcut keeps the requested side; gizmo clicks still toggle sides.
 Only the numpad keys are used, including with Num Lock off. Ordinary number keys,

@@ -57,9 +57,10 @@ export function blenderMouseNavigation(
       dy = event.clientY - drag.y
     drag.x = event.clientX
     drag.y = event.clientY
-    if (drag.mode === 'orbit')
+    if (drag.mode === 'orbit' && (dx || dy))
       navigate({
         type: 'orbit',
+        fromDrag: true,
         yaw: (-dx * 2 * Math.PI) / Math.max(canvas.clientHeight, 1),
         pitch: (-dy * 2 * Math.PI) / Math.max(canvas.clientHeight, 1)
       })

@@ -9,9 +9,9 @@ export type CameraNavigationRequest =
   | { type: 'zoom'; dy: number }
   | { type: 'pan'; dx: number; dy: number }
   | { type: 'projection' }
-  | { type: 'axis'; direction: CompassDirection }
+  | { type: 'axis'; direction: CompassDirection; toggleOpposite?: boolean }
   | { type: 'look'; direction: [number, number, number] }
-  | { type: 'orbit'; yaw: number; pitch: number }
+  | { type: 'orbit'; yaw: number; pitch: number; fromDrag?: boolean }
   | { type: 'dolly'; dy: number }
   | { type: 'frame'; selected: boolean }
   | { type: 'frameBounds'; bounds: Box3 }
