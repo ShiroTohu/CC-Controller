@@ -191,6 +191,7 @@ export function DeviceExplorer({
   const selected = devices.find((computer) => computer.id === selectedId)
   const selection = selectedIds ?? (selectedId === null ? [] : [selectedId])
   const selectedDevices = devices.filter((row) => selection.includes(row.id))
+  const hasSelectedTurtle = selectedDevices.some((device) => device.type === 'turtle')
   const [localSearch, setLocalSearch] = useState('')
   const search = explorerSearch?.value ?? localSearch
   const setSearch = explorerSearch?.onChange ?? setLocalSearch
@@ -346,39 +347,43 @@ export function DeviceExplorer({
                   </button>
                 )}
               </div>
-              <div role="group" aria-label="Device details">
-                <button
-                  type="button"
-                  aria-label="Device details"
-                  title="Device details"
-                  aria-pressed={!miningOpen && detailsView === 'device'}
-                  onClick={() => showDetails('device')}
-                >
-                  <IconCube size={18} aria-hidden="true" />
-                </button>
-                {selectedTurtle && (
-                  <button
-                    type="button"
-                    aria-label="Turtle inventory"
-                    title="Turtle inventory"
-                    aria-pressed={!miningOpen && detailsView === 'inventory'}
-                    onClick={() => showDetails('inventory')}
-                  >
-                    <IconBackpack size={18} aria-hidden="true" />
-                  </button>
-                )}
-                {miningIcon && onMiningChange && (
-                  <button
-                    type="button"
-                    aria-label="Mining"
-                    title="Mining"
-                    aria-pressed={miningOpen}
-                    onClick={() => onMiningChange(true)}
-                  >
-                    <IconPick size={18} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
+              {(hasSelectedTurtle || (miningIcon && onMiningChange)) && (
+                <div role="group" aria-label="Device details">
+                  {hasSelectedTurtle && (
+                    <button
+                      type="button"
+                      aria-label="Device details"
+                      title="Device details"
+                      aria-pressed={!miningOpen && detailsView === 'device'}
+                      onClick={() => showDetails('device')}
+                    >
+                      <IconCube size={18} aria-hidden="true" />
+                    </button>
+                  )}
+                  {selectedTurtle && (
+                    <button
+                      type="button"
+                      aria-label="Turtle inventory"
+                      title="Turtle inventory"
+                      aria-pressed={!miningOpen && detailsView === 'inventory'}
+                      onClick={() => showDetails('inventory')}
+                    >
+                      <IconBackpack size={18} aria-hidden="true" />
+                    </button>
+                  )}
+                  {miningIcon && onMiningChange && (
+                    <button
+                      type="button"
+                      aria-label="Mining"
+                      title="Mining"
+                      aria-pressed={miningOpen}
+                      onClick={() => onMiningChange(true)}
+                    >
+                      <IconPick size={18} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )}
             </nav>
           )
         }

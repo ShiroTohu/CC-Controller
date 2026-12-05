@@ -649,6 +649,7 @@ try {
   await text("Boreal");
   await wait(`document.querySelector('.viewport-scene canvas')`);
   assert.equal(await evaluate(`!!${btn("Chunk Select")}`), false);
+  assert.equal(await evaluate(`!!${btn("Device details")}`), false);
   await mode("object");
   await assertEditUnavailable();
   await toggleMiningMode();
@@ -693,6 +694,7 @@ try {
   assert.equal(await evaluate(`${jobRow(202)}.getAttribute('aria-selected')`), "true");
   await brush(emptyViewport);
   await wait(`!${explorerTree}.querySelector('[aria-selected="true"]')`);
+  await wait(`!${btn("Device details")}`);
   await wait(`!${railMining}`);
   await clickExplorerRow(deviceRow(9));
   await clickExplorerRow(jobRow(202), 8);
@@ -705,6 +707,8 @@ try {
   assert.equal(await evaluate(`${deviceRow(9)}.getAttribute('aria-selected')`), "true");
   await clickExplorerRow(deviceRow(9), 2);
   await wait(`${deviceRow(9)}.getAttribute('aria-selected') === 'false'`);
+  assert.equal(await evaluate(`!!${btn("Device details")}`), false);
+  assert.equal(await evaluate(`!!${railMining}`), true);
   assert.deepEqual(await selectedJobs(), [201, 202]);
   await clickExplorerRow(deviceRow(9), 2);
   await wait(`${deviceRow(9)}.getAttribute('aria-selected') === 'true'`);
