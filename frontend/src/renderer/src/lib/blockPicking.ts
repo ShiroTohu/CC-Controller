@@ -18,8 +18,12 @@ export function easeBlockOutline(current: Vector3, target: Vector3, delta: numbe
   current.lerp(target, 1 - Math.exp(-20 * Math.max(0, delta)))
 }
 
-/** Pick the nearest visible terrain block and optionally write the hit face's world-space normal. */
-export function createBlockPicker(maxDistance = Infinity) {
+type ViewportHit =
+  | { kind: 'block'; block: BlockData }
+  | { kind: 'turtle'; id: number | undefined; distance: number }
+
+/** Pick the nearest visible terrain cell or turtle model. */
+export function createViewportPicker(maxDistance = Infinity) {
   const raycaster = new Raycaster()
   raycaster.far = maxDistance
   const targets: Object3D[] = []
@@ -33,7 +37,7 @@ export function createBlockPicker(maxDistance = Infinity) {
     camera: Camera,
     pointer: Vector2,
     faceNormal?: Vector3
-  ): BlockData | null => {
+  ): ViewportHit | null => {
     scene.updateMatrixWorld()
     camera.updateMatrixWorld()
     targets.length = 0
@@ -53,7 +57,14 @@ export function createBlockPicker(maxDistance = Infinity) {
     raycaster.layers.mask = camera.layers.mask
     setCameraRay(raycaster, pointer, camera, maxDistance)
     const hit = raycaster.intersectObjects(targets, false)[0]
-    if (!hit || hit.object.userData.viewportKind !== 'blocks') return null
+    if (!hit) return null
+    if (hit.object.userData.viewportKind !== 'blocks') {
+      for (let object: Object3D | null = hit.object; object; object = object.parent) {
+        if (object.userData.viewportKind === 'turtle')
+          return { kind: 'turtle', id: object.userData.turtleId, distance: hit.distance }
+      }
+      return null
+    }
     let block: BlockData | undefined
     let matrix = hit.object.matrixWorld
     if (hit.object.userData.terrainChunk && hit.face) {
@@ -81,6 +92,15 @@ export function createBlockPicker(maxDistance = Infinity) {
       }
       faceNormal.applyNormalMatrix(normalMatrix.getNormalMatrix(matrix))
     }
-    return block ?? null
+    return block ? { kind: 'block', block } : null
+  }
+}
+
+/** Write the optional world-space face normal only when a visible block was hit. */
+export function createBlockPicker(maxDistance = Infinity) {
+  const pick = createViewportPicker(maxDistance)
+  return (scene: Object3D, camera: Camera, pointer: Vector2, faceNormal?: Vector3) => {
+    const hit = pick(scene, camera, pointer, faceNormal)
+    return hit?.kind === 'block' ? hit.block : null
   }
 }

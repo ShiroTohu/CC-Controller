@@ -2001,8 +2001,70 @@ try {
   assert.ok(created.every(({ body }) => !("confirmed_access" in body)));
   await text("Running");
   await text("Paused · Not started");
+
+  // Both focus gestures should frame the hovered cube, even when it starts off-center.
+  await evaluate(`(() => {
+    const store = ${storedDrafts};
+    store.drafts = [{
+      id: 'focus-draft', name: 'Focus area', painted: [], keep: [], include_unmapped: true,
+      shapes: [{id: 'focus-cube', block_types: null, geometry: {
+        kind: 'box', lower: {x:18, y:62, z:-9}, upper: {x:20, y:64, z:-7}
+      }}]
+    }];
+    store.rememberedId = null;
+    localStorage.setItem('mining-drafts:' + JSON.stringify([location.origin, "1", "4", "minecraft:overworld"]), JSON.stringify(store));
+    sessionStorage.setItem('mining-jobs', '[]');
+  })()`);
+  const shapeHover = `${canvas}.hasAttribute('data-mining-face-hover')`;
+  for (const gesture of ["double-click", "numpad"]) {
+    await loadPage("Page.reload");
+    await clickDraft("Focus area");
+    await mode("mining");
+    await selectElement("cube");
+    await movePointer([0, 0, 0]);
+    await wait(`!${shapeHover}`);
+    const point = await movePointer([19, 0, -8]);
+    await wait(shapeHover);
+    if (gesture === "numpad") {
+      await key(".", "NumpadDecimal");
+    } else {
+      for (const clickCount of [1, 2]) {
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", buttons: 1, clickCount });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount });
+      }
+    }
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+    await wait(`!${shapeHover}`);
+    const center = await screen([0, 0, 0]);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: center.x + 60, y: center.y });
+    await wait(shapeHover);
+  }
+
+  await loadPage("Page.reload");
+  await mode("object");
+  await wait(`document.querySelector('.world-footer')?.textContent.includes('Blocks: 2') && !document.querySelector('.viewport-loading')`);
+  const focusedBlock = `document.querySelector('.block-tooltip:not([hidden])')?.dataset.block`;
+  await movePointer([18, 0.5, -18]);
+  await wait(`${focusedBlock} === '18,63,-18'`);
+  await key(".", "NumpadDecimal");
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+  await wait(`!${focusedBlock}`);
+  await movePointer([0, 0, 0]);
+  await wait(`${focusedBlock} === '18,63,-18'`);
+
+  await loadPage("Page.reload");
+  await mode("object");
+  const scoutLabel = `document.querySelector('.turtle-label[data-turtle-id="9"]:enabled')`;
+  await wait(`${scoutLabel} && !document.querySelector('.viewport-loading')`);
+  const labelPoint = await evaluate(`(() => {
+    const { left, top, width, height } = ${scoutLabel}.getBoundingClientRect();
+    return {x: left + width / 2, y: top + height / 2};
+  })()`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...labelPoint });
+  await key(".", "NumpadDecimal");
+  await wait(`${scoutLabel}.getAttribute('aria-pressed') === 'true'`);
   console.log(
-    "Mining browser smoke passed: batch assignment, mixed selection, bulk controls and removal, viewport editing and history, chunk preview, Search, Quarry, recovery, and exact mining payloads",
+    "Mining browser smoke passed: batch assignment, mixed selection, bulk controls and removal, viewport editing and history, chunk preview, hovered framing, Search, Quarry, recovery, and exact mining payloads",
   );
 } catch (error) {
   console.error(

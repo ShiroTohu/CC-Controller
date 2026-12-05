@@ -132,7 +132,7 @@ export function Turtle({
   }, -2)
   return (
     <group
-      userData={{ viewportKind: 'turtle', interactive }}
+      userData={{ viewportKind: 'turtle', turtleId: computer.id, interactive }}
       ref={body}
       position={initialPosition.current}
       onClick={(event) => {
@@ -148,6 +148,7 @@ export function Turtle({
         <button
           type="button"
           className={`turtle-label ${selected ? 'selected' : ''}`}
+          data-turtle-id={computer.id}
           aria-pressed={selected}
           disabled={!interactive}
           style={interactive ? undefined : { pointerEvents: 'none' }}

@@ -14,6 +14,7 @@ export type CameraNavigationRequest =
   | { type: 'orbit'; yaw: number; pitch: number }
   | { type: 'dolly'; dy: number }
   | { type: 'frame'; selected: boolean }
+  | { type: 'frameBounds'; bounds: Box3 }
   | { type: 'restore'; pose: CameraPose }
 
 export interface CameraPose {

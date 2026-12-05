@@ -1,4 +1,4 @@
-import { Matrix4, Plane, Raycaster, Vector2, Vector3, Vector4 } from 'three'
+import { Box3, Matrix4, Plane, Raycaster, Vector2, Vector3, Vector4 } from 'three'
 import type { Camera, Mesh, Object3D, Ray } from 'three'
 import { setCameraRay } from './cameraRay.ts'
 import { MINE_AXES, validMinePoint } from './mineSelection.ts'
@@ -103,6 +103,53 @@ export function pickMiningSurface(
     surface.faces,
     projection
   )
+}
+
+export function pickMiningShape<Shape extends { surface: ViewportMeshSurface }>(
+  shapes: readonly Shape[],
+  projection: MiningProjection,
+  point: Pointer,
+  preferred?: Shape
+): { shape: Shape; face: number; distance: number } | undefined {
+  let nearest: { shape: Shape; face: number; distance: number } | undefined
+  for (const shape of shapes) {
+    const hit = pickMiningSurface(shape.surface, projection, point)
+    if (
+      hit &&
+      (!nearest ||
+        hit.distance < nearest.distance ||
+        (hit.distance === nearest.distance && shape === preferred))
+    )
+      nearest = { ...hit, shape }
+  }
+  return nearest
+}
+
+/** Hit the exact runs, then frame the full region. Holes don't intercept the pointer. */
+export function pickMiningRegion(
+  regions: readonly (readonly ViewportRun[])[],
+  projection: MiningProjection,
+  point: Pointer
+): { bounds: Box3; distance: number } | undefined {
+  const ray = projection.ray(point)
+  const runBounds = new Box3()
+  const position = new Vector3()
+  let nearest: { bounds: Box3; distance: number } | undefined
+  for (const runs of regions) {
+    const bounds = new Box3()
+    let distance = Infinity
+    for (const { y, z, min_x, max_x } of runs) {
+      runBounds.min.set(min_x - 0.5, y - 0.5, z - 0.5)
+      runBounds.max.set(max_x + 0.5, y + 0.5, z + 0.5)
+      bounds.union(runBounds)
+      if (!ray.intersectBox(runBounds, position)) continue
+      const clip = projection.clip(position)
+      if (Math.abs(clip.z) <= clip.w) distance = Math.min(distance, position.distanceTo(ray.origin))
+    }
+    if (Number.isFinite(distance) && (!nearest || distance < nearest.distance))
+      nearest = { bounds, distance }
+  }
+  return nearest
 }
 
 /** Keep the normal turtle click path when an interactive model is in front of the draft. */

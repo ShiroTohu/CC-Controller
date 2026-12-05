@@ -7,6 +7,7 @@ import { OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { TerrainBlocks } from './Block'
 import { BlockHover } from './BlockHover'
+import { ViewportHoverFocus } from './ViewportHoverFocus'
 import { DeviceRectangleSelection } from './DeviceRectangleSelection'
 import { ManualCamera } from './ManualCamera'
 import { RouteTool } from './RouteTool'
@@ -213,7 +214,11 @@ export function WorldCamera({
       const orbit = controls.current
       if (!orbit) return
       let current = get().camera as NavigationCamera
-      if (['begin', 'projection', 'axis', 'frame', 'restore', 'look'].includes(request.type)) {
+      if (
+        ['begin', 'projection', 'axis', 'frame', 'frameBounds', 'restore', 'look'].includes(
+          request.type
+        )
+      ) {
         transition.current = null
         stopCameraInertia(current, orbit)
       }
@@ -261,6 +266,7 @@ export function WorldCamera({
         for (const row of rows) bounds.expandByPoint(point.set(row.x, row.y, row.z))
         if (!bounds.isEmpty()) frameCamera(current, orbit, bounds.expandByScalar(0.5))
       }
+      if (request.type === 'frameBounds') frameCamera(current, orbit, request.bounds)
       if (request.type === 'restore') {
         restoreCameraPose(request.pose, orbit)
         set({ camera: request.pose.camera })
@@ -476,6 +482,7 @@ function Map({
     setArea(null)
   }, [controlUserId, worldId, dimension])
   const navigation = useRef<((request: CameraNavigationRequest) => void) | null>(null)
+  const frameHovered = useRef<(() => boolean) | null>(null)
   const navigate = useCallback(
     (request: CameraNavigationRequest) => navigation.current?.(request),
     []
@@ -537,7 +544,8 @@ function Map({
   const turtleFile = useTurtleFile(fileSource)
   const focusTurtle = (computer: ComputerData) => {
     setSelectedId(computer.id)
-    setFocus({ x: computer.x, y: computer.y, z: computer.z, request: Date.now() })
+    const { x, y, z } = renderedTurtles.get(computer.id) ?? computer
+    setFocus({ x, y, z, request: Date.now() })
   }
   const focusBlock = useCallback((block: BlockData): void => {
     setFocus({ x: block.x, y: block.y, z: block.z, request: performance.now() })
@@ -649,6 +657,10 @@ function Map({
         }),
     [mining.jobs, mining.regions, mining.hiddenRegions, hiddenMiningJobs]
   )
+  const visibleJobRegions = jobRows.flatMap(({ key, id, name, visible }) => {
+    const region = visible ? mining.regions.get(id) : undefined
+    return region && 'runs' in region ? [{ key, name, runs: region.runs }] : []
+  })
   const miningRows = useMemo(() => [...jobRows, ...draftRows], [jobRows, draftRows])
   const selectedMining = miningRows.filter(({ key }) =>
     miningSelection ? miningSelection.includes(key) : key === activeDraftKey
@@ -1288,7 +1300,23 @@ function Map({
                 blocks={world.blocks}
                 computers={visibleComputers}
                 tooltip={blockTooltip}
-                onFocus={focusBlock}
+              />
+              <ViewportHoverFocus
+                enabled={draftViewportActive}
+                frameHovered={frameHovered}
+                shapes={miningViewport.shapes}
+                mode={draft.mode}
+                elementMode={elementMode}
+                activeShapeId={miningViewport.activeShapeId}
+                draftId={draft.selectedId}
+                busy={draft.previewOpen || miningViewport.brushActive || miningViewport.chunkActive}
+                regions={visibleJobRegions.map(({ runs }) => runs)}
+                onBlock={focusBlock}
+                onTurtle={(id) => {
+                  const computer = turtles.find((row) => row.id === id)
+                  if (computer) focusTurtle(computer)
+                }}
+                onBounds={(bounds) => navigate({ type: 'frameBounds', bounds })}
               />
               <ChunkSelection
                 enabled={tool === 'chunk-select' && workspaceView === 'viewport' && !manualMode}
@@ -1318,12 +1346,9 @@ function Map({
                 <BlocksOverlay runs={area.pin.region.runs} />
               )}
               {draftViewportActive &&
-                jobRows.map((row) => {
-                  const region = row.visible && mining.regions.get(row.id)
-                  return region && 'runs' in region ? (
-                    <BlocksOverlay key={row.key} runs={region.runs} name={row.name} />
-                  ) : null
-                })}
+                visibleJobRegions.map(({ key, name, runs }) => (
+                  <BlocksOverlay key={key} runs={runs} name={name} />
+                ))}
               {turtles
                 .filter((computer) => !hiddenIds.includes(computer.id))
                 .map((computer) => (
@@ -1451,6 +1476,7 @@ function Map({
             />
             <ViewportOrientation
               onNavigate={navigate}
+              frameHovered={frameHovered}
               tool={inMiningMode ? 'mine' : tool === 'mine' ? 'cursor' : tool}
               onToolChange={(next) => {
                 if (next === 'mine') {

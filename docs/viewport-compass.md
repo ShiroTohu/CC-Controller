@@ -101,9 +101,11 @@ ordinary clicks and double-clicks intact; middle-button and touch navigation rem
 unchanged. Escape, window blur, capture loss, and tool/workspace/scope changes cancel
 an unfinished rectangle without committing selection.
 
-In Cursor mode, **double-click a block** to smoothly center and zoom the camera
-onto its cell. Faded/filtered blocks and empty space do not request focus; turtle
-double-click behavior is unchanged. Both camera projections are supported.
+**Double-click** a visible block or turtle to center and zoom the camera.
+In Mining Mode with **Cube Select** active, double-click a mining shape or
+visible job region to fit it in the viewport. In either mode, **Numpad `.`**
+does the same thing for the hovered target. With no target under the pointer,
+it frames the current device selection. Both camera projections are supported.
 
 This toolbar is **1.4× larger**:
 44.8 px buttons with 28 px icons. It has no

@@ -9,7 +9,7 @@ import {
   extrusionGuide,
   gridToWorld,
   pickMiningElement,
-  pickMiningSurface,
+  pickMiningShape,
   snappedExtrusion,
   snappedShapeMove,
   turtlePrecedesMiningShape,
@@ -185,27 +185,13 @@ export function useMiningViewportGestures(
       const bounds = canvas.getBoundingClientRect()
       return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
     }
-    const pick = (
-      point: Point,
-      camera = projection()
-    ): (FacePick & { distance: number }) | undefined => {
-      let nearest: (FacePick & { distance: number }) | undefined
-      for (const target of latest.current.draft.shapes) {
-        const hit = pickMiningSurface(target.surface, camera, point)
-        if (
-          hit &&
-          (!nearest ||
-            hit.distance < nearest.distance ||
-            (edit &&
-              hit.distance === nearest.distance &&
-              target.draftId === draftId &&
-              target.id === shapeId))
-        ) {
-          nearest = { ...hit, shape: target }
-        }
-      }
-      return nearest
-    }
+    const pick = (point: Point, camera = projection()) =>
+      pickMiningShape(
+        latest.current.draft.shapes,
+        camera,
+        point,
+        edit ? latest.current.shape : undefined
+      )
     const pickSelectable = (
       point: Point,
       checkTurtlesOnMiss = false

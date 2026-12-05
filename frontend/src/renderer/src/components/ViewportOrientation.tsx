@@ -26,6 +26,7 @@ export function ViewportOrientation({
   onGameTimeChange,
   active = true,
   onNavigate,
+  frameHovered,
   orthographic = false,
   tool = 'cursor',
   onToolChange,
@@ -44,6 +45,7 @@ export function ViewportOrientation({
   onGameTimeChange?: (hours: number | null) => void
   active?: boolean
   onNavigate?: (request: CameraNavigationRequest) => void
+  frameHovered?: RefObject<(() => boolean) | null>
   orthographic?: boolean
   tool?: ViewportTool
   onToolChange?: (tool: ViewportTool) => void
@@ -89,6 +91,7 @@ export function ViewportOrientation({
       )
         return
       event.preventDefault()
+      if (command?.type === 'frame' && command.selected && frameHovered?.current?.()) return
       if (onNavigate) {
         onNavigate({ type: 'begin' })
         onNavigate(direction ? { type: 'axis', direction } : command!)
@@ -96,7 +99,7 @@ export function ViewportOrientation({
     }
     window.addEventListener('keydown', changeView)
     return () => window.removeEventListener('keydown', changeView)
-  }, [active, onView, onNavigate])
+  }, [active, onView, onNavigate, frameHovered])
   useLayoutEffect(() => {
     const parent = container.current!.parentElement!
     const measure = (): void => {
