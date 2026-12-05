@@ -88,8 +88,14 @@ try {
   const banner=await evaluate(`(() => {const element=document.querySelector('.viewport-toolbar'),r=element.getBoundingClientRect(),gizmo=document.querySelector('.viewport-compass').getBoundingClientRect(),style=getComputedStyle(element);return {width:r.width,height:r.height,below:gizmo.top>=r.bottom+9,background:style.backgroundColor}})()`)
   assert.equal(banner.width,400);assert.equal(banner.height,26);assert.equal(banner.below,true)
   assert.equal(banner.background,await evaluate(`getComputedStyle(document.querySelector('.viewport-clock')).backgroundColor`))
-  const tool=await evaluate(`(() => {const r=document.querySelector('#toolbar-test-action').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
-  await command('Input.dispatchMouseEvent',{type:'mousePressed',...tool,button:'left',clickCount:1})
+   const tool=await evaluate(`(() => {
+     const button=document.querySelector('#toolbar-test-action');
+     button.scrollIntoView({block:'nearest',inline:'nearest'});
+     const r=button.getBoundingClientRect();
+     return {x:r.x+r.width/2,y:r.y+r.height/2};
+   })()`)
+   await command('Input.dispatchMouseEvent',{type:'mouseMoved',...tool})
+   await command('Input.dispatchMouseEvent',{type:'mousePressed',...tool,button:'left',buttons:1,clickCount:1})
   await command('Input.dispatchMouseEvent',{type:'mouseReleased',...tool,button:'left',clickCount:1})
   assert.equal(await evaluate('window.toolbarAction'),true)
   assert.equal(await evaluate('window.mapPointerDown || false'),false,'Toolbar actions must not begin a map drag')
@@ -112,7 +118,7 @@ try {
   const menu=await evaluate(`(() => {const menu=document.querySelector('.viewport-icon-menu'),r=menu.getBoundingClientRect(),g=document.querySelector('.viewport-compass').getBoundingClientRect(),buttons=[...menu.querySelectorAll('button')];return {vertical:menu.getAttribute('aria-orientation'),count:buttons.length,below:r.top>=g.bottom+7,rightAligned:Math.abs(r.right-g.right)<1,icons:buttons.every(b=>!!b.querySelector('svg path')),placeholders:buttons.every(b=>b.getAttribute('aria-disabled')==='true'),stacked:buttons.every((b,i)=>!i||b.getBoundingClientRect().top>=buttons[i-1].getBoundingClientRect().bottom+3)}})()`)
   assert.deepEqual(menu,{vertical:'vertical',count:3,below:true,rightAligned:true,icons:true,placeholders:true,stacked:true})
   assert.ok(await evaluate(`(()=>{const button=document.querySelector('.viewport-icon-menu:not(.viewport-icon-menu-left) button');return button.getAttribute('aria-label')==='Zoom' && !!button.querySelector('.tabler-icon-zoom-in')})()`),'First right-toolbar button uses the Zoom icon and label')
-  assert.ok(await evaluate(`(()=>{const original=document.querySelector('.viewport-icon-menu:not(.viewport-icon-menu-left)'),copy=document.querySelector('.viewport-icon-menu-left'),r=copy.getBoundingClientRect(),view=document.querySelector('.viewport-toolbar').parentElement.getBoundingClientRect(),toolbar=document.querySelector('.viewport-toolbar').getBoundingClientRect(),button=copy.querySelector('button').getBoundingClientRect(),icon=copy.querySelector('svg').getBoundingClientRect(),style=getComputedStyle(copy);return document.querySelectorAll('.viewport-icon-menu').length===2 && original.querySelectorAll('button').length===3 && copy.querySelectorAll('button').length===5 && Math.abs(r.left-view.left-10)<1 && Math.abs(r.top-toolbar.bottom-10)<1 && Math.abs(button.width-44.8)<.1 && Math.abs(button.height-44.8)<.1 && icon.width===28 && icon.height===28 && style.backgroundColor==='rgba(0, 0, 0, 0)' && style.borderTopWidth==='0px'})()`),'The right group stays intact beside five larger unboxed tools on the left')
+   assert.ok(await evaluate(`(()=>{const original=document.querySelector('.viewport-icon-menu:not(.viewport-icon-menu-left)'),left=document.querySelector('.viewport-icon-menu-left'),r=left.getBoundingClientRect(),view=document.querySelector('.viewport-toolbar').parentElement.getBoundingClientRect(),toolbar=document.querySelector('.viewport-toolbar').getBoundingClientRect(),button=left.querySelector('button').getBoundingClientRect(),icon=left.querySelector('svg').getBoundingClientRect(),style=getComputedStyle(left);return document.querySelectorAll('.viewport-icon-menu').length===2 && original.querySelectorAll('button').length===3 && left.querySelectorAll('button').length===2 && Math.abs(r.left-view.left-10)<1 && Math.abs(r.top-toolbar.bottom-10)<1 && Math.abs(button.width-44.8)<.1 && Math.abs(button.height-44.8)<.1 && icon.width===28 && icon.height===28 && style.backgroundColor==='rgba(0, 0, 0, 0)' && style.borderTopWidth==='0px'})()`),'The right group stays intact beside two larger unboxed tools on the left')
   const cube=await evaluate(`(() => {const r=document.querySelector('.viewport-icon-menu button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   await command('Input.dispatchMouseEvent',{type:'mousePressed',...cube,button:'left',clickCount:1})
   await command('Input.dispatchMouseEvent',{type:'mouseReleased',...cube,button:'left',clickCount:1})
@@ -125,8 +131,8 @@ try {
   await evaluate(`document.querySelector('.viewport-icon-menu-left button').focus()`)
   await command('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40})
   await command('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40})
-   assert.ok(await evaluate(`document.querySelector('.viewport-icon-menu-left').contains(document.activeElement) && document.activeElement.getAttribute('aria-label')==='Chunk select'`))
-   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.viewport-icon-menu-left button')].map(button=>({label:button.getAttribute('aria-label'),selected:button.getAttribute('aria-pressed'),icon:button.querySelector('svg').classList.contains('tabler-icon-pointer-2')?'cursor':button.querySelector('svg').classList.contains('tabler-icon-grid-3x3')?'chunk':button.querySelector('svg').classList.contains('tabler-icon-box-off')?'mine':button.querySelector('svg').classList.contains('tabler-icon-dimensions')?'scale':button.querySelector('svg').classList.contains('tabler-icon-cube-plus')?'add':null}))`),[{label:'Cursor',selected:'true',icon:'cursor'},{label:'Chunk select',selected:'false',icon:'chunk'},{label:'Mine',selected:'false',icon:'mine'},{label:'Scale',selected:'false',icon:'scale'},{label:'Add cube',selected:'false',icon:'add'}])
+   assert.ok(await evaluate(`document.querySelector('.viewport-icon-menu-left').contains(document.activeElement) && document.activeElement.getAttribute('aria-label')==='Mine'`))
+   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.viewport-icon-menu-left button')].map(button=>[button.getAttribute('aria-label'),button.getAttribute('aria-pressed')])`),[['Cursor','true'],['Mine',null]])
   assert.equal(await evaluate(`document.querySelector('.viewport-icon-menu-left').querySelectorAll('[tabindex="0"]').length`),1)
   await evaluate(`document.querySelector('#switch-labels').click(); new Promise(resolve => requestAnimationFrame(resolve))`)
   assert.equal(await evaluate(`document.querySelector('[data-direction="E"] text').textContent`),'E')

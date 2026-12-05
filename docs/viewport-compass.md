@@ -57,34 +57,10 @@ a map drag. When the map pane is too short or narrow, the gizmo and strip scale
 together to stay inside it rather than overlapping the explorer or logs.
 
 A **separate toolbar** sits at the viewport's left edge, 10 px below the toolbar.
-Its tools are **Cursor / Chunk select / Mine / Scale / Add cube**, using pointer-2, grid-3x3,
-box-off, dimensions, and cube-plus icons. **Add cube** is a provisional label.
-Cursor is the default highlighted tool. **Chunk select** highlights the hovered
-16×16 chunk on the sea-level **XZ grid plane**. Hold the **left mouse button**
-and drag to toggle chunks: selected chunks become unselected and vice versa.
-Each chunk toggles only once per held stroke, even when retracing it. A new stroke
-can toggle it again. Fast strokes fill intervening chunks rather than leaving gaps.
-Touch-drag uses the same toggle brush.
-**Shift-click** fills the inclusive rectangle from the last brushed chunk to the
-clicked chunk, adding rather than toggling its contents. Rectangles keep their
-anchor while Shift remains in use, and are limited to 4,096 chunks. Clearing the
-selection resets the anchor.
-Selected squares have themed translucent fills and outlines, aligned to the
-existing `16n − 0.5` grid edges, including negative coordinates. **Clear chunks**
-clears this region selection without changing the selected devices. Painting ends
-on release, pointer cancellation/capture loss, window blur, or a tool/workspace
-change. **Right-click** opens a themed menu containing disabled **Search** and
-**Quarry** placeholders. These never issue jobs or commands. RMB during MMB
-navigation still cancels navigation without opening the menu.
-
-Chunk selection is local and memory-only, survives switching tools/workspaces,
-and resets on account/world/dimension changes. It is limited to 4,096 chunks.
-Only intersections within the existing view distance are selectable; an edge-on
-grid produces no hover/click target. Blender navigation and the camera toolbar
-continue to work, but map-body/name-tag turtle selection and block hover inspection
-are suspended while Chunk select is active. Explorer device selection still works.
-This does not issue mining commands, change terrain, or move turtles.
-Mine, Scale, and Add cube remain placeholders.
+**Cursor** is the default in Object Mode. **Mine** starts a mining area. In
+Mining Mode, **Chunk Select** paints whole chunks into a preview; press **Enter**
+or choose **Add Chunks as Shapes** to add the preview to the draft as editable
+shapes.
 
 Selecting one turtle adds a **Manual control** gamepad button at the bottom of
 the left toolbar. It safely pauses exploration, uses an angled orthographic

@@ -1,10 +1,9 @@
 import { useEffect } from 'react'
-import type { ViewportTool } from '../lib/chunkSelection'
 import { matchesKeybind } from '../lib/keybinds'
 
 export function useViewportToolShortcuts(
   enabled: boolean,
-  onChange: (tool: ViewportTool) => void
+  onChange: (tool: 'cursor') => void
 ): void {
   useEffect(() => {
     if (!enabled) return
@@ -26,10 +25,9 @@ export function useViewportToolShortcuts(
         )
       )
         return
-      const chunks = matchesKeybind('tool.chunks', event)
-      if (!chunks && !matchesKeybind('tool.cursor', event)) return
+      if (!matchesKeybind('tool.cursor', event)) return
       event.preventDefault()
-      onChange(chunks ? 'chunk-select' : 'cursor')
+      onChange('cursor')
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
