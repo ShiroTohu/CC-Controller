@@ -13,7 +13,7 @@ import {
   chunkVolumeBuffers
 } from '../lib/chunkSelection'
 import type { ChunkBrushMode, ChunkCoordinate } from '../lib/chunkSelection'
-import { MINE_BOUNDS } from '../lib/mineSelection'
+import { chunkMiningY } from '../lib/miningChunks'
 import { CHUNK_SIZE, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { HatchedVolume, MINING_OVERLAY_COLOR } from './MiningViewportOverlay'
 
@@ -49,7 +49,7 @@ const hoverOutline = new Float32BufferAttribute(
   3
 )
 
-/** Footprint painting is local to the viewport and never contributes to a mining payload. */
+/** Preview the painted footprint until it is added to the draft. */
 export function MiningChunkSelection({
   enabled,
   selected,
@@ -130,6 +130,7 @@ export function MiningChunkSelection({
     const down = (event: PointerEvent): void => {
       if (event.button !== 0 || event.buttons & 6 || !event.isPrimary) return
       stop(event)
+      canvas.focus({ preventScroll: true })
       finish()
       stroke = {
         pointer: event.pointerId,
@@ -197,15 +198,10 @@ export function MiningChunkSelection({
       group.position.set(x, SEA_LEVEL + 0.035, z)
     }
   })
-  const top =
-    dimension === 'minecraft:overworld'
-      ? 319.5
-      : dimension === 'minecraft:the_nether' || dimension === 'minecraft:the_end'
-        ? 255.5
-        : MINE_BOUNDS.y.max + 0.5
+  const { min, max } = chunkMiningY(dimension)
   const buffers = useMemo(
-    () => chunkVolumeBuffers(selected, MINE_BOUNDS.y.min - 0.5, top),
-    [selected, top]
+    () => chunkVolumeBuffers(selected, min - 0.5, max + 0.5),
+    [selected, min, max]
   )
   return (
     <group name="Chunk preview">

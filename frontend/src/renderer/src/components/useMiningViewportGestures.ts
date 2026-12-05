@@ -23,12 +23,8 @@ import type {
   ViewportRun
 } from '../lib/miningViewport'
 import type { MinePoint } from '../lib/mineSelection'
-import type {
-  MiningElementMode,
-  MiningTool,
-  MiningViewportDisplay,
-  MiningViewportMode
-} from './MiningViewportControls'
+import type { MiningViewportMode } from '../hooks/useMiningDraft'
+import type { MiningElementMode, MiningTool, MiningViewportDisplay } from './MiningViewportControls'
 
 type TransformTarget =
   | { kind: 'move' | 'extrude' | 'scale-face'; face: number }
@@ -69,7 +65,7 @@ export type MiningViewportDraft = {
   scopeKey: string
   draftId: string | null
   mode: MiningViewportMode
-  canEnterEdit: boolean
+  canEnterMining: boolean
   onModeChange: (mode: MiningViewportMode) => void
   display: MiningViewportDisplay
   shapes: readonly MiningViewportShape[]
@@ -77,7 +73,7 @@ export type MiningViewportDraft = {
   selectedFace?: number
   requestedTool: { tool: MiningTool } | null
   showOpenBoundaries: boolean
-  onSelect: (draftId: string, shapeId: string, face?: number, enterEdit?: boolean) => void
+  onSelect: (draftId: string, shapeId: string, face?: number) => void
   onClearSelection: () => void
   onClearFace: () => void
   onHideDraft: () => void
@@ -88,6 +84,7 @@ export type MiningViewportDraft = {
   boxPreview?: { surface: ViewportMeshSurface; replacesShapeId?: string }
   brushActive: boolean
   chunkActive: boolean
+  onAddChunks: () => void
   elementMode: MiningElementMode
   onElementModeChange: (mode: MiningElementMode) => void
   loopCutActive: boolean
@@ -156,7 +153,7 @@ export function useMiningViewportGestures(
   useLayoutEffect(() => {
     const container = canvas.parentElement
     if (!container) return
-    const edit = mode === 'edit'
+    const edit = mode === 'mining'
     const otherTool = hasBoxPreview || brushActive || chunkActive
     const hoverAttribute = edit ? 'data-mining-face-hover' : 'data-mining-job-hover'
     let cursor: Point | undefined
@@ -199,7 +196,10 @@ export function useMiningViewportGestures(
           hit &&
           (!nearest ||
             hit.distance < nearest.distance ||
-            (edit && hit.distance === nearest.distance && target.id === shapeId))
+            (edit &&
+              hit.distance === nearest.distance &&
+              target.draftId === draftId &&
+              target.id === shapeId))
         ) {
           nearest = { ...hit, shape: target }
         }
@@ -448,18 +448,6 @@ export function useMiningViewportGestures(
         elementMode === 'face' ? hit.face : undefined
       )
     }
-    const doubleClick = (event: MouseEvent): void => {
-      if (edit || event.target !== canvas || event.button !== 0) return
-      const hit = pickSelectable(position(event))
-      if (!hit || hit === 'turtle') return
-      stop(event)
-      latest.current.draft.onSelect(
-        hit.shape.draftId,
-        hit.shape.id,
-        elementMode === 'face' ? hit.face : undefined,
-        true
-      )
-    }
     const move = (event: PointerEvent): void => {
       if (event.target !== canvas) return
       if (event.buttons & 2 && (loop || transform || event.buttons & 4)) {
@@ -507,7 +495,7 @@ export function useMiningViewportGestures(
       }
       if (otherTool || event.buttons & 4) return
       const hit = pick(position(event))
-      if (!hit || hit.shape.id !== shapeId) return
+      if (!hit || hit.shape.draftId !== draftId || hit.shape.id !== shapeId) return
       stop(event)
       latest.current.draft.onShapeMenu({ x: event.clientX, y: event.clientY }, hit.shape, canvas)
     }
@@ -531,11 +519,11 @@ export function useMiningViewportGestures(
         return
       }
       if (key === 'tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        if (!edit && !state.canEnterEdit) return
+        if (!edit && !state.canEnterMining) return
         stop(event)
         if (!event.repeat) {
           if (loop || transform) cancel()
-          state.onModeChange(edit ? 'object' : 'edit')
+          state.onModeChange(edit ? 'object' : 'mining')
         }
         return
       }
@@ -559,6 +547,11 @@ export function useMiningViewportGestures(
         return
       }
       if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
+      if (edit && chunkActive && key === 'enter' && !event.shiftKey) {
+        stop(event)
+        state.onAddChunks()
+        return
+      }
       if (
         edit &&
         !event.shiftKey &&
@@ -649,7 +642,6 @@ export function useMiningViewportGestures(
     reset()
     container.addEventListener('pointerdown', down, true)
     container.addEventListener('click', click, true)
-    container.addEventListener('dblclick', doubleClick, true)
     container.addEventListener('pointermove', move, true)
     container.addEventListener('wheel', wheel, { capture: true, passive: false })
     container.addEventListener('contextmenu', contextMenu, true)
@@ -668,7 +660,6 @@ export function useMiningViewportGestures(
       if (status) latest.current.draft.onStatusChange('')
       container.removeEventListener('pointerdown', down, true)
       container.removeEventListener('click', click, true)
-      container.removeEventListener('dblclick', doubleClick, true)
       container.removeEventListener('pointermove', move, true)
       container.removeEventListener('wheel', wheel, true)
       container.removeEventListener('contextmenu', contextMenu, true)

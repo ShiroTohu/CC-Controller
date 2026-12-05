@@ -20,15 +20,15 @@ import {
 import { ExplorerTooltip } from './ExplorerTooltip'
 import { DropdownSurface } from './DropdownSurface'
 import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
+import type { MiningViewportMode } from '../hooks/useMiningDraft'
 
-export type MiningViewportMode = 'object' | 'edit'
 export type MiningViewportDisplay = 'shape' | 'blocks'
 export type MiningElementMode = 'cube' | 'face'
 export type MiningTool = 'extrude' | 'move' | 'scale'
 
 export type MiningViewportControls = {
   mode: MiningViewportMode
-  canEnterEdit: boolean
+  canEnterMining: boolean
   onModeChange: (mode: MiningViewportMode) => void
   display: MiningViewportDisplay
   onDisplayChange: (display: MiningViewportDisplay) => void
@@ -40,9 +40,11 @@ export type MiningViewportControls = {
   onExtrude?: () => void
   onDuplicate?: () => void
   onChunkSelect?: () => void
+  onAddChunks?: () => void
   onClearChunks?: () => void
   chunkActive?: boolean
   chunkCount?: number
+  chunkError?: string
   onLoopCut?: () => void
   loopCutActive?: boolean
   loopCutDisabledReason?: string
@@ -53,12 +55,12 @@ export type MiningViewportControls = {
 
 export function MiningModeControl({
   mode,
-  canEnterEdit,
+  canEnterMining,
   onModeChange,
   elementMode,
   onElementModeChange
 }: MiningViewportControls): React.JSX.Element {
-  const ModeIcon = mode === 'edit' ? IconEdit : IconCube
+  const ModeIcon = mode === 'mining' ? IconEdit : IconCube
   return (
     <div className="viewport-mining-mode-row" role="group" aria-label="Mining selection modes">
       <DropdownMenu.Root>
@@ -70,7 +72,7 @@ export function MiningModeControl({
             data-mode={mode}
           >
             <ModeIcon aria-hidden="true" />
-            {mode === 'edit' ? 'Edit Mode' : 'Object Mode'}
+            {mode === 'mining' ? 'Mining Mode' : 'Object Mode'}
             <IconChevronDown aria-hidden="true" />
           </button>
         </DropdownMenu.Trigger>
@@ -82,7 +84,7 @@ export function MiningModeControl({
           >
             <DropdownMenu.RadioGroup
               value={mode}
-              onValueChange={(value) => onModeChange(value === 'edit' ? 'edit' : 'object')}
+              onValueChange={(value) => onModeChange(value === 'mining' ? 'mining' : 'object')}
             >
               <DropdownMenu.RadioItem className="explorer-view-option" value="object">
                 <IconCube size={18} aria-hidden="true" /> Object Mode
@@ -92,10 +94,10 @@ export function MiningModeControl({
               </DropdownMenu.RadioItem>
               <DropdownMenu.RadioItem
                 className="explorer-view-option"
-                value="edit"
-                disabled={!canEnterEdit}
+                value="mining"
+                disabled={!canEnterMining}
               >
-                <IconEdit size={18} aria-hidden="true" /> Edit Mode
+                <IconEdit size={18} aria-hidden="true" /> Mining Mode
                 <DropdownMenu.ItemIndicator>
                   <IconCheck size={16} aria-hidden="true" />
                 </DropdownMenu.ItemIndicator>
@@ -104,7 +106,7 @@ export function MiningModeControl({
           </DropdownSurface>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
-      {mode === 'edit' && (
+      {mode === 'mining' && (
         <ToggleGroup.Root
           className="viewport-appearance-menu"
           aria-label="Mining element selection"
@@ -143,7 +145,7 @@ export function MiningEditTools({
   controls?: MiningViewportControls
   legacyAddCube?: () => void
 }): React.JSX.Element | null {
-  const editing = controls?.mode === 'edit'
+  const editing = controls?.mode === 'mining'
   if (!editing && !controls?.hasSelection && !legacyAddCube) return null
   const addCube = controls ? controls.onAddCube : legacyAddCube
   return (
@@ -232,7 +234,7 @@ export function MiningEditTools({
               <button
                 type="button"
                 aria-label="Chunk Select"
-                title="Chunk Select (preview only)"
+                title="Chunk Select — paint chunks to add as shapes"
                 aria-pressed={!!controls.chunkActive}
                 disabled={!controls.onChunkSelect}
               >
@@ -242,7 +244,7 @@ export function MiningEditTools({
             <DropdownMenu.Portal>
               <DropdownMenu.Content
                 className="explorer-view-menu"
-                aria-label="Chunk preview actions"
+                aria-label="Chunk selection actions"
                 side="right"
               >
                 <DropdownMenu.Item
@@ -250,6 +252,13 @@ export function MiningEditTools({
                   onSelect={controls.onChunkSelect}
                 >
                   {controls.chunkActive ? 'Stop selecting chunks' : 'Select chunks'}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  className="explorer-view-option"
+                  disabled={!controls.onAddChunks}
+                  onSelect={controls.onAddChunks}
+                >
+                  Add Chunks as Shapes
                 </DropdownMenu.Item>
                 <DropdownMenu.Item
                   className="explorer-view-option"
@@ -264,8 +273,14 @@ export function MiningEditTools({
           {(controls.chunkActive || !!controls.chunkCount) && (
             <small className="viewport-chunk-status" role="status">
               {controls.chunkCount ?? 0} {controls.chunkCount === 1 ? 'chunk' : 'chunks'} · Preview
-              only; excluded from mining targets.
-              {controls.chunkActive && ' Drag to toggle · Shift-drag to fill'}
+              {controls.chunkActive &&
+                ' · Drag to toggle · Shift-drag to fill · Enter to add as shapes'}
+              {controls.chunkError && (
+                <>
+                  <br />
+                  {controls.chunkError}
+                </>
+              )}
             </small>
           )}
         </>
@@ -287,7 +302,7 @@ export function MiningDisplayControl({
   const appearance = useContext(ViewportAppearanceContext)
   return (
     <div className="viewport-mining-display-row">
-      {mode === 'edit' && (
+      {mode === 'mining' && (
         <ToggleGroup.Root
           className="viewport-appearance-menu viewport-mining-display"
           aria-label="Mining overlay display"

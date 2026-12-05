@@ -55,7 +55,7 @@ export function MiningViewport({
     enabled &&
     !area &&
     (!draft ||
-      (draft.mode === 'edit' && !!draft.draftId && draft.brushActive && !draft.loopCutActive))
+      (draft.mode === 'mining' && !!draft.draftId && draft.brushActive && !draft.loopCutActive))
   useEffect(() => {
     anchor.current = () => {
       const { controls, camera } = get()
@@ -199,36 +199,40 @@ function DraftViewport({
     activeShape,
     pickBlock
   )
-  const edit = draft.mode === 'edit'
+  const edit = draft.mode === 'mining'
   const replacedShapeId = draft.boxPreview?.replacesShapeId ?? preview?.replacesShapeId
   const selectedCube =
     activeShape && replacedShapeId === activeShape.id
       ? (draft.boxPreview?.surface ?? preview)
       : activeShape?.surface
   const smoothFrom = preview?.smooth ? activeShape?.surface : undefined
+  const blockRuns =
+    edit && draft.display === 'blocks' && !draft.showOpenBoundaries && !replacedShapeId
+      ? draft.runs
+      : undefined
   return (
     <>
-      {edit &&
-      draft.display === 'blocks' &&
-      !draft.showOpenBoundaries &&
-      !replacedShapeId &&
-      draft.runs ? (
-        <BlocksOverlay runs={draft.runs} />
-      ) : (
-        draft.shapes.map((shape) =>
-          shape.id !== replacedShapeId ? (
-            <AuthoredOverlay
-              key={`${shape.draftId}:${shape.id}`}
-              surface={shape.surface}
-              active={shape === activeShape}
-              hovered={!edit && shape.draftId === hover?.shape.draftId}
-            />
-          ) : null
+      {blockRuns && <BlocksOverlay runs={blockRuns} />}
+      {draft.shapes.map((shape) => {
+        const inActiveDraft = shape.draftId === draft.draftId
+        if (inActiveDraft && (blockRuns || shape.id === replacedShapeId)) return null
+        return (
+          <AuthoredOverlay
+            key={`${shape.draftId}:${shape.id}`}
+            surface={shape.surface}
+            active={shape === activeShape}
+            hovered={
+              edit
+                ? draft.elementMode === 'cube' && shape === hover?.shape
+                : shape.draftId === hover?.shape.draftId
+            }
+          />
         )
-      )}
+      })}
       {edit &&
         draft.showOpenBoundaries &&
-        draft.shapes.map(({ id, surface }) => {
+        draft.shapes.map(({ id, draftId, surface }) => {
+          if (draftId !== draft.draftId) return null
           const { mesh } = id === replacedShapeId && selectedCube ? selectedCube : surface
           return (
             <AuthoredOverlay

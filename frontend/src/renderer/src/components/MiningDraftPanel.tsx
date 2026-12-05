@@ -69,7 +69,7 @@ export function MiningDraftPanel({
   const { activeDraft, brush, previewOpen, mode } = draft
   const areaError = area ? areaVolumeError(area.region) : geometryAreaError
   const canOpenArea = area && !areaError && !previewOpen
-  const editable = viewportActive && mode === 'edit' && !!activeDraft
+  const editable = viewportActive && mode === 'mining' && !!activeDraft
   return (
     <section className="mining-draft" aria-label="Mine draft">
       <header>

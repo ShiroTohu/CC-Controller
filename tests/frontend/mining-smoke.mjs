@@ -551,13 +551,6 @@ async function key(key, code, modifiers = 0) {
   await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, modifiers });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers });
 }
-async function assertEditUnavailable() {
-  await evaluate(`${miningMode}.focus()`);
-  await key("Enter", "Enter");
-  await wait(`[...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent.trim() === 'Edit Mode')?.hasAttribute('data-disabled')`);
-  await key("Escape", "Escape");
-  await wait(`!document.querySelector('[role="menu"][aria-label="Mining modes"]')`);
-}
 async function toggleMiningMode() {
   await wait(`${canvas}?.hasAttribute('data-mining-canvas')`);
   await evaluate(`${canvas}.focus()`);
@@ -651,9 +644,17 @@ try {
   assert.equal(await evaluate(`!!${btn("Chunk Select")}`), false);
   assert.equal(await evaluate(`!!${btn("Device details")}`), false);
   await mode("object");
-  await assertEditUnavailable();
+  await toggleMiningMode();
+  await mode("mining");
+  await text("Select a mining area or press Shift+A to add one.");
+  await key("A", "KeyA", 8);
+  await wait(`document.querySelector('[aria-label="Viewport add menu"] [role="menuitem"]')?.textContent.trim() === 'Add Mining Job'`);
+  await key("Escape", "Escape");
+  await wait(`!document.querySelector('[aria-label="Viewport add menu"]')`);
+  assert.equal(await evaluate(`!!${explorerTree}.querySelector('[data-mining-draft-id]')`), false);
   await toggleMiningMode();
   await mode("object");
+  assert.equal(await evaluate(`${btn("Cursor")}.getAttribute('aria-pressed')`), "true");
   assert.equal(await evaluate(`!!${railMining}`), false);
 
   // Confirmed jobs appear in the regular tree with the pane closed.
@@ -786,7 +787,7 @@ try {
   );
   await mode("object");
   await menuItem("Add Mining Job");
-  await mode("edit");
+  await mode("mining");
   await text("Shapes (0)");
   assert.equal(await evaluate(`!!${railMining}`), false);
   const untouchedId = await evaluate(`${storedDraft}.id`);
@@ -798,13 +799,13 @@ try {
   await click("Shape");
   await evaluate(`document.querySelector('.mining-draft input').focus()`);
   await key("Tab", "Tab");
-  await mode("edit");
+  await mode("mining");
   await toggleMiningMode();
   await mode("object");
   assert.equal(await evaluate(`!!document.querySelector('.viewport-mining-tools')`), false);
   assert.equal(await evaluate(`${btn("Mine")}.hasAttribute('aria-pressed')`), false);
   await toggleMiningMode();
-  await mode("edit");
+  await mode("mining");
   await click("New cube preview");
   assert.equal(await evaluate(`!!${draftRow("Mining job 1")}`), false);
   assert.equal(await evaluate(`!!${railMining}`), false);
@@ -831,16 +832,14 @@ try {
   await click("Filter blocks");
   await click("Show all blocks");
   await click("Mining");
-  await mode("object");
-  await toggleMiningMode();
-  await mode("edit");
+  await mode("mining");
   await click("Select shape 1");
   await click("Edit cube 1");
   await wait(`${draftRow("Mining job 1")}.getAttribute('aria-disabled') === 'true'`);
   await searchExplorer("Boreal");
   await wait(`!${railMining} && ${btn("Save cube changes")} && ${btn("Discard preview")}`);
   await clickExplorerRow(deviceRow(7));
-  await mode("edit");
+  await mode("mining");
   assert.equal(await evaluate(`${deviceRow(7)}.getAttribute('aria-selected')`), "false");
   await text("Selected types: minecraft:stone");
   await click("Eyedropper");
@@ -1147,14 +1146,14 @@ try {
 
   // Search the selected named draft, including disconnected shapes and a Keep exclusion.
   await click("New mining job");
-  await mode("edit");
+  await mode("mining");
   assert.equal(await evaluate(`!!${draftRow("Mining job 2")}`), false);
   const searchDraft = await evaluate(`${storedDraft}.id`);
   const earlierDraft = await evaluate(`${storedDrafts}.drafts.find(job => job.name === "Mining job 1").id`);
   await toggleMiningMode();
   await mode("object");
   await toggleMiningMode();
-  await mode("edit");
+  await mode("mining");
   assert.equal(await evaluate(`document.querySelector('.mining-draft input').value`), "Mining job 2");
   await clickDraft("Mining job 1");
   await wait(`${storedDraft}.id === ${JSON.stringify(earlierDraft)}`);
@@ -1184,12 +1183,10 @@ try {
   await text("Shapes (3)");
   await evaluate(`${draftRow("Mining job 1")}.dispatchEvent(new MouseEvent('click', {bubbles: true, shiftKey: true}))`);
   await text("Select a single mining draft to edit or review it.");
-  await assertEditUnavailable();
+  await mode("mining");
   assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
   await clickDraft("Mining job 2");
-  await mode("object");
-  await toggleMiningMode();
-  await mode("edit");
+  await mode("mining");
   await click("Search");
   await chooseSearchOre();
   await click("Search map");
@@ -1376,7 +1373,7 @@ try {
   await toggleMiningMode();
   await mode("object");
   await click("New mining job");
-  await mode("edit");
+  await mode("mining");
   const quarryDraft = await evaluate(`${storedDraft}.id`);
   assert.notEqual(quarryDraft, searchDraft);
   await addBox([-15, -6, -12], [3, 3, 1]);
@@ -1508,7 +1505,7 @@ try {
   );
   const mutationCount = (await mutations()).length;
   await click("Mine");
-  await mode("edit");
+  await mode("mining");
   await text("Shapes (0)");
   assert.equal(await evaluate(`!!${draftRow("Mining job 2")}`), false);
   await click("New cube preview");
@@ -1571,7 +1568,7 @@ try {
   await evaluate(`${canvas}.focus()`);
   await key("h", "KeyH");
   await wait(`${eyeForCurrentDraft}.getAttribute('aria-pressed') === 'false'`);
-  await mode("edit");
+  await mode("mining");
   await evaluate(`${eyeForCurrentDraft}.click()`);
   await wait(`${eyeForCurrentDraft}.getAttribute('aria-pressed') === 'true'`);
   await click("Animate mining hatches");
@@ -1586,27 +1583,58 @@ try {
   await menuItem("Select chunks");
   await text("Drag to toggle");
   await brush([-20, 0, -18]);
-  await text("1 chunk · Preview only; excluded from mining targets.");
+  await text("1 chunk · Preview");
   await brush([-20, 0, -18]);
-  await text("0 chunks · Preview only; excluded from mining targets.");
+  await text("0 chunks · Preview");
   await brush([5, 0, -18], [5, 0, -18], 8);
-  await text("3 chunks · Preview only; excluded from mining targets.");
+  await text("3 chunks · Preview");
   await openChunkMenu();
   await menuItem("Clear chunk preview");
-  await text("0 chunks · Preview only; excluded from mining targets.");
+  await text("0 chunks · Preview");
   await brush([5, 0, -18], [5, 0, -18], 8);
-  await text("1 chunk · Preview only; excluded from mining targets.");
+  await text("1 chunk · Preview");
   await openChunkMenu();
   await menuItem("Clear chunk preview");
-  await text("0 chunks · Preview only; excluded from mining targets.");
+  await text("0 chunks · Preview");
   await brush([-20, 0, -18], [5, 0, -18]);
-  await text("3 chunks · Preview only; excluded from mining targets.");
+  await text("3 chunks · Preview");
   await brush([21, 0, 5], [21, 0, 5], 8);
-  await text("8 chunks · Preview only; excluded from mining targets.");
+  await text("8 chunks · Preview");
   await brush([-20, 0, -18]);
-  await text("7 chunks · Preview only; excluded from mining targets.");
+  await text("7 chunks · Preview");
   await text("Painted blocks (0)");
   await text("Kept blocks (0)");
+  await openChunkMenu();
+  await menuItem("Clear chunk preview");
+  await text("0 chunks · Preview");
+  await brush([-20, 0, -18], [-4, 0, -18]);
+  await text("2 chunks · Preview");
+  await key("Enter", "Enter");
+  await text("Shapes (2)");
+  await text("(-32, -64, -32) through (-1, 319, -17)");
+  await wait(`${selectedElementMode} === 'Cube Select'`);
+  await wait(`!document.querySelector('.viewport-chunk-status')`);
+  await click("Scale");
+  await wait(`${canvas}.getAttribute('data-mining-gesture') === 'scale-shape'`);
+  await key("Escape", "Escape");
+  await wait(`${draftRow("Mining job 2")}.getAttribute('aria-disabled') === 'false'`);
+  await selectElement("face");
+  await brush([-15, 2, -16.5]);
+  await text("Face selected · E to extrude · G to move");
+  await key("e", "KeyE");
+  await wait(`${canvas}.getAttribute('data-mining-gesture') === 'extrude'`);
+  await movePointer([-15, 2, -13]);
+  await text("Click to apply");
+  await brush([-15, 2, -13]);
+  await wait(`${storedDraft}.shapes[1].geometry.kind === 'mesh'`);
+  await key("z", "KeyZ", 2);
+  await text("(-32, -64, -32) through (-1, 319, -17)");
+  await key("z", "KeyZ", 2);
+  await text("Shapes (1)");
+  await key("Z", "KeyZ", 10);
+  await text("(-32, -64, -32) through (-1, 319, -17)");
+  await key("z", "KeyZ", 2);
+  await text("Shapes (1)");
   await selectElement("cube");
   await brush([0, 1.5, 0]);
   await click("Duplicate");
@@ -1655,18 +1683,18 @@ try {
   await movePointer([45, 45, -45]);
   await wait(`!${canvas}.hasAttribute('data-mining-job-hover')`);
   await brush([-11, 1.5, 9]);
-  await mode("object");
+  await mode("mining");
   await wait(`${draftRow("Mining job 2")}.getAttribute('aria-selected') === 'true'`);
+  await click("Cursor");
+  await mode("object");
   await click("Move");
   await wait(`${canvas}.getAttribute('data-mining-gesture') === 'move-shape'`);
   await key("Escape", "Escape");
   await click("Scale");
   await wait(`${canvas}.getAttribute('data-mining-gesture') === 'scale-shape'`);
   await key("Escape", "Escape");
-  const editPoint = await screen([-11, 1.5, 9]);
-  for (const type of ["mousePressed", "mouseReleased"])
-    await send("Input.dispatchMouseEvent", { type, ...editPoint, button: "left", clickCount: 2 });
-  await mode("edit");
+  await brush([-11, 1.5, 9]);
+  await mode("mining");
   await wait(`${btn("Add cube")} && !${btn("Add cube")}.disabled`);
   await text("Face selected · E to extrude · G to move");
   await key("g", "KeyG");
@@ -1674,8 +1702,18 @@ try {
   await key("Escape", "Escape");
   await wait(`!${canvas}.hasAttribute('data-mining-gesture')`);
   await wait(`${draftRow("Mining job 2")}.getAttribute('aria-disabled') === 'false'`);
+  // Blocks display applies to the active area; another area stays visible and pickable.
+  await click("Blocks");
+  await brush([11, 1.5, 0]);
+  await mode("mining");
+  await wait(`${draftRow("Mining job 3")}.getAttribute('aria-selected') === 'true'`);
+  await text("Face selected · E to extrude · G to move");
+  await click("Shape");
+  await brush([-11, 1.5, 9]);
+  await mode("mining");
+  await wait(`${draftRow("Mining job 2")}.getAttribute('aria-selected') === 'true'`);
   await brush(emptyViewport);
-  await mode("object");
+  await mode("mining");
   await wait(`${draftRow("Mining job 2")}.getAttribute('aria-selected') === 'false'`);
   await brush([-11, 1.5, 9]);
   await wait(`${draftRow("Mining job 2")}.getAttribute('aria-selected') === 'true'`);
@@ -1697,8 +1735,7 @@ try {
   await brush([1, 0, 0], [1, 0, 0], 2);
   await wait(`${turtleSelected("Boreal")} === 'false'`);
   await brush([3, 0, 0]);
-  await toggleMiningMode();
-  await mode("edit");
+  await mode("mining");
   await wait(`${draftRow("Mining job 3")}.getAttribute('aria-selected') === 'true'`);
   assert.equal(await evaluate(turtleSelected("Scout")), "false");
   await evaluate(`document.getElementById('smoke-hide-turtle-labels').remove()`);
@@ -1706,8 +1743,7 @@ try {
   await mode("object");
   await brush([-11, 1.5, 9]);
   await wait(`${draftRow("Mining job 2")}.getAttribute('aria-selected') === 'true'`);
-  await toggleMiningMode();
-  await mode("edit");
+  await mode("mining");
   assert.equal(await evaluate(`${storedDraft}.id`), firstQuickId);
   await text("(-12, 62, 8) through (-10, 64, 10)");
   assert.deepEqual(
@@ -1750,11 +1786,11 @@ try {
   await wait(`!${draftRow("Mining job 3")}`);
   await wait(`${explorerTree}.contains(document.activeElement)`);
   assert.deepEqual(await evaluate(deviceSelection), selectedBefore);
-  await mode("object");
-  await assertEditUnavailable();
+  await mode("mining");
+  await text("Select a mining area or press Shift+A to add one.");
   assert.equal(await evaluate(`!!${draftRow("Mining job 2")}`), true);
 
-  // Load two holes and a loose wire, block exit/review, then repair in Edit Mode.
+  // Load two holes and a loose wire, block exit/review, then repair in Mining Mode.
   await evaluate(`(() => {
     const store = ${storedDrafts};
     const draft = store.drafts.find(job => job.id === ${JSON.stringify(firstQuickId)});
@@ -1773,20 +1809,20 @@ try {
   await mode("object");
   await wait(`${draftRow("Mining job 2")}?.getAttribute('aria-selected') === 'true'`);
   await toggleMiningMode();
-  await mode("edit");
+  await mode("mining");
   await clickExplorerRow(deviceRow(9));
-  await text("Close the yellow boundaries before leaving Edit Mode.");
+  await text("Close the yellow boundaries before leaving Mining Mode.");
   await clickExplorerRow(jobRow(103));
-  await mode("edit");
+  await mode("mining");
   assert.equal(await evaluate(`${draftRow("Mining job 2")}.getAttribute('aria-selected')`), "true");
   assert.equal(await evaluate(`${jobRow(103)}.getAttribute('aria-selected')`), "false");
   assert.equal(await evaluate(`${deviceRow(9)}.getAttribute('aria-selected')`), "false");
   await clickExplorerRow(deviceRow(9), 2);
   await wait(`${deviceRow(9)}.getAttribute('aria-selected') === 'true'`);
-  await mode("edit");
+  await mode("mining");
   await toggleMiningMode();
-  await mode("edit");
-  await text("Close the yellow boundaries before leaving Edit Mode.");
+  await mode("mining");
+  await text("Close the yellow boundaries before leaving Mining Mode.");
   assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
   await click("Fill hole");
   await wait(`${storedDraft}.shapes[0].geometry.faces.length === 5`);

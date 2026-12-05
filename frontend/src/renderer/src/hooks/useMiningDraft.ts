@@ -149,7 +149,7 @@ function useLegacyMiningDraft(): MiningDraftState & {
   }
 }
 
-export type MiningDraftMode = 'object' | 'edit'
+export type MiningViewportMode = 'object' | 'mining'
 
 export interface MiningEditorSelection {
   shapeId: string | null
@@ -169,7 +169,7 @@ export interface MiningDraftReference {
 }
 
 export interface ScopedMiningDraft {
-  mode: MiningDraftMode
+  mode: MiningViewportMode
   drafts: MiningDraft[]
   selectedId: string | null
   rememberedId: string | null
@@ -192,12 +192,12 @@ export interface ScopedMiningDraft {
   areaRuns: MiningRun[] | null
   areaError: string
   isCurrent: (expected: MiningDraftReference) => boolean
-  setMode: (mode: MiningDraftMode) => void
+  setMode: (mode: MiningViewportMode) => void
   createDraft: (proposedName?: string) => void
   selectDraft: (
     id: string | null,
     selection?: MiningEditorSelection,
-    mode?: MiningDraftMode
+    mode?: MiningViewportMode
   ) => void
   renameDraft: (id: string, name: string) => void
   deleteDrafts: (ids: readonly string[]) => void
@@ -206,7 +206,7 @@ export interface ScopedMiningDraft {
   stageGeometry: (shapes?: MiningShape[], shapeId?: string | null) => void
   cancelPreview: () => void
   commitPreview: () => void
-  commitShapes: (shapes: MiningShape[], shapeId?: string | null) => void
+  addShapes: (shapes: MiningShape[]) => void
   commitGeometry: (shapeId: string, geometry: MiningGeometry) => void
   duplicateShape: (shapeId: string) => void
   addBox: (anchor: MinePoint) => void
@@ -226,7 +226,7 @@ interface ScopedDraftState {
   enabled: boolean
   store: MiningDraftStore
   dirty: boolean
-  mode: MiningDraftMode
+  mode: MiningViewportMode
   selectedId: string | null
   editorContext: object
   revision: object
@@ -270,11 +270,11 @@ function restoreScope(scopeKey: string | null, enabled: boolean): ScopedDraftSta
 
 function resetEditor(
   state: ScopedDraftState,
-  mode: MiningDraftMode,
+  mode: MiningViewportMode,
   selectedId: string | null
 ): ScopedDraftState {
   const shapes =
-    mode === 'edit' ? state.store.drafts.find(({ id }) => id === selectedId)?.shapes : undefined
+    mode === 'mining' ? state.store.drafts.find(({ id }) => id === selectedId)?.shapes : undefined
   return {
     ...state,
     mode,
@@ -327,7 +327,7 @@ function deleteDraftEntries(state: ScopedDraftState, ids: readonly string[]): Sc
     dirty: true
   }
   if (state.selectedId === null || !removed.has(state.selectedId)) return next
-  return resetEditor(next, 'object', null)
+  return resetEditor(next, state.mode, null)
 }
 
 function matchesReference(state: ScopedDraftState, reference: MiningDraftReference): boolean {
@@ -508,28 +508,27 @@ export function useScopedMiningDraft(
       if (
         !draft ||
         current.editorContext !== editorContext ||
-        (editing && current.mode !== 'edit') ||
+        (editing && current.mode !== 'mining') ||
         (expected && !matchesReference(current, expected))
       )
         return current
       return fn(current, draft)
     })
 
-  const setMode = (mode: MiningDraftMode): void =>
+  const setMode = (mode: MiningViewportMode): void =>
     update((current) => {
       if (current.mode === mode) return current
       const draft = activeDraftOf(current)
-      if (mode === 'edit' && !draft) return current
       if (mode === 'object' && draft) {
         if (current.preview)
           return {
             ...current,
-            error: 'Commit or cancel the geometry preview before leaving Edit Mode.'
+            error: 'Commit or cancel the geometry preview before leaving Mining Mode.'
           }
         if (hasOpenBoundaries(draft.shapes))
           return {
             ...current,
-            error: 'Close the mesh and remove all loose wires before leaving Edit Mode.',
+            error: 'Close the mesh and remove all loose wires before leaving Mining Mode.',
             showOpenBoundaries: true
           }
       }
@@ -559,9 +558,9 @@ export function useScopedMiningDraft(
           ? active
           : drafts.findLast(untouched)
       if (reusable) {
-        return current.mode === 'edit' && current.selectedId === reusable.id
+        return current.mode === 'mining' && current.selectedId === reusable.id
           ? current
-          : remember(resetEditor(current, 'edit', reusable.id), reusable.id)
+          : remember(resetEditor(current, 'mining', reusable.id), reusable.id)
       }
       const used = new Set(drafts.map(({ name }) => name))
       let suffix = 1
@@ -580,7 +579,7 @@ export function useScopedMiningDraft(
           store: { ...current.store, drafts: [...drafts, draft], rememberedId: id },
           dirty: true
         },
-        'edit',
+        'mining',
         id
       )
     })
@@ -588,13 +587,13 @@ export function useScopedMiningDraft(
   const selectDraft = (
     id: string | null,
     selection?: MiningEditorSelection,
-    selectionMode: MiningDraftMode = 'edit'
+    selectionMode?: MiningViewportMode
   ): void =>
     update((current) => {
       const draft = current.store.drafts.find((draft) => draft.id === id)
       if (id !== null && !draft) return current
       if (selection && !draft?.shapes.some(({ id }) => id === selection.shapeId)) return current
-      const mode = selection ? selectionMode : id === null ? 'object' : current.mode
+      const mode = selectionMode ?? current.mode
       const selected =
         current.selectedId === id && current.mode === mode
           ? current
@@ -645,10 +644,16 @@ export function useScopedMiningDraft(
       },
       { editing: true }
     )
-  const commitShapes = (shapes: MiningShape[], shapeId?: string | null): void =>
-    updateActive((current, draft) => commitStateShapes(current, draft, shapes, shapeId), {
-      editing: true
-    })
+  const addShapes = (shapes: MiningShape[]): void => {
+    if (!shapes.length) return
+    updateActive(
+      (current, draft) =>
+        current.preview
+          ? current
+          : commitStateShapes(current, draft, [...draft.shapes, ...shapes], shapes[0].id),
+      { editing: true }
+    )
+  }
   const commitGeometry = (shapeId: string, geometry: MiningGeometry): void =>
     updateActive((current, draft) =>
       draft.shapes.some(({ id }) => id === shapeId)
@@ -672,16 +677,7 @@ export function useScopedMiningDraft(
       return commitStateShapes(current, draft, [...draft.shapes, { ...source, id, geometry }], id)
     })
   }
-  const addBox = (anchor: MinePoint): void => {
-    const shape = newDraftBox(anchor)
-    updateActive(
-      (current, draft) =>
-        current.preview
-          ? current
-          : commitStateShapes(current, draft, [...draft.shapes, shape], shape.id),
-      { editing: true }
-    )
-  }
+  const addBox = (anchor: MinePoint): void => addShapes([newDraftBox(anchor)])
   const deleteShape = (shapeId: string): void =>
     updateActive(
       (current, draft) => {
@@ -811,7 +807,7 @@ export function useScopedMiningDraft(
     stageGeometry,
     cancelPreview,
     commitPreview,
-    commitShapes,
+    addShapes,
     commitGeometry,
     duplicateShape,
     addBox,
