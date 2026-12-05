@@ -17,9 +17,6 @@
       import { TerrainBlocks } from '../src/components/Block'
       import { BlockHover } from '../src/components/BlockHover'
       import { DeviceRectangleSelection } from '../src/components/DeviceRectangleSelection'
-      import { ChunkSelection } from '../src/components/ChunkSelection'
-      import { ChunkContextMenu } from '../src/components/ChunkContextMenu'
-      import { applyChunkBrush } from '../src/lib/chunkSelection'
       import { WorldGrid } from '../src/components/WorldGrid'
       import { setTheme } from '../src/lib/theme'
       import '../src/assets/app.css'
@@ -43,12 +40,6 @@
         const [selectedIds, setSelectedIds] = React.useState([])
         const [tool, setTool] = React.useState('cursor')
         useViewportToolShortcuts(true, setTool)
-        const [chunks, setChunks] = React.useState([])
-        const chooseChunk = React.useCallback(
-          (stroke, mode) => setChunks((current) => applyChunkBrush(current, stroke, mode)),
-          []
-        )
-        window.selectedChunks = chunks
         window.setNavigationTheme = setTheme
         window.setNavigationWorld = setData
         window.setNavigationSelection = setSelectedIds
@@ -63,8 +54,8 @@
             onPointerDown: () => (window.mapPointerDown = (window.mapPointerDown || 0) + 1)
           },
           React.createElement(
-            ChunkContextMenu,
-            { enabled: active && tool === 'chunk-select', className: 'viewport-scene' },
+            'div',
+            { className: 'viewport-scene' },
             React.createElement(
               Canvas,
               { camera: { position: [50, 113, 50], fov: 75, near: 0.1, far: 1536 } },
@@ -86,11 +77,6 @@
                   window.blockFocusCount = (window.blockFocusCount || 0) + 1
                   setFocus({ ...block, request: performance.now() })
                 }
-              }),
-              React.createElement(ChunkSelection, {
-                enabled: active && tool === 'chunk-select',
-                selected: chunks,
-                onPaint: chooseChunk
               }),
               React.createElement(WorldCamera, {
                 world: data,

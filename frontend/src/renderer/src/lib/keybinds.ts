@@ -37,13 +37,6 @@ export const keybindActions = [
     context: 'viewport',
     default: bind('KeyB')
   },
-  {
-    id: 'tool.chunks',
-    name: 'Chunk selector',
-    group: 'Viewport tools',
-    context: 'viewport',
-    default: bind('KeyC')
-  },
   ...[
     ['front', 'Front view', 'Numpad1'],
     ['right', 'Right view', 'Numpad3'],

@@ -119,9 +119,7 @@ import {
 } from '../lib/cameraNavigation'
 import type { CameraNavigationRequest, NavigationCamera } from '../lib/cameraNavigation'
 import { blenderMouseNavigation } from '../lib/blenderMouseNavigation'
-import { ChunkSelection } from './ChunkSelection'
-import { ChunkContextMenu } from './ChunkContextMenu'
-import { applyChunkBrush, MAX_SELECTED_CHUNKS } from '../lib/chunkSelection'
+import { applyChunkBrush } from '../lib/chunkSelection'
 import type { ChunkCoordinate, ViewportTool, ChunkBrushMode } from '../lib/chunkSelection'
 import { useViewportToolShortcuts } from '../hooks/useViewportToolShortcuts'
 
@@ -437,17 +435,7 @@ function Map({
   const [requestedTool, setRequestedTool] = useState<{ tool: MiningTool } | null>(null)
   const [chunkActive, setChunkActive] = useState(false)
   const [chunks, setChunks] = useState<ChunkCoordinate[]>([])
-  const [legacyChunks, setLegacyChunks] = useState<ChunkCoordinate[]>([])
   const deviceRectangle = useRef<HTMLDivElement>(null)
-  const [chunkMessage, setChunkMessage] = useState('')
-  const chooseChunk = useCallback((stroke: ChunkCoordinate[], mode: ChunkBrushMode): void => {
-    if (!stroke.length) {
-      setChunkMessage('Rectangle too large: select at most 4,096 chunks.')
-      return
-    }
-    setChunkMessage('')
-    setLegacyChunks((current) => applyChunkBrush(current, stroke, mode))
-  }, [])
   const [chunkError, setChunkError] = useState('')
   const [chunkCommit, setChunkCommit] = useState<{ draftId: string; shapeId: string } | null>(null)
   const [chunkAnchorRevision, resetChunkAnchor] = useState(0)
@@ -470,8 +458,6 @@ function Map({
   const nextAreaId = useRef(0)
   useEffect(() => {
     setTool('cursor')
-    setLegacyChunks([])
-    setChunkMessage('')
     setSelectedBlockTypes([])
     setArea(null)
   }, [controlUserId, worldId, dimension])
@@ -571,8 +557,7 @@ function Map({
   const manualMode = manual.phase !== 'off'
   const miningTool = !manualMode && tool === 'mine'
   const miningActive = miningTool && workspaceView === 'viewport'
-  const draftViewportActive =
-    !manualMode && workspaceView === 'viewport' && tool !== 'route' && tool !== 'chunk-select'
+  const draftViewportActive = !manualMode && workspaceView === 'viewport' && tool !== 'route'
   const draft = useScopedMiningDraft(
     worldId
       ? { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
@@ -1208,11 +1193,7 @@ function Map({
               </button>
             </section>
           )}
-          <ChunkContextMenu
-            enabled={tool === 'chunk-select' && workspaceView === 'viewport' && !manualMode}
-            className="viewport-scene"
-            hidden={workspaceView !== 'viewport'}
-          >
+          <div className="viewport-scene" hidden={workspaceView !== 'viewport'}>
             <Canvas
               frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
               shadows={shadows && 'percentage'}
@@ -1289,11 +1270,6 @@ function Map({
                 computers={visibleComputers}
                 tooltip={blockTooltip}
                 onFocus={focusBlock}
-              />
-              <ChunkSelection
-                enabled={tool === 'chunk-select' && workspaceView === 'viewport' && !manualMode}
-                selected={legacyChunks}
-                onPaint={chooseChunk}
               />
               <MiningViewport
                 enabled={draftViewportActive}
@@ -1575,37 +1551,7 @@ function Map({
                 </button>
               </section>
             )}
-            {!manualMode &&
-              !manual.message &&
-              (tool === 'chunk-select' || legacyChunks.length > 0) && (
-                <div className="chunk-selection-status">
-                  <span role="status">
-                    {legacyChunks.length} chunk{legacyChunks.length === 1 ? '' : 's'} selected
-                  </span>
-                  {tool === 'chunk-select' && (
-                    <small>
-                      {legacyChunks.length === MAX_SELECTED_CHUNKS
-                        ? 'Selection limit reached'
-                        : 'Left-drag to toggle · Shift-click to fill · Right-click for options'}
-                    </small>
-                  )}
-                  {tool === 'chunk-select' && chunkMessage && (
-                    <small role="alert">{chunkMessage}</small>
-                  )}
-                  {!!legacyChunks.length && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLegacyChunks([])
-                        setChunkMessage('')
-                      }}
-                    >
-                      Clear chunks
-                    </button>
-                  )}
-                </div>
-              )}
-          </ChunkContextMenu>
+          </div>
           <ViewportToolbar
             accountId={controlUserId}
             accountUsername={accountUsername}

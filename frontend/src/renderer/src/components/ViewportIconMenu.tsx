@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   IconPointer2,
-  IconGrid3x3,
   IconPick,
   IconPlus,
   IconZoomIn,
@@ -72,7 +71,6 @@ export function ViewportIconMenu({
     placement === 'left'
       ? [
           { label: 'Cursor', icon: IconPointer2 },
-          { label: 'Chunk select', icon: IconGrid3x3 },
           { label: 'Mine', icon: IconPick }
         ]
       : [
@@ -143,7 +141,7 @@ export function ViewportIconMenu({
         <button
           key={index}
           type="button"
-          className={placement === 'left' && index === 2 ? 'viewport-mine-button' : undefined}
+          className={label === 'Mine' ? 'viewport-mine-button' : undefined}
           aria-label={label}
           aria-disabled={
             placement === 'left'
@@ -154,10 +152,9 @@ export function ViewportIconMenu({
           }
           aria-pressed={
             placement === 'left'
-              ? index === 2
-                ? undefined
-                : !manualActive &&
-                  ((index === 0 && tool === 'cursor') || (index === 1 && tool === 'chunk-select'))
+              ? label === 'Cursor'
+                ? !manualActive && tool === 'cursor'
+                : undefined
               : index === 2
                 ? orthographic
                 : undefined
@@ -174,9 +171,7 @@ export function ViewportIconMenu({
                 ][index]
               : index === 0
                 ? `Cursor (${bindingLabel(getBinding('tool.cursor'))}) — click to select; drag a rectangle; Shift-drag to add; double-click a block to focus`
-                : index === 1 && onToolChange
-                  ? `Chunk select (${bindingLabel(getBinding('tool.chunks'))}) — left-drag to toggle chunks; Shift-click to fill; right-click for options`
-                  : 'Mine — add a new mining area'
+                : 'Mine — add a new mining area'
           }
           tabIndex={focused === index ? 0 : -1}
           onFocus={() => setFocused(index)}
@@ -213,8 +208,8 @@ export function ViewportIconMenu({
           onLostPointerCapture={finishDrag}
           onClick={(event) => {
             if (placement === 'left') {
-              if (index === 0 || !manualActive)
-                onToolChange?.((['cursor', 'chunk-select', 'mine'] as const)[index])
+              if (label === 'Cursor' || !manualActive)
+                onToolChange?.(label === 'Cursor' ? 'cursor' : 'mine')
               return
             }
             if (!enabled) return
@@ -242,7 +237,7 @@ export function ViewportIconMenu({
           }}
         >
           <Icon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
-          {placement === 'left' && index === 2 && (
+          {label === 'Mine' && (
             <span className="viewport-mine-add" aria-hidden="true">
               <IconPlus stroke={2.5} focusable="false" />
             </span>

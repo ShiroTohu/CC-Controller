@@ -669,9 +669,10 @@ try {
   await loadPage("Page.navigate", { url: web });
   await text("Boreal");
   await wait(`document.querySelector('.viewport-scene canvas')`);
-  assert.equal(await evaluate(`!!${btn("Chunk Select")}`), false);
   assert.equal(await evaluate(`!!${btn("Turtle details")}`), false);
   await mode("object");
+  const chunkButtons = `document.querySelectorAll('.viewport-icon-menu-left button[aria-label="chunk select" i]')`;
+  assert.equal(await evaluate(`${chunkButtons}.length`), 0);
   await toggleMiningMode();
   await mode("mining");
   await text("Select a mining area or press Shift+A to add one.");

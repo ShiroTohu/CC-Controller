@@ -638,7 +638,7 @@ button:focus-visible,
   font: 12px/16px monospace;
   pointer-events: none;
 }
-.viewport-scene:has(> .viewport-fps) > :is(.chunk-selection-status, .manual-control-status) {
+.viewport-scene:has(> .viewport-fps) > .manual-control-status {
   bottom: 38px;
 }
 .viewport-scene[hidden],
@@ -1780,38 +1780,6 @@ button.turtle-file-row {
   font: 12px/1.4 system-ui, sans-serif;
   box-shadow: 0 4px 18px #0004;
   cursor: pointer;
-}
-.chunk-selection-status {
-  position: absolute;
-  z-index: 2;
-  bottom: 10px;
-  left: 10px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  max-width: calc(100% - 20px);
-  box-sizing: border-box;
-  padding: 6px 8px;
-  border: 1px solid var(--overlay-border);
-  border-radius: 6px;
-  background: var(--overlay-bg);
-  color: var(--fg);
-  font-size: 12px;
-  pointer-events: none;
-}
-.chunk-selection-status small {
-  color: var(--muted);
-}
-.chunk-selection-status button {
-  font: inherit;
-  color: var(--fg);
-  background: var(--button-bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 2px 6px;
-  cursor: pointer;
-  pointer-events: auto;
 }
 .viewport-icon-menu-left:has(.viewport-mining-mode-row) {
   width: max-content;

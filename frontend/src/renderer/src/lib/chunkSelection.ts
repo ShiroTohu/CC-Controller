@@ -1,7 +1,7 @@
 import { TERRAIN_CHUNK_SIZE } from './terrainMeshing.ts'
 
 export type ChunkCoordinate = { x: number; z: number }
-export type ViewportTool = 'cursor' | 'chunk-select' | 'route' | 'mine'
+export type ViewportTool = 'cursor' | 'route' | 'mine'
 export type ChunkBrushMode = 'toggle' | 'fill'
 export const MAX_SELECTED_CHUNKS = 4096
 
