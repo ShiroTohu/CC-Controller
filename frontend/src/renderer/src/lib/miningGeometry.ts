@@ -382,12 +382,8 @@ function availableGridCuts(grid: BoxGrid, axis: MiningAxis): number {
   const values = grid[axis]
   const [u, v] = MINE_AXES.filter((other) => other !== axis).map((other) => grid[other].length - 1)
   // A rectangular grid shell has two more vertices than quads.
-  const volume = MINE_AXES.reduce((size, dim) => size * (grid[dim].at(-1)! - grid[dim][0]), 1)
-  const quads = Math.min(
-    MINING_GEOMETRY_LIMITS.vertices - 2,
-    MINING_GEOMETRY_LIMITS.triangles / 2,
-    Math.floor(MINING_GEOMETRY_LIMITS.draftTests / volume / 2)
-  )
+  // The review budget limits voxelization, not edits to oversized drafts.
+  const quads = Math.min(MINING_GEOMETRY_LIMITS.vertices - 2, MINING_GEOMETRY_LIMITS.triangles / 2)
   return Math.max(
     0,
     Math.min(
