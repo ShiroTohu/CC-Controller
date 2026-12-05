@@ -103,22 +103,26 @@ export function dollyCamera(camera: NavigationCamera, controls: OrbitControls, d
   controls.update()
 }
 
-export function frameCamera(camera: NavigationCamera, controls: OrbitControls, bounds: Box3): void {
-  if (bounds.isEmpty()) return
+export function frameCameraPose(
+  camera: NavigationCamera,
+  controls: OrbitControls,
+  bounds: Box3
+): CameraPose | undefined {
+  if (bounds.isEmpty()) return undefined
   const center = bounds.getCenter(new Vector3())
   const radius = Math.max(bounds.getSize(new Vector3()).length() / 2, 0.5) * 1.1
   const side = camera.position.clone().sub(controls.target).normalize()
   if (side.lengthSq() === 0) side.set(1, 1, 1).normalize()
   let distance = camera.position.distanceTo(controls.target)
+  let zoom = camera.zoom
   if (camera instanceof OrthographicCamera) {
     // Zoom alone cannot bring content behind an orthographic camera into view.
     distance = Math.min(controls.maxDistance, Math.max(distance, radius + camera.near * 2))
-    camera.zoom = MathUtils.clamp(
+    zoom = MathUtils.clamp(
       Math.min(camera.right - camera.left, camera.top - camera.bottom) / (2 * radius),
       Math.max(controls.minZoom, 1e-6),
       controls.maxZoom
     )
-    camera.updateProjectionMatrix()
   } else {
     const vertical = MathUtils.degToRad(camera.getEffectiveFOV()) / 2
     const horizontal = Math.atan(Math.tan(vertical) * camera.aspect)
@@ -128,8 +132,24 @@ export function frameCamera(camera: NavigationCamera, controls: OrbitControls, b
       controls.maxDistance
     )
   }
-  controls.target.copy(center)
-  camera.position.copy(center).addScaledVector(side, distance)
+  return {
+    camera,
+    target: center,
+    position: center.clone().addScaledVector(side, distance),
+    up: camera.up.clone(),
+    zoom
+  }
+}
+
+export function frameCamera(camera: NavigationCamera, controls: OrbitControls, bounds: Box3): void {
+  const pose = frameCameraPose(camera, controls, bounds)
+  if (!pose) return
+  controls.target.copy(pose.target)
+  camera.position.copy(pose.position)
+  if (camera instanceof OrthographicCamera) {
+    camera.zoom = pose.zoom
+    camera.updateProjectionMatrix()
+  }
   controls.update()
 }
 

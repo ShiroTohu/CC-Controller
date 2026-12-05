@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import test from 'node:test'
 import { cameraViewHeight, panCamera, toggleCameraProjection, zoomCamera, numpadNavigation, orbitCamera, dollyCamera, frameCamera, captureCameraPose, restoreCameraPose } from '../../frontend/src/renderer/src/lib/cameraNavigation.ts'
-import { createTurtleFocus } from '../../frontend/src/renderer/src/lib/cameraFocus.ts'
+import { createBoundsFocus, createTurtleFocus } from '../../frontend/src/renderer/src/lib/cameraFocus.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { Box3, PerspectiveCamera, Vector3 } = require('three')
@@ -16,6 +16,32 @@ function rig() {
   return {camera,controls}
 }
 const close = (a,b) => assert.ok(Math.abs(a-b)<1e-7,`${a} != ${b}`)
+
+test('animated framing starts from the visible pose and reaches the fitted bounds in both projections', () => {
+  for (const orthographic of [false, true]) {
+    const perspective = rig()
+    const { controls } = perspective
+    const camera = orthographic
+      ? toggleCameraProjection(perspective.camera, perspective.camera, controls, 1.5)
+      : perspective.camera
+    const bounds = new Box3(new Vector3(-32, 60, 8), new Vector3(-28, 66, 12))
+    const start = captureCameraPose(camera, controls)
+    frameCamera(camera, controls, bounds)
+    const end = captureCameraPose(camera, controls)
+    restoreCameraPose(start, controls)
+
+    const advance = createBoundsFocus(camera, controls, bounds)
+    assert.ok(camera.position.equals(start.position))
+    assert.ok(controls.target.equals(start.target))
+    advance(.5)
+    assert.ok(controls.target.distanceTo(start.target.clone().lerp(end.target, .5)) < 1e-7)
+    close(camera.zoom, (start.zoom + end.zoom) / 2)
+    advance(1)
+    assert.ok(camera.position.distanceTo(end.position) < 1e-7)
+    assert.ok(controls.target.equals(end.target))
+    close(camera.zoom, end.zoom)
+  }
+})
 
 test('vertical zoom preserves target and side, reverses exactly, and respects bounds', () => {
   const {camera,controls} = rig(), position=camera.position.clone(), target=controls.target.clone()

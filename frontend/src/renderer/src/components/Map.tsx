@@ -101,7 +101,7 @@ import type { ComputerData, WorldState } from '../lib/worldState'
 import type { Account } from '../lib/api'
 import { createCompassTransition } from '../lib/compass'
 import type { CompassDirection } from '../lib/compass'
-import { createTurtleFocus, TURTLE_FOCUS_SECONDS } from '../lib/cameraFocus'
+import { createBoundsFocus, createTurtleFocus, TURTLE_FOCUS_SECONDS } from '../lib/cameraFocus'
 import { WorkspaceEditor } from './WorkspaceEditor'
 import type { WorkspaceProps } from '../lib/workspace'
 import { ViewportLoading } from './ViewportLoading'
@@ -212,11 +212,7 @@ export function WorldCamera({
       const orbit = controls.current
       if (!orbit) return
       let current = get().camera as NavigationCamera
-      if (
-        ['begin', 'projection', 'axis', 'frame', 'frameBounds', 'restore', 'look'].includes(
-          request.type
-        )
-      ) {
+      if (['begin', 'projection', 'axis', 'frame', 'restore', 'look'].includes(request.type)) {
         transition.current = null
         stopCameraInertia(current, orbit)
       }
@@ -264,7 +260,10 @@ export function WorldCamera({
         for (const row of rows) bounds.expandByPoint(point.set(row.x, row.y, row.z))
         if (!bounds.isEmpty()) frameCamera(current, orbit, bounds.expandByScalar(0.5))
       }
-      if (request.type === 'frameBounds') frameCamera(current, orbit, request.bounds)
+      if (request.type === 'frameBounds') {
+        const advance = createBoundsFocus(current, orbit, request.bounds)
+        if (advance) transition.current = { advance, elapsed: 0, duration: TURTLE_FOCUS_SECONDS }
+      }
       if (request.type === 'restore') {
         restoreCameraPose(request.pose, orbit)
         set({ camera: request.pose.camera })
@@ -1287,7 +1286,6 @@ function Map({
                 frameHovered={frameHovered}
                 shapes={miningViewport.shapes}
                 mode={draft.mode}
-                elementMode={elementMode}
                 activeShapeId={miningViewport.activeShapeId}
                 draftId={draft.selectedId}
                 busy={draft.previewOpen || miningViewport.brushActive || miningViewport.chunkActive}

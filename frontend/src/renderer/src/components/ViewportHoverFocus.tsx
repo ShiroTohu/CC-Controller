@@ -15,10 +15,7 @@ import type { MiningViewportDraft } from './MiningViewport'
 import type { BlockData } from './BlockData'
 import { VIEW_DISTANCE } from './WorldGrid'
 
-type FocusOptions = Pick<
-  MiningViewportDraft,
-  'shapes' | 'mode' | 'elementMode' | 'activeShapeId' | 'draftId'
-> & {
+type FocusOptions = Pick<MiningViewportDraft, 'shapes' | 'mode' | 'activeShapeId' | 'draftId'> & {
   busy: boolean
   regions: readonly (readonly ViewportRun[])[]
   onBlock: (block: BlockData) => void
@@ -80,14 +77,12 @@ export function ViewportHoverFocus({
         return true
       }
       if (shape && (!region || shape.distance <= region.distance)) {
-        if (state.elementMode !== 'cube') return false
         const shapeBounds = miningShapeBounds(shape.shape.geometry)
         if (!shapeBounds) return false
         state.onBounds(new Box3(gridToWorld(shapeBounds.lower), gridToWorld(shapeBounds.upper)))
         return true
       }
       if (region) {
-        if (state.mode === 'mining' && state.elementMode !== 'cube') return false
         state.onBounds(region.bounds)
         return true
       }
