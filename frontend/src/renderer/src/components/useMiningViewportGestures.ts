@@ -75,7 +75,7 @@ export type MiningViewportDraft = {
   onSelect: (draftId: string, shapeId: string, face?: number) => void
   onClearSelection: () => void
   onClearFace: () => void
-  onHideDraft: () => void
+  onHideSelection: () => void
   onAddMenu: (point: Point, canvas: HTMLCanvasElement) => void
   onShapeMenu: (point: Point, shape: MiningViewportShape, canvas: HTMLCanvasElement) => void
   onHistory: (direction: 'undo' | 'redo') => void
@@ -549,7 +549,7 @@ export function useMiningViewportGestures(
       }
       if (edit && key === 'h' && !event.shiftKey && !hasBoxPreview && !loop && !transform) {
         stop(event)
-        state.onHideDraft()
+        state.onHideSelection()
         return
       }
       if (key === 'escape' && (loop || transform || (edit && state.selectedFace !== undefined))) {

@@ -198,8 +198,9 @@ turtle code outside this iteration.
   along the face normal or the explicitly selected axis until the gesture ends.
 - Add **Duplicate** to the toolbar and the selected shape’s right-click menu.
   Select the copy, offset it by one block where possible, and record the edit
-  in geometry history. In Mining Mode, **H** hides the current area; the Explorer
-  eye shows it again.
+   in geometry history. In Mining Mode, **H** hides the selected shape in Cube
+   Select or the whole draft in Face Select. The Explorer eye reflects visibility
+   and shows the hidden geometry again.
 - Add an **Animate mining hatches** viewport toggle. Save the setting locally
   and keep the hatch stationary when the setting is off.
 - In Mining Mode with the viewport focused, **1** switches to **Cube Select**

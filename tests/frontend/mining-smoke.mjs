@@ -1604,6 +1604,38 @@ try {
   await mode("mining");
   await evaluate(`${eyeForCurrentDraft}.click()`);
   await wait(`${eyeForCurrentDraft}.getAttribute('aria-pressed') === 'true'`);
+
+  // Cube Select hides only the picked shape; the Explorer eye restores hidden shapes.
+  await addBox([8, 62, -6], [3, 3, 3]);
+  await text("Shapes (2)");
+  await selectElement("cube");
+  await brush([9, 1.5, -5]);
+  await wait(`${btn("Select shape 2")}.getAttribute('aria-pressed') === 'true'`);
+  const shapesBeforeHide = await evaluate(`${storedDraft}.shapes`);
+  await key("h", "KeyH");
+  await wait(`${eyeForCurrentDraft}.getAttribute('aria-pressed') === 'mixed'`);
+  await wait(`${btn("Select shape 2")}.getAttribute('aria-pressed') === 'false'`);
+  await mode("mining");
+  await key("h", "KeyH");
+  assert.equal(await evaluate(`${eyeForCurrentDraft}.getAttribute('aria-pressed')`), "mixed");
+  const cubeHover = `${canvas}.hasAttribute('data-mining-face-hover')`;
+  await movePointer([0, 1.5, 0]);
+  await wait(cubeHover);
+  await movePointer([9, 1.5, -5]);
+  await wait(`!${cubeHover}`);
+  await brush([0, 1.5, 0]);
+  await wait(`${btn("Select shape 1")}.getAttribute('aria-pressed') === 'true'`);
+  await key("h", "KeyH");
+  await wait(`${eyeForCurrentDraft}.getAttribute('aria-pressed') === 'false'`);
+  assert.deepEqual(await evaluate(`${storedDraft}.shapes`), shapesBeforeHide);
+  await evaluate(`${eyeForCurrentDraft}.click()`);
+  await wait(`${eyeForCurrentDraft}.getAttribute('aria-pressed') === 'true'`);
+  await movePointer([9, 1.5, -5]);
+  await wait(cubeHover);
+  await evaluate(`${canvas}.focus()`);
+  await key("z", "KeyZ", 2);
+  await text("Shapes (1)");
+
   await click("Animate mining hatches");
   await wait(`${btn("Animate mining hatches")}.getAttribute('aria-pressed') === 'false'`);
   await click("Animate mining hatches");

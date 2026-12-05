@@ -67,7 +67,10 @@ export type MiningExplorerRow = {
   visible: boolean
   visibilityDisabled?: boolean
   visibilityError?: string
-} & ({ kind: 'draft'; id: string; disabled: boolean } | { kind: 'job'; id: number })
+} & (
+  | { kind: 'draft'; id: string; disabled: boolean; hiddenShapeCount: number }
+  | { kind: 'job'; id: number }
+)
 
 export type MiningExplorerSelection = {
   rows: readonly MiningExplorerRow[]
@@ -405,19 +408,24 @@ function DeviceNodeContent({
     typeof style.paddingLeft === 'number' ? `${style.paddingLeft}px` : style.paddingLeft || '0px'
   const contentStyle = { ...style, paddingLeft: `calc(${indent} + 12px)` }
   if (row && mining) {
-    const label = `${row.visible ? 'Hide' : 'Show'} ${row.name} in viewport`
+    const hiddenShapeCount = row.kind === 'draft' ? row.hiddenShapeCount : 0
+    const mixed = row.visible && hiddenShapeCount > 0
+    const label = `${row.visible && !mixed ? 'Hide' : 'Show'} ${row.name} in viewport`
+    const tooltip = hiddenShapeCount
+      ? `${label} (${hiddenShapeCount} ${hiddenShapeCount === 1 ? 'shape' : 'shapes'} hidden)`
+      : label
     return (
       <div className="device-tree-item" style={contentStyle}>
         <span className="device-icon-label">
           <IconPick className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
         </span>
         <span className="device-tree-name">{node.data.name}</span>
-        <ExplorerTooltip label={row.visibilityError || label}>
+        <ExplorerTooltip label={row.visibilityError || tooltip}>
           <button
             type="button"
             className="device-visibility-toggle"
             aria-label={label}
-            aria-pressed={row.visible}
+            aria-pressed={mixed ? 'mixed' : row.visible}
             disabled={row.visibilityDisabled}
             onPointerDown={(event) => event.stopPropagation()}
             onDoubleClick={(event) => event.stopPropagation()}

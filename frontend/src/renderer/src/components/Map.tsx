@@ -52,6 +52,7 @@ import {
   closeMiningBoundary,
   extrudeMiningElement,
   loopCutLimit,
+  mergeMiningRuns,
   miningMeshEdges,
   moveMiningFace,
   moveMiningShape,
@@ -130,6 +131,8 @@ type AreaDraft = { id: number; pin: PinnedMiningArea; reference: MiningDraftRefe
   | { kind: 'search' }
   | { kind: 'quarry'; policy: ExactQuarryPlan['block_policy'] }
 )
+
+type HiddenDraftGeometry = 'all' | ReadonlySet<string>
 
 type MiningViewportMenu = { x: number; y: number; canvas: HTMLCanvasElement } & (
   | { kind: 'add-job' }
@@ -560,7 +563,10 @@ function Map({
   )
   const scope = new URLSearchParams({ world_id: String(worldId), dimension }).toString()
   const viewportScope = `${controllerOrigin()}:${controlUserId}:${scope}`
-  const [draftVisibility, setDraftVisibility] = useState<{ scope: string; hidden: Set<string> }>()
+  const [draftVisibility, setDraftVisibility] = useState<{
+    scope: string
+    hidden: ReadonlyMap<string, HiddenDraftGeometry>
+  }>()
   const hiddenDrafts = draftVisibility?.scope === viewportScope ? draftVisibility.hidden : undefined
   const manual = useManualControl({
     contextKey: `${controlUserId}:${worldId}:${dimension}`,
@@ -581,7 +587,9 @@ function Map({
   )
   const inMiningMode = draft.mode === 'mining'
   const activeDraft = draft.activeDraft
-  const showActiveDraft = !!activeDraft && !hiddenDrafts?.has(activeDraft.id)
+  const activeVisibility = activeDraft && hiddenDrafts?.get(activeDraft.id)
+  const showActiveDraft = !!activeDraft && activeVisibility !== 'all'
+  const hiddenActiveShapes = activeVisibility === 'all' ? undefined : activeVisibility
   const draftReference = draft.reference
   const activeDraftKey = activeDraft && `mining-draft:${activeDraft.id}`
   const unpublishedDraft = !!activeDraft && !activeDraft.listed && !activeDraft.shapes.length
@@ -612,22 +620,28 @@ function Map({
   const draftRowsEditable = draftViewportActive && !draft.previewOpen && !area
   const draftRows = useMemo<Extract<MiningExplorerRow, { kind: 'draft' }>[]>(
     () =>
-      draft.drafts.flatMap((job) =>
-        job.listed || job.shapes.length
-          ? [
-              {
-                key: `mining-draft:${job.id}`,
-                name: job.name,
-                id: job.id,
-                kind: 'draft',
-                visible: !hiddenDrafts?.has(job.id),
-                visibilityDisabled: job.id === draft.selectedId && draft.previewOpen,
-                disabled: !draftRowsEditable,
-                removable: draftRowsEditable
-              }
-            ]
-          : []
-      ),
+      draft.drafts.flatMap((job) => {
+        if (!job.listed && !job.shapes.length) return []
+        const visibility = hiddenDrafts?.get(job.id)
+        const hiddenShapeCount =
+          visibility && visibility !== 'all'
+            ? job.shapes.filter(({ id }) => visibility.has(id)).length
+            : 0
+        return [
+          {
+            key: `mining-draft:${job.id}`,
+            name: job.name,
+            id: job.id,
+            kind: 'draft',
+            visible:
+              visibility !== 'all' && (!hiddenShapeCount || hiddenShapeCount < job.shapes.length),
+            hiddenShapeCount,
+            visibilityDisabled: job.id === draft.selectedId && draft.previewOpen,
+            disabled: !draftRowsEditable,
+            removable: draftRowsEditable
+          }
+        ]
+      }),
     [draft.drafts, draft.previewOpen, draft.selectedId, draftRowsEditable, hiddenDrafts]
   )
   const jobRows = useMemo<Extract<MiningExplorerRow, { kind: 'job' }>[]>(
@@ -723,8 +737,12 @@ function Map({
     (!reviewReference || draft.isCurrent(reviewReference))
   const worldName = worlds.find((entry) => entry.id === worldId)?.name ?? `World #${worldId}`
   const activeShape =
-    activeDraft?.shapes.find(({ id }) => id === draft.editorSelection.shapeId) ??
-    (draft.mode === 'object' ? activeDraft?.shapes[0] : undefined)
+    activeDraft?.shapes.find(
+      ({ id }) => id === draft.editorSelection.shapeId && !hiddenActiveShapes?.has(id)
+    ) ??
+    (draft.mode === 'object'
+      ? activeDraft?.shapes.find(({ id }) => !hiddenActiveShapes?.has(id))
+      : undefined)
   const selectedElement = draft.editorSelection.element
   const selectedFace = selectedElement?.kind === 'face' ? selectedElement.index : undefined
   const canEnterMining = draftViewportActive && worldId > 0 && !area
@@ -742,18 +760,27 @@ function Map({
     !!activeDraft &&
     !draft.previewOpen &&
     activeDraft.shapes.length < MINE_LIMITS.cubes
-  const changeDraftVisibility = (id: string, forceHidden?: boolean): void => {
+  const changeDraftVisibility = (id: string, hide?: 'all' | { shapeId: string }): boolean => {
     if (
       id === draft.selectedId &&
       (draft.previewOpen || previewOpening.current || gesturePreview.current)
     )
-      return
+      return false
+    const shapes = draft.drafts.find((job) => job.id === id)?.shapes
     setDraftVisibility((current) => {
-      const hidden = new Set(current?.scope === viewportScope ? current.hidden : undefined)
-      if (forceHidden ?? !hidden.has(id)) hidden.add(id)
-      else hidden.delete(id)
+      const hidden = new globalThis.Map(
+        current?.scope === viewportScope ? current.hidden : undefined
+      )
+      const visibility = hidden.get(id)
+      if (hide === 'all') hidden.set(id, 'all')
+      else if (hide) {
+        if (visibility !== 'all') hidden.set(id, new Set([...(visibility ?? []), hide.shapeId]))
+      } else if (visibility === 'all' || shapes?.some((shape) => visibility?.has(shape.id))) {
+        hidden.delete(id)
+      } else hidden.set(id, 'all')
       return { scope: viewportScope, hidden }
     })
+    return true
   }
   const defaultCubeAnchor = (): MinePoint => cubeAnchor.current?.() ?? { x: 0, y: SEA_LEVEL, z: 0 }
   const boxCandidate = draft.preview?.shapes?.find(({ id }) => id === boxId)
@@ -1026,16 +1053,25 @@ function Map({
   const authoredShapes = useMemo(
     () =>
       draft.drafts.flatMap((job) => {
-        if (hiddenDrafts?.has(job.id)) return []
-        return job.shapes.map(({ id, geometry }) => ({
-          id,
-          draftId: job.id,
-          geometry,
-          surface: miningSurface(geometry)
-        }))
+        const visibility = hiddenDrafts?.get(job.id)
+        if (visibility === 'all') return []
+        return job.shapes.flatMap(({ id, geometry }) =>
+          visibility?.has(id)
+            ? []
+            : [{ id, draftId: job.id, geometry, surface: miningSurface(geometry) }]
+        )
       }),
     [draft.drafts, hiddenDrafts]
   )
+  const displayRuns = useMemo(() => {
+    if (display !== 'blocks' || !showActiveDraft || area || draft.previewOpen) return undefined
+    const result = draft.result
+    if (result?.status !== 'valid') return undefined
+    if (!hiddenActiveShapes?.size) return result.unionRuns
+    return mergeMiningRuns(
+      [...result.byShapeId].flatMap(([id, runs]) => (hiddenActiveShapes.has(id) ? [] : runs))
+    )
+  }, [display, showActiveDraft, area, draft.previewOpen, draft.result, hiddenActiveShapes])
   const boxPreview = useMemo(() => {
     if (boxCandidate?.geometry.kind !== 'box') return undefined
     return {
@@ -1079,8 +1115,16 @@ function Map({
       }
     },
     onClearFace: () => draft.setEditorSelection({ shapeId: activeShape?.id ?? null }),
-    onHideDraft: () => {
-      if (inMiningMode && activeDraft) changeDraftVisibility(activeDraft.id, true)
+    onHideSelection: () => {
+      if (!inMiningMode || !activeDraft || !showActiveDraft) return
+      if (elementMode === 'face') changeDraftVisibility(activeDraft.id, 'all')
+      else if (
+        !area &&
+        activeShape &&
+        changeDraftVisibility(activeDraft.id, { shapeId: activeShape.id })
+      ) {
+        draft.setEditorSelection({ shapeId: null })
+      }
     },
     onAddMenu: (point, canvas) => {
       if (draft.previewOpen || previewOpening.current || gesturePreview.current) return
@@ -1100,10 +1144,7 @@ function Map({
       if (direction === 'undo') draft.undoGeometry()
       else draft.redoGeometry()
     },
-    runs:
-      showActiveDraft && !area && !draft.previewOpen && draft.result?.status === 'valid'
-        ? draft.result.unionRuns
-        : undefined,
+    runs: displayRuns,
     boxPreview,
     brushActive:
       (showActiveDraft || !!boxEditor) &&
