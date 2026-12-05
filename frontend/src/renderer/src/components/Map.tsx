@@ -57,7 +57,6 @@ import {
   moveMiningShape,
   previewMiningExtrusion,
   removeLooseMiningWires,
-  scaleMiningFace,
   scaleMiningShape,
   subdivideMiningCuboid,
   triangulateMiningFaces
@@ -146,8 +145,6 @@ function transformMiningGeometry(
       return moveMiningShape(geometry, edit.displacement)
     case 'scale-shape':
       return scaleMiningShape(geometry, edit.factor, edit.axis, edit.excludeAxis)
-    case 'scale-face':
-      return scaleMiningFace(geometry, edit.face, edit.factor, edit.axis, edit.excludeAxis)
     case 'move': {
       const moved = moveMiningFace(geometry, edit.face, edit.displacement)
       return moved.ok ? moved.geometry : undefined
@@ -916,7 +913,7 @@ function Map({
       ? draft.showOpenBoundaries
         ? 'Close the yellow boundaries before leaving Mining Mode.'
         : selectedFace !== undefined && elementMode === 'face'
-          ? 'Face selected · E to extrude · G to move · S to scale'
+          ? 'Face selected · E to extrude · G to move'
           : elementMode === 'cube' && activeShape
             ? 'Cube selected · G to move · S to scale'
             : activeDraft.shapes.length
@@ -1476,9 +1473,13 @@ function Map({
                       onElementModeChange: changeElementMode,
                       onAddCube: canAddCube ? addCube : undefined,
                       hasSelection: canTransformGeometry,
-                      onTransform: canUseTransform
-                        ? (tool) => setRequestedTool({ tool })
+                      onMove: canUseTransform
+                        ? () => setRequestedTool({ tool: 'move' })
                         : undefined,
+                      onScale:
+                        canUseTransform && !faceTools
+                          ? () => setRequestedTool({ tool: 'scale' })
+                          : undefined,
                       onExtrude:
                         canUseTransform && faceTools
                           ? () => setRequestedTool({ tool: 'extrude' })

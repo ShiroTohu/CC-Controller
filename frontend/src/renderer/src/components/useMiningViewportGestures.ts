@@ -27,7 +27,7 @@ import type { MiningViewportMode } from '../hooks/useMiningDraft'
 import type { MiningElementMode, MiningTool, MiningViewportDisplay } from './MiningViewportControls'
 
 type TransformTarget =
-  | { kind: 'move' | 'extrude' | 'scale-face'; face: number }
+  | { kind: 'move' | 'extrude'; face: number }
   | { kind: 'move-shape' | 'scale-shape' }
 
 type ScaleConstraint = { axis?: ViewportAxis; excludeAxis?: boolean }
@@ -36,7 +36,6 @@ export type MiningTransform =
   | { kind: 'move' | 'extrude'; face: number; displacement: MinePoint }
   | { kind: 'move-shape'; displacement: MinePoint }
   | ({ kind: 'scale-shape'; factor: number } & ScaleConstraint)
-  | ({ kind: 'scale-face'; face: number; factor: number } & ScaleConstraint)
 
 export type MiningViewportEdit = { shapeId: string } & (
   | { kind: 'loop-cut'; axis: ViewportAxis; cuts: number }
@@ -265,7 +264,7 @@ export function useMiningViewportGestures(
       return candidate
     }
     const transformHint = (kind: TransformTarget['kind']): string =>
-      kind.startsWith('scale')
+      kind === 'scale-shape'
         ? 'Move to scale · X/Y/Z locks axis · Shift+axis excludes it'
         : `${kind === 'extrude' ? 'Move to extrude' : 'Move to grab'} · X/Y/Z locks axis`
     const updateTransform = (): void => {
@@ -276,13 +275,10 @@ export function useMiningViewportGestures(
       let command: MiningTransform
       let changed: boolean
       let description: string
-      if (kind === 'scale-shape' || kind === 'scale-face') {
+      if (kind === 'scale-shape') {
         const factor = scaleFromPointer(view.screen(view.clip(guide.center)), start, cursor)
         if (previous?.kind === kind && previous.factor === factor) return
-        command =
-          transform.kind === 'scale-face'
-            ? { kind: 'scale-face', face: transform.face, factor, axis, excludeAxis }
-            : { kind: 'scale-shape', factor, axis, excludeAxis }
+        command = { kind, factor, axis, excludeAxis }
         changed = factor !== 1
         const axes = axis && (excludeAxis ? viewportAxes.filter((a) => a !== axis).join('') : axis)
         description = `Scale ${factor.toFixed(2)}×${axes ? ` on ${axes.toUpperCase()}` : ''}`
@@ -566,8 +562,7 @@ export function useMiningViewportGestures(
       if (!surface || otherTool || loop) return
       if (transform) {
         if (key === 'x' || key === 'y' || key === 'z') {
-          const scale = transform.kind === 'scale-shape' || transform.kind === 'scale-face'
-          if (event.shiftKey && !scale) return
+          if (event.shiftKey && transform.kind !== 'scale-shape') return
           stop(event)
           const excludeAxis = event.shiftKey
           transform.axis =
@@ -603,9 +598,9 @@ export function useMiningViewportGestures(
       if (!shape || otherTool || loop || transform) return false
       const face = draft.selectedFace
       if (edit && elementMode === 'face') {
-        if (face === undefined) return false
+        if (face === undefined || tool === 'scale') return false
         const guide = extrusionGuide(shape.surface, { kind: 'face', index: face })
-        beginTransform({ kind: tool === 'scale' ? 'scale-face' : tool, face }, guide)
+        beginTransform({ kind: tool, face }, guide)
         return true
       }
       if (tool === 'extrude') return false

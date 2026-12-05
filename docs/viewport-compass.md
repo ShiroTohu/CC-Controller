@@ -82,6 +82,7 @@ In Mining Mode, double-click a mining shape or visible job region to smoothly
 fit it in the viewport in either **Cube Select** or **Face Select**. **Numpad `.`**
 does the same thing for the hovered target. With no target under the pointer,
 it frames the current device selection. Both camera projections are supported.
+In Mining Mode, switch to **Cube Select** to scale a whole shape with **S**.
 
 This toolbar is **1.4× larger**:
 44.8 px buttons with 28 px icons. It has no

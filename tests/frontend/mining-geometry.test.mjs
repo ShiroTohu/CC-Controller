@@ -16,7 +16,6 @@ import {
   removeLooseMiningWires,
   removeMiningWireTip,
   scaleMiningShape,
-  scaleMiningFace,
   subtractMiningPoints,
   subdivideMiningCuboid,
   triangulateMiningFaces,
@@ -106,21 +105,6 @@ test('scaling a cube or extruded shape snaps its bounds without dropping faces',
   assert.equal(validateMiningGeometry([shape(largeMesh)]).status, 'oversized')
   const scaledBack = scaleMiningShape(largeMesh, 0.01)
   assert.deepEqual(runsOf(scaledBack), runsOf(extruded.geometry))
-})
-
-test('scaling a face affects only its vertices and respects axis exclusions', () => {
-  const original = box(point(0, 50, 0), point(1, 51, 1))
-  const mesh = boxToMesh(original)
-  const top = 4
-  assert.equal(scaleMiningFace(original, top, 2, 'y'), original)
-  const scaled = scaleMiningFace(original, top, 2, 'y', true)
-  const selected = new Set(mesh.faces[top].vertices)
-  for (const [id, point] of mesh.vertices.entries()) {
-    assert.deepEqual(scaled.vertices[id], selected.has(id)
-      ? { x: point.x === 0 ? -1 : 3, y: point.y, z: point.z === 0 ? -1 : 3 }
-      : point)
-  }
-  assert.equal(validateMiningGeometry([shape(scaled)]).status, 'valid')
 })
 
 test('a 45-degree prism includes exact diagonal centers under reflection and negative translation', () => {

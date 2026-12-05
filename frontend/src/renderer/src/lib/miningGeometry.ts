@@ -565,33 +565,6 @@ export function moveMiningFace(
   return finishFaceTransform(mesh, vertices)
 }
 
-export function scaleMiningFace(
-  geometry: MiningGeometry,
-  index: number,
-  factor: number,
-  axis?: MiningAxis,
-  excludeAxis = false
-): MiningGeometry | undefined {
-  const mesh = geometry.kind === 'box' ? boxToMesh(geometry) : geometry
-  const face = mesh.faces[index]
-  if (!face) return undefined
-  const bounds = gridBounds(face.vertices.map((id) => mesh.vertices[id]))
-  const scaled = bounds && scaledGrid(bounds, factor, axis, excludeAxis)
-  if (!scaled) return undefined
-  const selected = new Set(face.vertices)
-  const vertices = mesh.vertices.map((point, id) =>
-    selected.has(id) ? scaled.point(point) : point
-  )
-  if (
-    vertices.every((point, id) =>
-      MINE_AXES.every((axis) => point[axis] === mesh.vertices[id][axis])
-    )
-  )
-    return geometry
-  const result = finishFaceTransform(mesh, vertices)
-  return result.ok ? result.geometry : undefined
-}
-
 function finishFaceTransform(mesh: MiningMesh, vertices: MinePoint[]): MiningGeometryEdit {
   const error = {
     ok: false as const,

@@ -1566,13 +1566,12 @@ try {
   await wait(`${canvas}.getAttribute('data-mining-gesture') === 'move'`);
   await key("Escape", "Escape");
   await wait(`!${canvas}.hasAttribute('data-mining-gesture')`);
-  await click("Scale");
-  await wait(`${canvas}.getAttribute('data-mining-gesture') === 'scale-face'`);
-  await key("Y", "KeyY", 8);
-  await key("Escape", "Escape");
-  await wait(`${draftRow("Mining job 2")}.getAttribute('aria-disabled') === 'false'`);
+  await wait(`${btn("Scale")}.disabled && ${btn("Move")}.disabled === false`);
+  await key("s", "KeyS");
+  assert.equal(await evaluate(`${canvas}.hasAttribute('data-mining-gesture')`), false);
+  assert.equal(await evaluate(`${storedDraft}.shapes[1].geometry.kind`), "box");
   await key("1", "Digit1");
-  await wait(`${selectedElementMode} === 'Cube Select'`);
+  await wait(`${selectedElementMode} === 'Cube Select' && !${btn("Scale")}.disabled`);
   await key("2", "Digit2");
   await wait(`${selectedElementMode} === 'Face Select'`);
   await key("z", "KeyZ", 2);

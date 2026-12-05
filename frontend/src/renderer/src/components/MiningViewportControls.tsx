@@ -37,7 +37,8 @@ export type MiningViewportControls = {
   onElementModeChange: (mode: MiningElementMode) => void
   onAddCube?: () => void
   hasSelection: boolean
-  onTransform?: (tool: 'move' | 'scale') => void
+  onMove?: () => void
+  onScale?: () => void
   onExtrude?: () => void
   onDuplicate?: () => void
   onChunkSelect?: () => void
@@ -167,10 +168,14 @@ export function MiningEditTools({
           <button
             type="button"
             aria-label="Scale"
-            aria-keyshortcuts="S"
-            title="Scale selection (S)"
-            onClick={() => controls.onTransform?.('scale')}
-            disabled={!controls.onTransform}
+            aria-keyshortcuts={controls.onScale ? 'S' : undefined}
+            title={
+              editing && controls.elementMode === 'face'
+                ? 'Switch to Cube Select to scale the whole shape'
+                : 'Scale shape (S)'
+            }
+            onClick={controls.onScale}
+            disabled={!controls.onScale}
           >
             <IconDimensions aria-hidden="true" />
           </button>
@@ -179,8 +184,8 @@ export function MiningEditTools({
             aria-label="Move"
             aria-keyshortcuts="G"
             title="Move selection (G)"
-            onClick={() => controls.onTransform?.('move')}
-            disabled={!controls.onTransform}
+            onClick={controls.onMove}
+            disabled={!controls.onMove}
           >
             <IconArrowsMove aria-hidden="true" />
           </button>
