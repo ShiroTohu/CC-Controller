@@ -1,6 +1,6 @@
 from app.models.auth import Organisation, User
 from app.services.access import get_scope
-from app.services.terrain import chunk_index, read_chunks
+from app.services.terrain import CACHE_EPOCH, chunk_index, read_chunks
 from app.schemas.terrain import ChunkRead
 from app.websockets.events import client_events
 
@@ -33,6 +33,21 @@ def test_chunk_versions_follow_changes_and_deletions(client):
     assert removed["revision"] != loaded["revision"]
 
 
+def test_local_cache_marks_only_stable_bodies_and_matches_index(client, monkeypatch):
+    assert client.post("/api/v1/blocks/", json=BLOCK).status_code == 201
+    index = client.get("/api/v1/blocks/chunk-index").json()
+    response = client.post("/api/v1/blocks/chunks?cache=true", json={"chunks": [CHUNK]})
+    assert response.status_code == 200
+    section = response.json()
+    assert section["cache_epoch"] == index["cache_epoch"] == CACHE_EPOCH
+    assert section["chunks"][0]["revision"] == index["chunks"][0]["revision"]
+
+    monkeypatch.setattr("app.api.v1.endpoints.blocks.chunk_versions", lambda *_: {})
+    raced = client.post("/api/v1/blocks/chunks?cache=true", json={"chunks": [CHUNK]})
+    assert raced.status_code == 200
+    assert raced.json() == {"chunks": section["chunks"]}
+
+
 def test_private_observation_does_not_advance_other_members_revision(client, session):
     org = session.get(Organisation, 1)
     org.share_map = False
@@ -44,7 +59,9 @@ def test_private_observation_does_not_advance_other_members_revision(client, ses
     before = read_chunks(session, private, [request])[0]
     assert client.post("/api/v1/blocks/", json=BLOCK).status_code == 201
     assert read_chunks(session, private, [request])[0] == before
-    assert chunk_index(session, private, None) == {"chunks": [], "next": None}
+    assert chunk_index(session, private, None) == {
+        "chunks": [], "next": None, "cache_epoch": CACHE_EPOCH
+    }
     org.share_map = True
     session.add(org)
     session.commit()
@@ -82,6 +99,7 @@ def test_terrain_stream_sends_section_versions_instead_of_blocks(client):
         first = stream.receive_json()
         assert first["message"] == "terrain"
         assert first["data"]["generation"] == 1
+        assert first["data"]["cache_epoch"] == CACHE_EPOCH
         assert client.post("/api/v1/blocks/", json=BLOCK).status_code == 201
         client.portal.call(
             client_events.publish_batch,

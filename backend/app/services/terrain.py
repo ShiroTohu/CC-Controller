@@ -1,5 +1,7 @@
 """Versioned terrain reads and a paginated index of mapped sections."""
 
+from uuid import uuid4
+
 from sqlalchemy import and_, func, or_, tuple_
 from sqlmodel import Session
 
@@ -10,6 +12,9 @@ from app.services.access import Scope
 
 AIR = {"minecraft:air", "minecraft:cave_air", "minecraft:void_air"}
 INDEX_PAGE_SIZE = 96
+# Revisions are counters. A controller restart can follow a restore or database
+# replacement, so browsers must not match those counters across controller runs.
+CACHE_EPOCH = uuid4().hex
 
 
 def visibility_key(scope):
@@ -50,6 +55,7 @@ def chunk_index(session, scope, after):
     page = rows[:INDEX_PAGE_SIZE]
     visibility = visibility_key(scope)
     return {
+        "cache_epoch": CACHE_EPOCH,
         "chunks": [
             {"x": x, "y": y, "z": z, "revision": f"{visibility}:{int(revision)}"}
             for x, y, z, revision in page

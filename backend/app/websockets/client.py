@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.services.telemetry_service import snapshot, device_snapshot, map_snapshot
-from app.services.terrain import initial_anchor, stream_versions
+from app.services.terrain import CACHE_EPOCH, initial_anchor, stream_versions
 from app.schemas.terrain import ChunkWatch
 from app.websockets.events import StreamContext, client_events
 from app.core.security import check_origin, find_session
@@ -159,7 +159,11 @@ async def client_websocket_endpoint(
                         websocket,
                         {
                             "message": "terrain",
-                            "data": {"generation": current.generation, "chunks": changes},
+                            "data": {
+                                "generation": current.generation,
+                                "chunks": changes,
+                                "cache_epoch": CACHE_EPOCH,
+                            },
                         },
                     )
                 last_watch, last_versions = current, versions

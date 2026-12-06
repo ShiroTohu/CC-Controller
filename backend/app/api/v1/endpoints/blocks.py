@@ -5,7 +5,7 @@ from app.schemas.terrain import ChunkReads
 from app.core.rate_limits import rate_limits
 from app.services.access import RequestScope
 from app.services.block_service import BlockService
-from app.services.terrain import chunk_index, read_chunks
+from app.services.terrain import CACHE_EPOCH, chunk_index, chunk_versions, read_chunks
 from app.services.telemetry_service import serialize
 from app.websockets.events import client_events
 
@@ -37,9 +37,17 @@ def get_blocks_in_area(
 
 
 @router.post("/chunks")
-def get_chunks(data: ChunkReads, session: SessionDep, scope: RequestScope):
+def get_chunks(data: ChunkReads, session: SessionDep, scope: RequestScope, cache: bool = False):
     rate_limits.consume(("terrain-read", scope.user.id), 240, burst=40)
-    return {"chunks": read_chunks(session, scope, data.chunks)}
+    chunks = read_chunks(session, scope, data.chunks)
+    response = {"chunks": chunks}
+    if cache and chunks:
+        # The read takes versions before bodies. Verify them again before
+        # allowing the result to be saved across browser sessions.
+        versions = {(row["x"], row["y"], row["z"]): row["revision"] for row in chunks}
+        if chunk_versions(session, scope, versions) == versions:
+            response["cache_epoch"] = CACHE_EPOCH
+    return response
 
 
 @router.get("/chunk-index")
