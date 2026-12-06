@@ -1,6 +1,6 @@
 import { Box3, BufferAttribute, Color, Sphere } from 'three'
 import type { BlockData } from '../components/BlockData'
-import { meshTerrain, terrainCastsShadow } from './terrainMeshing'
+import { isFoliage, meshTerrain, terrainCastsShadow } from './terrainMeshing'
 import type { TerrainChunk } from './terrainMeshing'
 import { terrainFaceTile } from './terrainAtlas'
 import type { TerrainAtlas } from './terrainAtlas'
@@ -8,6 +8,7 @@ import type { SkylightRegion, SkylightSnapshot } from './terrainSkylight'
 import type { BlockLightRegion, BlockLightSnapshot } from './terrainBlockLight'
 import { blockForRendering } from './blockState'
 import { terrainPlantColor } from './terrainPlants'
+import { terrainBedColor } from './terrainBeds'
 import type { PackedBlocks } from './terrainWorkerBlocks'
 import type { BlockGroup } from './blockStore'
 
@@ -61,17 +62,18 @@ export function buildTerrainMesh({ chunk, atlas, skylight, blockLight }: MeshInp
   )
   const vertices = mesh.positions.length / 3
   const colors = new Float32Array(vertices * 4)
-  const shadowCasters = new Uint8Array(vertices)
+  const terrainFlags = new Uint8Array(vertices)
   const light = skylight && new Uint8Array(vertices)
   const emittedLight = blockLight && new Uint8Array(vertices)
   const color = new Color()
   materials.forEach((name, quad) => {
     blockColor(name, color)
-    const castsShadow = terrainCastsShadow(name, opacities[quad])
+    // Keep the leaf marker and shadow mask in the same byte per vertex.
+    const flags = Number(terrainCastsShadow(name, opacities[quad])) + (isFoliage(name) ? 2 : 0)
     for (let vertex = quad * 4; vertex < quad * 4 + 4; vertex++) {
       color.toArray(colors, vertex * 4)
       colors[vertex * 4 + 3] = opacities[quad]
-      shadowCasters[vertex] = Number(castsShadow)
+      terrainFlags[vertex] = flags
       if (light) light[vertex] = skylightLevels[quad]
       if (emittedLight) emittedLight[vertex] = blockLightLevels[quad]
     }
@@ -81,7 +83,7 @@ export function buildTerrainMesh({ chunk, atlas, skylight, blockLight }: MeshInp
   return {
     ...mesh,
     colors,
-    shadowCasters,
+    terrainFlags,
     light,
     blockLight: emittedLight,
     min: bounds.min.toArray(),
@@ -118,6 +120,7 @@ export function blockColor(name: string, color: Color): Color {
     for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash)
     cached = new Color(
       terrainPlantColor(name) ??
+        terrainBedColor(name) ??
         modelColors.get(name.replace(/^minecraft:/, '')) ??
         `hsl(${Math.abs(hash) % 360}, 70%, 60%)`
     )

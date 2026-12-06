@@ -4,6 +4,7 @@ import type { BlockData } from '../components/BlockData'
 import { setCameraRay } from './cameraRay.ts'
 import { crossPlant } from './terrainPlants.ts'
 import { isDecoratedPot } from './terrainBlockShapes.ts'
+import { isTerrainRail } from './terrainRails.ts'
 
 /** Step just inside the hit face so merged rectangles still select one voxel. */
 export function terrainHitCell(
@@ -75,8 +76,11 @@ export function createViewportPicker(maxDistance = Infinity) {
       if (!block && lookup) {
         // A decorated pot's neck sticks out into the cell above its body.
         const below = { x: localPoint.x, y: localPoint.y - 1, z: localPoint.z }
-        const pot = lookup.get(terrainHitCell(below, hit.face.normal))
-        if (pot && isDecoratedPot(pot.name) && localPoint.y <= pot.y + 0.75) block = pot
+        const extended = lookup.get(terrainHitCell(below, hit.face.normal))
+        if (extended && (
+          (isDecoratedPot(extended.name) && localPoint.y <= extended.y + 0.75) ||
+          (isTerrainRail(extended.name) && localPoint.y <= extended.y + 9 / 16)
+        )) block = extended
       }
     } else if (hit.instanceId !== undefined) {
       const mesh = hit.object as InstancedMesh
@@ -89,6 +93,8 @@ export function createViewportPicker(maxDistance = Infinity) {
     }
     if (block && faceNormal && hit.face) {
       faceNormal.copy(hit.face.normal)
+      if (hit.object.userData.terrainChunk && isTerrainRail(block.name))
+        faceNormal.set(0, Math.sign(faceNormal.y), 0)
       if (hit.object.userData.terrainChunk && crossPlant(block.name)) {
         // Placement still targets a neighboring voxel, even when the model's
         // rendered face is diagonal. Use the cell side the camera faces.

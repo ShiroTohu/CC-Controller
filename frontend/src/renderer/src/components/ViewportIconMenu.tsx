@@ -177,7 +177,9 @@ export function ViewportIconMenu({
                   'Drag up/down to zoom; Enter zooms in, Shift+Enter zooms out',
                   'Drag to pan; Shift+arrow keys pan',
                   orthographic ? 'Switch to perspective view' : 'Switch to orthographic view',
-                  'Fly camera — WASD to move, Space/Shift to rise or descend, click to look, Esc to exit'
+                  onFlyToggle
+                    ? 'Fly camera — WASD to move, Space/Shift to rise or descend, click to look, Esc to exit'
+                    : 'Use Cursor mode outside mining or manual turtle control to fly'
                 ][index]
               : index === 0
                 ? `Cursor (${bindingLabel(getBinding('tool.cursor'))}) — click to select; drag a rectangle; Shift-drag to add; double-click a block to focus`

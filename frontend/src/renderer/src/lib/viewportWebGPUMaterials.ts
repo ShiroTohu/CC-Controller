@@ -1,5 +1,5 @@
 import { BackSide, Color, DoubleSide, Vector3 } from 'three'
-import type { Texture, Vector4 } from 'three'
+import type { Texture, Vector2, Vector4 } from 'three'
 import { MeshStandardNodeMaterial, NodeMaterial, PhysicalLightingModel } from 'three/webgpu'
 import type { LightingModelReflectedLight, Node, NodeBuilder, UniformNode } from 'three/webgpu'
 import {
@@ -57,6 +57,7 @@ class ShadedTerrainMaterial extends MeshStandardNodeMaterial {
 export function terrainMaterial({
   atlas,
   fluidFrames,
+  leafWind,
   faded,
   blended,
   caveShading,
@@ -65,6 +66,7 @@ export function terrainMaterial({
 }: {
   atlas: TerrainAtlas | null
   fluidFrames: Vector4[]
+  leafWind?: Vector2
   faded: boolean
   blended: boolean
   caveShading: boolean
@@ -75,6 +77,13 @@ export function terrainMaterial({
   material.transparent = faded || blended
   material.opacity = faded ? 0.1 : 1
   material.depthWrite = !material.transparent
+  const flags = attribute('terrainFlags', 'float')
+  if (leafWind) {
+    const wind = uniform(leafWind)
+    const wave = wind.x.mul(1.6).add(positionGeometry.dot(vec3(0.64, 0.45, 0.52)))
+    const sway = vec3(wave.sin(), 0, wave.add(0.9).sin().mul(0.6)).mul(wind.y)
+    material.positionNode = positionGeometry.add(select(flags.greaterThanEqual(2), sway, vec3(0)))
+  }
 
   const color = varying(attribute('color', 'vec4'))
   const tile = varying(attribute('blockTile', 'float')).add(0.5).floor()
@@ -123,7 +132,7 @@ export function terrainMaterial({
   if (shadows) {
     material.shadowSide = BackSide
     material.castShadowNode = Fn(() => {
-      varying(attribute('shadowCaster', 'float'))
+      varying(flags).mod(2)
         .lessThan(0.5)
         .or(shadowAlpha.lessThan(0.5))
         .discard()

@@ -164,6 +164,7 @@ async function checkTextureAtlas() {
       'block/copper_lantern':strip('#c68457','#335599'),
       'entity/chest/normal':solid(140,95,40),
       'entity/chest/trapped_left':solid(170,75,40),
+      'entity/bed/red':solid(177,32,29),
       'blocks/redstone_torch_off':solid(70,40,20),
       'block/short_grass':solid(184,183,184),
       'blocks/tallgrass':solid(255,0,0)
@@ -205,7 +206,8 @@ async function checkTextureAtlas() {
         grass:pixel('short_grass'),
         lantern:pixel('lantern',16,24), soulLantern:pixel('soul_lantern',16,24),
         copperLantern:pixel('copper_lantern',16,24),
-        chest:pixel('entity/chest/normal'), trapped:pixel('entity/chest/trapped_left'),
+         chest:pixel('entity/chest/normal'), trapped:pixel('entity/chest/trapped_left'),
+         bed:pixel('entity/bed/red'),
         chestFace:pixel('entity/chest/normal/latch/2/1'),
         leafCutout:atlas.transparentTiles.has(leafTile)&&!atlas.blendedTiles.has(leafTile),
         sideOpaque:!atlas.transparentTiles.has(sideTile)&&!atlas.blendedTiles.has(sideTile),
@@ -235,6 +237,7 @@ async function checkTextureAtlas() {
   assert.deepEqual(result.copperLantern, [198, 132, 87, 255], 'Copper lantern strips also load')
   assert.deepEqual(result.chest, [140, 95, 40, 255], 'Chest entity textures enter the atlas')
   assert.deepEqual(result.trapped, [170, 75, 40, 255], 'Double chest variants enter the atlas')
+  assert.deepEqual(result.bed, [177, 32, 29, 255], 'Bed entity textures enter the atlas')
   assert.deepEqual(result.chestFace, [140, 95, 40, 255], 'The separate latch tile preserves skin texels')
   assert.equal(result.leafCutout, true)
   assert.equal(result.sideOpaque, true)
@@ -448,6 +451,21 @@ try {
       leavesOverSky,
       'Untextured leaves reveal the block behind them'
     )
+    await navigate('/tests/resource-pack-alpha.html?mode=colors&wind')
+    await wait('window.terrainAlpha?.ready()')
+    const colors = await evaluate(`new Promise((resolve) => {
+      const start = performance.now()
+      const moving = new Set(), stationary = new Set()
+      function sample() {
+        moving.add(String(terrainAlpha.sample(1.515)))
+        stationary.add(String(terrainAlpha.sample(0.25)))
+        if (performance.now() - start < 4200) requestAnimationFrame(sample)
+        else resolve({ moving: moving.size, stationary: stationary.size })
+      }
+      requestAnimationFrame(sample)
+    })`)
+    assert.ok(colors.moving > 1, 'The leaf silhouette moves when wind is enabled')
+    assert.equal(colors.stationary, 1, 'Wind does not move neighboring blocks')
   }
   await navigate()
   await openSettings()

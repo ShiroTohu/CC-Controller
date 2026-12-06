@@ -11,7 +11,7 @@ import {
 } from '../../frontend/src/renderer/src/lib/viewportAppearance.ts'
 
 test('viewport appearance restores valid personal preferences and defaults malformed values', () => {
-  const stored = { mode: 'skybox', timeSource: 'fixed', fixedTime: '23:59', showFps: true, useWebGPU: true }
+  const stored = { mode: 'skybox', timeSource: 'fixed', fixedTime: '23:59', showFps: true, useWebGPU: true, animateLeaves: true }
   const defaults = {
     mode: 'textures',
     timeSource: 'live',
@@ -19,6 +19,7 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     skyColors: defaultSkyColors,
     lightingEffects: defaultLightingEffects,
     animateFluids: true,
+    animateLeaves: false,
     underwaterTint: true,
     showFps: false,
     animateMiningHatches: true,

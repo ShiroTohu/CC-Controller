@@ -33,6 +33,7 @@ export interface ViewportAppearanceSettings {
   skyColors: SkyColors
   lightingEffects: LightingEffects
   animateFluids: boolean
+  animateLeaves: boolean
   underwaterTint: boolean
   showFps: boolean
   animateMiningHatches: boolean
@@ -47,6 +48,7 @@ const defaults: ViewportAppearanceSettings = {
   skyColors: defaultSkyColors,
   lightingEffects: defaultLightingEffects,
   animateFluids: true,
+  animateLeaves: false,
   underwaterTint: true,
   showFps: false,
   animateMiningHatches: true,
@@ -96,6 +98,7 @@ export function parseViewportAppearance(raw: string | null): ViewportAppearanceS
       skyColors,
       lightingEffects,
       animateFluids: value?.animateFluids !== false,
+      animateLeaves: value?.animateLeaves === true,
       underwaterTint: value?.underwaterTint !== false,
       showFps: value?.showFps === true,
       animateMiningHatches: value?.animateMiningHatches !== false,
