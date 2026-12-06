@@ -138,7 +138,7 @@ radius if needed to scan without spending fuel. If a free sweep is unavailable,
 including during cooldown, the turtle inspects its neighbors and keeps exploring
 within the planner's movement fuel budget. Explicit Search scans can spend fuel
 above the known return reserve. With Auto refuel enabled, an explicit scan can
-use coal or charcoal from inventory if the requested radius needs more fuel.
+use coal, charcoal, or coal blocks from inventory if the requested radius needs more fuel.
 
 The planner keeps compact coverage from recent scans in the current run; it
 discards that coverage on a GPS correction or when starting a new run.

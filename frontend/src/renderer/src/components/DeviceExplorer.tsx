@@ -154,7 +154,7 @@ function SelectedDeviceDiagnostics({
               ? 'This turtle has unlimited fuel.'
               : online && computer.auto_refuel === undefined
                 ? 'Update this turtle’s controller to enable auto refuel.'
-                : 'Uses coal or charcoal from this turtle’s inventory.'}
+                : 'Uses coal, charcoal, or coal blocks from this turtle’s inventory.'}
           </small>
           {refuelRequest.error && <p role="alert">{refuelRequest.error}</p>}
         </div>

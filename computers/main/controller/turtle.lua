@@ -20,6 +20,7 @@ positioning.on_correction(network.position_corrected)
 report_gps(positioning.setup(ender_location))
 local moves_since_gps = 0
 local mining = false
+local last_refuel_failure
 
 local original = {}
 for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight",
@@ -84,6 +85,9 @@ return { position = positioning, logger = logger, network = network,
     refuel = function(minimum)
         local filled, failure = fuel.fill(minimum)
         if filled then network.position_changed() end
-        if failure then logger.warning("Auto refuel failed: " .. tostring(failure)) end
+        if failure and failure ~= last_refuel_failure then
+            logger.warning("Auto refuel failed: " .. tostring(failure))
+        end
+        last_refuel_failure = failure
     end,
     set_mining = function(active) mining = active end }
