@@ -8,7 +8,7 @@ local function copy(value)
 end
 local function simulation(options)
     options = options or {}
-    local current = {x=0,y=63,z=0,direction="north"}
+    local current = {x=0,y=63,z=0,direction=options.direction or "north"}
     local now, moves, turns, calls, scans, suppressed, connected = 0, 0, 0, {}, {}, false, true
     local directions = {"north","east","south","west"}
     local offsets = {north={0,0,-1},east={1,0,0},south={0,0,1},west={-1,0,0}}
@@ -22,6 +22,11 @@ local function simulation(options)
     end
     for _, name in ipairs({"inspect","inspectUp","inspectDown"}) do
         bot[name] = function()
+            if options.world then
+                local d = name == "inspect" and offsets[current.direction] or {0,name == "inspectUp" and 1 or -1,0}
+                local block = options.world[(current.x+d[1])..","..(current.y+d[2])..","..(current.z+d[3])]
+                return block ~= nil, block or "No block to inspect"
+            end
             if options.solid and name == "inspect" then return true,{name="minecraft:oak_log"} end
             if options.stateful and name == "inspectDown" and current.x == 0 then
                 return true, {name="minecraft:oak_slab", state={type="top",waterlogged=false}}
@@ -46,7 +51,7 @@ local function simulation(options)
     end
     bot.dig = function() error("must never dig") end
     local services = { turtle=bot, position={get=function() return copy(current) end},
-        config={planner={request_timeout=15,retries=3}},
+        config={planner={request_timeout=15,retries=3,geo_radius=options.geo_radius}},
         epoch=function() return now end, sleep=function(seconds) now = now + seconds*1000 end,
         logger={info=function() end,warning=function() end},
         store={load=function() return options.legacy end} }
@@ -59,6 +64,9 @@ local function simulation(options)
         end,
         exploration=function(request)
             calls[#calls + 1] = copy(request)
+            if options.outage or (options.outage_after_move and moves > 0) then
+                return nil, {message="Exploration server unavailable: Connection refused"}
+            end
             if options.cancel_wait and request.op == "start" then
                 return nil,{status=429,retry_after=2}
             end
@@ -75,6 +83,7 @@ local function simulation(options)
             local kind = request.op == "step" and "move" or "survey"
             if options.stop_before_move and kind == "move" then options.stopping = true end
             local target = {x=current.x + 1,y=63,z=0}
+            if options.target then target = options.target(copy(current),moves) end
             if options.invalid then kind="lua" end
             if options.nonadjacent then target.x=10 end
             reply.command={id=request.sequence,kind=kind,expected=copy(current),target=target,
@@ -140,7 +149,119 @@ assert(stairs.x == 1 and stairs.z == -1 and stairs.direction == "west" and stair
 assert(verifying.calls[3].pose.direction == "east" and verifying.turns() == 3)
 assert(not verifying.scans[1].rows[1].state and #verifying.scans[1].rows == 3,
     "Distant scan rows stay unverified; nearby inspection does not alter the scan")
+
+local observation = require("controller/block_observation")
+for _, name in ipairs({
+    "wheat", "oak_button", "stone_button", "wooden_button", "torch", "wall_torch",
+    "soul_wall_torch", "redstone_torch", "redstone_torch_on", "redstone_torch_off",
+    "unlit_redstone_torch", "oak_slab", "stone_stairs", "wooden_pressure_plate",
+    "lever", "carrots", "potatoes", "beetroots", "nether_wart", "double_plant",
+    "tallgrass", "tall_grass", "sunflower", "redstone_lamp_on", "daylight_detector_inverted",
+}) do assert(observation.scan_candidate("minecraft:"..name), name.." needs nearby verification") end
+assert(not observation.scan_candidate("minecraft:stone") and not observation.scan_candidate(nil))
+local world = {
+    ["0,62,0"]={name="minecraft:wheat",state={age=3}},
+    ["0,64,0"]={name="minecraft:stone_button",state={face="ceiling",facing="south",powered=true}},
+    ["0,63,-1"]={name="minecraft:redstone_torch_off",state={facing="east",lit=false}},
+    ["0,63,1"]={name="minecraft:wall_torch",state={facing="north"}},
+    ["-1,63,0"]={name="minecraft:wooden_button",state={face="wall",facing="west",powered=false}},
+    ["1,63,-1"]={name="minecraft:oak_pressure_plate",state={powered=true}},
+    ["1,64,0"]={name="minecraft:wheat",state={age=7}},
+    ["1,62,0"]={name="minecraft:oak_button",state={face="floor",facing="east",powered=false}},
+    ["2,64,1"]={name="minecraft:wheat",state={age=7}}, -- Not adjacent: never inspect remotely.
+}
+for _, scanner_present in ipairs({false,true}) do
+    for _, heading in ipairs({"north","east","south","west"}) do
+        peripheral = scanner_present and {
+            getType=function(side) return side == "left" and "geoScanner" end,
+            wrap=function() return {
+                cost=function() return 0 end,
+                scan=function()
+                    local rows={{x=0,y=0,z=0,name="computercraft:turtle_advanced"}}
+                    for key, block in pairs(world) do
+                        local x,y,z=key:match("([^,]+),([^,]+),([^,]+)")
+                        rows[#rows+1]={x=tonumber(x),y=tonumber(y)-63,z=tonumber(z),name=block.name}
+                    end
+                    return rows
+                end,
+            } end,
+        } or nil
+        local checked = simulation({world=world,direction=heading,geo_fuel=0,geo_route=true})
+        executor.run(function() return false end, checked.services)
+        assert(checked.moves() == 1 and checked.calls[2].pose.direction == heading
+            and checked.calls[3].pose.direction == "east", "Restore the incoming heading without leaving the route")
+        local found = {}
+        for _, request in ipairs(checked.calls) do
+            for _, row in ipairs(request.result and request.result.observations or {}) do
+                local key=row.x..","..row.y..","..row.z
+                assert(key ~= "2,64,1", "Distant crops must not acquire invented state")
+                local expected=world[key]
+                if expected then
+                    found[key]=true
+                    for field,value in pairs(expected.state) do assert(row.state[field] == value) end
+                    assert(row.direction == expected.state.facing)
+                end
+            end
+        end
+        for key in pairs(world) do if key ~= "2,64,1" then assert(found[key], key.." was not verified") end end
+    end
+end
+-- Tiny scans, unavailable refreshes and incomplete replacements cannot justify
+-- skipping neighbors outside the last trustworthy cube (including its corners).
+for _, refresh in ipairs({"missing","incomplete","cooldown"}) do
+    local scans = 0
+    peripheral = {
+        getType=function(side) return side == "left" and "geoScanner" end,
+        wrap=function() return {
+            cost=function() return 0 end,
+            scan=function()
+                scans=scans+1
+                if scans > 1 and refresh ~= "incomplete" then return nil, refresh == "cooldown" and "cooldown" or "missing" end
+                return scans > 1 and {{x=0,y=-1,z=0,name="minecraft:stone"}}
+                    or {{x=0,y=0,z=0,name="computercraft:turtle_advanced"}}
+            end,
+        } end,
+    }
+    local edges=simulation({geo_fuel=0,geo_route=true,geo_radius=1,moves_needed=5})
+    executor.run(function() return false end,edges.services)
+    assert(not edges.calls[2].result.observations, "No redundant stone turns inside a complete scan")
+    for index=3,#edges.calls do
+        assert(#edges.calls[index].result.observations == 6, "Out-of-coverage steps need the bounded six-neighbor survey")
+    end
+    assert(edges.moves() == 5, "Scan refresh failures do not alter route movement")
+end
+local corner_scans=0
+peripheral={
+    getType=function(side) return side=="left" and "geoScanner" end,
+    wrap=function() return {cost=function() return 0 end,scan=function()
+        corner_scans=corner_scans+1
+        if corner_scans>1 then return nil,"Scanner unavailable" end
+        return {{x=0,y=0,z=0,name="computercraft:turtle_advanced"}}
+    end} end,
+}
+local corner=simulation({
+    geo_fuel=0,geo_route=true,geo_radius=4,moves_needed=8,
+    world={["5,63,4"]={name="minecraft:wheat",state={age=5}}},
+    target=function(current,moves)
+        return {x=current.x+(moves%2==0 and 1 or 0),y=63,z=current.z+(moves%2==1 and 1 or 0)}
+    end,
+})
+executor.run(function() return false end,corner.services)
+local corner_wheat
+for _,row in ipairs(corner.calls[#corner.calls].result.observations) do
+    if row.x==5 and row.z==4 then corner_wheat=row end
+end
+assert(corner.moves()==8 and corner_wheat.state.age==5 and corner.calls[#corner.calls].pose.direction=="south",
+    "Discover an unscanned crop beside a route corner and restore the route heading after refresh failure")
 peripheral = nil
+local outage = simulation({outage=true})
+executor.run(function() return false end,outage.services)
+assert(outage.moves() == 0 and not outage.suppressed(), "A full API outage must pause without moving")
+local interrupted = simulation({outage_after_move=true,moves_needed=2})
+executor.run(function() return false end,interrupted.services)
+assert(interrupted.moves() == 1 and interrupted.calls[#interrupted.calls].op == "pause"
+    and interrupted.calls[#interrupted.calls].result.command_id == 1,
+    "An outage after movement preserves the pending result and never executes a second step")
 local invalid = simulation({invalid=true})
 executor.run(function() return false end,invalid.services)
 assert(invalid.moves() == 0 and invalid.calls[#invalid.calls].op == "pause")

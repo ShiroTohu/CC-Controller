@@ -34,14 +34,14 @@ function executor.run(stopping, services, set_home)
     if not scope then logger.warning("Enroll the turtle before server exploration"); return end
     local run
     local sequence, last, pending, executed = 0, nil, nil, -1
-    local scan, geo_routing, geo_candidates
+    local scan, geo_coverage, geo_candidates
     local last_reason
     local function begin_run()
         run_counter = run_counter + 1
         run = tostring(os.getComputerID()) .. ":" .. tostring(epoch()) .. ":" .. run_counter
         sequence, last, pending, executed = 0, nil, nil, -1
         scan = geoscanner.new(settings.geo_radius)
-        geo_routing = false
+        geo_coverage = nil
         geo_candidates = {}
     end
     local function alive() return not stopping() and network.connected() and network.identity() == scope end
@@ -159,21 +159,32 @@ function executor.run(stopping, services, set_home)
             -- A translation can cost one fuel and add one step to the route home.
             local spent = command.kind == "move" and moved and 2 or 0
             local budget = math.max(0, command.geo_fuel - spent)
-            local cooldown
-            snapshot, cooldown = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
+            local cooldown, failure
+            snapshot, cooldown, failure = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
+            if failure then geo_coverage = nil end
             if not snapshot and command.geo_route and command.kind == "survey"
                 and cooldown and cooldown <= 5000 and wait(cooldown / 1000) and alive() then
-                snapshot = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
+                snapshot, cooldown, failure = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
+                if failure then geo_coverage = nil end
             end
         end
         if command.geo_route and snapshot and snapshot.occupied then
-            geo_routing = true
+            geo_coverage = { center = snapshot.center, radius = snapshot.radius }
             geo_candidates = {}
             for _, row in ipairs(snapshot.rows) do
                 if observation.scan_candidate(row.name) then geo_candidates[cell_key(row.x, row.y, row.z)] = true end
             end
         end
-        if command.geo_route and geo_routing and ((snapshot and snapshot.occupied) or command.kind == "move") then
+        local covered = geo_coverage ~= nil
+        if covered then
+            local current, center, radius = pose.get(), geo_coverage.center, geo_coverage.radius
+            -- All six neighbors must still be in the known scan cube. At edges,
+            -- corners or after an unavailable/incomplete scan, survey normally.
+            covered = math.abs(current.x - center.x) < radius
+                and math.abs(current.y - center.y) < radius and math.abs(current.z - center.z) < radius
+        end
+        if snapshot and not snapshot.occupied then covered = false; geo_coverage = nil end
+        if command.geo_route and covered then
             -- Inspect nearby stateful candidates without leaving the assigned route.
             local scanned, rows = survey(geo_candidates, obstruction)
             return moved and scanned, rows, false, snapshot

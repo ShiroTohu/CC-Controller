@@ -36,13 +36,30 @@ local stateful = {
     lever = true, observer = true, dispenser = true, dropper = true, piston = true,
     hopper = true, bed = true, candle = true, lantern = true, torch = true,
     coral = true, head = true, skull = true, portal = true, repeater = true,
-    comparator = true, sensor = true, wire = true, bulb = true,
+    comparator = true, sensor = true, wire = true, bulb = true, banner = true,
+    hook = true, lamp = true,
+}
+
+local dynamic = {
+    wheat = true, carrots = true, potatoes = true, beetroots = true, beetroot = true,
+    nether_wart = true, cocoa = true, sweet_berry_bush = true,
+    grass = true, short_grass = true, tall_grass = true, tallgrass = true,
+    double_plant = true, sunflower = true, lilac = true, rose_bush = true, peony = true,
+    large_fern = true, small_dripleaf = true, pitcher_crop = true, pitcher_plant = true,
+    torchflower_crop = true, bamboo = true, cactus = true, sugar_cane = true, reeds = true,
+    snow = true, snow_layer = true, vine = true, glow_lichen = true, sea_pickle = true,
+    redstone_torch_on = true, redstone_torch_off = true,
+    redstone_lamp_on = true, redstone_lamp_off = true,
+    daylight_detector = true, daylight_detector_inverted = true, tripwire = true,
+    piston_extension = true,
 }
 
 -- The scanner cannot distinguish state variants. Use the block ID to decide
 -- which nearby cells are worth inspecting during a scanner-guided route.
 function observation.scan_candidate(name)
-    return stateful[name:match("([a-z0-9]+)$")] == true
+    if type(name) ~= "string" then return false end
+    local id = name:match("^[^:]+:(.+)$") or name
+    return dynamic[id] == true or stateful[id:match("([a-z0-9]+)$")] == true
 end
 
 return observation

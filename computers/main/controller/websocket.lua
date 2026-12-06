@@ -34,32 +34,56 @@ function network.set_server_exploration(active)
     if active then observations, observation_count = {}, 0 end
 end
 
+local function diagnostic(value)
+    local message = tostring(value):gsub("[%c]", " ")
+    if credentials and credentials.credential then
+        local secret = credentials.credential:gsub("([^%w])", "%%%1")
+        message = message:gsub(secret, "<redacted>")
+    end
+    return message:sub(1, 180)
+end
+
 local function planner_request(request, suffix)
     if not network.has_credentials() then return nil, { status = 401, message = "Enrollment required" } end
-    local ok, response, _, failure = pcall(http.post, {
+    local ok, response, connection_error, failure = pcall(http.post, {
         url = config.server_url:gsub("/$", "") .. "/api/v1/device/exploration" .. suffix,
         body = textutils.serializeJSON(request),
         headers = { ["Content-Type"] = "application/json", Authorization = "Bearer " .. credentials.credential },
         timeout = (config.planner or {}).request_timeout or 15,
     })
-    if not ok then return nil, { message = "Cannot contact exploration server" } end
+    if not ok then return nil, { message = "Cannot contact exploration server: " .. diagnostic(response) } end
     response = response or failure
-    if not response then return nil, { message = "Exploration server unavailable" } end
-    local status = response.getResponseCode()
-    local headers = response.getResponseHeaders and response.getResponseHeaders() or {}
-    local raw = response.readAll(); response.close()
-    if #raw > 16384 then return nil, { message = "Oversized planner response" } end
+    if not response then return nil, { message = "Exploration server unavailable: " .. diagnostic(connection_error or "No response") } end
+    local status, headers, raw
+    local readable, read_error = pcall(function()
+        status = response.getResponseCode()
+        headers = response.getResponseHeaders and response.getResponseHeaders() or {}
+        raw = response.readAll()
+    end)
+    pcall(response.close)
+    if not readable then
+        return nil, { status = status, message = "Cannot read exploration server response: " .. diagnostic(read_error) }
+    end
+    if type(raw) ~= "string" and type(raw) ~= "table" then
+        return nil, { status = status, message = "Invalid acknowledgement (empty response)" }
+    end
+    if #raw > 16384 then return nil, { status = status, message = "Oversized planner response" } end
     local decoded, value = pcall(textutils.unserializeJSON, raw)
     if status == 200 and decoded and type(value) == "table" then return value end
     if status == 401 then network.enrollment_required = true; network.close() end
-    local message = decoded and type(value) == "table" and ((value.error and value.error.message) or value.detail)
-    return nil, { status = status, message = type(message) == "string" and message or "Planner rejected the request",
+    local message = decoded and type(value) == "table"
+        and ((type(value.error) == "table" and value.error.message) or value.detail)
+    return nil, { status = status, message = type(message) == "string" and diagnostic(message)
+            or (status == 200 and "Invalid acknowledgement" or "Server rejected the request"),
         retry_after = math.max(1, math.min(3600, tonumber(headers["Retry-After"] or headers["retry-after"]) or 2)) }
 end
 
 function network.exploration(request)
     local response, failure = planner_request(request, "")
-    if response and request.op == "start" and geo_scan and geo_scan.run ~= request.run then geo_scan = nil end
+    if response and request.op == "start" and geo_scan and geo_scan.run ~= request.run then
+        geo_scan = nil
+        logger.info("Geo Scanner upload cancelled: new exploration run; previous planner progress is retained")
+    end
     return response, failure
 end
 
@@ -86,7 +110,10 @@ local function upload_geoscans()
                     run = scan.run, center = scan.center, radius = scan.radius, observations = batch,
                 }, "/scan")
                 if failure and failure.status == 429 and scan.scope == network.identity() then
-                    geo_retry_at = os.epoch("utc") + failure.retry_after * 1000
+                    local retry_after = math.max(1, math.min(3600, tonumber(failure.retry_after) or 2))
+                    geo_retry_at = os.epoch("utc") + retry_after * 1000
+                    logger.info("Geo Scanner upload waiting: HTTP 429; retry in " .. retry_after
+                        .. "s (background details only, not a planner pause)")
                 end
                 -- Movement, a pose correction or re-enrollment can replace the snapshot during the RPC.
                 if geo_scan == scan then
@@ -97,11 +124,24 @@ local function upload_geoscans()
                         if scan.next > #scan.rows then geo_scan = nil end
                     elseif not failure or failure.status ~= 429 then
                         scan.failures = scan.failures + 1
-                        if (failure and failure.status and failure.status < 500) or scan.failures >= 3 then
-                            logger.warning("Geo Scanner upload stopped: " .. (failure and failure.message or "Invalid acknowledgement"))
+                        local status = failure and failure.status or (response and 200)
+                        local reason = (status and "HTTP " .. status .. ": " or "")
+                            .. (failure and failure.message or "Invalid acknowledgement (expected an accepted row count)")
+                        local rejected = status and status >= 300 and status < 500
+                        local superseded = status == 409 and failure.message
+                            and (failure.message:find("no longer belongs to this exploration run", 1, true)
+                                or failure.message:find("superseded", 1, true))
+                        if superseded then
+                            logger.info("Geo Scanner upload cancelled: " .. reason .. " (superseded/new run; not a planner pause)")
+                            geo_scan = nil
+                        elseif rejected or scan.failures >= 3 then
+                            logger.warning("Geo Scanner upload stopped: " .. reason
+                                .. "; background details only, committed planner coverage is unchanged")
                             geo_scan = nil
                         else
                             geo_retry_at = os.epoch("utc") + 2000
+                            logger.info("Geo Scanner upload retry " .. scan.failures .. "/3: " .. reason
+                                .. "; waiting 2s (background details only)")
                         end
                     end
                 end
