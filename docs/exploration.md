@@ -134,8 +134,11 @@ destination immediately before moving.
 The turtle scans at the start and again after moving at least the last scan radius
 (at least four blocks) away from its previous scan center. The default radius
 cap is 16, the standard Advanced Peripherals maximum; the turtle uses a smaller
-radius if the scanner or fuel budget requires it. The planner reserves fuel for
-the known route home.
+radius if needed to scan without spending fuel. If a free sweep is unavailable,
+including during cooldown, the turtle inspects its neighbors and keeps exploring
+within the planner's movement fuel budget. Explicit Search scans can spend fuel
+above the known return reserve. With Auto refuel enabled, an explicit scan can
+use coal or charcoal from inventory if the requested radius needs more fuel.
 
 The planner keeps compact coverage from recent scans in the current run; it
 discards that coverage on a GPS correction or when starting a new run.
@@ -179,7 +182,7 @@ inventory slot are restored. Already stored map observations are not moved.
 
 Vanilla-height coordinates (Y −64…319), Minecraft world-border bounds,
 loaded/ticking chunks, and a working connection still apply. There is no chunk
-loader, automatic refueling, or guarantee of recovery through cave-ins/liquid flows.
+loader or guarantee of recovery through cave-ins/liquid flows.
 
 Automated tests cover server A* tree detours and caves, a finite simulated expedition
 returning home, shared/private map boundaries, bounded caches/searches, fuel return,

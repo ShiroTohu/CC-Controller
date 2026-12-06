@@ -81,8 +81,8 @@ for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight"
 end
 
 return { position = positioning, logger = logger, network = network,
-    refuel = function()
-        local filled, failure = fuel.fill()
+    refuel = function(minimum)
+        local filled, failure = fuel.fill(minimum)
         if filled then network.position_changed() end
         if failure then logger.warning("Auto refuel failed: " .. tostring(failure)) end
     end,

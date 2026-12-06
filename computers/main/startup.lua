@@ -91,6 +91,7 @@ local stationary_scan = require("controller/stationary_scan").new({
     now = function() return os.epoch("utc") end,
     pose = controller.position.get,
     fuel = function() return turtle.getFuelLevel() end,
+    refuel = controller.refuel,
 }, (require("controller/config").planner or {}).geo_radius)
 network.set_stationary_scan_handler(function(command)
     if not launch("stationary_scan", network.connection_token()) then

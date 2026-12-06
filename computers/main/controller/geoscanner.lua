@@ -20,14 +20,19 @@ local function operation(scanner)
         scanner.getOperationCooldown and function() return scanner.getOperationCooldown("scanBlocks") end
 end
 
+local function cost_at(estimate, radius)
+    if type(estimate) ~= "function" then return nil end
+    local ok, cost = pcall(estimate, radius)
+    if ok and type(cost) == "number" and cost >= 0 and cost < math.huge then return cost end
+end
+
 local function radius_for(estimate, cap, fuel, budget, minimum)
     if type(estimate) ~= "function" then return fuel == "unlimited" and cap or nil end
     local low, high, best = minimum, cap, nil
     while low <= high do
         local radius = math.floor((low + high) / 2)
-        local ok, cost = pcall(estimate, radius)
-        if ok and type(cost) == "number" and cost >= 0
-            and (fuel == "unlimited" or cost <= budget) then
+        local cost = cost_at(estimate, radius)
+        if cost and (fuel == "unlimited" or cost <= budget) then
             best, low = radius, radius + 1
         else
             high = radius - 1
@@ -44,7 +49,7 @@ function geoscanner.new(configured_radius, stationary)
     local cap = math.max(1, math.min(maximum_radius, math.floor(tonumber(configured_radius) or maximum_radius)))
     local last, next_attempt = nil, 0
     local cooling_until = 0
-    return function(origin, fuel, budget, now, minimum, guard)
+    return function(origin, fuel, budget, now, minimum, guard, fund)
         minimum = minimum or 1
         if not stationary and last and math.max(math.abs(origin.x - last.x), math.abs(origin.y - last.y),
             math.abs(origin.z - last.z)) < math.max(4, last.radius) then return nil end
@@ -66,15 +71,26 @@ function geoscanner.new(configured_radius, stationary)
             end
         end
         local radius = radius_for(estimate, cap, fuel, budget, minimum)
+        if not radius and fund and fuel ~= "unlimited" then
+            local cost = cost_at(estimate, minimum)
+            if cost and cost > 0 then
+                local stopped = guard and guard()
+                if stopped then return nil, nil, stopped end
+                fuel, budget = fund(cost)
+                radius = radius_for(estimate, cap, fuel, budget, minimum)
+            end
+        end
         if not radius then return nil, nil, "fuel" end
         local stopped = guard and guard()
         if stopped then return nil, nil, stopped end
         local scanned, blocks, reason = pcall(scan, radius)
         if not scanned or type(blocks) ~= "table" then
-            if tostring(reason or blocks):lower():find("cooldown", 1, true) then
+            local message = tostring(reason or blocks):lower()
+            if message:find("cooldown", 1, true) then
                 cooling_until = next_attempt
                 return nil, next_attempt - now
             end
+            if message:find("not enough fuel", 1, true) then return nil, nil, "fuel" end
             return nil, nil, "error"
         end
 

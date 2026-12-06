@@ -167,4 +167,57 @@ assert(result.status == "ok" and result.radius == 16 and #result.observations ==
 assert(result.observations[1].x == -30000000 and result.observations[1].y == -64)
 assert(result.observations[2].z == 30000000 and result.observations[2].x == -29999968)
 
+-- Exercise the same fuel module wired into the stationary action worker.
+local coal, selected, auto_refuel = 3, 5, true
+settings = { get = function() return auto_refuel end }
+turtle.getFuelLevel = function() return fuel end
+turtle.getFuelLimit = function() return 30 end
+turtle.getItemDetail = function(slot)
+    if slot == 16 and coal > 0 then return { name = "minecraft:coal", count = coal } end
+end
+turtle.getSelectedSlot = function() return selected end
+turtle.select = function(slot) selected = slot end
+turtle.refuel = function(count)
+    assert(selected == 16 and count == 1)
+    coal = coal - count
+    fuel = math.min(fuel + 80 * count, turtle.getFuelLimit())
+    return true
+end
+services.refuel = require("controller/refuel").fill
+local funded_scan = stationary.new(services, 4)
+install(false)
+fuel, cooldown, scan_rows = 23, 2000, nil
+local paid_scan = command()
+paid_scan.min_radius = 3
+assert(funded_scan(paid_scan, alive).status == "cooldown" and coal == 3)
+now = now + 2000
+cooldown = 0
+paid_scan = command()
+paid_scan.min_radius = 3
+result = funded_scan(paid_scan, alive)
+assert(result.status == "ok" and result.radius >= 3 and fuel >= paid_scan.fuel_reserve)
+assert(coal == 2 and selected == 5, "Refuel from slot 16 without leaving the inventory selection changed")
+assert(funded_scan(paid_scan, alive) == result and coal == 2)
+
+now = now + 2000
+fuel, auto_refuel = 23, false
+assert(funded_scan(command(), alive).status == "fuel" and coal == 2)
+now = now + 2000
+auto_refuel = true
+local no_route = command()
+no_route.fuel_reserve = nil
+assert(funded_scan(no_route, alive).status == "fuel" and coal == 2, "A top-up cannot authorize an unknown return route")
+now = now + 2000
+local over_limit = command()
+over_limit.fuel_reserve = 29
+assert(funded_scan(over_limit, alive).status == "fuel" and coal == 2, "Do not burn coal for a scan the tank cannot fund")
+now = now + 2000
+on_cost = function() pose.direction = "west" end
+assert(funded_scan(command(), alive).status == "stale" and coal == 2, "Recheck pose before consuming any coal")
+now = now + 2000
+on_cost = nil
+fuel = 30
+scanner.scanBlocks = function() return nil, "Not enough fuel for operation" end
+assert(funded_scan(command(), alive).status == "fuel" and coal == 2, "Propagate a native fuel rejection")
+
 print("Lua stationary scan passed: exact mask, legacy samples, fuel, cooldown, replay, expiry and pose")

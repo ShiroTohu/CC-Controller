@@ -81,7 +81,9 @@ function stationary.new(services, radius)
             return finish(rejection("fuel"))
         end
         local reserve = command.fuel_reserve
-        local budget = type(fuel) == "number" and type(reserve) == "number" and math.max(0, fuel - reserve) or 0
+        local function budget_for(level)
+            return type(level) == "number" and type(reserve) == "number" and math.max(0, level - reserve) or 0
+        end
         if type(command.min_radius) ~= "number" or command.min_radius < 1 or command.min_radius > max_radius
             or type(command.max_rows) ~= "number" or command.max_rows < 1 or command.max_rows > 64
             or type(command.selection) ~= "table" or type(command.selection.ore_types) ~= "table" then
@@ -89,7 +91,15 @@ function stationary.new(services, radius)
         end
         local contains = membership(command.selection)
         if not contains then return finish(rejection("error")) end
-        local snapshot, wait, failure = scan(command.expected, fuel, budget, now, command.min_radius, check)
+        local fund
+        if services.refuel and type(reserve) == "number" then
+            fund = function(cost)
+                services.refuel(reserve + cost)
+                local level = services.fuel()
+                return level, budget_for(level)
+            end
+        end
+        local snapshot, wait, failure = scan(command.expected, fuel, budget_for(fuel), now, command.min_radius, check, fund)
         stopped = check()
         if stopped then return finish(rejection(stopped)) end
         if not snapshot then

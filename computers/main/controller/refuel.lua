@@ -22,10 +22,15 @@ function refuel.configure(enabled)
     return "error"
 end
 
-local function room()
+local function room(minimum)
     if not refuel.enabled() then return 0 end
     local fuel, limit = turtle.getFuelLevel(), turtle.getFuelLimit()
     if type(fuel) ~= "number" or type(limit) ~= "number" or limit <= fuel then return 0 end
+    if minimum then
+        -- A requested operation can justify using a partial piece near the cap.
+        if minimum > limit or minimum <= fuel then return 0 end
+        return math.ceil((minimum - fuel) / coal_moves)
+    end
     -- Use a full piece's worth of room, except at zero on a server whose
     -- configured fuel limit is smaller than a single piece of coal.
     return math.max(fuel == 0 and 1 or 0, math.floor((limit - fuel) / coal_moves))
@@ -41,13 +46,13 @@ function refuel.ready()
 end
 
 -- Call only from the action worker, at a point where it owns the selected slot.
-function refuel.fill()
-    if room() == 0 then return false end
+function refuel.fill(minimum)
+    if room(minimum) == 0 then return false end
     local original = turtle.getSelectedSlot()
     local changed = false
     local ok, failure = pcall(function()
         for slot = 1, 16 do
-            local amount = room()
+            local amount = room(minimum)
             if amount == 0 then break end
             local item = turtle.getItemDetail(slot)
             if item and coal[item.name] then

@@ -57,6 +57,11 @@ local changed, error_message = refuel.fill()
 assert(not changed and error_message:find("Runtime refuel failure") and slot == 13)
 fail, limit = false, 40
 assert(refuel.fill() and fuel == 40, "A tiny configured fuel tank can still refuel from empty")
+fuel, limit = 131, 200
+items[16] = {name = "minecraft:charcoal", count = 2}
+assert(not refuel.fill() and not refuel.fill(201) and items[16].count == 2)
+assert(refuel.fill(180) and fuel == 200 and items[16].count == 1 and slot == 13,
+    "A scan can request a specific affordable fuel level even with less than 80 units of room")
 fuel = "unlimited"
 assert(not refuel.ready() and not refuel.fill())
 print("Auto refuel defaults on, consumes only coal and charcoal, restores the slot, and persists opt-out")
