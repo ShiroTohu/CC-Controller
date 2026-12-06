@@ -40,8 +40,9 @@ Each known block remains in the map even when its geometry is completely hidden.
 Telemetry is still batched at up to 10 Hz. A changed chunk and its six immediate
 occupied neighbor chunks are invalidated; unchanged chunks reuse their geometry.
 Neighbor invalidation handles additions, removals, newly exposed faces, and chunk
-boundaries. Replaced geometry is disposed; all terrain chunks share one material.
-Initial snapshots still require building the visible dataset's chunk meshes.
+boundaries. Until a replacement is ready, the previous compatible mesh stays
+visible. Replaced geometry is disposed. The browser builds meshes for loaded
+sections, including sections that are outside the current camera view.
 
 Merged rectangles do **not** turn multiple blocks into one selectable object. Hover
 picking transforms the hit into mesh-local coordinates, moves just inside the hit
@@ -64,17 +65,14 @@ Neither counter alone measures GPU time or guarantees the absence of UI stalls.
 
 ## Current assumptions and limits
 
-The current map visualization treats every non-air block as an **opaque, full-size,
-color-only voxel**, including blocks whose in-game shapes/transparency differ.
-This preserves the existing visual model; it is not Minecraft's block-model renderer.
-Future transparent materials, textures, per-face lighting, or partial blocks require
-an explicit occlusion/merge policy. Block names are currently the material boundary;
-orientation does not change the existing color-only appearance.
+The viewport uses custom models for supported partial blocks, cutout and blended
+materials, optional texture packs, and light sampling. It does not render every
+Minecraft model or render rule. Non-cube faces and faces with differing textures,
+lighting, or other render properties cannot always be merged.
 
-Meshing reduces geometry and draw work, but initial snapshots, CPU meshing, live
-state processing, hover queries, and statistics still have costs. It does not limit
-the total map loaded by the browser or prove the cause of every intermittent freeze.
-If stalls persist, capture a browser Performance profile during the actual stall.
+Meshing reduces geometry and draw work, but it does not limit browser map
+retention. See [viewport loading and memory](frontend-performance.md) for current
+retention, measured load times, and the plan for a bounded cache.
 
 ## Verification
 
