@@ -514,6 +514,7 @@ function Map({
   onAccount,
   accountOpen,
   controlUserId,
+  organisationId,
   accountUsername,
   onLogout,
   onRestoreWorld,
@@ -533,6 +534,7 @@ function Map({
   onAccount: () => void
   accountOpen: boolean
   controlUserId: number
+  organisationId: number
   accountUsername?: string
   onLogout?: () => void
   onRestoreWorld?: (worldId: number, dimension: string) => Promise<void> | void
@@ -557,7 +559,10 @@ function Map({
   const renderedTurtles = useMemo(() => new globalThis.Map<number, Vector3>(), [worldId, dimension])
   const [selectedBlockTypes, setSelectedBlockTypes] = useState<string[]>([])
   const [terrainSection, setTerrainSection] = useState<Section | null>(null)
-  const world = useWorldStream(worldId, dimension, terrainSection)
+  const terrainCacheScope = JSON.stringify([
+    controllerOrigin(), organisationId, controlUserId, worldId, dimension
+  ])
+  const world = useWorldStream(worldId, dimension, terrainSection, terrainCacheScope)
   const blockScope = `${controlUserId}:${worldId}:${dimension}:${world.visibilityEpoch}`
   const [blockSelection, setBlockSelection] = useState<{
     scope: string

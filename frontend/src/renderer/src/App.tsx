@@ -207,6 +207,7 @@ function App(): React.JSX.Element {
           onAccount={() => setSettings((open) => !open)}
           accountOpen={settings}
           controlUserId={user.id}
+          organisationId={user.organisation.id}
           accountUsername={user.username}
           onLogout={logout}
           onRestoreWorld={restoreWorld}

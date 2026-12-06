@@ -1,5 +1,6 @@
 // Frontend-only test. Start Vite on 15173 and Chromium debugging on 19222.
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { WebSocket } = require('ws')
@@ -101,8 +102,8 @@ try {
     let longestLoadingFrame = 0
     function check() {
       const meshes = window.testScene?.children.filter(object => object.userData.terrainChunk) ?? []
-      const near = meshes.find(object => object.userData.blocks[0].x < 16)
-      const far = meshes.find(object => object.userData.blocks[0].x >= 320)
+      const near = meshes.find(object => object.userData.blocks.values().next().value.x < 16)
+      const far = meshes.find(object => object.userData.blocks.values().next().value.x >= 320)
       if (!nearby && near && window.releaseDistantChunk) {
         nearby = near.geometry
         nearbyCells = window.testBlockIndex.chunks.get('0,3,0')
@@ -146,7 +147,7 @@ try {
   await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...moved, button: 'left', clickCount: 1 })
   const movedWhileLoading = await evaluate(`new Promise(resolve => requestAnimationFrame(() => resolve(
     window.testCamera.position.distanceTo(window.cameraBeforeDistantChunk) > 1 &&
-    !window.testScene.children.some(o => o.userData.terrainChunk && o.userData.blocks[0].x >= 320)
+    !window.testScene.children.some(o => o.userData.terrainChunk && o.userData.blocks.values().next().value.x >= 320)
   )))`)
   assert.ok(movedWhileLoading, 'Orbit controls must respond before the pending distant terrain appears')
   const versioned = await loading
@@ -155,9 +156,9 @@ try {
     `Terrain must build off-thread while the viewport keeps drawing: ${JSON.stringify(versioned)}`
   )
 
-  const nearby = `window.testScene.children.find(o => o.userData.terrainChunk && o.userData.blocks[0].x < 16)`
+  const nearby = `window.testScene.children.find(o => o.userData.terrainChunk && o.userData.blocks.values().next().value.x < 16)`
   const loadedMaterial = `window.testBlockIndex.chunks.get('0,3,0').values().next().value.name`
-  const meshMaterial = `${nearby}?.userData.blocks[0].name`
+  const meshMaterial = `${nearby}?.userData.blocks.values().next().value.name`
   const wait = (condition) => evaluate(`new Promise((resolve, reject) => {
     const deadline = performance.now() + 10000
     function check() {
@@ -177,6 +178,28 @@ try {
   await wait(`window.releaseNearMesh && ${meshMaterial} === 'gold_block'`)
   await evaluate(`window.holdNearMesh = false; window.releaseNearMesh()`)
   await wait(`${meshMaterial} === 'emerald_block'`)
+
+  const url = `${web}/tests/live-map.html?versioned&cache=${randomUUID()}`
+  const terrainMeshes = `window.testScene?.children.filter(object => object.userData.terrainChunk).length`
+  const reopen = async () => {
+    await command('Page.navigate', { url })
+    await wait('window.releaseDistantChunk && window.testBlockIndex?.chunks.has("0,3,0")')
+    await evaluate('window.releaseDistantChunk()')
+    await wait(`${terrainMeshes} === 2`)
+    return await evaluate('window.testBodyRequests')
+  }
+  const coldRequests = await reopen()
+  assert.deepEqual(coldRequests, [0, 20])
+  await evaluate(`new Promise((resolve, reject) => {
+    const deadline = performance.now() + 5000
+    async function check() {
+      if (await window.checkStoredTerrain()) return resolve(true)
+      if (performance.now() > deadline) return reject(new Error('Terrain was not persisted'))
+      requestAnimationFrame(check)
+    }
+    check()
+  })`)
+  assert.deepEqual(await reopen(), [], 'Both sections render after reopening without body downloads')
 
   assert.deepEqual(errors, [])
   console.log('Live map browser stress passed:', JSON.stringify({ ...result, loading: versioned }))

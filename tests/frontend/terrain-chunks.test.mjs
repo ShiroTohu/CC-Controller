@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
 import { terrainChunks } from '../../frontend/src/renderer/src/lib/terrainChunks.ts'
-import { materializeBlocks } from '../../frontend/src/renderer/src/lib/blockStore.ts'
+import { materializeBlocks, observedNeighbor } from '../../frontend/src/renderer/src/lib/blockStore.ts'
 
 globalThis.document ??= { cookie: '' }
 
@@ -10,7 +10,7 @@ const section = (x) => ({ x, y: 4, z: 0, revision: 'shared:1' })
 const backgroundSections = Array.from({ length: 40 }, (_, index) => section(index + 10))
 const cursor = '49,4,0'
 
-function setup(t, fetchTerrain, observers) {
+function setup(t, fetchTerrain, observers, cache) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 0 })
   const requests = []
   t.mock.method(globalThis, 'fetch', (input, init) => {
@@ -26,11 +26,15 @@ function setup(t, fetchTerrain, observers) {
     return Promise.resolve(fetchTerrain(request))
   })
   const publications = []
-  const loader = terrainChunks('world_id=1', (blocks) => publications.push(materializeBlocks(blocks)), observers)
+  const snapshots = []
+  const loader = terrainChunks('world_id=1', (blocks) => {
+    publications.push(materializeBlocks(blocks))
+    snapshots.push(blocks)
+  }, observers, cache)
   t.after(() => loader.clear())
   const socket = { readyState: WebSocket.OPEN, send() {} }
   loader.watch(null, socket)
-  return { loader, socket, requests, publications }
+  return { loader, socket, requests, publications, snapshots }
 }
 
 async function advance(t, intervals) {
@@ -176,4 +180,78 @@ test('an auth reset starts fresh discovery even if the old body has not returned
   await advance(t, [])
   assert.deepEqual(publications, [[]])
   assert.deepEqual(stages, ['loading', 'discovering', 'ready'])
+})
+
+test('warm discovery reuses matching packed sections and only requests changed bodies', async (t) => {
+  const stored = new Map()
+  const cache = {
+    async read(keys) { return keys.map((key) => stored.get(key)) },
+    async write(sections) {
+      for (const [key, value] of sections) stored.set(key, structuredClone(value))
+    }
+  }
+  let stamp = '12'.repeat(16)
+  const first = section(0)
+  let second = section(1)
+  const stone = { x: 0, y: 64, z: 0, name: 'minecraft:oak_stairs', direction: null,
+    state: { facing: 'north' }, manual_state: { facing: 'east' } }
+  const { loader, socket, requests, snapshots } = setup(t, ({ lane, chunks }) => {
+    const current = [first, second]
+    return Response.json({
+      cache_epoch: stamp,
+      chunks: lane === 'index' ? current : chunks.map(({ x }) => ({
+        ...current[x],
+        blocks: x === 0 ? [stone] : [],
+        air: [1]
+      })),
+      next: null
+    })
+  }, undefined, cache)
+  await advance(t, [250])
+  assert.equal(stored.size, 2)
+
+  loader.clear()
+  second = { ...second, revision: 'shared:2' }
+  requests.length = 0
+  loader.watch(null, socket)
+  await advance(t, [250])
+  assert.deepEqual(requests.map(({ lane, chunks }) => [lane, chunks?.map(({ x }) => x)]), [
+    ['index', undefined], ['body', [1]]
+  ])
+  const warm = snapshots.at(-1)
+  assert.deepEqual(materializeBlocks(warm), [stone])
+  assert.equal(observedNeighbor(warm, { ...stone, x: 1 }), null)
+  assert.equal(observedNeighbor(warm, { ...stone, x: 2 }), undefined)
+  assert.equal(stored.get('1,4,0').revision, 'shared:2')
+
+  loader.clear()
+  stamp = '34'.repeat(16)
+  requests.length = 0
+  loader.watch(null, socket)
+  await advance(t, [250])
+  assert.deepEqual(requests.find(({ lane }) => lane === 'body').chunks.map(({ x }) => x), [0, 1])
+})
+
+test('a cache result cannot republish terrain after authorization is cleared', async (t) => {
+  const stamp = '12'.repeat(16)
+  const entered = Promise.withResolvers()
+  const held = Promise.withResolvers()
+  const { loader, publications } = setup(t, () =>
+    Response.json({ chunks: [section(0)], next: null, cache_epoch: stamp }), undefined, {
+    read() {
+      entered.resolve()
+      return held.promise
+    }
+  })
+  await advance(t, [250])
+  await entered.promise
+  loader.clear()
+  held.resolve([{
+    epoch: stamp,
+    revision: 'shared:1',
+    data: Uint16Array.of(0, 0),
+    palette: [{ name: 'minecraft:stone', direction: null }]
+  }])
+  await advance(t, [])
+  assert.deepEqual(publications, [[]])
 })

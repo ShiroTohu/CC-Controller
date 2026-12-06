@@ -131,9 +131,9 @@ export class PackedAir {
   readonly data: Uint16Array
   readonly size: number
 
-  constructor(cells: ReadonlySet<number>) {
-    this.data = Uint16Array.from([...cells].sort((a, b) => a - b))
-    this.size = cells.size
+  constructor(cells: ReadonlySet<number> | Uint16Array) {
+    this.data = cells instanceof Uint16Array ? cells : Uint16Array.from([...cells].sort((a, b) => a - b))
+    this.size = this.data.length
   }
 
   has(cell: number): boolean {

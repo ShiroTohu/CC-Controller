@@ -124,7 +124,7 @@ export class BlockEdits {
   private chunks?: Map<string, Cells>
   private edited = new Map<string, Map<number, BlockData>>()
   private replaced = new Set<string>()
-  private airUpdates = new Map<string, Set<number>>()
+  private airUpdates = new Map<string, Set<number> | PackedAir>()
   private size: number
   private finished = false
   private base: BlockIndex
@@ -202,12 +202,23 @@ export class BlockEdits {
     }
     if (unchanged) return
 
+    this.replaceCells(id, cells.size ? PackedSection.from(id, cells) : undefined, previous)
+  }
+  /** Adopt an already packed section from a validated local cache entry. */
+  restoreChunk(id: string, cells?: PackedSection, air?: PackedAir): void {
+    if (this.finished) throw new Error('Block transaction already committed')
+    const previous = (this.chunks ?? this.base.chunks).get(id)
+    if (air?.size || this.airUpdates.has(id) || this.base.air.has(id))
+      this.airUpdates.set(id, air ?? new Set())
+    if (cells?.size || previous?.size) this.replaceCells(id, cells, previous)
+  }
+  private replaceCells(id: string, cells: PackedSection | undefined, previous?: Cells): void {
     this.chunks ||= new Map(this.base.chunks)
-    if (cells.size) this.chunks.set(id, PackedSection.from(id, cells))
+    if (cells?.size) this.chunks.set(id, cells)
     else this.chunks.delete(id)
     this.edited.delete(id)
     this.replaced.add(id)
-    this.size += cells.size - (previous?.size ?? 0)
+    this.size += (cells?.size ?? 0) - (previous?.size ?? 0)
   }
   delete(point: Point) {
     if (this.finished) throw new Error('Block transaction already committed')
@@ -227,7 +238,7 @@ export class BlockEdits {
     let edited = this.airUpdates.get(id)
     const existing = edited ?? this.base.air.get(id)
     if ((existing?.has(cell) ?? false) === known) return
-    if (!edited) this.airUpdates.set(id, (edited = new Set(existing)))
+    if (!(edited instanceof Set)) this.airUpdates.set(id, (edited = new Set(existing)))
     if (known) edited.add(cell)
     else edited.delete(cell)
   }
@@ -237,7 +248,7 @@ export class BlockEdits {
     if (!this.chunks && !this.airUpdates.size) return this.base
     const knownAir = this.airUpdates.size ? new Map(this.base.air) : undefined
     for (const [id, cells] of this.airUpdates) {
-      if (cells.size) knownAir?.set(id, new PackedAir(cells))
+      if (cells.size) knownAir?.set(id, cells instanceof PackedAir ? cells : new PackedAir(cells))
       else knownAir?.delete(id)
     }
     return {

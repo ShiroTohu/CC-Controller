@@ -7,13 +7,15 @@ import { terrainChunks } from '../lib/terrainChunks'
 import type { Section, TerrainDiscovery } from '../lib/terrainChunks'
 import { blockIndex } from '../lib/blockStore'
 import type { BlockIndex, BlockSource } from '../lib/blockStore'
+import { browserTerrainCache } from '../lib/terrainCache'
 
 export type StreamStatus = 'connecting' | 'syncing' | 'live' | 'reconnecting'
 
 export function useWorldStream(
   worldId: number,
   dimension: string,
-  section: Section | null = null
+  section: Section | null = null,
+  cacheScope?: string
 ): Omit<WorldState, 'blocks'> & {
   blocks: BlockSource
   status: StreamStatus
@@ -72,7 +74,8 @@ export function useWorldStream(
         authorizationLost(status) {
           invalidateAuthorization?.(status === 401 ? 4401 : 4003)
         }
-      }
+      },
+      cacheScope && typeof indexedDB !== 'undefined' ? browserTerrainCache(cacheScope) : undefined
     )
     refresh.current = {
       worldId,
@@ -215,7 +218,7 @@ export function useWorldStream(
       if (retry) clearTimeout(retry)
       socket?.close()
     }
-  }, [worldId, dimension])
+  }, [worldId, dimension, cacheScope])
 
   return {
     ...world,

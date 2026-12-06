@@ -16,10 +16,19 @@
       import { ViewportStatisticsSampler } from '../src/components/ViewportStatistics'
       import { useWorldStream } from '../src/hooks/useWorldStream'
       import { blockIndex } from '../src/lib/blockStore'
+      import { browserTerrainCache } from '../src/lib/terrainCache'
       import '../src/assets/app.css'
 
       const h = React.createElement
-      const versioned = new URLSearchParams(location.search).has('versioned')
+      const params = new URLSearchParams(location.search)
+      const versioned = params.has('versioned')
+      const cacheScope = params.get('cache')
+      const stamp = cacheScope ? { cache_epoch: 'ba'.repeat(16) } : {}
+      if (cacheScope) {
+        window.testBodyRequests = []
+        window.checkStoredTerrain = async () =>
+          (await browserTerrainCache(cacheScope).read(['0,3,0', '20,3,0'])).every(Boolean)
+      }
       const center = { x: 0, y: 3, z: 0 }
       window.testMeshedChunks = []
       const BrowserWorker = window.Worker
@@ -89,14 +98,16 @@
             await new Promise((resolve) => {
               window.releaseDistantChunk = resolve
             })
-            return Response.json({ chunks: [distant], next: null })
+            return Response.json({ chunks: [distant], next: null, ...stamp })
           }
           if (path.endsWith('/blocks/chunks')) {
             const { chunks } = JSON.parse(init.body)
+            window.testBodyRequests?.push(...chunks.map(({ x }) => x))
             if (chunks.some((request) => request.x === 20)) {
               await new Promise((resolve) => setTimeout(resolve, 500))
             }
             return Response.json({
+              ...stamp,
               chunks: sections.filter((section) =>
                 chunks.some(
                   (request) =>
@@ -136,6 +147,7 @@
             message: 'terrain',
             data: {
               generation,
+              ...stamp,
               chunks: chunks.map((section) => ({
                 ...section,
                 revision:
@@ -161,7 +173,7 @@
         return null
       }
       function Fixture() {
-        const world = useWorldStream(1, 'minecraft:overworld', versioned ? center : null)
+        const world = useWorldStream(1, 'minecraft:overworld', versioned ? center : null, cacheScope)
         if (versioned) window.testBlockIndex = blockIndex(world.blocks)
         const tooltip = React.useRef(null)
         const [stats, setStats] = React.useState({ blocks: 0 })
