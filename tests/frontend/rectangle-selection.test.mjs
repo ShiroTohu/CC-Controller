@@ -4,7 +4,7 @@ import test from 'node:test'
 import { mergeRectangleSelection, rectangleDeviceIds, selectionRectangle } from '../../frontend/src/renderer/src/lib/rectangleSelection.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const { PerspectiveCamera, OrthographicCamera } = require('three')
+const { PerspectiveCamera, OrthographicCamera, WebGPUCoordinateSystem } = require('three')
 const bounds = {left:100, top:50, width:800, height:600}
 const all = {left:100, top:50, right:900, bottom:650}
 const row = (id,x,y,z,type='turtle') => ({id,x,y,z,type})
@@ -24,6 +24,12 @@ test('perspective rectangles select only rendered turtle centres inside the view
 test('orthographic selection matches visible parallel-projection depth, including behind the eye', () => {
   const camera = new OrthographicCamera(-10,10,10,-10,-100,100)
   assert.deepEqual(rectangleDeviceIds([row(1,0,0,50),row(2,0,0,-50),row(3,0,0,150),row(4,20,0,-5)],camera,bounds,all),[1,2])
+})
+test('WebGPU rectangle selection excludes turtle centers in front of the near plane', () => {
+  const camera = new PerspectiveCamera(60, 4 / 3, 2, 100)
+  camera.coordinateSystem = WebGPUCoordinateSystem
+  camera.updateProjectionMatrix()
+  assert.deepEqual(rectangleDeviceIds([row(1, 0, 0, -1.5), row(2, 0, 0, -2.5)], camera, bounds, all), [2])
 })
 test('ordinary rectangles replace selection while Shift adds, deduplicates, and preserves empty drags', () => {
   const current=[1,7]

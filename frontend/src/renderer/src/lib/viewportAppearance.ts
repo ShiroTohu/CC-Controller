@@ -36,6 +36,7 @@ export interface ViewportAppearanceSettings {
   underwaterTint: boolean
   showFps: boolean
   animateMiningHatches: boolean
+  useWebGPU: boolean
 }
 
 const DEFAULT_TIME = '12:00'
@@ -48,7 +49,8 @@ const defaults: ViewportAppearanceSettings = {
   animateFluids: true,
   underwaterTint: true,
   showFps: false,
-  animateMiningHatches: true
+  animateMiningHatches: true,
+  useWebGPU: false
 }
 
 export function isViewportMode(value: unknown): value is ViewportMode {
@@ -96,7 +98,8 @@ export function parseViewportAppearance(raw: string | null): ViewportAppearanceS
       animateFluids: value?.animateFluids !== false,
       underwaterTint: value?.underwaterTint !== false,
       showFps: value?.showFps === true,
-      animateMiningHatches: value?.animateMiningHatches !== false
+      animateMiningHatches: value?.animateMiningHatches !== false,
+      useWebGPU: value?.useWebGPU === true
     }
   } catch {
     return defaults

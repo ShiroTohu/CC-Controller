@@ -1,4 +1,13 @@
-import { Box3, Matrix4, Plane, Raycaster, Vector2, Vector3, Vector4 } from 'three'
+import {
+  Box3,
+  Matrix4,
+  Plane,
+  Raycaster,
+  Vector2,
+  Vector3,
+  Vector4,
+  WebGPUCoordinateSystem
+} from 'three'
 import type { Camera, Mesh, Object3D, Ray } from 'three'
 import { setCameraRay } from './cameraRay.ts'
 import { MINE_AXES, validMinePoint } from './mineSelection.ts'
@@ -54,11 +63,17 @@ export function createMiningProjection(
   { width, height }: ViewportSize
 ): MiningProjection {
   camera.updateMatrixWorld()
+  const webGPU = camera.coordinateSystem === WebGPUCoordinateSystem
   const matrix = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
   const raycaster = new Raycaster()
   const ndc = new Vector2()
   return {
-    clip: (point: Vector3) => new Vector4(point.x, point.y, point.z, 1).applyMatrix4(matrix),
+    clip: (point: Vector3) => {
+      const clip = new Vector4(point.x, point.y, point.z, 1).applyMatrix4(matrix)
+      // The clipping helpers below use the symmetric WebGL clip volume.
+      if (webGPU) clip.z = 2 * clip.z - clip.w
+      return clip
+    },
     screen: (point: Vector4) => ({
       x: ((point.x / point.w + 1) * width) / 2,
       y: ((1 - point.y / point.w) * height) / 2,

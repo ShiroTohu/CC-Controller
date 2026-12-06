@@ -1,8 +1,11 @@
-import { useMemo } from 'react'
+/* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
+import { useEffect, useMemo } from 'react'
+import { useThree } from '@react-three/fiber'
 import { Color, DoubleSide } from 'three'
 import { AXIS_COLORS } from '../lib/compass'
 import { useThemeColors } from '../hooks/useTheme'
 import { TERRAIN_CHUNK_SIZE } from '../lib/terrainMeshing'
+import { selectWebGPUMaterials } from '../lib/viewportRenderer'
 
 export const SEA_LEVEL = 63
 export const CHUNK_SIZE = TERRAIN_CHUNK_SIZE
@@ -87,6 +90,7 @@ const fragmentShader = /* glsl */ `
 
 export function WorldGrid(): React.JSX.Element {
   const { grid, gridSection } = useThemeColors()
+  const webGPU = useThree(selectWebGPUMaterials)
   const uniforms = useMemo(
     () => ({
       cellSize: { value: CHUNK_SIZE },
@@ -100,20 +104,38 @@ export function WorldGrid(): React.JSX.Element {
     }),
     [grid, gridSection]
   )
+  const material = useMemo(
+    () =>
+      webGPU?.gridMaterial(
+        uniforms.cellSize.value,
+        uniforms.sectionSize.value,
+        uniforms.fadeDistance.value,
+        uniforms.cellColor.value,
+        uniforms.sectionColor.value,
+        uniforms.xAxisColor.value,
+        uniforms.zAxisColor.value
+      ),
+    [webGPU, uniforms]
+  )
+  useEffect(() => () => material?.dispose(), [material])
 
   return (
     // Integer-centered blocks have chunk edges at 16n - 0.5 on X and Z.
     <mesh position={[-0.5, SEA_LEVEL, -0.5]} frustumCulled={false}>
       <planeGeometry args={[2, 2]} />
-      <shaderMaterial
-        vertexShader={vertexShader}
-        fragmentShader={fragmentShader}
-        uniforms={uniforms}
-        transparent
-        depthWrite={false}
-        side={DoubleSide}
-        toneMapped={false}
-      />
+      {material ? (
+        <primitive attach="material" object={material} />
+      ) : (
+        <shaderMaterial
+          vertexShader={vertexShader}
+          fragmentShader={fragmentShader}
+          uniforms={uniforms}
+          transparent
+          depthWrite={false}
+          side={DoubleSide}
+          toneMapped={false}
+        />
+      )}
     </mesh>
   )
 }

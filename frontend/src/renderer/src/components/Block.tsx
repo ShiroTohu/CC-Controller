@@ -1,3 +1,4 @@
+/* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
 import { memo, useMemo, useRef, useEffect, useLayoutEffect, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import {
@@ -13,6 +14,7 @@ import {
   Vector4
 } from 'three'
 import type { OrbitControls } from 'three-stdlib'
+import type { MeshStandardNodeMaterial } from 'three/webgpu'
 import { BlockData } from './BlockData'
 import { terrainChunks } from '../lib/terrainMeshing'
 import type { TerrainChunk } from '../lib/terrainMeshing'
@@ -27,6 +29,7 @@ import type { BlockLightRegion } from '../lib/terrainBlockLight'
 import { TerrainMesher } from '../lib/terrainMesher'
 import { blockColor } from '../lib/terrainMeshData'
 import type { TerrainMeshData } from '../lib/terrainMeshData'
+import { selectWebGPUMaterials } from '../lib/viewportRenderer'
 
 // Single block component with instanced rendering support
 const Block = memo(function Block({ name, x, y, z }: BlockData): React.JSX.Element {
@@ -144,6 +147,7 @@ const TerrainLayer = memo(function TerrainLayer({
   const atlas = textured ? activeAtlas : null
   const caveShading = Boolean(skylight)
   const blockLighting = Boolean(blockLight)
+  const webGPU = useThree(selectWebGPUMaterials)
   const fluidFrames = useMemo(
     () => atlas?.fluidAnimations.map(({ tile }) => new Vector4(tile, tile, tile, 0)) ?? [],
     [atlas]
@@ -153,6 +157,11 @@ const TerrainLayer = memo(function TerrainLayer({
       updateFluidFrames(atlas, fluidFrames, animateFluids ? clock.elapsedTime * 20 : 0)
   })
   const materials = useMemo(() => {
+    if (webGPU) {
+      const options = { atlas, fluidFrames, faded, caveShading, blockLighting, shadows }
+      const solid = webGPU.terrainMaterial({ ...options, blended: false })
+      return faded ? [solid] : [solid, webGPU.terrainMaterial({ ...options, blended: true })]
+    }
     const solid = new MeshStandardMaterial({
       vertexColors: true,
       transparent: faded,
@@ -168,14 +177,14 @@ const TerrainLayer = memo(function TerrainLayer({
     if (atlas || caveShading || blockLighting)
       configureTerrainMaterial(blended, atlas, fluidFrames, caveShading, blockLighting)
     return [solid, blended]
-  }, [atlas, caveShading, blockLighting, faded, fluidFrames])
+  }, [webGPU, atlas, caveShading, blockLighting, faded, fluidFrames, shadows])
   useEffect(() => () => materials.forEach((material) => material.dispose()), [materials])
   const shadowMaterial = useMemo(() => {
-    if (!shadows) return undefined
+    if (!shadows || webGPU) return undefined
     const material = new MeshDepthMaterial({ depthPacking: RGBADepthPacking })
     configureTerrainMaterial(material, atlas, [])
     return material
-  }, [atlas, shadows])
+  }, [atlas, shadows, webGPU])
   useEffect(() => () => shadowMaterial?.dispose(), [shadowMaterial])
   const blockGroups = useMemo(() => {
     const groups = terrainChunks(blocks, previous.current)
@@ -197,6 +206,8 @@ const TerrainLayer = memo(function TerrainLayer({
           skylight={skylight?.forChunk(key)}
           blockLight={blockLight?.forChunk(key)}
           blockLighting={blockLighting}
+          webGPU={Boolean(webGPU)}
+          shadows={shadows}
           shadowMaterial={shadowMaterial}
         />
       ))}
@@ -213,16 +224,20 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
   skylight,
   blockLight,
   blockLighting,
+  webGPU,
+  shadows,
   shadowMaterial
 }: {
   mesher: TerrainMesher
   chunk: TerrainChunk
-  materials: MeshStandardMaterial[]
+  materials: (MeshStandardMaterial | MeshStandardNodeMaterial)[]
   atlas: TerrainAtlas | null
   faded: boolean
   skylight?: SkylightRegion
   blockLight?: BlockLightRegion
   blockLighting: boolean
+  webGPU: boolean
+  shadows: boolean
   shadowMaterial?: MeshDepthMaterial
 }) {
   const shaded = Boolean(skylight)
@@ -258,22 +273,31 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
       result.addGroup(mesh.blendedIndexStart, mesh.indices.length - mesh.blendedIndexStart, 1)
     }
     result.setAttribute('color', new BufferAttribute(mesh.colors, 4))
-    result.setAttribute('shadowCaster', new BufferAttribute(mesh.shadowCasters, 1))
-    if (mesh.light) result.setAttribute('skylight', new BufferAttribute(mesh.light, 1, true))
-    if (blockLighting)
+    const lightAttribute = (light: Uint8Array): BufferAttribute =>
+      webGPU
+        ? new BufferAttribute(
+            Float32Array.from(light, (value) => value / 255),
+            1
+          )
+        : new BufferAttribute(light, 1, true)
+    // Three r181's WebGPU backend does not support normalized scalar byte attributes.
+    result.setAttribute(
+      'shadowCaster',
+      new BufferAttribute(webGPU ? Float32Array.from(mesh.shadowCasters) : mesh.shadowCasters, 1)
+    )
+    if (mesh.light) result.setAttribute('skylight', lightAttribute(mesh.light))
+    if (blockLighting) {
       result.setAttribute(
         'blockLight',
-        new BufferAttribute(
-          (hasBlockLight ? mesh.blockLight : undefined) ??
-            new Uint8Array(mesh.positions.length / 3),
-          1,
-          true
+        lightAttribute(
+          (hasBlockLight ? mesh.blockLight : undefined) ?? new Uint8Array(mesh.positions.length / 3)
         )
       )
+    }
     result.boundingBox = new Box3(new Vector3(...mesh.min), new Vector3(...mesh.max))
     result.boundingSphere = new Sphere(new Vector3(...mesh.center), mesh.radius)
     return result
-  }, [mesh, atlas, hasBlockLight, blockLighting])
+  }, [mesh, atlas, hasBlockLight, blockLighting, webGPU])
   useEffect(() => () => geometry?.dispose(), [geometry])
   const blocks = displayed?.blocks
   const userData = useMemo(() => {
@@ -304,8 +328,8 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
       geometry={geometry}
       material={materials.length > 1 ? materials : materials[0]}
       customDepthMaterial={shadowMaterial}
-      castShadow={Boolean(shadowMaterial)}
-      receiveShadow={Boolean(shadowMaterial)}
+      castShadow={shadows}
+      receiveShadow={shadows}
       userData={userData}
       dispose={null}
     />

@@ -79,14 +79,24 @@ export function WorldSettings({
         <strong>World settings</strong>
       </header>
       {viewport && (
-        <label className="world-fps-setting">
-          <input
-            type="checkbox"
-            checked={viewport.settings.showFps}
-            onChange={(event) => viewport.update({ showFps: event.currentTarget.checked })}
-          />
-          Show FPS counter
-        </label>
+        <>
+          <label className="world-fps-setting">
+            <input
+              type="checkbox"
+              checked={viewport.settings.useWebGPU}
+              onChange={(event) => viewport.update({ useWebGPU: event.currentTarget.checked })}
+            />
+            Use WebGPU (experimental)
+          </label>
+          <label className="world-fps-setting">
+            <input
+              type="checkbox"
+              checked={viewport.settings.showFps}
+              onChange={(event) => viewport.update({ showFps: event.currentTarget.checked })}
+            />
+            Show FPS counter
+          </label>
+        </>
       )}
       <h3>Background color</h3>
       <label className="world-theme-color">

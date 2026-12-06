@@ -13,7 +13,8 @@ export function countViewportGeometry(scene: Object3D, camera: Camera): Viewport
   scene.updateMatrixWorld()
   camera.updateMatrixWorld()
   const frustum = new Frustum().setFromProjectionMatrix(
-    new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    camera.coordinateSystem
   )
   const bounds = new Box3()
   const instance = new Matrix4()

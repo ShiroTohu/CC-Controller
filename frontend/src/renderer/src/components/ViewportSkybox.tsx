@@ -1,8 +1,18 @@
+/* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
 import { useEffect, useLayoutEffect, useMemo } from 'react'
 import { useThree } from '@react-three/fiber'
-import { BackSide, BufferAttribute, BufferGeometry, Color, Vector3 } from 'three'
+import {
+  BackSide,
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  Vector3
+} from 'three'
 import { useResourcePackAtlas } from '../hooks/useResourcePacks'
 import { defaultSkyTextures } from '../lib/skyTextures'
+import { selectWebGPUMaterials } from '../lib/viewportRenderer'
 
 const skyProjection = /* glsl */ `
   vec4 projectSky(vec3 direction) {
@@ -109,6 +119,15 @@ function SquareStars({
   celestialSprites: boolean
 }): React.JSX.Element {
   const pixelRatio = useThree((state) => state.viewport.dpr)
+  const webGPU = useThree(selectWebGPUMaterials)
+  const stars = useMemo(() => webGPU?.starsMaterial(), [webGPU])
+  useLayoutEffect(() => {
+    if (!stars) return
+    stars.moonDirection.value.copy(sunDirection).negate()
+    stars.starlight.value = starlight
+    stars.sprites.value = celestialSprites
+  }, [stars, sunDirection, starlight, celestialSprites])
+  useEffect(() => () => stars?.material.dispose(), [stars])
   const geometry = useMemo(() => {
     const count = 850
     const positions = new Float32Array(count * 3)
@@ -126,10 +145,25 @@ function SquareStars({
       positions.set([radius * Math.cos(azimuth), height, radius * Math.sin(azimuth)], i * 3)
       brightness[i] = random()
     }
+    if (webGPU) {
+      const quads = new InstancedBufferGeometry()
+      quads.instanceCount = count
+      return quads
+        .setAttribute(
+          'position',
+          new BufferAttribute(
+            new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]),
+            3
+          )
+        )
+        .setIndex([0, 1, 2, 0, 2, 3])
+        .setAttribute('starDirection', new InstancedBufferAttribute(positions, 3))
+        .setAttribute('brightness', new InstancedBufferAttribute(brightness, 1))
+    }
     return new BufferGeometry()
       .setAttribute('position', new BufferAttribute(positions, 3))
       .setAttribute('brightness', new BufferAttribute(brightness, 1))
-  }, [])
+  }, [webGPU])
   useEffect(() => () => geometry.dispose(), [geometry])
   const uniforms = useMemo(
     () => ({
@@ -140,6 +174,19 @@ function SquareStars({
     }),
     [sunDirection, starlight, pixelRatio, celestialSprites]
   )
+  if (stars) {
+    return (
+      <mesh
+        name="Viewport stars"
+        geometry={geometry}
+        material={stars.material}
+        frustumCulled={false}
+        renderOrder={-9}
+        raycast={() => {}}
+        dispose={null}
+      />
+    )
+  }
   return (
     <points
       name="Viewport stars"
@@ -186,6 +233,9 @@ export function ViewportSkybox({
   )
   const sun = atlas?.sky.sun ?? defaults.sun
   const moon = atlas?.sky.moon ?? defaults.moon
+  const webGPU = useThree(selectWebGPUMaterials)
+  const sky = useMemo(() => webGPU?.skyMaterial(sun, moon), [webGPU, sun, moon])
+  useEffect(() => () => sky?.material.dispose(), [sky])
   const uniforms = useMemo(
     () => ({
       horizon: { value: new Color() },
@@ -207,21 +257,32 @@ export function ViewportSkybox({
     uniforms.celestialSprites.value = celestialSprites
     uniforms.sunTexture.value = sun
     uniforms.moonTexture.value = moon
-  }, [uniforms, horizon, zenith, sunDirection, glow, celestialSprites, sun, moon])
+    if (sky) {
+      sky.horizon.value.copy(horizon)
+      sky.zenith.value.copy(zenith)
+      sky.sunDirection.value.copy(sunDirection)
+      sky.glow.value = glow
+      sky.sprites.value = celestialSprites
+    }
+  }, [uniforms, sky, horizon, zenith, sunDirection, glow, celestialSprites, sun, moon])
 
   return (
     <>
       <mesh name="Viewport skybox" frustumCulled={false} renderOrder={-10} raycast={() => {}}>
         <boxGeometry args={[2, 2, 2]} />
-        <shaderMaterial
-          side={BackSide}
-          depthTest={false}
-          depthWrite={false}
-          toneMapped={false}
-          vertexShader={skyVertexShader}
-          fragmentShader={skyFragmentShader}
-          uniforms={uniforms}
-        />
+        {sky ? (
+          <primitive attach="material" object={sky.material} />
+        ) : (
+          <shaderMaterial
+            side={BackSide}
+            depthTest={false}
+            depthWrite={false}
+            toneMapped={false}
+            vertexShader={skyVertexShader}
+            fragmentShader={skyFragmentShader}
+            uniforms={uniforms}
+          />
+        )}
       </mesh>
       {starlight > 0 && (
         <SquareStars

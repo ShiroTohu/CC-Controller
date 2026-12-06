@@ -8,6 +8,7 @@ import type { MinePoint } from '../lib/mineSelection'
 import { miningMaskLines, viewportAxes } from '../lib/miningViewport'
 import type { ViewportMeshSurface, ViewportRun } from '../lib/miningViewport'
 import type { MiningAxisGuide } from './useMiningViewportGestures'
+import { selectWebGPUMaterials } from '../lib/viewportRenderer'
 
 export const MINING_OVERLAY_COLOR = '#ff525f'
 const previewColor = '#ffb780'
@@ -112,12 +113,18 @@ function HatchedFill({
 }): React.JSX.Element {
   const geometry = usePositions(buffer)
   const dpr = useThree((state) => state.viewport.dpr)
+  const webGPU = useThree(selectWebGPUMaterials)
   const animate = useContext(ViewportAppearanceContext)?.settings.animateMiningHatches !== false
   const uniforms = useMemo(
     () => ({ ink: { value: new Color(color) }, dpr: { value: dpr }, phase: { value: 0 } }),
     [color, dpr]
   )
   const reduceMotion = useRef(false)
+  const hatch = useMemo(
+    () => webGPU?.hatchMaterial(new Color(color), doubleSided),
+    [webGPU, color, doubleSided]
+  )
+  useEffect(() => () => hatch?.material.dispose(), [hatch])
   useEffect(() => {
     const query = window.matchMedia('(prefers-reduced-motion: reduce)')
     const sync = (): void => {
@@ -129,6 +136,7 @@ function HatchedFill({
   }, [])
   useFrame(({ clock }) => {
     uniforms.phase.value = animate && !reduceMotion.current ? (clock.elapsedTime * 0.65) % 1 : 0
+    if (hatch) hatch.phase.value = uniforms.phase.value
   })
   const { x, y, z } = buffer.origin
   return (
@@ -139,17 +147,21 @@ function HatchedFill({
       raycast={ignoreRaycast}
       frustumCulled={!buffer.from}
     >
-      <shaderMaterial
-        uniforms={uniforms}
-        vertexShader={hatchVertex}
-        fragmentShader={hatchFragment}
-        side={doubleSided ? DoubleSide : undefined}
-        forceSinglePass
-        transparent
-        depthTest={false}
-        depthWrite={false}
-        toneMapped={false}
-      />
+      {hatch ? (
+        <primitive attach="material" object={hatch.material} />
+      ) : (
+        <shaderMaterial
+          uniforms={uniforms}
+          vertexShader={hatchVertex}
+          fragmentShader={hatchFragment}
+          side={doubleSided ? DoubleSide : undefined}
+          forceSinglePass
+          transparent
+          depthTest={false}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      )}
     </mesh>
   )
 }

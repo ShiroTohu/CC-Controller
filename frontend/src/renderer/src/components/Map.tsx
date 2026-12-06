@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { RefObject } from 'react'
 import { Box3, OrthographicCamera, Vector3 } from 'three'
 import type { PerspectiveCamera } from 'three'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { TerrainBlocks } from './Block'
@@ -75,6 +75,7 @@ import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { ViewportLighting } from './ViewportLighting'
 import { ViewportWaterTint } from './ViewportWaterTint'
 import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
+import { ViewportCanvas } from './ViewportCanvas'
 import {
   daylightAt,
   hasTimeOfDayLighting,
@@ -1332,7 +1333,8 @@ function Map({
             </section>
           )}
           <div ref={viewportScene} className="viewport-scene" hidden={workspaceView !== 'viewport'}>
-            <Canvas
+            <ViewportCanvas
+              useWebGPU={appearance.settings.useWebGPU}
               frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
               shadows={shadows && 'percentage'}
               camera={{
@@ -1508,7 +1510,7 @@ function Map({
               <CompassCamera compass={compass} />
               <ViewportStatisticsSampler onChange={setStatistics} />
               {showFps && <ViewportFpsSampler label={fpsLabel} />}
-            </Canvas>
+            </ViewportCanvas>
             {viewportMenu && (
               <DropdownMenu.Root
                 open

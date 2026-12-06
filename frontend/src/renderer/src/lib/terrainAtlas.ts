@@ -7,8 +7,8 @@ import { isTerrainLantern } from './terrainBlockShapes'
 import { chestSkinFaces } from './terrainChests'
 export { terrainFaceTile } from './terrainTextures'
 
-const TILE_SIZE = 32
-const TILE_STRIDE = TILE_SIZE + 2
+export const TILE_SIZE = 32
+export const TILE_STRIDE = TILE_SIZE + 2
 const fluidBlocks = new Set(['minecraft:water', 'minecraft:lava'])
 const fluidTextures = new Set([...fluidBlocks].flatMap((id) => [id, `${id}_still`, `${id}_flow`]))
 const stripTextures = new Set(['minecraft:magma', 'minecraft:magma_block', ...fluidTextures])

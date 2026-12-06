@@ -1,3 +1,4 @@
+import { WebGPUCoordinateSystem } from 'three'
 import type { Camera, OrthographicCamera, Raycaster, Vector2 } from 'three'
 
 /** Include the entire orthographic depth range, including the space behind its eye. */
@@ -12,8 +13,9 @@ export function setCameraRay(
   raycaster.far = maxDistance
   const orthographic = camera as OrthographicCamera
   if (orthographic.isOrthographicCamera) {
-    // Three starts orthographic rays at camera-local z=0, not the near plane.
-    raycaster.ray.origin.addScaledVector(raycaster.ray.direction, orthographic.near)
+    // Three r181's orthographic ray origin uses WebGL clip coordinates.
+    const nearDepth = camera.coordinateSystem === WebGPUCoordinateSystem ? 0 : -1
+    raycaster.ray.origin.set(pointer.x, pointer.y, nearDepth).unproject(orthographic)
     raycaster.far = Math.min(maxDistance, orthographic.far) - orthographic.near
   }
 }

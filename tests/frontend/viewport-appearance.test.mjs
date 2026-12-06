@@ -11,7 +11,7 @@ import {
 } from '../../frontend/src/renderer/src/lib/viewportAppearance.ts'
 
 test('viewport appearance restores valid personal preferences and defaults malformed values', () => {
-  const stored = { mode: 'skybox', timeSource: 'fixed', fixedTime: '23:59', showFps: true }
+  const stored = { mode: 'skybox', timeSource: 'fixed', fixedTime: '23:59', showFps: true, useWebGPU: true }
   const defaults = {
     mode: 'textures',
     timeSource: 'live',
@@ -21,7 +21,8 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     animateFluids: true,
     underwaterTint: true,
     showFps: false,
-    animateMiningHatches: true
+    animateMiningHatches: true,
+    useWebGPU: false
   }
   assert.deepEqual(parseViewportAppearance(JSON.stringify(stored)), {
     ...stored,
@@ -40,6 +41,7 @@ test('viewport appearance restores valid personal preferences and defaults malfo
   assert.equal(parseViewportAppearance('{"underwaterTint":false}').underwaterTint, false)
   assert.equal(parseViewportAppearance('{"showFps":"true"}').showFps, false)
   assert.equal(parseViewportAppearance('{"animateMiningHatches":false}').animateMiningHatches, false)
+  assert.equal(parseViewportAppearance('{"useWebGPU":"true"}').useWebGPU, false)
 })
 
 test('lighting effects restore independently and shadows require a time-of-day light', () => {

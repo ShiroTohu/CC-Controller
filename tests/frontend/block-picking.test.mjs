@@ -4,7 +4,7 @@ import test from 'node:test'
 import { createBlockPicker, easeBlockOutline } from '../../frontend/src/renderer/src/lib/blockPicking.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const { Scene, Group, PerspectiveCamera, OrthographicCamera, BoxGeometry, MeshBasicMaterial, InstancedMesh, Mesh, Matrix4, Vector2, Vector3 } = require('three')
+const { Scene, Group, PerspectiveCamera, OrthographicCamera, BoxGeometry, MeshBasicMaterial, InstancedMesh, Mesh, Matrix4, Vector2, Vector3, WebGPUCoordinateSystem } = require('three')
 
 function fixture() {
   const scene = new Scene()
@@ -77,6 +77,16 @@ test('orthographic picking includes rendered cells behind the eye and excludes c
   assert.equal(pick(scene,camera,center),blocks.userData.blocks[1],'Cells outside the near clip plane must not intercept picking')
   blocks.setMatrixAt(1,new Matrix4().makeTranslation(0,0,-60))
   assert.equal(pick(scene,camera,center),null,'Forward picking distance remains bounded')
+})
+
+test('WebGPU orthographic picking starts at the actual near plane', () => {
+  const { scene, blocks, center } = fixture()
+  const camera = new OrthographicCamera(-5, 5, 5, -5, -100, 100)
+  camera.coordinateSystem = WebGPUCoordinateSystem
+  camera.updateProjectionMatrix()
+  blocks.setMatrixAt(0, new Matrix4().makeTranslation(0, 0, 110))
+  blocks.setMatrixAt(1, new Matrix4().makeTranslation(0, 0, 20))
+  assert.equal(createBlockPicker()(scene, camera, center), blocks.userData.blocks[1])
 })
 
 test('respects camera motion, distance, hidden objects and layers', () => {

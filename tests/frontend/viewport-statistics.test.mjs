@@ -4,7 +4,7 @@ import test from 'node:test'
 import { countViewportGeometry } from '../../frontend/src/renderer/src/lib/viewportStatistics.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const { Scene, Group, PerspectiveCamera, BoxGeometry, MeshBasicMaterial, InstancedMesh, Mesh, Matrix4 } = require('three')
+const { Scene, Group, PerspectiveCamera, BoxGeometry, MeshBasicMaterial, InstancedMesh, Mesh, Matrix4, WebGPUCoordinateSystem } = require('three')
 
 function fixture() {
   const scene = new Scene()
@@ -36,6 +36,17 @@ test('updates counts with the camera view instead of using total loaded objects'
   assert.deepEqual(countViewportGeometry(scene, camera), { blocks:1, turtles:0, vertices })
   camera.lookAt(0, 0, 1)
   assert.deepEqual(countViewportGeometry(scene, camera), { blocks:0, turtles:0, vertices:0 })
+})
+
+test('WebGPU statistics use the correct near plane', () => {
+  const { scene, camera, vertices } = fixture()
+  camera.coordinateSystem = WebGPUCoordinateSystem
+  camera.near = 6
+  camera.updateProjectionMatrix()
+  assert.deepEqual(countViewportGeometry(scene, camera), { blocks: 0, turtles: 0, vertices: 0 })
+  camera.near = 4
+  camera.updateProjectionMatrix()
+  assert.deepEqual(countViewportGeometry(scene, camera), { blocks: 1, turtles: 1, vertices: vertices * 3 })
 })
 
 test('respects hidden objects, camera layers, materials and parent transforms', () => {

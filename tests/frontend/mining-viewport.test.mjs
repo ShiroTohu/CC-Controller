@@ -20,7 +20,7 @@ import {
 } from '../../frontend/src/renderer/src/lib/miningViewport.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
-const { BoxGeometry, Group, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera } = require('three')
+const { BoxGeometry, Group, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, Vector3, WebGPUCoordinateSystem } = require('three')
 
 function cubeFixture(offset = 0) {
   const geometry = {
@@ -107,6 +107,21 @@ test('box-edge picking uses CSS tolerance, depth and authored axes in both proje
   const projection = createMiningProjection(camera, viewport)
   const edge = pickMiningElement(surface, projection, { x: 200, y: 150 }, 'edge')
   assert.equal(cutEdgeAxis(surface.mesh, edge.vertices), 'z')
+})
+
+test('mining clipping uses the same depth interval with either camera coordinate system', () => {
+  const camera = new PerspectiveCamera(55, 1, 2, 30)
+  const viewport = { width: 400, height: 400 }
+  const points = [-1.5, -2.5, -30.5].map((z) => new Vector3(0, 0, z))
+  const depths = () => {
+    const projection = createMiningProjection(camera, viewport)
+    return points.map((point) => projection.screen(projection.clip(point)).depth)
+  }
+  const webglDepths = depths()
+  camera.coordinateSystem = WebGPUCoordinateSystem
+  camera.updateProjectionMatrix()
+  assert.deepEqual(depths().map((depth) => Math.round(depth * 1e6)),
+    webglDepths.map((depth) => Math.round(depth * 1e6)))
 })
 
 test('snaps signed element displacement in the dominant or explicitly locked axis', () => {

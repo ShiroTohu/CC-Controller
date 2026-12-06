@@ -1,4 +1,4 @@
-import { Vector3 } from 'three'
+import { Vector3, WebGPUCoordinateSystem } from 'three'
 import type { Camera } from 'three'
 import type { ComputerData } from './worldState'
 
@@ -33,6 +33,7 @@ export function rectangleDeviceIds(
   if (bounds.width <= 0 || bounds.height <= 0) return []
   camera.updateMatrixWorld()
   const point = new Vector3()
+  const nearDepth = camera.coordinateSystem === WebGPUCoordinateSystem ? 0 : -1
   return computers
     .filter((computer) => {
       if (
@@ -45,7 +46,8 @@ export function rectangleDeviceIds(
         ![point.x, point.y, point.z].every(Number.isFinite) ||
         Math.abs(point.x) > 1 ||
         Math.abs(point.y) > 1 ||
-        Math.abs(point.z) > 1
+        point.z < nearDepth ||
+        point.z > 1
       )
         return false
       const x = bounds.left + ((point.x + 1) * bounds.width) / 2
