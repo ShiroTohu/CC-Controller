@@ -36,12 +36,14 @@ local function fixture()
     package.loaded["controller/config"]={
         server_url="http://fixture",reconnect_delay=2,heartbeat_interval=5,heartbeat_timeout=1000,
     }
-    package.loaded["controller/logger"]={pending={}}
-    for _,level in ipairs({"info","warning"}) do
-        package.loaded["controller/logger"][level]=function(message)
-            f.logs[#f.logs+1]={level=level,message=message}
-        end
+    local logger = {pending={}}
+    function logger.log(level, message)
+        f.logs[#f.logs+1]={level=level,message=message}
     end
+    for _,level in ipairs({"info","warning"}) do
+        logger[level]=function(message) logger.log(level,message) end
+    end
+    package.loaded["controller/logger"]=logger
     package.loaded["controller/positioning"]={get=function() return {x=0,y=63,z=0,direction="north"} end}
     package.loaded["controller/filesystem"]={}
     package.loaded["controller/equipment"]={locks=function() end}

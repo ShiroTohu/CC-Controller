@@ -29,6 +29,10 @@ local function covers_neighbors(coverage, current)
         and math.abs(current.y - center.y) < radius and math.abs(current.z - center.z) < radius
 end
 
+local function planner_ended(response)
+    return response and (response.status == "paused" or response.status == "completed")
+end
+
 function executor.run(stopping, services, set_home)
     local controller = services or require("controller/turtle")
     local bot, pose, network, logger = controller.turtle or turtle, controller.position, controller.network, controller.logger
@@ -72,8 +76,9 @@ function executor.run(stopping, services, set_home)
             if response then
                 if response.run ~= run or response.sequence ~= body.sequence then error("Stale/mismatched planner response; paused", 0) end
                 last, sequence = response, response.sequence + 1
-                if response.reason ~= last_reason then
-                    logger[response.status == "paused" and "warning" or "info"](tostring(response.reason or response.status))
+                if not planner_ended(response) and response.reason ~= last_reason then
+                    -- The planner already sends this reason to the website logs.
+                    logger.log("info", response.reason or response.status, true)
                     last_reason = response.reason
                 end
                 return response
@@ -152,7 +157,9 @@ function executor.run(stopping, services, set_home)
                     if not alive() then return false, {}, false end
                     fuel = bot.getFuelLevel()
                 end
-                if type(fuel) == "number" and fuel < 1 then error("Out of fuel; paused before movement", 0) end
+                if type(fuel) == "number" and fuel < 1 then
+                    error("No movement fuel left (0). Refuel, then press R.", 0)
+                end
                 local found, block = bot[inspect]()
                 if found then
                     obstruction = observation.at(target.x, target.y, target.z, true, block)
@@ -275,11 +282,25 @@ function executor.run(stopping, services, set_home)
         end
     end
     local ok, failure = pcall(work)
-    if not ok then logger.warning(tostring(failure)) end
-    if last and (stopping() or not ok or not network.connected()) then
-        local body = data("pause"); body.result = pending
-        pcall(network.exploration, body) -- No further movement even if this notification cannot be delivered.
-        logger.info("Exploration paused locally; R resumes server progress")
+    local reason
+    if not ok then
+        reason = tostring(failure)
+    elseif not planner_ended(last) then
+        local stopped, stop_reason = stopping()
+        if not network.connected() or network.identity() ~= scope then
+            reason = "Lost the planner connection. Press R after reconnecting."
+        elseif stopped then
+            reason = stop_reason or "Stop requested. Press R to resume."
+        end
+    end
+    if reason then
+        if last then
+            local body = data("pause"); body.result = pending
+            pcall(network.exploration, body) -- No further movement even if this notification cannot be delivered.
+        end
+        logger.warning("Exploration stopped: " .. reason)
+    elseif planner_ended(last) then
+        logger.log(last.status == "paused" and "warning" or "info", last.reason or last.status, true)
     end
     network.set_server_exploration(false)
 end

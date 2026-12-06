@@ -8,6 +8,7 @@ local function copy(value)
 end
 local function simulation(options)
     options = options or {}
+    local logs = {}
     local current = {x=0,y=63,z=0,direction=options.direction or "north"}
     local now, moves, turns, calls, scans, suppressed, connected = 0, 0, 0, {}, {}, false, true
     local directions = {"north","east","south","west"}
@@ -55,7 +56,11 @@ local function simulation(options)
     local services = { turtle=bot, position={get=function() return copy(current) end},
         config={planner={request_timeout=15,retries=3,geo_radius=options.geo_radius}},
         epoch=function() return now end, sleep=function(seconds) now = now + seconds*1000 end,
-        logger={info=function() end,warning=function() end},
+        logger={
+            log=function(level,message,local_only) logs[#logs + 1] = {level,message,local_only} end,
+            info=function(message) logs[#logs + 1] = {"info",message} end,
+            warning=function(message) logs[#logs + 1] = {"warning",message} end,
+        },
         store={load=function() return options.legacy end} }
     services.network = {
         identity=function() return "device:81" end, connected=function() return connected end,
@@ -78,6 +83,10 @@ local function simulation(options)
             if request.op == "import" and not request.final then return reply end
             if request.op == "step" then
                 assert(request.result.command_id == request.sequence - 1)
+                if options.planner_stop then
+                    reply.status, reply.reason = "completed", options.planner_stop
+                    return reply
+                end
                 if moves >= (options.moves_needed or 1) or (options.solid and request.sequence >= 2) then
                     reply.status="completed"; return reply
                 end
@@ -94,7 +103,7 @@ local function simulation(options)
             return reply
         end,
     }
-    return { services=services, calls=calls, scans=scans, moves=function() return moves end,
+    return { services=services, calls=calls, scans=scans, logs=logs, moves=function() return moves end,
         turns=function() return turns end, suppressed=function() return suppressed end, now=function() return now end }
 end
 
@@ -194,6 +203,22 @@ local cooling = simulation({fuel=31,geo_fuel=9,geo_route=true})
 executor.run(function() return false end,cooling.services)
 assert(cooling.moves() == 1 and cooling.now() < ready_at and #cooling.calls[2].result.observations == 6,
     "Exploration does not wait on scanner cooldown before inspecting or moving")
+
+local low_fuel_reason = "Low fuel at home: have 22, need at least 23 to explore (20 kept in reserve). Refuel, then press R."
+peripheral.wrap = function() return {
+    cost = function() return 0 end,
+    scan = function() return {
+        {x=0,y=0,z=0,name="computercraft:turtle_advanced"},
+        {x=0,y=-1,z=0,name="minecraft:stone"},
+    } end,
+} end
+local low_fuel = simulation({fuel=22,geo_fuel=0,geo_route=true,planner_stop=low_fuel_reason})
+executor.run(function() return false end,low_fuel.services)
+assert(low_fuel.moves() == 0 and low_fuel.calls[#low_fuel.calls].op == "step")
+assert(low_fuel.logs[#low_fuel.logs - 1][2]:find("Geo Scanner radius", 1, true))
+local stop_log = low_fuel.logs[#low_fuel.logs]
+assert(stop_log[2] == low_fuel_reason and stop_log[3] == true,
+    "Show the planner reason last on the turtle without posting a duplicate to the website")
 
 local observation = require("controller/block_observation")
 for _, name in ipairs({
@@ -321,6 +346,7 @@ assert(solid.moves() == 0)
 local offline = simulation({disconnect=true})
 executor.run(function() return false end,offline.services)
 assert(offline.moves() == 1 and offline.calls[#offline.calls].op == "pause", "disconnect must prevent the next action")
+assert(offline.logs[#offline.logs][2]:find("Lost the planner connection", 1, true))
 local waiting = simulation({cancel_wait=true})
 executor.run(function() return waiting.now() >= 500 end,waiting.services)
 assert(waiting.moves() == 0 and not waiting.suppressed())
@@ -328,6 +354,7 @@ local stop_options = {stop_before_move=true}
 local stopped = simulation(stop_options)
 executor.run(function() return stop_options.stopping or false end,stopped.services)
 assert(stopped.moves() == 0 and stopped.calls[#stopped.calls].op == "pause", "a command arriving after X must not execute")
+assert(stopped.logs[#stopped.logs][2]:find("Stop requested", 1, true))
 local old_config = simulation()
 old_config.services.config = {}
 executor.run(function() return false end,old_config.services)

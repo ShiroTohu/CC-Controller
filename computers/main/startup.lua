@@ -206,9 +206,11 @@ local function worker()
                 -- Use this program's module loader, preserving the controller's
                 -- shared positioning/network wrappers and cooperative cancellation.
                 require("controller/server_exploration").run(function()
-                    return stopping or (active_connection ~= nil and network.connection_token() ~= active_connection)
+                    if active_connection ~= nil and network.connection_token() ~= active_connection then
+                        return true, "Planner connection changed. Press R to resume."
+                    end
+                    return stopping
                 end, nil, set_home)
-                logger.info("World explorer paused/finished (R resumes)")
             elseif action == "mine" then
                 controller.set_mining(true)
                 mine.execute(active_mine, active_connection, not quitting)
