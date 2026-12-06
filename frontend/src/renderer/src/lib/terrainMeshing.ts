@@ -3,9 +3,15 @@ import { blockIndex, chunkBlocks, observedNeighbor } from './blockStore.ts'
 import type { BlockIndex } from './blockStore.ts'
 import { crossPlant, cropAge, plantTextureNames } from './terrainPlants.ts'
 import type { CrossPlant } from './terrainPlants.ts'
-import { forEachBlockShapeFace, isTerrainTorch, terrainBlockBoxes } from './terrainBlockShapes.ts'
+import {
+  forEachBlockShapeFace,
+  isTerrainTorch,
+  terrainBlockBoxes,
+  terrainSignAngle
+} from './terrainBlockShapes.ts'
 import { attachmentDisplayBlock, isOrientationAttachment } from './terrainAttachments.ts'
 import { blockStateFlag } from './blockState.ts'
+import { chestTextureUV, terrainChest } from './terrainChests.ts'
 
 export const TERRAIN_CHUNK_SIZE = 16
 const size = TERRAIN_CHUNK_SIZE
@@ -180,6 +186,7 @@ export function meshTerrain(
   const skylightAt = options?.skylightAt
   const occupied = new Map<string, BlockData>()
   const shapes = new Map<BlockData, NonNullable<ReturnType<typeof terrainBlockBoxes>>>()
+  const chests = new Map<BlockData, NonNullable<ReturnType<typeof terrainChest>>>()
   const displayBlocks = new Map<BlockData, BlockData>()
   for (const group of [chunk.blocks, ...chunk.neighbors])
     for (const block of group) occupied.set(key(block.x, block.y, block.z), block)
@@ -188,11 +195,18 @@ export function meshTerrain(
     return occupied.get(cell) ?? (chunk.air?.has(cell) ? null : undefined)
   }
   for (const block of occupied.values()) {
+    const chest = terrainChest(block)
+    if (chest) {
+      chests.set(block, chest)
+      continue
+    }
     const display = attachmentDisplayBlock(block, neighborAt)
     if (display !== block) displayBlocks.set(block, display)
     const boxes = terrainBlockBoxes(display)
     if (boxes) shapes.set(block, boxes)
   }
+  const partial = (block: BlockData): boolean =>
+    shapes.has(block) || chests.has(block) || !!crossPlant(block.name)
   const origin = chunk.key.split(',').map((value) => Number(value) * size)
   const planes = new Map<
     string,
@@ -207,7 +221,7 @@ export function meshTerrain(
   >()
   const plants: { block: BlockData; model: CrossPlant }[] = []
   for (const block of chunk.blocks) {
-    if (shapes.has(block)) continue
+    if (shapes.has(block) || chests.has(block)) continue
     const model = crossPlant(block.name)
     if (model) {
       plants.push({ block, model })
@@ -221,7 +235,7 @@ export function meshTerrain(
         neighbor[axis] += sign
         const adjacent = occupied.get(key(neighbor[0], neighbor[1], neighbor[2]))
         const tile = tileForFace?.(block, axis, sign) ?? 0
-        if (adjacent && !shapes.has(adjacent) && !crossPlant(adjacent.name)) {
+        if (adjacent && !partial(adjacent)) {
           const adjacentMaterial = terrainMaterialName(adjacent.name)
           const adjacentTile = tileForFace?.(adjacent, axis, -sign) ?? 0
           const translucentVolume = fallbackOpacity(adjacentMaterial) < 1
@@ -359,13 +373,78 @@ export function meshTerrain(
       }
   }
   const modelPoint = (value: number): number => value / 16 - 0.5
+  const rotateQuadY = (start: number, x: number, z: number, angle: number): void => {
+    const c = Math.cos(angle)
+    const s = Math.sin(angle)
+    for (let i = start; i < positions.length; i += 3) {
+      const dx = positions[i] - x
+      const dz = positions[i + 2] - z
+      positions[i] = x + dx * c - dz * s
+      positions[i + 2] = z + dx * s + dz * c
+      const nx = normals[i]
+      const nz = normals[i + 2]
+      normals[i] = nx * c - nz * s
+      normals[i + 2] = nx * s + nz * c
+    }
+  }
   for (const block of chunk.blocks) {
+    const chest = chests.get(block)
+    if (chest) {
+      const halfSkin = chest.half ? tileForTexture?.(chest.skin + chest.half) : undefined
+      const skin = halfSkin || tileForTexture?.(chest.skin)
+      const anchor = [block.x, block.y, block.z]
+      const light = skylightAt?.(block.x, block.y + 1, block.z)
+      for (const part of chest.parts) {
+        forEachBlockShapeFace([part.bounds], (axis, sign, plane, left, bottom, right, top) => {
+          // The lid and body meet without gaps. The latch's rear touches the chest.
+          if (
+            (part.kind === 'body' && axis === 1 && sign > 0) ||
+            (part.kind === 'lid' && axis === 1 && sign < 0) ||
+            (part.kind === 'latch' && axis === 2 && sign < 0)
+          )
+            return
+          const start = positions.length
+          quad(
+            anchor,
+            axis,
+            sign,
+            modelPoint(plane),
+            [modelPoint(left), modelPoint(bottom), modelPoint(right), modelPoint(top)],
+            block.name,
+            textured ? skin || tileForFace?.(block, axis, sign) || 0 : undefined,
+            light,
+            true
+          )
+          if (skin) {
+            const uvStart = blockUV.length - 8
+            for (let vertex = 0; vertex < 4; vertex++) {
+              const i = start + vertex * 3
+              const [u, v] = chestTextureUV(
+                part,
+                axis,
+                sign,
+                (positions[i] - block.x + 0.5) * 16,
+                (positions[i + 1] - block.y + 0.5) * 16,
+                (positions[i + 2] - block.z + 0.5) * 16,
+                !!halfSkin
+              )
+              blockUV[uvStart + vertex * 2] = u
+              blockUV[uvStart + vertex * 2 + 1] = v
+            }
+          }
+          if (chest.angle) rotateQuadY(start, block.x, block.z, chest.angle)
+        })
+      }
+      continue
+    }
     const boxes = shapes.get(block)
     if (!boxes) continue
     const display = displayBlocks.get(block) ?? block
     const torch = isTerrainTorch(block.name)
     const wallTorch = torch && block.name.includes('wall_torch')
     const lantern = /(?:^|[:_])lantern$/.test(block.name)
+    const cauldron = /(?:^|[:_])cauldron$/.test(block.name)
+    const signAngle = /(?:^|[:_])sign$/.test(block.name) ? terrainSignAngle(display) : 0
     const torchTexture = block.name.includes('redstone')
       ? blockStateFlag(display.state?.lit) === false || /(?:unlit_|_off$)/.test(block.name)
         ? 'redstone_torch_off'
@@ -377,12 +456,12 @@ export function meshTerrain(
     const anchor = [block.x, block.y, block.z]
     const material = terrainMaterialName(block.name)
     forEachBlockShapeFace(boxes, (axis, sign, plane, left, bottom, right, top) => {
-      const outside = !wallTorch && plane === (sign > 0 ? 16 : 0)
+      const outside = !wallTorch && !signAngle && plane === (sign > 0 ? 16 : 0)
       const lightPoint = [...anchor]
       if (outside) {
         lightPoint[axis] += sign
         const adjacent = occupied.get(key(lightPoint[0], lightPoint[1], lightPoint[2]))
-        if (adjacent && !shapes.has(adjacent) && !crossPlant(adjacent.name)) {
+        if (adjacent && !partial(adjacent)) {
           const adjacentTile = tileForFace?.(adjacent, axis, -sign) ?? 0
           if (
             fallbackOpacity(terrainMaterialName(adjacent.name)) === 1 &&
@@ -391,6 +470,13 @@ export function meshTerrain(
             return
         }
       } else if (axis === 1 && sign > 0) lightPoint[1]++
+      const insideCauldron =
+        cauldron &&
+        (axis === 1
+          ? plane === 4 && sign > 0
+          : plane === (sign > 0 ? 2 : 14) && (axis === 0 ? left : bottom) >= 4)
+      const modelTile = insideCauldron ? tileForTexture?.('minecraft:cauldron_inner') : torchTile
+      const start = positions.length
       quad(
         anchor,
         axis,
@@ -398,10 +484,11 @@ export function meshTerrain(
         modelPoint(plane),
         [modelPoint(left), modelPoint(bottom), modelPoint(right), modelPoint(top)],
         material,
-        textured ? torchTile || tileForFace?.(display, axis, sign) || 0 : undefined,
+        textured ? modelTile || tileForFace?.(display, axis, sign) || 0 : undefined,
         skylightAt?.(lightPoint[0], lightPoint[1], lightPoint[2]),
         true
       )
+      if (signAngle) rotateQuadY(start, block.x, block.z, signAngle)
       if (torch) {
         if (textured && axis === 1) {
           // Torch caps sample the head, not the middle of the block texture.
@@ -459,6 +546,35 @@ export function meshTerrain(
         }
       }
     })
+    const id = block.name.slice(block.name.indexOf(':') + 1)
+    const liquid =
+      id === 'water_cauldron' || (id === 'cauldron' && Number(display.state?.level) > 0)
+        ? 'water'
+        : id === 'lava_cauldron'
+          ? 'lava'
+          : id === 'powder_snow_cauldron'
+            ? 'powder_snow'
+            : undefined
+    if (liquid) {
+      const level = Number(display.state?.level)
+      const height = level === 1 ? 9 : level === 2 ? 12 : 15
+      const contents = `minecraft:${liquid}`
+      quad(
+        anchor,
+        1,
+        1,
+        modelPoint(height),
+        [modelPoint(2), modelPoint(2), modelPoint(14), modelPoint(14)],
+        contents,
+        textured
+          ? tileForTexture?.(`${contents}_still`) ||
+              tileForFace?.({ ...display, name: contents }, 1, 1) ||
+              0
+          : undefined,
+        skylightAt?.(block.x, block.y + 1, block.z),
+        true
+      )
+    }
   }
   for (const { block, model } of plants) {
     const { x, y, z, name } = block

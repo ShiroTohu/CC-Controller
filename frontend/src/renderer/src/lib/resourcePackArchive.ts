@@ -11,6 +11,8 @@ const MAX_TEXTURE_DIMENSION = 1_024
 const MAX_STRIP_PIXELS = 4 * 1024 * 1024
 const TEXTURE_PATH =
   /^assets\/([a-z0-9_.-]+)\/textures\/blocks?\/([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*)\.png$/
+const CHEST_TEXTURE_PATH =
+  /^assets\/(minecraft)\/textures\/(entity\/chest\/(?:(?:normal|trapped)(?:_left|_right)?|ender))\.png$/
 const skyTexturePaths = {
   sun: 'celestial/sun',
   moon: 'celestial/moon/full_moon',
@@ -94,7 +96,8 @@ export async function scanResourcePack(
     const priorities = new Map<string, number>()
     for (const [name, entry] of entries) {
       if (!name.startsWith(folder) || entry.uncompressedSize > MAX_TEXTURE_BYTES) continue
-      const match = TEXTURE_PATH.exec(name.slice(folder.length))
+      const path = name.slice(folder.length)
+      const match = TEXTURE_PATH.exec(path) ?? CHEST_TEXTURE_PATH.exec(path)
       if (match) {
         const original = `${match[1]}:${match[2]}`
         const canonical = canonicalTerrainTexture(original)

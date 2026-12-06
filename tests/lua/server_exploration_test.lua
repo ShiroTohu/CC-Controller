@@ -162,6 +162,7 @@ for _, name in ipairs({
     "unlit_redstone_torch", "oak_slab", "stone_stairs", "wooden_pressure_plate",
     "lever", "carrots", "potatoes", "beetroots", "nether_wart", "double_plant",
     "tallgrass", "tall_grass", "sunflower", "redstone_lamp_on", "daylight_detector_inverted",
+    "water_cauldron", "oak_fence", "oak_wall_sign", "trapped_chest", "soul_lantern",
 }) do assert(observation.scan_candidate("minecraft:"..name), name.." needs nearby verification") end
 assert(not observation.scan_candidate("minecraft:stone") and not observation.scan_candidate(nil))
 local world = {

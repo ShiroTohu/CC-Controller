@@ -327,6 +327,72 @@ const atOrigin = (name, state, direction = null) => ({
 const meshOne = (b, options) => meshTerrain(terrainChunks([b]).values().next().value, options)
 const coordinates = (data, axis) => [...data.positions].filter((_, i) => i % 3 === axis)
 
+test('carpets always cover the floor at one model unit thick', () => {
+  for (const name of ['red_carpet', 'moss_carpet', 'pale_moss_carpet']) {
+    const carpet = atOrigin(name, undefined, 'east')
+    assert.deepEqual(terrainBlockBoxes(carpet), [[0, 0, 0, 16, 1, 16]])
+    assert.deepEqual(new Set(coordinates(meshOne(carpet), 1)), new Set([-.5, -.4375]))
+    assert.equal(carpet.state, undefined)
+  }
+})
+
+test('water cauldrons have an open bowl with an inset surface at the observed level', () => {
+  const options = {
+    tileForTexture: (name) => ({
+      'minecraft:water_still': 6, 'minecraft:cauldron_inner': 7
+    })[name],
+    tileForFace: () => 4
+  }
+  const empty = meshOne(atOrigin('cauldron'), options)
+  assert.ok(!empty.materials.includes('minecraft:water'))
+  assert.ok(empty.blockTile.includes(7), 'The bowl uses the inside texture')
+  for (const [level, height] of [[1, 9], ['2', 12], [3, 15], [undefined, 15]]) {
+    const cauldron = atOrigin('water_cauldron', level === undefined ? undefined : { level })
+    const filled = meshOne(cauldron, options)
+    const surface = filled.materials.indexOf('minecraft:water')
+    assert.equal(surface, empty.materials.length)
+    assert.equal(filled.materials.length, surface + 1)
+    assert.deepEqual([...filled.blockTile.slice(surface * 4)], [6, 6, 6, 6])
+    const face = filled.positions.slice(surface * 12)
+    assert.deepEqual(new Set(coordinates({ positions: face }, 1)), new Set([height / 16 - .5]))
+    assert.equal(Math.max(...coordinates({ positions: face }, 0)), .375)
+  }
+})
+
+test('chests use the entity skin and an inset model with a latch facing the recorded direction', () => {
+  const tiles = new Map([
+    ['minecraft:entity/chest/normal', 5],
+    ['minecraft:entity/chest/trapped_left', 6],
+    ['minecraft:entity/chest/ender', 7]
+  ])
+  const options = { tileForTexture: (name) => tiles.get(name) }
+  const east = meshOne(atOrigin('chest', { type: 'single', facing: 'east' }), options)
+  assert.equal(Math.max(...coordinates(east, 0)), .5, 'The east-facing latch reaches the cell edge')
+  assert.equal(Math.max(...coordinates(east, 1)), .375, 'The lid sits below the top of the cell')
+  assert.equal(Math.min(...coordinates(east, 2)), -.4375)
+  assert.deepEqual(new Set(east.blockTile), new Set([5]))
+  assert.ok(Math.max(...east.blockUV) < 1, 'Chest faces sample regions of the entity sheet')
+  const trapped = meshOne(atOrigin('trapped_chest', { type: 'left', facing: 'south' }), options)
+  assert.equal(Math.min(...coordinates(trapped, 0)), -.5, 'The joined half reaches the shared edge')
+  assert.deepEqual(new Set(trapped.blockTile), new Set([6]))
+  const ender = meshOne(atOrigin('ender_chest'), options)
+  assert.deepEqual(new Set(ender.blockTile), new Set([7]))
+})
+
+test('fences connect across chunk edges while recorded sides and incompatible fences take precedence', () => {
+  const oak = { ...atOrigin('oak_fence'), x: 15 }
+  const spruce = { ...atOrigin('spruce_fence'), x: 16 }
+  const edge = (fence, neighbor) => {
+    const mesh = meshTerrain(terrainChunks(neighbor ? [fence, neighbor] : [fence]).get('0,0,0'))
+    return Math.max(...coordinates(mesh, 0))
+  }
+  assert.equal(edge(oak), 15.125, 'A lone fence displays just the post')
+  assert.equal(edge(oak, spruce), 15.5, 'Compatible wooden fences meet at the chunk edge')
+  assert.equal(edge({ ...oak, state: { east: false } }, spruce), 15.125)
+  assert.equal(edge(oak, { ...spruce, name: 'minecraft:nether_brick_fence' }), 15.125)
+  assert.equal(oak.state, undefined)
+})
+
 test('legacy/current grasses and every flower have cutout planes, never solid cubes', () => {
   for (const name of ['grass', 'short_grass', 'tall_grass', 'dandelion', 'poppy',
     'blue_orchid', 'allium', 'azure_bluet', 'red_tulip', 'orange_tulip', 'white_tulip',
@@ -506,6 +572,28 @@ function observedNeighbors(entries, unknown = []) {
   return (x,y,z) => cells.get(`${x},${y},${z}`) ??
     (unknown.includes(`${x},${y},${z}`) ? undefined : null)
 }
+
+test('sign mount follows the ID and legacy signs need a sole credible wall support', () => {
+  const sign = atOrigin('sign')
+  const support = block(0, 0, 1)
+  const trapdoor = {
+    ...block(0, -1, 0, 'minecraft:oak_trapdoor'),
+    state: { open: false, half: 'top' }
+  }
+  const wall = { face: 'wall', facing: 'north' }
+  assert.deepEqual(inferAttachmentState(sign, observedNeighbors([support])), wall)
+  assert.deepEqual(inferAttachmentState(sign, observedNeighbors([support, trapdoor])), wall)
+  assert.equal(inferAttachmentState(sign, observedNeighbors([support], ['0,-1,0'])), undefined)
+  assert.equal(inferAttachmentState(sign, observedNeighbors([support, block(0, -1, 0)])), undefined)
+  assert.equal(inferAttachmentState(sign, observedNeighbors([support, block(0, -1, 0, 'minecraft:oak_slab')])), undefined)
+  assert.equal(inferAttachmentState(sign, observedNeighbors([block(0, 0, 1, 'minecraft:oak_trapdoor')])), undefined)
+  assert.equal(inferAttachmentState(atOrigin('oak_sign'), observedNeighbors([support])), undefined)
+  assert.deepEqual(inferAttachmentState(atOrigin('oak_wall_sign'), observedNeighbors([support])), {
+    facing: 'north'
+  })
+  assert.equal(terrainBlockBoxes(atOrigin('oak_sign')).length, 2, 'Standing signs have a post')
+  assert.equal(terrainBlockBoxes(atOrigin('oak_wall_sign')).length, 1, 'Wall signs have just the board')
+})
 
 test('attachment inference distinguishes observed air, unsupported blocks, unknowns and rotational symmetry', () => {
   const button = atOrigin('oak_button')

@@ -1,5 +1,5 @@
 import type { BlockData, BlockState } from '../components/BlockData'
-import { isTerrainTorch, terrainBlockBoxes } from './terrainBlockShapes.ts'
+import { isTerrainTorch, terrainBlockBoxes, terrainSignMount } from './terrainBlockShapes.ts'
 import { crossPlant } from './terrainPlants.ts'
 import { blockStateFlag } from './blockState.ts'
 
@@ -14,10 +14,11 @@ const idOf = (name: string): string => name.slice(name.indexOf(':') + 1)
 
 /** Cheap prefilter for the parent chunk/known-air mux. */
 export function isOrientationAttachment(name: string): boolean {
-  return isTerrainTorch(name) || /(?:^|_)(?:button|lever|ladder|lantern)$/.test(idOf(name))
+  return isTerrainTorch(name) || /(?:^|_)(?:button|lever|ladder|lantern|sign)$/.test(idOf(name))
 }
 
 type Candidate = { state: Record<string, string | boolean>; support: readonly number[] }
+type NeighborLookup = (x: number, y: number, z: number) => BlockData | null | undefined
 
 /**
  * Unknown neighbors remain possible supports. Occupancy alone does not make a
@@ -89,6 +90,34 @@ function supports(
   return true
 }
 
+function fenceConnections(block: BlockData, neighborAt: NeighborLookup): BlockState | undefined {
+  const id = idOf(block.name)
+  const connections: Record<string, boolean> = {}
+  directions.forEach((direction, side) => {
+    if (blockStateFlag(block.state?.[direction]) !== undefined) return
+    const offset = offsets[side]
+    const neighbor = neighborAt(block.x + offset[0], block.y, block.z + offset[2])
+    if (!neighbor) return
+    const other = idOf(neighbor.name)
+    if (other.endsWith('_fence')) {
+      // Wooden fences can join one another, but not nether brick fences.
+      if ((other === 'nether_brick_fence') === (id === 'nether_brick_fence'))
+        connections[direction] = true
+      return
+    }
+    if (other.endsWith('_fence_gate')) {
+      const facing = directions.findIndex(
+        (value) => value === (neighbor.state?.facing ?? neighbor.direction)
+      )
+      if (facing >= 0 && facing % 2 !== side % 2) connections[direction] = true
+      return
+    }
+    if (/(?:^|_)(?:leaves|shulker_box|glass|ice|trapdoor|barrier)$/.test(other)) return
+    if (supports(neighbor, offset, false) === true) connections[direction] = true
+  })
+  return Object.keys(connections).length ? connections : undefined
+}
+
 /**
  * Return only display-inferred properties, never observed/default state.
  * null = observed air; undefined = unobserved (not evidence of air).
@@ -96,18 +125,22 @@ function supports(
  */
 export function inferAttachmentState(
   block: BlockData,
-  neighborAt: (x: number, y: number, z: number) => BlockData | null | undefined
+  neighborAt: NeighborLookup
 ): BlockState | undefined {
-  if (!isOrientationAttachment(block.name)) return undefined
   const id = idOf(block.name),
     known = block.state ?? {}
+  if (id.endsWith('_fence')) return fenceConnections(block, neighborAt)
+  if (!isOrientationAttachment(block.name)) return undefined
+  const sign = terrainSignMount(block.name)
   const facing = known.facing ?? block.direction
+  if (sign === 'floor' || sign === 'hanging' || (sign === 'legacy' && known.rotation !== undefined))
+    return undefined
   const candidates: Candidate[] = []
   const wall = (): void => {
     directions.forEach((direction, i) =>
       candidates.push({
         state:
-          id.endsWith('button') || id === 'lever'
+          id.endsWith('button') || id === 'lever' || sign === 'legacy'
             ? { face: 'wall', facing: direction }
             : { facing: direction },
         // Vanilla wall-facing points AWAY from the supporting block.
@@ -129,7 +162,18 @@ export function inferAttachmentState(
       candidates.push({ state: { face: 'ceiling', facing: direction }, support: [0, 1, 0] })
     }
   } else if (id === 'ladder') wall()
-  else if (id.endsWith('lantern')) {
+  else if (sign === 'wall' || sign === 'legacy') {
+    wall()
+    if (sign === 'legacy') candidates.push({ state: { face: 'floor' }, support: [0, -1, 0] })
+  } else if (sign === 'wall-hanging') {
+    // The ends of the bracket attach sideways. Opposite facings share a
+    // bracket axis, so support can establish the axis but not the front.
+    directions.forEach((direction, i) => {
+      const state = { facing: direction, axis: i % 2 ? 'x' : 'z' }
+      candidates.push({ state, support: offsets[(i + 1) % 4] })
+      candidates.push({ state, support: offsets[(i + 3) % 4] })
+    })
+  } else if (id.endsWith('lantern')) {
     center = true
     candidates.push({ state: { hanging: false }, support: [0, -1, 0] })
     candidates.push({ state: { hanging: true }, support: [0, 1, 0] })
@@ -149,7 +193,21 @@ export function inferAttachmentState(
     )
       return false
     const neighbor = neighborAt(block.x + support[0], block.y + support[1], block.z + support[2])
-    const sturdy = neighbor ? supports(neighbor, support, center) : undefined
+    let sturdy = neighbor
+      ? supports(neighbor, support, center || (sign === 'legacy' && support[1] < 0))
+      : undefined
+    if (neighbor && sign) {
+      if (idOf(neighbor.name).endsWith('door')) return false
+      // Ordinary signs check whether the supporting block is solid. They do
+      // not require the full face needed by a hanging bracket.
+      if (sign !== 'wall-hanging' && /^minecraft:.*_(?:slab|stairs)$/.test(neighbor.name))
+        sturdy = true
+      if (sign === 'wall-hanging' && terrainSignMount(neighbor.name) === sign) {
+        const neighborFacing = neighbor.state?.facing ?? neighbor.direction
+        const side = directions.indexOf(neighborFacing as (typeof directions)[number])
+        sturdy = side < 0 ? undefined : (side % 2 ? 'x' : 'z') === state.axis
+      }
+    }
     if (sturdy === true) confirmedSupport = true
     return neighbor === undefined || (neighbor !== null && sturdy !== false)
   })

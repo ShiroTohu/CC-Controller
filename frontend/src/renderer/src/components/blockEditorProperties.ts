@@ -23,7 +23,7 @@ function buttonPowerKey(block: BlockData): 'powered' | 'pressed' {
 }
 
 /** Editor suggestions only. The server remains authoritative for validation. */
-export function blockEditorProperties(block: BlockData, inferred?: BlockState): BlockProperty[] {
+export function blockEditorProperties(block: BlockData): BlockProperty[] {
   const properties = new Map<string, BlockProperty>()
   const choice = (key: string, options: readonly PropertyValue[]): void => {
     properties.set(key, { key, type: typeof options[0] as BlockProperty['type'], options })
@@ -95,7 +95,6 @@ export function blockEditorProperties(block: BlockData, inferred?: BlockState): 
   // Never hide properties of modded or newly introduced families. Unknown scalar
   // fields retain their observed type rather than coercing every edit to text.
   for (const [key, value] of Object.entries({
-    ...inferred,
     ...block.state,
     ...block.manual_state
   })) {

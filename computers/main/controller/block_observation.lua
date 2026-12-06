@@ -32,7 +32,7 @@ local stateful = {
     slab = true, stairs = true, door = true, trapdoor = true, gate = true, fence = true,
     wall = true, pane = true, bars = true, log = true, wood = true, pillar = true,
     stem = true, hyphae = true, sign = true, button = true, plate = true, rail = true,
-    ladder = true, chest = true, barrel = true, furnace = true, smoker = true,
+    ladder = true, chest = true, barrel = true, furnace = true, smoker = true, cauldron = true,
     lever = true, observer = true, dispenser = true, dropper = true, piston = true,
     hopper = true, bed = true, candle = true, lantern = true, torch = true,
     coral = true, head = true, skull = true, portal = true, repeater = true,

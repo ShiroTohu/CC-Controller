@@ -196,7 +196,7 @@ export function BlockPropertyEditor({
     }
   }
   const displayed = row ?? block
-  const properties = blockEditorProperties(displayed, inferredState)
+  const properties = blockEditorProperties(displayed)
   const withoutManual = { ...displayed, manual_state: null }
   const disabled = !live || !row?.editable || !fresh || loading || saving || conflict
   return (

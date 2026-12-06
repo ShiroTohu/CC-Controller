@@ -11,6 +11,22 @@ const offsets = [
   [-1, 0]
 ]
 
+const cauldron: Bounds[] = [
+  [0, 3, 0, 2, 16, 16],
+  [14, 3, 0, 16, 16, 16],
+  [2, 3, 0, 14, 16, 2],
+  [2, 3, 14, 14, 16, 16],
+  [2, 3, 2, 14, 4, 14],
+  [0, 0, 0, 4, 3, 2],
+  [0, 0, 2, 2, 3, 4],
+  [12, 0, 0, 16, 3, 2],
+  [14, 0, 2, 16, 3, 4],
+  [0, 0, 14, 4, 3, 16],
+  [0, 0, 12, 2, 3, 14],
+  [12, 0, 14, 16, 3, 16],
+  [14, 0, 12, 16, 3, 14]
+]
+
 function rotate([x, y, z, right, top, back]: Bounds, facing: number): Bounds {
   switch (facing % 4) {
     case 1:
@@ -68,7 +84,7 @@ function connections(state: BlockState, kind: string): Bounds[] {
   }
   directions.forEach((direction, side) => {
     const connected = state[direction]
-    if (connected !== true && connected !== 'low' && connected !== 'tall') return
+    if (!blockStateFlag(connected) && connected !== 'low' && connected !== 'tall') return
     if (pane || wall) {
       boxes.push(
         rotate([8 - half, 0, 0, 8 + half, wall && connected !== 'tall' ? 14 : 16, 8], side)
@@ -94,6 +110,29 @@ export function isTerrainTorch(name: string): boolean {
   return /(?:^|[:_])torch(?:_on|_off)?$/.test(name)
 }
 
+export function terrainSignMount(
+  name: string
+): 'floor' | 'wall' | 'hanging' | 'wall-hanging' | 'legacy' | undefined {
+  const id = name.slice(name.indexOf(':') + 1)
+  if (id === 'sign') return 'legacy'
+  if (/(?:^|_)wall_hanging_sign$/.test(id)) return 'wall-hanging'
+  if (/(?:^|_)hanging_sign$/.test(id)) return 'hanging'
+  if (/(?:^|_)wall_sign$/.test(id)) return 'wall'
+  return id.endsWith('_sign') ? 'floor' : undefined
+}
+
+export function terrainSignAngle(block: BlockData): number {
+  const mount = terrainSignMount(block.name)
+  if (
+    mount === 'wall' ||
+    mount === 'wall-hanging' ||
+    (mount === 'legacy' && block.state?.face === 'wall')
+  )
+    return 0
+  const rotation = Number(block.state?.rotation)
+  return Number.isInteger(rotation) && rotation >= 0 && rotation < 16 ? (rotation * Math.PI) / 8 : 0
+}
+
 /** Partial models use observed properties first, then display-only defaults. */
 export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
   const { name, state: observed, direction } = block
@@ -115,6 +154,32 @@ export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
     return [[1, 0, 1, 15, pressed ? 0.5 : 1, 15]]
   }
   switch (kind) {
+    case 'sign': {
+      const mount = terrainSignMount(name)
+      if (mount === 'wall' || (mount === 'legacy' && state.face === 'wall'))
+        return [rotate([0, 4 + 1 / 3, 14 + 1 / 3, 16, 12 + 1 / 3, 15 + 2 / 3], Math.max(0, facing))]
+      if (mount === 'hanging' || mount === 'wall-hanging') {
+        const boxes: Bounds[] = [
+          [1, 0, 7, 15, 10, 9],
+          [2, 10, 7.5, 3, mount === 'wall-hanging' ? 14 : 16, 8.5],
+          [13, 10, 7.5, 14, mount === 'wall-hanging' ? 14 : 16, 8.5]
+        ]
+        if (mount === 'wall-hanging') {
+          boxes.push([0, 14, 6, 16, 16, 10])
+          const turn = facing < 0 && state.axis === 'x' ? 1 : Math.max(0, facing) % 2
+          return boxes.map((box) => rotate(box, turn))
+        }
+        return boxes
+      }
+      return [
+        [0, 8, 7 + 1 / 3, 16, 16, 8 + 2 / 3],
+        [7 + 1 / 3, 0, 7 + 1 / 3, 8 + 2 / 3, 8, 8 + 2 / 3]
+      ]
+    }
+    case 'carpet':
+      return [[0, 0, 0, 16, 1, 16]]
+    case 'cauldron':
+      return cauldron
     case 'slab':
       if (state.type === 'top') return [[0, 8, 0, 16, 16, 16]]
       return state.type === 'double' ? undefined : [[0, 0, 0, 16, 8, 16]]
@@ -163,6 +228,7 @@ export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
         return fenceGate(open, facing, blockStateFlag(state.in_wall) === true)
       return undefined
     case 'fence':
+      return connections(state, kind)
     case 'wall':
     case 'pane':
     case 'bars':

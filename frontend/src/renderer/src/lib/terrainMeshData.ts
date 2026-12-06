@@ -81,13 +81,29 @@ export function buildTerrainMesh({ chunk, atlas, skylight }: MeshInput) {
 
 export type TerrainMeshData = ReturnType<typeof buildTerrainMesh>
 
+const modelColors = new Map([
+  ['water', '#3f76e4'],
+  ['lava', '#f97a16'],
+  ['powder_snow', '#e7f2f5'],
+  ['cauldron', '#4b474a'],
+  ['water_cauldron', '#4b474a'],
+  ['lava_cauldron', '#4b474a'],
+  ['powder_snow_cauldron', '#4b474a'],
+  ['chest', '#a76f35'],
+  ['trapped_chest', '#985731'],
+  ['ender_chest', '#28484b']
+])
 const blockColors = new Map<string, Color>()
 export function blockColor(name: string, color: Color): Color {
   let cached = blockColors.get(name)
   if (!cached) {
     let hash = 0
     for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash)
-    cached = new Color(terrainPlantColor(name) ?? `hsl(${Math.abs(hash) % 360}, 70%, 60%)`)
+    cached = new Color(
+      terrainPlantColor(name) ??
+        modelColors.get(name.replace(/^minecraft:/, '')) ??
+        `hsl(${Math.abs(hash) % 360}, 70%, 60%)`
+    )
     blockColors.set(name, cached)
   }
   return color.copy(cached)

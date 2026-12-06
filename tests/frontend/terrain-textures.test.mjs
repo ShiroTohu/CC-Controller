@@ -24,6 +24,17 @@ const faces = (pack, name, state) =>
     [-1, 1].map((sign) => terrainFaceTile(pack, block(name, state), axis, sign))
   )
 
+test('carpets, signs and filled cauldrons use their vanilla block materials', () => {
+  const pack = atlas('red_wool', 'moss_block', 'pale_moss_carpet', 'oak_planks',
+    'cauldron_side', 'cauldron_bottom', 'cauldron_top')
+  assert.deepEqual(faces(pack, 'red_carpet'), Array(6).fill(1))
+  assert.deepEqual(faces(pack, 'moss_carpet'), Array(6).fill(2))
+  assert.deepEqual(faces(pack, 'pale_moss_carpet'), Array(6).fill(3))
+  assert.deepEqual(faces(pack, 'oak_wall_hanging_sign'), Array(6).fill(4))
+  assert.deepEqual(faces(pack, 'wall_sign'), Array(6).fill(4))
+  assert.deepEqual(faces(pack, 'water_cauldron'), [5, 5, 6, 7, 5, 5])
+})
+
 test('vanilla near-neutral foliage receives species plains tints without changing alpha', () => {
   for (const [species, tint] of [
     ['oak', [119, 171, 47]],

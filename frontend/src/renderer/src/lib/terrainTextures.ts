@@ -138,6 +138,16 @@ export function terrainFaceTile(
     if (material === 'water' || material === 'lava')
       return get(material) ?? get(`${material}_still`) ?? get(`${material}_flow`) ?? 0
 
+    if (material.endsWith('_carpet')) {
+      const wool = `${material.slice(0, -'_carpet'.length)}_wool`
+      return get(material) ?? get(material === 'moss_carpet' ? 'moss_block' : wool) ?? 0
+    }
+    if (material.endsWith('_cauldron')) material = 'cauldron'
+    if (material === 'sign' || material.endsWith('_sign')) {
+      const wood = material.replace(/(?:^|_)(?:(?:wall_hanging|standing|wall|hanging)_)?sign$/, '')
+      return get(`${wood || 'oak'}_planks`) ?? get(material) ?? 0
+    }
+
     if (/^(?:(?:redstone|soul)_)?(?:wall_)?torch$/.test(material)) {
       const torch = material.replace('wall_', '')
       const suffix =
