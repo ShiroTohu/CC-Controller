@@ -123,6 +123,24 @@ should level off instead of growing with every area visited. Measure how the
 whole-map representation grows as observations accumulate. Verify that
 stationary live updates, filter results, and inspection still work.
 
+### WebGL 2 versus WebGPU
+
+The viewport currently uses WebGL 2. WebGPU may reduce draw-call overhead
+when many terrain sections are visible. It does not by itself change the
+terrain requested over HTTP, CPU mesh building, or the map data retained in
+RAM. The terrain atlas and lighting use Three.js's [WebGL-only shader
+hook](https://threejs.org/docs/pages/Material.html#onBeforeCompile), so a
+WebGPU prototype needs equivalent materials before the results are comparable.
+
+Benchmark the same Stonehill snapshot, camera path, viewport resolution,
+resource pack, lighting, and filter settings on both renderers. Run once
+with updates idle and again with the same multi-turtle upload workload.
+Measure average FPS and median, 95th-, and 99th-percentile frame times to
+distinguish higher throughput from fewer long frames. Record the actual
+graphics backend, browser, and GPU; keep fallback runs separate. Compare the
+renderers before combining a renderer swap with changes to terrain storage
+or distant geometry.
+
 ## Live map responsiveness
 
 Live telemetry is applied in ordered batches at up to 10 Hz (about 100 ms of
