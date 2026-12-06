@@ -7,4 +7,6 @@ export interface BlockData {
   z: number
   direction: string | null
   state?: BlockState | null
+  manual_state?: BlockState | null
+  state_revision?: string
 }

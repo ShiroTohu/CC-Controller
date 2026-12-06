@@ -1,3 +1,4 @@
+/* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
 import { useEffect, useMemo, useRef } from 'react'
 import type { RefObject } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
@@ -13,6 +14,8 @@ export function BlockHover({
   computers,
   tooltip,
   onFocus,
+  onSelect,
+  selectedBlock,
   active = true
 }: {
   blocks: BlockData[]
@@ -20,6 +23,8 @@ export function BlockHover({
   tooltip: RefObject<HTMLDivElement | null>
   active?: boolean
   onFocus?: (block: BlockData) => void
+  onSelect?: (block: BlockData) => void
+  selectedBlock?: BlockData | null
 }): React.JSX.Element {
   const canvas = useThree((state) => state.gl.domElement)
   const get = useThree((state) => state.get)
@@ -31,8 +36,67 @@ export function BlockHover({
   const targetPosition = useMemo(() => new Vector3(), [])
   const pick = useMemo(() => createBlockPicker(VIEW_DISTANCE), [])
   const box = useMemo(() => new BoxGeometry(1.004, 1.004, 1.004), [])
+  const select = useRef(onSelect)
+  select.current = onSelect
+  const selectable = !!onSelect
 
   useEffect(() => () => box.dispose(), [box])
+  useEffect(() => {
+    if (!active || !selectable) return
+    let press: { x: number; y: number; id: number; moved: boolean } | null = null
+    const down = (event: PointerEvent): void => {
+      press =
+        event.button === 0 && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey
+          ? { x: event.clientX, y: event.clientY, id: event.pointerId, moved: false }
+          : null
+    }
+    const move = (event: PointerEvent): void => {
+      if (
+        press &&
+        event.pointerId === press.id &&
+        Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 5
+      )
+        press.moved = true
+    }
+    const cancel = (): void => {
+      press = null
+    }
+    const click = (event: MouseEvent): void => {
+      const previous = press
+      press = null
+      if (
+        !previous ||
+        previous.moved ||
+        event.button !== 0 ||
+        Math.hypot(event.clientX - previous.x, event.clientY - previous.y) >= 5
+      )
+        return
+      const bounds = canvas.getBoundingClientRect()
+      if (!bounds.width || !bounds.height) return
+      normalized.set(
+        ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+        -((event.clientY - bounds.top) / bounds.height) * 2 + 1
+      )
+      const { scene, camera } = get()
+      const block = pick(scene, camera, normalized)
+      if (!block) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      select.current?.(block)
+    }
+    canvas.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointermove', move, true)
+    window.addEventListener('pointercancel', cancel, true)
+    window.addEventListener('blur', cancel)
+    canvas.addEventListener('click', click, true)
+    return () => {
+      canvas.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointermove', move, true)
+      window.removeEventListener('pointercancel', cancel, true)
+      window.removeEventListener('blur', cancel)
+      canvas.removeEventListener('click', click, true)
+    }
+  }, [active, canvas, get, normalized, selectable, pick])
   useEffect(() => {
     if (!active || !onFocus) return
     const focus = (event: MouseEvent): void => {
@@ -57,7 +121,7 @@ export function BlockHover({
     pointer.current.dirty = true
   }, [blocks, computers])
   useEffect(() => {
-    const hide = () => {
+    const hide = (): void => {
       if (outline.current) outline.current.visible = false
       if (tooltip.current) tooltip.current.hidden = true
     }
@@ -66,7 +130,7 @@ export function BlockHover({
       hide()
       return
     }
-    const move = (event: PointerEvent) => {
+    const move = (event: PointerEvent): void => {
       const state = pointer.current
       state.x = event.clientX
       state.y = event.clientY
@@ -75,11 +139,11 @@ export function BlockHover({
       state.dirty = true
       if (!state.inside || state.dragging) hide()
     }
-    const leave = () => {
+    const leave = (): void => {
       pointer.current.inside = false
       hide()
     }
-    const track = (event: PointerEvent) => {
+    const track = (event: PointerEvent): void => {
       if (event.target === canvas) move(event)
       else leave()
     }
@@ -150,9 +214,22 @@ export function BlockHover({
   })
 
   return (
-    <lineSegments ref={outline} visible={false} renderOrder={1} raycast={() => null}>
-      <edgesGeometry args={[box]} />
-      <lineBasicMaterial color="#ffffff" depthWrite={false} toneMapped={false} />
-    </lineSegments>
+    <group>
+      <lineSegments ref={outline} visible={false} renderOrder={1} raycast={() => null}>
+        <edgesGeometry args={[box]} />
+        <lineBasicMaterial color="#ffffff" depthWrite={false} toneMapped={false} />
+      </lineSegments>
+      {active && selectedBlock && (
+        <lineSegments
+          name="Selected block"
+          position={[selectedBlock.x, selectedBlock.y, selectedBlock.z]}
+          renderOrder={2}
+          raycast={() => null}
+        >
+          <edgesGeometry args={[box]} />
+          <lineBasicMaterial color="#72e3ff" depthWrite={false} toneMapped={false} />
+        </lineSegments>
+      )}
+    </group>
   )
 }

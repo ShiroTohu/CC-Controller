@@ -5,6 +5,7 @@ import type { BlockData } from './BlockData'
 import { worldBlockTypes, sortBlockTypes } from '../lib/blockTypeFilter'
 import type { BlockTypeSort } from '../lib/blockTypeFilter'
 import { DropdownSurface } from './DropdownSurface'
+import { BlockOccurrences } from './BlockOccurrences'
 
 const sortOptions: { value: BlockTypeSort; label: string }[] = [
   { value: 'count-desc', label: 'Most blocks first' },
@@ -18,16 +19,21 @@ export function BlockTypeFilter({
   selected,
   onChange,
   policy = false,
-  policyLabel = 'Cube block types'
+  policyLabel = 'Cube block types',
+  selectedBlock,
+  onSelectBlock
 }: {
   blocks: BlockData[]
   selected: string[]
   onChange: (names: string[]) => void
   policy?: boolean
   policyLabel?: string
+  selectedBlock?: BlockData | null
+  onSelectBlock?: (block: BlockData) => void
 }): React.JSX.Element {
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<BlockTypeSort>('count-desc')
+  const [expanded, setExpanded] = useState<string | null>(null)
   const types = useMemo(() => worldBlockTypes(blocks, selected), [blocks, selected])
   const sorted = useMemo(() => sortBlockTypes(types, sort), [types, sort])
   const selectedNames = useMemo(() => new Set(selected), [selected])
@@ -112,21 +118,42 @@ export function BlockTypeFilter({
       <ul aria-label="World block types">
         {matches.map(([name, count]) => (
           <li key={name} data-selected={selectedNames.has(name) || undefined}>
-            <label>
-              <input
-                type="checkbox"
-                checked={selectedNames.has(name)}
-                onChange={(event) =>
-                  onChange(
-                    event.currentTarget.checked
-                      ? [...selected, name]
-                      : selected.filter((value) => value !== name)
-                  )
-                }
+            <div className="block-type-row">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={selectedNames.has(name)}
+                  onChange={(event) =>
+                    onChange(
+                      event.currentTarget.checked
+                        ? [...selected, name]
+                        : selected.filter((value) => value !== name)
+                    )
+                  }
+                />
+                <span>{name}</span>
+                <small>{count.toLocaleString()}</small>
+              </label>
+              {!policy && onSelectBlock && count > 0 && (
+                <button
+                  type="button"
+                  aria-label={`Expand ${name} coordinates`}
+                  aria-expanded={expanded === name}
+                  onClick={() => setExpanded(expanded === name ? null : name)}
+                >
+                  {expanded === name ? '−' : '+'}
+                </button>
+              )}
+            </div>
+            {!policy && onSelectBlock && expanded === name && (
+              <BlockOccurrences
+                key={name}
+                name={name}
+                blocks={blocks}
+                selectedBlock={selectedBlock}
+                onSelect={onSelectBlock}
               />
-              <span>{name}</span>
-              <small>{count.toLocaleString()}</small>
-            </label>
+            )}
           </li>
         ))}
       </ul>

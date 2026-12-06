@@ -436,6 +436,13 @@ function Map({
   const tickSpeed = worlds.find((world) => world.id === worldId)?.tick_speed ?? 20
   const renderedTurtles = useMemo(() => new globalThis.Map<number, Vector3>(), [worldId, dimension])
   const [selectedBlockTypes, setSelectedBlockTypes] = useState<string[]>([])
+  const blockScope = `${controlUserId}:${worldId}:${dimension}`
+  const [blockSelection, setBlockSelection] = useState<{
+    scope: string
+    block: BlockData
+    request: number
+  } | null>(null)
+  useEffect(() => setBlockSelection(null), [blockScope])
   useEffect(() => setSelectedBlockTypes([]), [controlUserId, worldId, dimension])
   useEffect(() => setBackgroundColor(null), [controlUserId, worldId, dimension])
   const [explorerSearch, setExplorerSearch] = useState('')
@@ -490,6 +497,15 @@ function Map({
   } | null>(null)
   const [terrainSection, setTerrainSection] = useState<Section | null>(null)
   const world = useWorldStream(worldId, dimension, terrainSection)
+  const selectedBlock =
+    blockSelection?.scope === blockScope
+      ? (world.blocks.find(
+          ({ x, y, z }) =>
+            x === blockSelection.block.x &&
+            y === blockSelection.block.y &&
+            z === blockSelection.block.z
+        ) ?? blockSelection.block)
+      : null
   const appearance = useViewportAppearance(controllerOrigin(), controlUserId, worldId)
   const [liveGameTime, setLiveGameTime] = useState<number | null>(null)
   const lightingTime = viewportLightTime(
@@ -538,7 +554,7 @@ function Map({
     dimension
   }
   const turtleFile = useTurtleFile(fileSource)
-  const focusTurtle = (computer: ComputerData) => {
+  const focusTurtle = (computer: ComputerData): void => {
     setSelectedId(computer.id)
     const { x, y, z } = renderedTurtles.get(computer.id) ?? computer
     setFocus({ x, y, z, request: Date.now() })
@@ -904,6 +920,11 @@ function Map({
     setTool(next)
     return true
   }
+  const selectBlock = (block: BlockData): void => {
+    if (!changeTool('cursor')) return
+    manual.exit()
+    setBlockSelection({ scope: blockScope, block, request: performance.now() })
+  }
   const startMiningDraft = (): void => {
     if (draft.previewOpen || gesturePreview.current || previewOpening.current) return
     setArea(null)
@@ -1109,6 +1130,7 @@ function Map({
       if (draft.previewOpen || previewOpening.current || gesturePreview.current) return
       if (inMiningMode && !canLeaveMining()) return
       if (selection.ids.length) selection.selectMany([])
+      setBlockSelection(null)
       if (activeDraft || selectedMining.length) {
         selectMiningRows([])
         if (!inMiningMode && miningTool) setTool('cursor')
@@ -1269,7 +1291,10 @@ function Map({
                 computers={visibleComputers}
                 selectedIds={selection.ids}
                 onSelect={(id) => {
-                  if (objectCursor) setSelectedId(id)
+                  if (objectCursor) {
+                    setBlockSelection(null)
+                    setSelectedId(id)
+                  }
                 }}
               />
               {routeIds.map((id) => {
@@ -1329,6 +1354,8 @@ function Map({
                 blocks={world.blocks}
                 computers={visibleComputers}
                 tooltip={blockTooltip}
+                selectedBlock={selectedBlock}
+                onSelect={tool === 'cursor' && !draft.previewOpen ? selectBlock : undefined}
               />
               <ViewportHoverFocus
                 enabled={draftViewportActive}
@@ -1384,7 +1411,10 @@ function Map({
                     selected={selection.ids.includes(computer.id)}
                     interactive={objectCursor}
                     shadows={shadows}
-                    onSelect={(modifiers) => selection.selectFromMap(computer.id, modifiers)}
+                    onSelect={(modifiers) => {
+                      setBlockSelection(null)
+                      selection.selectFromMap(computer.id, modifiers)
+                    }}
                     onFocus={() => focusTurtle(computer)}
                   />
                 ))}
@@ -1696,6 +1726,7 @@ function Map({
               )
                 return false
               selection.selectMany(deviceIds)
+              setBlockSelection(null)
               selectMiningRows(keys, enterMining)
               if (keys.length) {
                 manual.exit()
@@ -1897,6 +1928,11 @@ function Map({
           blocks={world.blocks}
           selectedBlockTypes={selectedBlockTypes}
           onBlockTypesChange={setSelectedBlockTypes}
+          selectedBlock={selectedBlock}
+          blockDetailsRequest={blockSelection?.request}
+          onSelectBlock={selectBlock}
+          onCloseBlock={() => setBlockSelection(null)}
+          onFocusBlock={focusBlock}
           backgroundColor={backgroundColor}
           onBackgroundColorChange={setBackgroundColor}
           computers={world.computers}

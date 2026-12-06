@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Single block editor fixture</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { Canvas, useThree } from '@react-three/fiber'
+      import { TerrainBlocks } from '../src/components/Block'
+      import { BlockHover } from '../src/components/BlockHover'
+      import { DeviceExplorer } from '../src/components/DeviceExplorer'
+      import { ResizableWorldLayout } from '../src/components/ResizableWorldLayout'
+      import '../src/assets/app.css'
+
+      const coordinates = (row) => `${row.x},${row.y},${row.z}`
+      const initial = [
+        { name: 'minecraft:oak_slab', x: 0, y: 0, z: 0 },
+        ...Array.from({ length: 120 }, (_, i) => ({
+          name: 'minecraft:oak_slab',
+          x: i + 10,
+          y: 0,
+          z: 0
+        })),
+        { name: 'minecraft:oak_door', x: 3, y: 0, z: 0, editable: false, state: { open: false } },
+        { name: 'minecraft:wheat', x: -3, y: 0, z: 0 },
+        { name: 'mod:machine', x: -6, y: 0, z: 0, state: { enabled: true, count: 2, mode: 'idle' } }
+      ].map((row) => ({
+        direction: null,
+        state: {},
+        manual_state: {},
+        editable: true,
+        state_revision: 'initial:opaque',
+        ...row
+      }))
+      let store = JSON.parse(sessionStorage.getItem('block-editor-rows') || 'null') || initial
+      let publish = () => {}
+      const persist = () => sessionStorage.setItem('block-editor-rows', JSON.stringify(store))
+      const requests = []
+      let holdWrite = false
+      let releaseWrite
+      let pendingGet
+      let holdGet = false
+      let revision = 0
+      const originalFetch = window.fetch
+      window.fetch = async (url, options = {}) => {
+        const parsed = new URL(url, location.origin)
+        if (!parsed.pathname.startsWith('/api/')) return originalFetch(url, options)
+        if (parsed.pathname.includes('/explorer/folders')) return Response.json([])
+        if (parsed.pathname.includes('/resource-packs')) return Response.json([])
+        const match = parsed.pathname.match(/\/blocks\/(-?\d+)\/(-?\d+)\/(-?\d+)(\/properties)?$/)
+        if (!match)
+          return Response.json({ detail: 'Fixture has no such endpoint' }, { status: 404 })
+        const point = `${match[1]},${match[2]},${match[3]}`
+        const row = store.find((item) => coordinates(item) === point)
+        const body = options.body ? JSON.parse(options.body) : undefined
+        requests.push({ url: String(url), method: options.method, body })
+        if (!row) return Response.json({ detail: 'Not mapped' }, { status: 404 })
+        if (options.method === 'PATCH') {
+          if (!row.editable) return Response.json({ detail: 'Read only' }, { status: 403 })
+          if (body.expected_revision !== row.state_revision)
+            return Response.json({ detail: 'Block changed' }, { status: 409 })
+          if (holdWrite)
+            await new Promise((resolve) => {
+              releaseWrite = resolve
+            })
+          for (const [key, value] of Object.entries(body.properties)) {
+            if (value === null) delete row.manual_state[key]
+            else row.manual_state[key] = value
+          }
+          row.state_revision = `edit:${++revision}:${Date.now()}`
+          persist()
+          // The fixture models the socket broadcast separately from the PATCH reply.
+          queueMicrotask(() => publish())
+        }
+        const snapshot = JSON.parse(JSON.stringify(row))
+        if (holdGet && options.method === 'GET') {
+          holdGet = false
+          await new Promise((resolve) => {
+            pendingGet = resolve
+          })
+        }
+        return Response.json(snapshot)
+      }
+      function Probe() {
+        window.blockEditorScene = useThree((state) => state.scene)
+        return null
+      }
+      function Fixture() {
+        const [blocks, setBlocks] = React.useState(() => structuredClone(store))
+        const [selection, setSelection] = React.useState(null)
+        const [worldId, setWorldId] = React.useState(1)
+        const [dimension, setDimension] = React.useState('minecraft:overworld')
+        const [status, setStatus] = React.useState('live')
+        const [types, setTypes] = React.useState([])
+        const [picking, setPicking] = React.useState(true)
+        const tooltip = React.useRef(null)
+        const scope = `${worldId}:${dimension}`
+        const selected =
+          selection?.scope === scope
+            ? blocks.find((row) => coordinates(row) === selection.point)
+            : null
+        const select = (row) =>
+          setSelection({ scope, point: coordinates(row), request: performance.now() })
+        publish = () => setBlocks(structuredClone(store))
+        window.blockEditorFixture = {
+          requests,
+          selected: selected && coordinates(selected),
+          types,
+          setStatus,
+          setPicking,
+          setScope: (world, dim) => {
+            setSelection(null)
+            setTypes([])
+            setWorldId(world)
+            setDimension(dim)
+          },
+          holdWrite: (value) => {
+            holdWrite = value
+          },
+          releaseWrite: () => {
+            holdWrite = false
+            releaseWrite?.()
+          },
+          holdNextGet: () => {
+            holdGet = true
+          },
+          releaseGet: () => pendingGet?.(),
+          inspect: (state, point = '0,0,0', name) => {
+            const row = store.find((item) => coordinates(item) === point)
+            row.state = state
+            row.manual_state = {}
+            if (name) row.name = name
+            row.state_revision = `inspection:${++revision}:${Date.now()}`
+            persist()
+            publish()
+          },
+          silentlyInspect: () => {
+            const row = store[0]
+            row.state = { type: 'bottom' }
+            row.manual_state = {}
+            row.state_revision = `concurrent:${++revision}:${Date.now()}`
+            persist()
+          },
+          scanner: () => publish()
+        }
+        return React.createElement(
+          ResizableWorldLayout,
+          null,
+          React.createElement(
+            'div',
+            { className: 'world-viewport' },
+            React.createElement(
+              Canvas,
+              { camera: { position: [0, -0.25, 8], fov: 45 }, dpr: 1 },
+              React.createElement('ambientLight', { intensity: 2 }),
+              React.createElement(TerrainBlocks, { blocks, selectedTypes: types, textured: false }),
+              React.createElement(BlockHover, {
+                blocks,
+                computers: [],
+                tooltip,
+                selectedBlock: selected,
+                onSelect: picking ? select : undefined
+              }),
+              React.createElement(Probe)
+            ),
+            React.createElement('div', { ref: tooltip, className: 'block-tooltip', hidden: true })
+          ),
+          React.createElement(DeviceExplorer, {
+            computers: [],
+            status,
+            selectedId: null,
+            onSelect: () => {},
+            onFocus: () => {},
+            ownerId: 1,
+            worldId,
+            dimension,
+            blocks,
+            selectedBlock: selected,
+            blockDetailsRequest: selection?.request,
+            onSelectBlock: select,
+            onCloseBlock: () => setSelection(null),
+            selectedBlockTypes: types,
+            onBlockTypesChange: setTypes,
+            onBlockUpdated: () => publish()
+          })
+        )
+      }
+      createRoot(document.getElementById('root')).render(
+        React.createElement(React.StrictMode, null, React.createElement(Fixture))
+      )
+    </script>
+  </body>
+</html>
