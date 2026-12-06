@@ -30,7 +30,7 @@ from app.schemas.filesystem import (
     NamedFileEdit,
     protected_path,
 )
-from app.schemas.telemetry import EquipmentEquipRequest, EquipmentLockRequest
+from app.schemas.telemetry import AutoRefuelRequest, EquipmentEquipRequest, EquipmentLockRequest
 from app.websockets.manager import computer_manager
 from app.schemas.manual_control import ManualRequest
 from app.schemas.route import RouteRequest
@@ -39,15 +39,15 @@ from app.schemas.gps import GPSLayout, GPSRotationRequest
 router = APIRouter(prefix="/computers", tags=["computers"])
 
 
-def owned_turtle_for_equipment(
-    computer_id: int, session: SessionDep, scope: RequestScope
+def owned_turtle_for_setting(
+    computer_id: int, session: SessionDep, scope: RequestScope, setting: str
 ):
     turtle = ComputerService(session, scope).get_computer_by_id(computer_id)
     if turtle is None or turtle.type != "turtle":
         raise HTTPException(404, "Turtle not found")
     if turtle.owner_id != scope.user.id:
-        raise HTTPException(403, "Only the turtle owner can change its equipment")
-    rate_limits.consume(("equipment-user", scope.user.id), 30, burst=4)
+        raise HTTPException(403, f"Only the turtle owner can change its {setting}")
+    rate_limits.consume((f"{setting}-user", scope.user.id), 30, burst=4)
     return turtle
 
 
@@ -58,7 +58,7 @@ async def set_equipment_lock(
     session: SessionDep,
     scope: RequestScope,
 ):
-    turtle = owned_turtle_for_equipment(computer_id, session, scope)
+    turtle = owned_turtle_for_setting(computer_id, session, scope, "equipment")
     computer_manager.require_unreserved(turtle.id)
     await computer_manager.request_equipment_lock(turtle.id, data)
     return {"side": data.side, "locked": data.locked}
@@ -71,10 +71,22 @@ async def equip_upgrade(
     session: SessionDep,
     scope: RequestScope,
 ):
-    turtle = owned_turtle_for_equipment(computer_id, session, scope)
+    turtle = owned_turtle_for_setting(computer_id, session, scope, "equipment")
     computer_manager.require_unreserved(turtle.id)
     await computer_manager.request_equipment_equip(turtle.id, data)
     return {"side": data.side, "item": data.item}
+
+
+@router.post("/{computer_id}/auto-refuel")
+async def set_auto_refuel(
+    computer_id: int,
+    data: AutoRefuelRequest,
+    session: SessionDep,
+    scope: RequestScope,
+):
+    turtle = owned_turtle_for_setting(computer_id, session, scope, "auto-refuel setting")
+    await computer_manager.request_auto_refuel(turtle.id, data.enabled)
+    return {"enabled": data.enabled}
 
 
 @router.post("/{computer_id}/gps-rotation")

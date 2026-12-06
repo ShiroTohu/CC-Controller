@@ -3,6 +3,7 @@ local logger = require("controller/logger")
 local positioning = require("controller/positioning")
 local filesystem = require("controller/filesystem")
 local equipment = require("controller/equipment")
+local refuel = require("controller/refuel")
 local network = { enrollment_required = false }
 local socket, credentials
 local loaded = false
@@ -248,6 +249,7 @@ local function telemetry_position()
     position.facing = nil
     position.turn_duration_ms = turn_duration_ms
     if turtle and turtle.getFuelLevel then position.fuel = turtle.getFuelLevel() end
+    position.auto_refuel = refuel.enabled()
     position.game_time = os.time("ingame")
     if program_status then position.program_status = program_status() end
     position.update_available = logger.update_available
@@ -499,6 +501,12 @@ function network.run()
                                                     local position = telemetry_position()
                                                     report_items(position)
                                                     send("position", position)
+                                                end
+                                            elseif registered and command.program == "refuel" then
+                                                local handled, result = pcall(refuel.configure, command.enabled)
+                                                status = handled and result or "error"
+                                                if status == "accepted" and os.epoch("utc") >= math.max(blocked.position or 0, blocked.frame or 0) then
+                                                    send("position", telemetry_position())
                                                 end
                                             elseif registered and program_handler and ((command.program == "explorer"
                                                 and (command.action == "start" or command.action == "pause"))

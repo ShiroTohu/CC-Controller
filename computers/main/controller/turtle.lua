@@ -2,6 +2,7 @@ local positioning = require("controller/positioning")
 local logger = require("controller/logger")
 local network = require("controller/websocket")
 local equipment = require("controller/equipment")
+local fuel = require("controller/refuel")
 
 local function ender_location()
     return equipment.with_ender_modem(function() return positioning.locate(true) end)
@@ -80,4 +81,9 @@ for _, name in ipairs({ "forward", "back", "up", "down", "turnLeft", "turnRight"
 end
 
 return { position = positioning, logger = logger, network = network,
+    refuel = function()
+        local filled, failure = fuel.fill()
+        if filled then network.position_changed() end
+        if failure then logger.warning("Auto refuel failed: " .. tostring(failure)) end
+    end,
     set_mining = function(active) mining = active end }

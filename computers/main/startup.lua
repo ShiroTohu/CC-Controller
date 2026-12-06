@@ -4,6 +4,7 @@ local observation = require("controller/block_observation")
 local logger, network = controller.logger, controller.network
 local updater = require("controller/update")
 local equipment = require("controller/equipment")
+local refuel = require("controller/refuel")
 local busy, stopping, quitting = false, false, false
 local program = "Idle"
 local active_action, active_connection
@@ -69,6 +70,7 @@ mine = require("controller/mining").new({
     bot = turtle,
     position = controller.position,
     equipment = equipment,
+    refuel = controller.refuel,
     now = function() return os.epoch("utc") end,
     connected = network.connection_token,
     available = function() return not busy and not quitting and not manual.active() end,
@@ -138,11 +140,19 @@ local movements = {
 local function dashboard()
     local timer = os.startTimer(0.25)
     local home_confirmation
+    local fuel_check_at = 0
     while true do
         logger.draw(controller.position.get(), manual.active() and "Manual control" or program)
         if quitting and not busy then return end
         local event, value, held = os.pullEvent()
-        if event == "timer" and value == timer then timer = os.startTimer(0.25)
+        if (event == "timer" and value == timer) or event == "turtle_inventory" then
+            if event == "timer" then timer = os.startTimer(0.25) end
+            local now = os.epoch("utc")
+            if not busy and not quitting and not manual.active() and not mine.active()
+                and now >= fuel_check_at then
+                fuel_check_at = now + 1000
+                if refuel.ready() then launch("refuel") end
+            end
         elseif event == "mouse_scroll" then logger.scroll(-value * 3)
         elseif event == "key" then
             if value ~= keys.h or busy then home_confirmation = nil end
@@ -201,6 +211,8 @@ local function worker()
             elseif action == "mine" then
                 controller.set_mining(true)
                 mine.execute(active_mine, active_connection, not quitting)
+            elseif action == "refuel" then
+                controller.refuel()
             elseif action == "equip" then
                 if active_connection ~= network.connection_token()
                     or active_equipment.expires_at_ms <= os.epoch("utc") then return "expired" end
@@ -211,6 +223,9 @@ local function worker()
                         and active_connection == network.connection_token()
                 end)
             else
+                if controller.refuel and (action == "forward" or action == "back"
+                    or action == "up" or action == "down") then controller.refuel() end
+                if quitting then return false, "Controller is stopping" end
                 if active_manual and (active_connection ~= network.connection_token() or not manual.active()) then
                     return false, "Manual control expired before execution"
                 end

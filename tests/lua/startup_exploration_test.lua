@@ -5,12 +5,17 @@ package.path = "computers/main/?.lua;" .. package.path
 local remote, state, equip
 local connection = 1
 local equipped = 0
+local has_coal, refueled = false, 0
 local logger = { draw = function() end, scroll = function() end, offset = 0 }
 for _, level in ipairs({ "info", "warning", "error" }) do
     logger[level] = function(message) logs[#logs + 1] = { level, message } end
 end
 package.loaded["controller/turtle"] = {
     logger = logger, position = { get = function() return { x = 0, y = 63, z = 0 } end },
+    refuel = function()
+        assert(has_coal)
+        has_coal, refueled = false, refueled + 1
+    end,
     network = { has_credentials = function() return true end, close = function() end,
         connected = function() return true end,
         connection_token = function() return connection end,
@@ -31,6 +36,7 @@ package.loaded["controller/server_exploration"] = { run = function(stop, _, set_
     cancelled = true
 end }
 package.loaded["controller/update"] = { run = function() while true do coroutine.yield() end end }
+package.loaded["controller/refuel"] = { ready = function() return has_coal end }
 package.loaded["controller/equipment"] = { equip = function()
     os.pullEvent("equip_complete")
     equipped = equipped + 1
@@ -60,7 +66,7 @@ parallel = { waitForAny = function(...)
     end
     local equip_waiter, equip_result
     for _, key in ipairs({ keys.r, keys.x, "start", "duplicate", "pause", "start_disconnect",
-        "lose_connection", "stale_start", "equip", "finish_equip", "stale_equip",
+        "lose_connection", "stale_start", "equip", "add_coal", "finish_equip", "idle_refuel", "stale_equip",
         keys.h, "hold_home", "expire_home", keys.h, "check_home", keys.h, keys.q, "after_quit" }) do
         if key == "start" then
             assert(state() == "idle" and remote("start") == "accepted")
@@ -87,8 +93,16 @@ parallel = { waitForAny = function(...)
             if key == "stale_equip" then connection = connection + 1 end
         elseif key == "finish_equip" then
             assert(state() == "busy")
+            assert(refueled == 0 and has_coal, "Don't refuel during an equipment swap")
             connection = connection + 1
             queued[#queued + 1] = { "equip_complete" }
+        elseif key == "add_coal" then
+            has_coal = true
+            queued[#queued + 1] = { "turtle_inventory" }
+        elseif key == "idle_refuel" then
+            assert(state() == "idle")
+            now = now + 1000
+            queued[#queued + 1] = { "timer", 1 }
         elseif key == "hold_home" then
             queued[#queued + 1] = { "key", keys.h, true }
         elseif key == "expire_home" then
@@ -111,6 +125,7 @@ parallel = { waitForAny = function(...)
             end
         end
         if key == "finish_equip" then assert(equip_result == "accepted" and equipped == 1) end
+        if key == "idle_refuel" then assert(refueled == 1 and not has_coal) end
         if key == "stale_equip" then assert(equip_result == "expired" and equipped == 1) end
     end
     error("Dashboard failed to quit")

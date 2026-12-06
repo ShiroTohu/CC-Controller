@@ -140,6 +140,11 @@ function executor.run(stopping, services, set_home)
             for attempt = 1, 3 do
                 if not alive() then return false, {} end
                 local fuel = bot.getFuelLevel()
+                if fuel == 0 and controller.refuel then
+                    controller.refuel()
+                    if not alive() then return false, {}, false end
+                    fuel = bot.getFuelLevel()
+                end
                 if type(fuel) == "number" and fuel < 1 then error("Out of fuel; paused before movement", 0) end
                 local found, block = bot[inspect]()
                 if found then
@@ -203,6 +208,8 @@ function executor.run(stopping, services, set_home)
         end
         network.set_server_exploration(true)
         begin_run()
+        if controller.refuel then controller.refuel() end
+        if not alive() then return end
         local start = data("start")
         if set_home then start.set_home = true end
         local response = request(start)
@@ -246,6 +253,8 @@ function executor.run(stopping, services, set_home)
                 -- Starting a new run preserves the job's home and surveyed cells.
                 if not alive() then return end
                 begin_run()
+                if controller.refuel then controller.refuel() end
+                if not alive() then return end
                 response = request(data("start"))
             else
                 executed = command.id
@@ -254,6 +263,8 @@ function executor.run(stopping, services, set_home)
                 if command.geo_route and snapshot and snapshot.occupied then
                     pending.geo = { radius = snapshot.radius, occupied = snapshot.occupied }
                 end
+                if not alive() then break end
+                if controller.refuel then controller.refuel() end
                 if not alive() then break end
                 local body = data("step"); body.result = pending
                 response = request(body)

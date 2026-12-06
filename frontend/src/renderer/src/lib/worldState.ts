@@ -20,6 +20,7 @@ export interface ComputerData {
   exploration_status?: string
   exploration_reason?: string
   fuel?: number | 'unlimited' | null
+  auto_refuel?: boolean
   inventory?: Record<string, { name: string; count: number }>
   equipped?: { left?: string; right?: string }
   equipment_locks?: { left?: boolean; right?: boolean }

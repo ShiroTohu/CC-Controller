@@ -53,7 +53,13 @@ class EquipmentEquipRequest(BaseModel):
     expected_equipped: ItemName | None
 
 
+class AutoRefuelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+
+
 class TurtleTelemetry(PositionMessage):
+    auto_refuel: bool | None = Field(default=None, strict=True)
     inventory: dict[InventorySlot, InventoryItem] | None = None
     equipped: dict[EquipmentSide, ItemName] | None = None
     equipment_locks: dict[EquipmentSide, Annotated[bool, Field(strict=True)]] | None = (

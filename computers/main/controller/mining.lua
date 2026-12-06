@@ -183,6 +183,10 @@ function mining.new(options)
         end
         local inspection, translation, digging = operations(current, command.target)
         if not inspection then return "stopped" end
+        if command.kind == "move" and options.refuel then
+            options.refuel()
+            if not alive() or not same(pose(), current) then return "stopped" end
+        end
         if command.kind == "dig" and free_slots() < 2 then return "stopped" end
         local observed, hazard, state = inspect(inspection)
         if command.kind == "inspect" then return observed and "ok" or "blocked", observed, hazard, state end

@@ -534,6 +534,18 @@ class ComputerConnectionManager:
             "status": status,
         }
 
+    async def request_auto_refuel(self, computer_id, enabled):
+        websocket = self.get_connection(computer_id)
+        if websocket is None:
+            raise HTTPException(409, "Turtle is offline; commands are not queued")
+        if "auto_refuel" not in self.turtle_items(computer_id):
+            raise HTTPException(409, "Update the turtle controller to enable auto refuel")
+        _, status = await self._send_program_request(
+            computer_id, websocket, "refuel", {"enabled": enabled}
+        )
+        if status != "accepted":
+            raise HTTPException(409, "Turtle did not save the auto-refuel setting")
+
     async def request_equipment_lock(self, computer_id, data):
         websocket = self.get_connection(computer_id)
         if websocket is None:

@@ -25,6 +25,7 @@ import { ExplorerAddMenu } from './ExplorerAddMenu'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
 import { WorldPullupPanel } from './WorldPullupPanel'
 import type { Account } from '../lib/api'
+import { api } from '../lib/api'
 import { TurtleEnrollmentModal } from './TurtleEnrollmentModal'
 import { CopyInput } from './CopyInput'
 import { GpsSetupModal } from './GpsSetupModal'
@@ -38,6 +39,7 @@ import { BlockTypeFilter } from './BlockTypeFilter'
 import type { BlockData, BlockState } from './BlockData'
 import { BlockPropertyEditor } from './BlockPropertyEditor'
 import { blockCoordinates } from './blockEditorProperties'
+import { useAuthRequest } from '../hooks/useAuthRequest'
 import type { EditableBlockData } from './blockEditorProperties'
 
 const noBlocks: BlockData[] = []
@@ -47,6 +49,7 @@ function SelectedDeviceDiagnostics({
   status,
   onFocus,
   canControl,
+  canConfigureFuel,
   worldId,
   dimension
 }: {
@@ -54,10 +57,13 @@ function SelectedDeviceDiagnostics({
   status: StreamStatus
   onFocus: (computer: ComputerData) => void
   canControl: boolean
+  canConfigureFuel: boolean
   worldId: number
   dimension: string
 }): React.JSX.Element {
   const [now, setNow] = useState(Date.now())
+  const refuelRequest = useAuthRequest()
+  const online = status === 'live' && computer.online
   const fuelHistory = useMemo(() => new FuelBurnEstimator(), [computer.id])
   useEffect(() => {
     if (status === 'live' && computer.online && typeof computer.fuel === 'number')
@@ -120,6 +126,39 @@ function SelectedDeviceDiagnostics({
         </dl>
         {computer.type === 'turtle' && <TurtlePreview />}
       </div>
+      {computer.type === 'turtle' && (
+        <div>
+          <label className="world-lighting-checkbox">
+            <input
+              type="checkbox"
+              checked={computer.auto_refuel ?? true}
+              disabled={
+                !online ||
+                !canConfigureFuel ||
+                refuelRequest.pending ||
+                computer.auto_refuel === undefined ||
+                computer.fuel === 'unlimited'
+              }
+              onChange={(event) => {
+                const enabled = event.currentTarget.checked
+                const scope = new URLSearchParams({ world_id: String(worldId), dimension })
+                void refuelRequest.run(async () => {
+                  await api(`/computers/${computer.id}/auto-refuel?${scope}`, 'POST', { enabled })
+                })
+              }}
+            />
+            Auto refuel
+          </label>
+          <small>
+            {computer.fuel === 'unlimited'
+              ? 'This turtle has unlimited fuel.'
+              : online && computer.auto_refuel === undefined
+                ? 'Update this turtle’s controller to enable auto refuel.'
+                : 'Uses coal or charcoal from this turtle’s inventory.'}
+          </small>
+          {refuelRequest.error && <p role="alert">{refuelRequest.error}</p>}
+        </div>
+      )}
       {computer.type === 'turtle' && (
         <div className="turtle-teleport-command">
           <CopyInput
@@ -706,10 +745,16 @@ export function DeviceExplorer({
               ) : selected ? (
                 <>
                   <SelectedDeviceDiagnostics
+                    key={selected.id}
                     computer={selected}
                     status={status}
                     onFocus={onFocus}
                     canControl={canControl?.(selected) || false}
+                    canConfigureFuel={
+                      ownerId === undefined
+                        ? !!canControl?.(selected)
+                        : selected.owner_id === ownerId
+                    }
                     worldId={worldId}
                     dimension={dimension}
                   />
