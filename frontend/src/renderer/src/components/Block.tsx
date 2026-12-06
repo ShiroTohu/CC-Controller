@@ -227,23 +227,21 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
 }) {
   const shaded = Boolean(skylight)
   const hasBlockLight = Boolean(blockLight)
+  const meshOwner = useRef({}).current
   const [finished, setFinished] = useState<{
     blocks: BlockData[]
     atlas: TerrainAtlas | null
     shaded: boolean
     data: TerrainMeshData
   }>()
-  useLayoutEffect(
-    () =>
-      mesher.request({ chunk, atlas, skylight, blockLight }, (data) => {
-        setFinished({ blocks: chunk.blocks, atlas, shaded, data })
-      }),
-    [mesher, chunk, atlas, skylight, blockLight, shaded]
-  )
-  const mesh =
-    finished?.atlas === atlas && finished.blocks === chunk.blocks && finished.shaded === shaded
-      ? finished.data
-      : undefined
+  useLayoutEffect(() => () => mesher.cancel(meshOwner), [mesher, meshOwner])
+  useLayoutEffect(() => {
+    mesher.request(meshOwner, { chunk, atlas, skylight, blockLight }, (data) => {
+      setFinished({ blocks: chunk.blocks, atlas, shaded, data })
+    })
+  }, [mesher, meshOwner, chunk, atlas, skylight, blockLight, shaded])
+  const displayed = finished?.atlas === atlas && finished.shaded === shaded ? finished : undefined
+  const mesh = displayed?.data
 
   const geometry = useMemo(() => {
     if (!mesh) return undefined
@@ -277,7 +275,7 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
     return result
   }, [mesh, atlas, hasBlockLight, blockLighting])
   useEffect(() => () => geometry?.dispose(), [geometry])
-  const blocks = geometry ? chunk.blocks : undefined
+  const blocks = displayed?.blocks
   const userData = useMemo(() => {
     if (!blocks) return undefined
     const cellBounds = new Box3()

@@ -5,6 +5,7 @@ import type { MeshInput, MeshRequest, PackedBlocks, TerrainMeshData } from './te
 import { effectiveBlockState } from './blockState'
 
 interface Job {
+  owner: object
   input: MeshInput
   origin: number[]
   deliver: (data: TerrainMeshData) => void
@@ -14,10 +15,11 @@ interface Job {
 /** One outstanding build, with at most one finished mesh published per animation frame. */
 export class TerrainMesher {
   private readonly focus: () => { x: number; y: number; z: number }
-  private readonly pending = new Set<Job>()
+  private readonly pending = new Map<object, Job>()
   private readonly groups = new Map<BlockData[], number>()
   private lastAtlas?: MeshInput['atlas']
   private nextGroup = 0
+  private nearbyBuilds = 0
   private frame?: number
   private worker?: Worker | null
   private building?: Job
@@ -27,15 +29,18 @@ export class TerrainMesher {
     this.focus = focus
   }
 
-  request(input: MeshInput, deliver: Job['deliver']): () => void {
+  request(owner: object, input: MeshInput, deliver: Job['deliver']): void {
     const origin = input.chunk.key.split(',').map((coordinate) => Number(coordinate) * 16 + 7.5)
-    const job = { input, origin, deliver, cancelled: false }
-    this.pending.add(job)
+    // Replace queued work for this section without losing its place in line.
+    // An in-flight build can still be displayed while the latest one waits.
+    this.pending.set(owner, { owner, input, origin, deliver, cancelled: false })
     this.schedule()
-    return () => {
-      job.cancelled = true
-      this.pending.delete(job)
-    }
+  }
+
+  cancel(owner: object): void {
+    this.pending.delete(owner)
+    if (this.building?.owner === owner) this.building.cancelled = true
+    if (this.finished?.job.owner === owner) this.finished.job.cancelled = true
   }
 
   dispose(): void {
@@ -46,6 +51,7 @@ export class TerrainMesher {
     this.pending.clear()
     this.groups.clear()
     this.lastAtlas = undefined
+    this.nearbyBuilds = 0
     this.building = this.finished = undefined
   }
 
@@ -63,10 +69,39 @@ export class TerrainMesher {
       if (!job.cancelled) job.deliver(data)
     }
 
+    const job = this.nextJob()
+    if (!job) return
+    this.pending.delete(job.owner)
+    const worker = this.getWorker()
+    if (!worker) {
+      job.deliver(buildTerrainMesh(job.input))
+      this.schedule()
+      return
+    }
+    this.building = job
+    try {
+      const request = this.pack(job.input)
+      const transfer = request.added.map(([, data]) => data.buffer)
+      worker.postMessage(request, transfer)
+    } catch {
+      this.fallback()
+    }
+  }
+
+  private nextJob(): Job | undefined {
+    const oldest = this.pending.values().next().value
+    if (!oldest) return undefined
+    // Keep nearby sections responsive without holding up older distant work
+    // indefinitely when new terrain keeps arriving around the camera.
+    this.nearbyBuilds++
+    if (this.nearbyBuilds === 4) {
+      this.nearbyBuilds = 0
+      return oldest
+    }
     const focus = this.focus()
-    let closest: Job | undefined
+    let closest = oldest
     let distance = Infinity
-    for (const job of this.pending) {
+    for (const job of this.pending.values()) {
       const [x, y, z] = job.origin
       const squared = (x - focus.x) ** 2 + (y - focus.y) ** 2 + (z - focus.z) ** 2
       if (squared < distance) {
@@ -74,22 +109,7 @@ export class TerrainMesher {
         distance = squared
       }
     }
-    if (!closest) return
-    this.pending.delete(closest)
-    const worker = this.getWorker()
-    if (!worker) {
-      closest.deliver(buildTerrainMesh(closest.input))
-      this.schedule()
-      return
-    }
-    this.building = closest
-    try {
-      const request = this.pack(closest.input)
-      const transfer = request.added.map(([, data]) => data.buffer)
-      worker.postMessage(request, transfer)
-    } catch {
-      this.fallback()
-    }
+    return closest
   }
 
   private getWorker(): Worker | null {
@@ -123,7 +143,8 @@ export class TerrainMesher {
     this.worker = null
     this.groups.clear()
     this.lastAtlas = undefined
-    if (this.building && !this.building.cancelled) this.pending.add(this.building)
+    const job = this.building
+    if (job && !job.cancelled && !this.pending.has(job.owner)) this.pending.set(job.owner, job)
     this.building = undefined
     this.schedule()
   }

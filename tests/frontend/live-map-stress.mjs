@@ -154,6 +154,30 @@ try {
     versioned.retained && versioned.indexed && versioned.worker && versioned.loadingFrames >= 2,
     `Terrain must build off-thread while the viewport keeps drawing: ${JSON.stringify(versioned)}`
   )
+
+  const nearby = `window.testScene.children.find(o => o.userData.terrainChunk && o.userData.blocks[0].x < 16)`
+  const loadedMaterial = `window.testBlockIndex.chunks.get('0,3,0').values().next().value.name`
+  const meshMaterial = `${nearby}?.userData.blocks[0].name`
+  const wait = (condition) => evaluate(`new Promise((resolve, reject) => {
+    const deadline = performance.now() + 10000
+    function check() {
+      if (${condition}) return resolve(true)
+      if (performance.now() > deadline) return reject(new Error(${JSON.stringify(condition)}))
+      requestAnimationFrame(check)
+    }
+    check()
+  })`)
+  const beforeEdits = await evaluate(meshMaterial)
+  await evaluate(`window.holdNearMesh = true; window.updateNearBlock('gold_block')`)
+  await wait(`window.releaseNearMesh && ${loadedMaterial} === 'gold_block'`)
+  assert.equal(await evaluate(meshMaterial), beforeEdits, 'Keep drawing the section while a replacement builds')
+  await evaluate(`window.updateNearBlock('emerald_block')`)
+  await wait(`${loadedMaterial} === 'emerald_block'`)
+  await evaluate(`window.releaseNearMesh()`)
+  await wait(`window.releaseNearMesh && ${meshMaterial} === 'gold_block'`)
+  await evaluate(`window.holdNearMesh = false; window.releaseNearMesh()`)
+  await wait(`${meshMaterial} === 'emerald_block'`)
+
   assert.deepEqual(errors, [])
   console.log('Live map browser stress passed:', JSON.stringify({ ...result, loading: versioned }))
 } finally {

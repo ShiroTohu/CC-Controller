@@ -34,7 +34,14 @@
               { once: true }
             )
           }
-          super.postMessage(message, transfer)
+          if (message.chunk?.key === '0,3,0' && window.holdNearMesh) {
+            window.releaseNearMesh = () => {
+              delete window.releaseNearMesh
+              super.postMessage(message, transfer)
+            }
+          } else {
+            super.postMessage(message, transfer)
+          }
         }
       }
       const blocks = Array.from({ length: 50000 }, (_, i) => ({
@@ -62,6 +69,20 @@
       if (versioned) {
         const originalFetch = window.fetch.bind(window)
         const { blocks: _, ...distant } = sections[1]
+        let revision = 1
+        window.updateNearBlock = (name) => {
+          const section = sections[0]
+          section.revision = `shared:${++revision}`
+          section.blocks = section.blocks.map((block, i) => (i ? block : { ...block, name }))
+          const { x, y, z } = section
+          window.testSocket.sendEvent({
+            message: 'terrain',
+            data: {
+              generation: window.testSocket.generation,
+              chunks: [{ x, y, z, revision: section.revision }]
+            }
+          })
+        }
         window.fetch = async (url, init) => {
           const path = new URL(url, location.href).pathname
           if (path.endsWith('/blocks/chunk-index')) {
@@ -118,7 +139,9 @@
               chunks: chunks.map((section) => ({
                 ...section,
                 revision:
-                  section.x === 0 && section.y === 3 && section.z === 0 ? 'shared:1' : 'shared:0'
+                  section.x === 0 && section.y === 3 && section.z === 0
+                    ? sections[0].revision
+                    : 'shared:0'
               }))
             }
           })
