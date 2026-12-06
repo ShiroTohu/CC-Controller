@@ -6,10 +6,10 @@
 docker compose up --build -d
 ```
 
-The backend does not automatically restart on source changes. Rebuild and
-restart the backend between turtle runs when deploying an API change. For a
-development checkout, `BACKEND_RELOAD=true docker compose up -d backend`
-explicitly enables Uvicorn source reloads.
+The backend does not automatically restart on source changes. Restart it
+between turtle runs when deploying backend code, and rebuild the image if its
+dependencies change. For a development checkout,
+`BACKEND_RELOAD=true docker compose up -d backend` enables Uvicorn source reloads.
 
 Rebuild the frontend image for the new Radix dependency. Open
 <http://localhost:5173>. The app now gets its initial world snapshot and subsequent
