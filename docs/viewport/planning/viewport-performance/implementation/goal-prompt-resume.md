@@ -1,0 +1,3 @@
+# Resume prompt
+
+**Resume only already approved work.** Read [the ledger](2026-12-06-viewport-performance-progress.md) and [plan sections 2, 5, 6 and 9](2026-12-06-viewport-performance.md), then the latest live brief, run records and review findings. Reconcile with the approved Git checkout and signed commit state. Default to one package/run at a time. Continue under the [original goal prompt](2026-12-06-viewport-performance-goal.md) and its never-list; do not infer that a previously pending gate or optional experiment was authorized. Keep the original and immediate controls, real-versus-synthetic labels, terminal sentinels and renderer identity in the proof.

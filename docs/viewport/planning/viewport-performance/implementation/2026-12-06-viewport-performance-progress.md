@@ -1,0 +1,44 @@
+# viewport-performance: progress
+
+The lead appends results, authorization, decisions and closeouts. See the [plan](2026-12-06-viewport-performance.md) and [goal](2026-12-06-viewport-performance-goal.md).
+
+## For the user
+
+- **2026-12-06 17:44 AEST, prioritize fair loading and exact data.** Browser and encoding probes justify comparing these first. Coarse geometry lost openings; matched Stonehill memory and native WebGPU remain open. Raw codec bytes and software renderer results cannot qualify those outcomes.
+- **2026-12-06 17:44 AEST, signing is pending.** Signing timed out waiting for the configured GPG key. The planning branch and working changes remain local; no signing policy changed.
+
+## Packages
+
+| Package | State | Branch | Integrated | Evidence |
+| --- | --- | --- | --- | --- |
+| A | Approval pending | `perf/viewport-performance` proposed | No | [Baseline instruments](../research/01-browser-retention.md) |
+| B | Approval and A pending | Same proposed branch | No | [Pacing research](../research/04-reconciliation.md#2-loading-and-memory) |
+| C | Approval and B pending | Same proposed branch | No | [G1 wide view and fidelity](../../../../specs/viewport/2026-12-06-001-viewport-performance.md#6-build-and-acceptance-gates) |
+| D | Approval and C pending | Same proposed branch | No | [Exact representation controls](../research/02-compact-representations.md) |
+| E | Conditional; no candidate approved | Scratch first | No | [Technique review](00-technique-review.md) |
+
+## Declined findings
+
+None. Spec review dispositions are in [the review record](notes/review-record.md).
+
+## The research run record
+
+Research branch `research/viewport-performance`, application baseline `b80c47e`. Browser smoke, deterministic codec/geometry, storage-only control, renderer availability and targeted tests are indexed in [runs](runs/README.md) and research notes. No implementation run has started.
+
+## What was left
+
+Stonehill access/baseline and visible landmark tests on its world, actual telemetry workload, resident data and stall improvements, validated disk persistence, native WebGPU comparison, authorized implementation and any local release. Refer to the spec and plan gates when these become runnable.
+
+## Ticks
+
+### Tick 1, 2026-12-06, research through spec review
+
+The three isolated browser samples observed automatic coverage; the final run used distinct terminal markers and an empty-world control. Packing round-tripped exact sections but the coarse wall control failed fidelity. Independent spec review closed substantive issues in round 3. The stage-3 plan is awaiting its separate closeout and implementation remains unapproved.
+
+### Tick 2, 2026-12-06 17:57 AEST, plan review and proof commands
+
+The separate plan reviewer closed all substantive findings in round 2. Verified the documented isolated frontend stress command, TypeScript checks, 275 frontend tests and 10 SQLite-backed API/WebSocket tests. The GPG key is still locked; the branch contains the reviewed working files without a new commit. Implementation and publication remain pending approval.
+
+### Tick 3, 2026-12-06 18:11 AEST, signed local research and planning
+
+On the user's retry, GPG signed and verified the research pack (`e901c06`) and the decision/spec (`cf12ef8`). The reviewed plan and this ledger follow in a separate signed local commit. No implementation, merge, push or deployment was requested.

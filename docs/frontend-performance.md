@@ -1,5 +1,7 @@
 # Viewport loading and memory
 
+The [Stonehill viewport research](viewport/planning/viewport-performance/research/04-reconciliation.md) adds an isolated whole-map browser profile, packing and geometry controls, and a WebGPU availability check. The reported Stonehill memory figure remains unclassified; see the [reviewed implementation plan](viewport/planning/viewport-performance/implementation/2026-12-06-viewport-performance.md) for the matched baseline and acceptance gates.
+
 ## What the browser holds today
 
 The viewport eventually loads **all mapped terrain visible to the account in the
@@ -218,6 +220,6 @@ Chromium with remote debugging on port 19222, then run:
 node tests/frontend/live-map-stress.mjs
 ```
 
-It mounts an isolated fixture with 50,000 blocks and synthetic telemetry—no API,
-Minecraft connection, or account credentials are used. It checks rendering progress,
+It mounts an isolated fixture with 50,000 blocks and synthetic telemetry, without an
+API, Minecraft connection, or account credentials. It checks rendering progress,
 terrain mesh reuse, overload resynchronization, and authorization-reset safety.
