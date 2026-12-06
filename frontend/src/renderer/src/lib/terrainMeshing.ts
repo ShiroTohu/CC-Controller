@@ -1,14 +1,15 @@
 import type { BlockData } from '../components/BlockData'
 import { blockIndex, chunkBlocks } from './blockStore.ts'
 import type { BlockIndex } from './blockStore.ts'
-import { crossPlant } from './terrainPlants.ts'
+import { crossPlant, cropAge, plantTextureNames } from './terrainPlants.ts'
 import type { CrossPlant } from './terrainPlants.ts'
 import { forEachBlockShapeFace, terrainBlockBoxes } from './terrainBlockShapes.ts'
+import { attachmentDisplayBlock } from './terrainAttachments.ts'
 
 export const TERRAIN_CHUNK_SIZE = 16
 const size = TERRAIN_CHUNK_SIZE
 const axes = ['x', 'y', 'z'] as const
-const key = (x: number, y: number, z: number) => `${x},${y},${z}`
+const key = (x: number, y: number, z: number): string => `${x},${y},${z}`
 const plantCorners = [
   [-1, 0],
   [1, 0],
@@ -19,6 +20,8 @@ export interface TerrainChunk {
   key: string
   blocks: BlockData[]
   neighbors: BlockData[][]
+  /** Observed air, including neighboring chunks; absent keys are unknown. */
+  air?: ReadonlySet<string>
 }
 
 export function terrainMaterialName(name: string): string {
@@ -54,7 +57,7 @@ export function terrainBlocksSkylight(name: string): boolean {
 }
 
 const renderIndexes = new WeakMap<Map<string, TerrainChunk>, BlockIndex>()
-function neighborKeys(id: string) {
+function neighborKeys(id: string): string[] {
   const [x, y, z] = id.split(',').map(Number)
   return [
     key(x - 1, y, z),
@@ -85,7 +88,10 @@ function describeChunk(
 }
 
 /** Live updates visit touched chunks and their neighbors, never regroup every world cell. */
-export function terrainChunks(blocks: BlockData[], previous = new Map<string, TerrainChunk>()) {
+export function terrainChunks(
+  blocks: BlockData[],
+  previous = new Map<string, TerrainChunk>()
+): Map<string, TerrainChunk> {
   const index = blockIndex(blocks),
     oldIndex = renderIndexes.get(previous)
   if (index === oldIndex) return previous
@@ -97,7 +103,7 @@ export function terrainChunks(blocks: BlockData[], previous = new Map<string, Te
       affected.add(id)
       for (const neighbor of neighborKeys(id)) affected.add(neighbor)
     }
-    const lookup = (id: string) => {
+    const lookup = (id: string): BlockData[] | undefined => {
       const cells = index.chunks.get(id)
       return cells ? chunkBlocks(cells) : undefined
     }
@@ -122,6 +128,18 @@ export function terrainChunks(blocks: BlockData[], previous = new Map<string, Te
   return result
 }
 
+export interface TerrainGeometry {
+  positions: Float32Array
+  normals: Float32Array
+  indices: Uint32Array
+  blendedIndexStart: number
+  materials: string[]
+  opacities: number[]
+  skylightLevels: number[]
+  blockUV: Float32Array
+  blockTile: Float32Array
+}
+
 /** Mesh terrain, merging exposed full-voxel faces that share a display material. */
 export function meshTerrain(
   chunk: TerrainChunk,
@@ -132,20 +150,26 @@ export function meshTerrain(
     blendedTiles?: ReadonlySet<number>
     skylightAt?: (x: number, y: number, z: number) => number
   }
-) {
+): TerrainGeometry {
   const tileForFace = options?.tileForFace
   const tileForTexture = options?.tileForTexture
+  const textured = !!(tileForFace || tileForTexture)
   const transparentTiles = options?.transparentTiles
   const blendedTiles = options?.blendedTiles
   const skylightAt = options?.skylightAt
   const occupied = new Map<string, BlockData>()
   const shapes = new Map<BlockData, NonNullable<ReturnType<typeof terrainBlockBoxes>>>()
+  const displayBlocks = new Map<BlockData, BlockData>()
   for (const group of [chunk.blocks, ...chunk.neighbors])
-    for (const block of group) {
-      occupied.set(key(block.x, block.y, block.z), block)
-      const boxes = terrainBlockBoxes(block)
-      if (boxes) shapes.set(block, boxes)
-    }
+    for (const block of group) occupied.set(key(block.x, block.y, block.z), block)
+  const neighborAt = (x: number, y: number, z: number): BlockData | null | undefined =>
+    occupied.get(key(x, y, z)) ?? (chunk.air?.has(key(x, y, z)) ? null : undefined)
+  for (const block of occupied.values()) {
+    const display = attachmentDisplayBlock(block, neighborAt)
+    displayBlocks.set(block, display)
+    const boxes = terrainBlockBoxes(display)
+    if (boxes) shapes.set(block, boxes)
+  }
   const origin = chunk.key.split(',').map((value) => Number(value) * size)
   const planes = new Map<
     string,
@@ -198,7 +222,7 @@ export function meshTerrain(
             sign,
             layer,
             cells: new Array(size * size),
-            tiles: tileForFace && new Uint16Array(size * size),
+            tiles: textured ? new Uint16Array(size * size) : undefined,
             skylight: skylightAt && new Uint8Array(size * size)
           }
           planes.set(id, plane)
@@ -311,14 +335,25 @@ export function meshTerrain(
         )
       }
   }
-  const modelPoint = (value: number) => value / 16 - 0.5
+  const modelPoint = (value: number): number => value / 16 - 0.5
   for (const block of chunk.blocks) {
     const boxes = shapes.get(block)
     if (!boxes) continue
+    const display = displayBlocks.get(block) ?? block
+    const torch = /(?:^|[:_])torch$/.test(block.name)
+    const wallTorch = torch && block.name.includes('wall_torch')
+    const torchTexture = block.name.includes('redstone')
+      ? display.state?.lit === false
+        ? 'redstone_torch_off'
+        : 'redstone_torch'
+      : block.name.includes('soul')
+        ? 'soul_torch'
+        : 'torch'
+    const torchTile = torch ? tileForTexture?.(`minecraft:${torchTexture}`) : undefined
     const anchor = [block.x, block.y, block.z]
     const material = terrainMaterialName(block.name)
     forEachBlockShapeFace(boxes, (axis, sign, plane, left, bottom, right, top) => {
-      const outside = plane === (sign > 0 ? 16 : 0)
+      const outside = !wallTorch && plane === (sign > 0 ? 16 : 0)
       const lightPoint = [...anchor]
       if (outside) {
         lightPoint[axis] += sign
@@ -339,39 +374,90 @@ export function meshTerrain(
         modelPoint(plane),
         [modelPoint(left), modelPoint(bottom), modelPoint(right), modelPoint(top)],
         material,
-        tileForFace?.(block, axis, sign),
+        textured ? torchTile || tileForFace?.(display, axis, sign) || 0 : undefined,
         skylightAt?.(lightPoint[0], lightPoint[1], lightPoint[2]),
         true
       )
+      if (torch) {
+        if (textured && axis === 1) {
+          // Torch caps sample the head, not the middle of the block texture.
+          const start = blockUV.length - 8
+          for (let i = start; i < blockUV.length; i += 2) {
+            blockUV[i + 1] = blockUV[i + 1] - 7 / 16 + (sign > 0 ? 6 : 13) / 16
+          }
+        }
+        if (wallTorch) {
+          const facing = ['north', 'east', 'south', 'west'].indexOf(
+            String(display.state?.facing ?? display.direction ?? 'north')
+          )
+          const turn = (Math.max(0, facing) * Math.PI) / 2
+          const c = Math.cos(Math.PI / 8),
+            s = Math.sin(Math.PI / 8)
+          const transform = (x: number, y: number, z: number, normal: boolean): number[] => {
+            const ty = y * c + z * s + (normal ? 0 : 3.5 / 16 - 0.5)
+            const tz = z * c - y * s + (normal ? 0 : 13.5 / 16 - 0.5)
+            return [
+              x * Math.cos(turn) - tz * Math.sin(turn),
+              ty,
+              x * Math.sin(turn) + tz * Math.cos(turn)
+            ]
+          }
+          for (let i = positions.length - 12; i < positions.length; i += 3) {
+            const p = transform(
+              positions[i] - block.x,
+              positions[i + 1] - block.y + 0.5,
+              positions[i + 2] - block.z,
+              false
+            )
+            positions[i] = p[0] + block.x
+            positions[i + 1] = p[1] + block.y
+            positions[i + 2] = p[2] + block.z
+            const n = transform(normals[i], normals[i + 1], normals[i + 2], true)
+            normals.splice(i, 3, ...n)
+          }
+        }
+      }
     })
   }
-  for (const {
-    block: { x, y, z, name },
-    model
-  } of plants) {
+  for (const { block, model } of plants) {
+    const { x, y, z, name } = block
     // Older map records lack the half state. The observed lower half also
     // counts when it lives across the vertical chunk boundary.
     const below = occupied.get(key(x, y - 1, z))
     const upper =
-      model.upperTexture && below && crossPlant(below.name) === model
-        ? tileForTexture?.(model.upperTexture)
-        : undefined
-    const tile = upper ?? tileForTexture?.(model.texture) ?? 0
+      block.state?.half === 'upper' ||
+      (block.state?.half !== 'lower' && !!below && crossPlant(below.name) === model)
+    const tile =
+      plantTextureNames(block, model, upper)
+        .map((name) => tileForTexture?.(name))
+        .find((tile) => tile !== undefined && tile !== 0) ?? 0
     const halfWidth = tile ? 0.45 : model.halfWidth
-    const height = tile ? 1 : model.height
+    const height = tile ? 1 : model.crop ? (cropAge(block) + 2) / 10 : model.height
     const indices = blendedTiles?.has(tile) ? blendedIndices : opaqueIndices
     const light = skylightAt?.(x, y, z)
-    for (const diagonal of [1, -1]) {
+    // Vanilla crops have four parallel, inset planes instead of a single X.
+    const planes = model.crop
+      ? [
+          [1, 0, -0.25],
+          [1, 0, 0.25],
+          [0, 1, -0.25],
+          [0, 1, 0.25]
+        ]
+      : [
+          [1, 1, 0],
+          [1, -1, 0]
+        ]
+    for (const [dx, dz, offset] of planes) {
       const base = positions.length / 3
       for (const [side, top] of plantCorners) {
         positions.push(
-          x + side * halfWidth,
+          x + side * halfWidth * dx + (dx === 0 ? offset : 0),
           y - 0.5 + top * height,
-          z + side * halfWidth * diagonal
+          z + side * halfWidth * dz + (dz === 0 ? offset : 0)
         )
         // Minecraft shades crossed plants like up-facing faces on both sides.
         normals.push(0, 1, 0)
-        if (tileForFace) {
+        if (textured) {
           blockUV.push((side + 1) / 2, 1 - top)
           blockTile.push(tile)
         }
@@ -381,6 +467,30 @@ export function meshTerrain(
       materials.push(name)
       opacities.push(1)
       if (light !== undefined) skylightLevels.push(light)
+    }
+    // The sunflower's top sprite contains its stem/leaves. Its colored flower
+    // head is a separate front/back sprite in vanilla and legacy packs.
+    if (upper && name.slice(name.indexOf(':') + 1) === 'sunflower') {
+      for (const sign of [1, -1]) {
+        const face = sign > 0 ? 'front' : 'back'
+        const headTile =
+          tileForTexture?.(`minecraft:sunflower_${face}`) ||
+          tileForTexture?.(`minecraft:double_plant_sunflower_${face}`)
+        if (!headTile) continue
+        const base = positions.length / 3
+        const corners = sign > 0 ? plantCorners : [...plantCorners].reverse()
+        for (const [side, top] of corners) {
+          positions.push(x + side * 0.35, y - 0.1 + top * 0.55, z + 0.1)
+          normals.push(0, 0, sign)
+          blockUV.push((side + 1) / 2, 1 - top)
+          blockTile.push(headTile)
+        }
+        const indices = blendedTiles?.has(headTile) ? blendedIndices : opaqueIndices
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+        materials.push(name)
+        opacities.push(1)
+        if (light !== undefined) skylightLevels.push(light)
+      }
     }
   }
   const indices = new Uint32Array(opaqueIndices.length + blendedIndices.length)

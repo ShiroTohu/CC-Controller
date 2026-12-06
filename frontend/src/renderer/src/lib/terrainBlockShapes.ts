@@ -1,7 +1,7 @@
 import type { BlockData, BlockState } from '../components/BlockData'
 
 // Minecraft model units, with the block extending from 0 to 16 on each axis.
-type Bounds = [number, number, number, number, number, number]
+export type Bounds = [number, number, number, number, number, number]
 const directions = ['north', 'east', 'south', 'west']
 const offsets = [
   [0, -1],
@@ -79,21 +79,65 @@ function connections(state: BlockState, kind: string): Bounds[] {
   return boxes
 }
 
-/** Full and unverified blocks keep the existing cube; partial geometry uses observed properties. */
-export function terrainBlockBoxes({ name, state }: BlockData): Bounds[] | undefined {
-  if (!state) return undefined
+/** Stable display choice, independent of mesh order, reloads and neighboring data. */
+export function stairFacing(block: BlockData): number {
+  const known = directions.indexOf(String(block.state?.facing ?? block.direction))
+  if (known >= 0) return known
+  let hash = 2166136261
+  for (const char of `${block.name}:${block.x},${block.y},${block.z}`)
+    hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
+  return (hash >>> 0) % 4
+}
+
+/** Partial models use observed properties first, then display-only defaults. */
+export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
+  const { name, state: observed, direction } = block
+  const state = observed ?? {}
   const kind = name
     .slice(name.indexOf(':') + 1)
     .split('_')
     .at(-1)
-  const facing = typeof state.facing === 'string' ? directions.indexOf(state.facing) : -1
+  const facing = directions.indexOf(String(state.facing ?? direction))
+  if (name.endsWith('_pressure_plate') || name === 'pressure_plate') {
+    const pressed = state.powered === true || Number(state.power) > 0
+    return [[1, 0, 1, 15, pressed ? 0.5 : 1, 15]]
+  }
   switch (kind) {
     case 'slab':
       if (state.type === 'top') return [[0, 8, 0, 16, 16, 16]]
-      if (state.type === 'bottom') return [[0, 0, 0, 16, 8, 16]]
-      return undefined
+      return state.type === 'double' ? undefined : [[0, 0, 0, 16, 8, 16]]
     case 'stairs':
-      return stairs(state, facing)
+      return stairs({ ...state, half: state.half ?? 'bottom' }, stairFacing(block))
+    case 'button': {
+      const depth = state.powered === true ? 1 : 2
+      const turn = Math.max(0, facing)
+      if (state.face === 'floor') return [rotate([5, 0, 6, 11, depth, 10], turn)]
+      if (state.face === 'ceiling') return [rotate([5, 16 - depth, 6, 11, 16, 10], turn)]
+      return [rotate([5, 6, 16 - depth, 11, 10, 16], turn)]
+    }
+    case 'lever': {
+      const turn = Math.max(0, facing)
+      const boxes: Bounds[] =
+        state.face === 'floor'
+          ? [
+              [5, 0, 4, 11, 3, 12],
+              [7, 3, state.powered === true ? 4 : 9, 9, 11, state.powered === true ? 6 : 11]
+            ]
+          : state.face === 'ceiling'
+            ? [
+                [5, 13, 4, 11, 16, 12],
+                [7, 5, state.powered === true ? 4 : 9, 9, 13, state.powered === true ? 6 : 11]
+              ]
+            : [
+                [5, 4, 13, 11, 12, 16],
+                [7, state.powered === true ? 4 : 9, 5, 9, state.powered === true ? 6 : 11, 13]
+              ]
+      return boxes.map((box) => rotate(box, turn))
+    }
+    case 'torch':
+      // Wall-torch vertices are tilted by the mesher; this marker also prevents
+      // these small fixtures from occluding adjacent full cubes.
+      return [[7, 0, 7, 9, 10, 9]]
     case 'door': {
       if (facing < 0 || typeof state.open !== 'boolean') return undefined
       const offset = state.open
@@ -126,7 +170,7 @@ export function terrainBlockBoxes({ name, state }: BlockData): Bounds[] | undefi
       }
       return undefined
     case 'ladder':
-      return facing < 0 ? undefined : [rotate([0, 0, 14, 16, 16, 16], facing)]
+      return [rotate([0, 0, 14, 16, 16, 16], Math.max(0, facing))]
     case 'snow':
       if (typeof state.layers === 'number' && state.layers >= 1 && state.layers < 8)
         return [[0, 0, 0, 16, state.layers * 2, 16]]
