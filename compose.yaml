@@ -42,6 +42,7 @@ services:
       OTEL_EXPORTER_OTLP_TIMEOUT: ${OTEL_EXPORTER_OTLP_TIMEOUT:-5}
       OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
       OTEL_METRIC_EXPORT_INTERVAL_MS: ${OTEL_METRIC_EXPORT_INTERVAL_MS:-60000}
+      UVICORN_RELOAD: ${BACKEND_RELOAD:-false}
     volumes:
       - ./backend/app:/app/backend/app:ro
       - ./backend/tests:/app/backend/tests:ro
