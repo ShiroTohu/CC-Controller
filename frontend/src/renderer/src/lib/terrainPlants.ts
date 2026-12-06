@@ -6,6 +6,7 @@ export interface CrossPlant {
   upperTexture?: string
   halfWidth: number
   height: number
+  stages?: readonly number[]
   crop?: boolean
 }
 
@@ -43,8 +44,24 @@ const plants: [name: string, model: CrossPlant][] = [
       height: 1
     }
   ],
-  ['wheat', { texture: 'minecraft:wheat_stage7', halfWidth: 0.38, height: 0.875, crop: true }]
+  ['cobweb', { texture: 'minecraft:cobweb', aliases: ['minecraft:web'], halfWidth: 0.45, height: 1 }]
 ]
+const grainStages = [0, 1, 2, 3, 4, 5, 6, 7]
+const rootStages = [0, 0, 1, 1, 2, 2, 2, 3]
+for (const [name, stages] of [
+  ['wheat', grainStages],
+  ['carrots', rootStages],
+  ['potatoes', rootStages],
+  ['beetroots', [0, 1, 2, 3]],
+  ['nether_wart', [0, 1, 1, 2]],
+  ['torchflower_crop', [0, 1]],
+  ['sweet_berry_bush', [0, 1, 2, 3]]
+] as const) {
+  plants.push([
+    name,
+    { texture: `minecraft:${name}`, halfWidth: 0.38, height: 0.875, stages, crop: name !== 'sweet_berry_bush' }
+  ])
+}
 for (const name of [
   'dandelion',
   'poppy',
@@ -92,6 +109,10 @@ export function crossPlant(name: string): CrossPlant | undefined {
   return byName.get(name)
 }
 
+export function isCobweb(name: string): boolean {
+  return name === 'minecraft:cobweb' || name === 'cobweb'
+}
+
 export function flowerPotPlant(name: string): string | undefined {
   return /^(?:minecraft:)?potted_(.+)$/.exec(name)?.[1]
 }
@@ -102,15 +123,16 @@ export function isFlowerPot(name: string): boolean {
 
 /** Display-only fallback: never write an age or half into the observed block. */
 export function plantTextureNames(block: BlockData, model: CrossPlant, upper: boolean): string[] {
-  if (model.crop) {
-    const age = cropAge(block)
+  if (model.stages) {
+    const age = model.stages[cropAge(block, model)]
+    const mature = model.stages[model.stages.length - 1]
     return [
       ...new Set([
-        `minecraft:wheat_stage${age}`,
-        `minecraft:wheat_stage_${age}`,
-        'minecraft:wheat_stage7',
-        'minecraft:wheat_stage_7',
-        'minecraft:wheat'
+        `${model.texture}_stage${age}`,
+        `${model.texture}_stage_${age}`,
+        `${model.texture}_stage${mature}`,
+        `${model.texture}_stage_${mature}`,
+        model.texture
       ])
     ]
   }
@@ -138,9 +160,10 @@ function legacyPlantTextures(texture: string): string[] {
   return legacy === texture ? [] : [legacy]
 }
 
-export function cropAge(block: BlockData): number {
+export function cropAge(block: BlockData, model: CrossPlant): number {
   const age = Number(block.state?.age)
-  return Number.isInteger(age) && age >= 0 && age <= 7 ? age : 7
+  const maximum = (model.stages?.length ?? 1) - 1
+  return Number.isInteger(age) && age >= 0 && age <= maximum ? age : maximum
 }
 
 /** Flat-color silhouettes should retain their recognizable botanical colors. */
@@ -148,6 +171,8 @@ export function terrainPlantColor(name: string): string | undefined {
   if (!crossPlant(name)) return undefined
   const id = name.slice(name.indexOf(':') + 1)
   if (id === 'wheat') return '#c3ad45'
+  if (id === 'cobweb') return '#e4e5df'
+  if (id === 'nether_wart') return '#a52935'
   if (['red_mushroom', 'poppy', 'red_flower', 'red_tulip', 'rose_bush'].includes(id))
     return '#d63c38'
   if (id === 'brown_mushroom') return '#987450'

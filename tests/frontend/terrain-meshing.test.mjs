@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { terrainChunks, meshTerrain } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
+import { terrainChunks, meshTerrain, terrainCastsShadow } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
 import { terrainBlockBoxes, stairFacing } from '../../frontend/src/renderer/src/lib/terrainBlockShapes.ts'
 import { inferAttachmentState, isOrientationAttachment } from '../../frontend/src/renderer/src/lib/terrainAttachments.ts'
 import { crossPlant, terrainPlantColor } from '../../frontend/src/renderer/src/lib/terrainPlants.ts'
@@ -12,6 +12,7 @@ import { blockChunkKey, blockIndex, BlockEdits, materializeBlocks } from '../../
 import { createBlockPicker, terrainHitCell } from '../../frontend/src/renderer/src/lib/blockPicking.ts'
 import { countViewportGeometry } from '../../frontend/src/renderer/src/lib/viewportStatistics.ts'
 import { packBlocks, unpackBlocks } from '../../frontend/src/renderer/src/lib/terrainWorkerBlocks.ts'
+import { terrainFaceTile } from '../../frontend/src/renderer/src/lib/terrainTextures.ts'
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { BufferGeometry, BufferAttribute, Mesh, MeshBasicMaterial, Scene, PerspectiveCamera, Vector2, Box3, Vector3 } = require('three')
 const block = (x,y,z,name='stone') => ({x,y,z,name,direction:null})
@@ -513,6 +514,101 @@ test('chest faces use the separately cropped skin tiles when available', () => {
   const latch = [...chest.blockTile].indexOf(7)
   assert.ok(latch >= 0)
   assert.ok(Math.max(...chest.blockUV.slice(latch * 2, latch * 2 + 8)) > .95)
+})
+
+test('hoppers use a hollow rim, a textured basin, and a directional outlet', () => {
+  const tiles = new Map([['minecraft:hopper_outside', 1], ['minecraft:hopper_top', 2], ['minecraft:hopper_inside', 3]])
+  const hopper = atOrigin('hopper', { facing: 'east' })
+  const mesh = meshOne(hopper, {
+    tileForFace: (block, axis, sign) => terrainFaceTile({ tiles }, block, axis, sign),
+    tileForTexture: (name) => tiles.get(name)
+  })
+  assert.deepEqual(new Set(mesh.blockTile), new Set([1, 2, 3]))
+  assert.ok(terrainBlockBoxes(hopper).some(([x, y, , end]) => x === 12 && y === 4 && end === 16))
+  assert.ok(terrainBlockBoxes(atOrigin('hopper')).some(([, y]) => y === 0))
+})
+
+test('door halves meet without duplicate caps and stay within their own texture tiles', () => {
+  const bottom = atOrigin('oak_door', { facing: 'east', half: 'lower', hinge: 'right', open: true })
+  const top = { ...atOrigin('oak_door'), y: 1 }
+  const mesh = meshTerrain(terrainChunks([bottom, top]).get('0,0,0'), {
+    tileForFace: ({ state }) => state.half === 'upper' ? 2 : 1
+  })
+  assert.equal(mesh.materials.length, 10)
+  assert.equal(mesh.blockTile.filter((tile) => tile === 2).length, 20)
+  assert.ok(mesh.blockUV.every((uv) => uv >= 0 && uv < 1))
+  assert.equal(top.state, undefined)
+})
+
+test('beds use separate head and foot regions from their entity skin and join over four legs', () => {
+  const foot = atOrigin('red_bed', { facing: 'north', part: 'foot' })
+  const head = { ...atOrigin('red_bed', { facing: 'north', part: 'head' }), z: -1 }
+  const meshes = [...terrainChunks([foot, head]).values()].map((chunk) =>
+    meshTerrain(chunk, { tileForTexture: (name) => name === 'minecraft:entity/bed/red' ? 7 : undefined }))
+  const [footMesh, headMesh] = meshes
+  for (const mesh of meshes) {
+    assert.equal(mesh.materials.filter((name) => name === 'minecraft:red_bed').length, 5)
+    assert.equal(mesh.materials.filter((name) => name === 'minecraft:oak_planks').length, 10)
+    assert.equal(Math.max(...coordinates(mesh, 1)), 1 / 16)
+  }
+  assert.ok(footMesh.blockUV[1] >= 22 / 64)
+  assert.ok(headMesh.blockUV[1] < 22 / 64)
+  assert.equal(footMesh.blockTile[0], 7)
+  assert.equal(headMesh.blockTile[0], 7)
+})
+
+test('anvils rotate their narrow head and use damage artwork only on the top', () => {
+  const tiles = new Map([['minecraft:anvil', 1], ['minecraft:damaged_anvil_top', 2]])
+  const anvil = atOrigin('damaged_anvil', { facing: 'east' })
+  assert.deepEqual(terrainBlockBoxes(anvil).at(-1), [0, 10, 3, 16, 16, 13])
+  const mesh = meshOne(anvil, {
+    tileForFace: (block, axis, sign) => terrainFaceTile({ tiles }, block, axis, sign),
+    tileForTexture: (name) => tiles.get(name)
+  })
+  assert.ok(mesh.blockTile.includes(2))
+  for (let i = 0; i < mesh.blockTile.length; i++) {
+    if (mesh.blockTile[i] === 2) assert.equal(mesh.positions[i * 3 + 1], 0.5)
+  }
+})
+
+test('rails honor recorded shapes and power; mapped uphill neighbors connect across section corners', () => {
+  const tiles = new Map([['minecraft:rail', 1], ['minecraft:rail_corner', 2], ['minecraft:powered_rail_on', 3]])
+  const options = { tileForTexture: (name) => tiles.get(name) }
+  const corner = meshOne(atOrigin('rail', { shape: 'north_east' }), options)
+  assert.deepEqual([...corner.blockTile], Array(8).fill(2))
+  assert.equal(Math.max(...coordinates(corner, 1)), -7 / 16)
+  const powered = meshOne(atOrigin('powered_rail', { shape: 'ascending_south', powered: true }), options)
+  assert.deepEqual([...powered.blockTile], Array(8).fill(3))
+  assert.equal(Math.max(...coordinates(powered, 1)), 9 / 16)
+
+  const rail = block(15, 15, 0, 'minecraft:rail')
+  const before = terrainChunks([rail])
+  const edit = new BlockEdits(blockIndex([rail]))
+  edit.set({ ...block(16, 16, 0, 'minecraft:rail'), state: { shape: 'east_west' } })
+  const chunk = terrainChunks(edit.commit(), before).get('0,0,0')
+  assert.equal(Math.max(...coordinates(meshTerrain(chunk, options), 1)), 15 + 9 / 16)
+})
+
+test('cobwebs have two crossed sprites, a strand fallback and no billboard shadow', () => {
+  const web = atOrigin('cobweb')
+  const textured = meshOne(web, { tileForTexture: (name) => name === 'minecraft:cobweb' ? 4 : undefined })
+  assert.deepEqual([...textured.blockTile], Array(8).fill(4))
+  assert.equal(textured.indices.length, 24)
+  assert.ok(meshOne(web).indices.length > textured.indices.length)
+  assert.equal(terrainCastsShadow(web.name, 1), false)
+})
+
+test('crop stages use the vanilla age mapping and keep their cutout geometry', () => {
+  for (const [name, age, texture] of [
+    ['carrots', 5, 'carrots_stage2'], ['potatoes', 7, 'potatoes_stage3'],
+    ['beetroots', 2, 'beetroots_stage2'], ['nether_wart', 2, 'nether_wart_stage1']
+  ]) {
+    const crop = meshOne(atOrigin(name, { age }), {
+      tileForTexture: (id) => id === `minecraft:${texture}` ? 7 : undefined
+    })
+    assert.deepEqual([...crop.blockTile], Array(16).fill(7))
+    assert.equal(crop.indices.length, 48)
+  }
 })
 
 test('flower pots use a hollow six-pixel clay pot, soil, and a plant where present', () => {

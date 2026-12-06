@@ -20,6 +20,10 @@ const chunkArrays = new WeakMap<ReadonlyMap<number, BlockData>, BlockData[]>()
 const air = new Set(['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'])
 export const isAirBlock = (block: BlockData) => air.has(block.name)
 
+// A scanned turtle is transient terrain, not an enrolled device or observed air.
+const isScannedTurtle = ({ name }: BlockData): boolean =>
+  name === 'computercraft:turtle_normal' || name === 'computercraft:turtle_advanced'
+
 export function sameBlockAppearance(a: BlockData, b: BlockData): boolean {
   return (
     a.name === b.name &&
@@ -46,10 +50,14 @@ export function blockIndex(blocks: BlockSource): BlockIndex {
   for (const block of blocks) {
     const id = blockChunkKey(block)
     const cell = cellKey(block)
-    if (isAirBlock(block)) {
-      let section = knownAir.get(id)
-      if (!section) knownAir.set(id, (section = new Set()))
-      section.add(cell)
+    if (isAirBlock(block) || isScannedTurtle(block)) {
+      if (isAirBlock(block)) {
+        let section = knownAir.get(id)
+        if (!section) knownAir.set(id, (section = new Set()))
+        section.add(cell)
+      } else {
+        knownAir.get(id)?.delete(cell)
+      }
       const cells = chunks.get(id)
       if (cells?.delete(cell)) {
         size--
@@ -153,6 +161,10 @@ export class BlockEdits {
   }
   set(block: BlockData) {
     if (this.finished) throw new Error('Block transaction already committed')
+    if (isScannedTurtle(block)) {
+      this.delete(block)
+      return
+    }
     const id = blockChunkKey(block)
     const cell = cellKey(block)
     if (isAirBlock(block)) {
@@ -174,8 +186,14 @@ export class BlockEdits {
     const cells = new Map<number, BlockData>()
     for (const block of blocks) {
       const cell = cellKey(block)
-      if (isAirBlock(block)) nextAir.add(cell)
-      else cells.set(cell, block)
+      if (isScannedTurtle(block)) {
+        nextAir.delete(cell)
+        cells.delete(cell)
+      } else if (isAirBlock(block)) {
+        nextAir.add(cell)
+      } else {
+        cells.set(cell, block)
+      }
     }
     for (const cell of cells.keys()) nextAir.delete(cell)
     if (

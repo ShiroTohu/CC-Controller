@@ -13,7 +13,8 @@
       import { Vector3 } from 'three'
       import { TerrainBlocks } from '../src/components/Block'
 
-      const textured = new URLSearchParams(location.search).get('mode') !== 'colors'
+      const options = new URLSearchParams(location.search)
+      const textured = options.get('mode') !== 'colors'
       const blocks = [
         { name: 'minecraft:stone', x: 0, y: 0, z: 0, direction: null },
         { name: 'minecraft:glass', x: 0, y: 0, z: 1, direction: null },
@@ -61,7 +62,7 @@
             onCreated: inspectTerrain
           },
           React.createElement('ambientLight', { intensity: Math.PI }),
-          React.createElement(TerrainBlocks, { blocks, textured })
+          React.createElement(TerrainBlocks, { blocks, textured, animateLeaves: options.has('wind') })
         )
       )
     </script>

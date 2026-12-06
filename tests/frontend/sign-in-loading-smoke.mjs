@@ -65,6 +65,12 @@ try {
   assert.equal(await evaluate(`window.accountFixture.pendingSnapshots.length`), 1)
   assert.ok(await evaluate(`!!document.querySelector('.viewport-loading[data-state="open"]')`), 'Map loading stays visible while devices and the real skin are ready')
   assert.ok(await evaluate(`document.querySelector('.world-footer').textContent.includes('Blocks: 0')`))
+  const fly = `document.querySelector('[aria-label="Fly camera"]')`
+  await wait(`${fly}?.disabled === false`)
+  await evaluate(`${fly}.click()`)
+  await wait(`${fly}.getAttribute('aria-pressed') === 'true'`)
+  await evaluate(`${fly}.click()`)
+  await wait(`${fly}.getAttribute('aria-pressed') === 'false'`)
   const tintedViewport = `document.querySelector('.viewport-scene[data-underwater]')`
   assert.equal(await evaluate(`!!${tintedViewport}`), false, 'No tint until water is mapped')
   await evaluate(`document.querySelector('[data-device-id="501"]').click()`)
@@ -113,6 +119,11 @@ try {
   assert.equal(await evaluate(savedBlockLight), false, 'World settings remember disabled block light')
   await evaluate(`${blockLightToggle}.click()`)
   assert.equal(await evaluate(savedBlockLight), true, 'Block light can be re-enabled')
+  const wind = `[...document.querySelectorAll('.world-settings label')].find(label =>
+    label.textContent.trim() === 'Animate leaves in the wind')?.querySelector('input')`
+  await wait(`${wind}?.checked === false`)
+  await evaluate(`${wind}.click()`)
+  await wait(`JSON.parse(localStorage.getItem('cc-controller.viewport-appearance.v1:' + location.origin + ':1:1')).animateLeaves === true`)
 
   await evaluate(`document.querySelector('button[aria-label="World settings"]').click()`)
   const center = await evaluate(`(() => {
@@ -127,7 +138,6 @@ try {
   }) })`)
   await wait(`${label}?.textContent.includes('type=top')`)
 
-  const fly = `document.querySelector('[aria-label="Fly camera"]')`
   await evaluate(`${fly}.click()`)
   await wait(`${fly}.getAttribute('aria-pressed') === 'true'`)
   await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW' })

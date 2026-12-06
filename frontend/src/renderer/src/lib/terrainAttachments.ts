@@ -248,6 +248,17 @@ export function attachmentDisplayBlock(
   block: BlockData,
   neighborAt: Parameters<typeof inferAttachmentState>[1]
 ): BlockData {
+  if (block.name.endsWith('_door')) {
+    const adjacent = (dy: number): BlockData | undefined => {
+      const other = neighborAt(block.x, block.y + dy, block.z)
+      return other?.name === block.name ? other : undefined
+    }
+    const below = adjacent(-1)
+    const half = block.state?.half ?? (below && below.state?.half !== 'upper' ? 'upper' : 'lower')
+    const mate = half === 'upper' ? below : adjacent(1)
+    const state = { ...(mate?.state?.half !== half ? mate?.state : {}), ...block.state, half }
+    return { ...block, state, direction: block.direction ?? mate?.direction ?? null }
+  }
   const inferred = inferAttachmentState(block, neighborAt)
   return inferred ? { ...block, state: { ...inferred, ...block.state } } : block
 }

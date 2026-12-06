@@ -51,6 +51,19 @@ const legacyTextures: Record<string, string> = {
   grass_side_overlay: 'grass_block_side_overlay',
   grass_side_snowed: 'grass_block_snow',
   grass: 'short_grass',
+  web: 'cobweb',
+  door_wood_lower: 'oak_door_bottom',
+  door_wood_upper: 'oak_door_top',
+  door_iron_lower: 'iron_door_bottom',
+  door_iron_upper: 'iron_door_top',
+  rail_normal: 'rail',
+  rail_normal_turned: 'rail_corner',
+  rail_golden: 'powered_rail',
+  rail_golden_powered: 'powered_rail_on',
+  rail_detector: 'detector_rail',
+  rail_detector_powered: 'detector_rail_on',
+  rail_activator: 'activator_rail',
+  rail_activator_powered: 'activator_rail_on',
   tallgrass: 'short_grass',
   double_plant_grass_bottom: 'tall_grass_bottom',
   double_plant_grass_top: 'tall_grass_top',
@@ -137,6 +150,14 @@ export function terrainFaceTile(
   const get = (name: string): number | undefined => tiles.get(namespace + name)
   if (namespace === 'minecraft:') {
     if (material === 'grass_path') material = 'dirt_path'
+    if (material === 'hopper') {
+      return (axis === 1 ? get(sign > 0 ? 'hopper_top' : 'hopper_inside') : undefined) ??
+        get('hopper_outside') ?? get('hopper') ?? get('hopper_top') ?? 0
+    }
+    if (/^(?:(?:chipped|damaged)_)?anvil$/.test(material)) {
+      return (axis === 1 && sign > 0 ? get(`${material}_top`) ?? get('anvil_top') : undefined) ??
+        get(material) ?? get('anvil') ?? 0
+    }
     if (material.startsWith('potted_')) return get(material) ?? get('flower_pot') ?? 0
     if (/^waxed_(?:(?:exposed|weathered|oxidized)_)?copper_lantern$/.test(material))
       return get(material) ?? get(material.slice(6)) ?? 0

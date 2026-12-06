@@ -4,23 +4,46 @@ import { SignedOutWorkspace } from './components/SignedOutWorkspace'
 import { SettingsModal } from './components/SettingsModal'
 import { api } from './lib/api'
 import type { Account, LoginOptions } from './lib/api'
+import { controllerOrigin } from './lib/apiServer'
 import type { WorkspaceView } from './lib/workspace'
 import { ServerConnection } from './components/ServerConnection'
 import { matchesKeybind } from './lib/keybinds'
 
+interface WorldView {
+  worldId: number
+  dimension: string
+}
+
+interface Session {
+  account: Account
+  viewKey: string
+  view: WorldView
+}
+
+const OVERWORLD = 'minecraft:overworld'
+const noWorld = { worldId: 0, dimension: OVERWORLD }
+
+function readWorldView(key: string): Partial<WorldView> | null {
+  try {
+    return JSON.parse(window.localStorage.getItem(key) ?? 'null')
+  } catch {
+    return null
+  }
+}
+
 function App(): React.JSX.Element {
-  const [user, setUser] = useState<Account | null>(null)
+  const [session, setSession] = useState<Session | null>(null)
+  const user = session?.account
+  const { worldId, dimension } = session?.view ?? noWorld
   const [options, setOptions] = useState<LoginOptions | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [settings, setSettings] = useState(false)
   const [loginOpen, setLoginOpen] = useState(true)
   const [compassXYZ, setCompassXYZ] = useState(true)
-  const [worldId, setWorldId] = useState(0)
-  const [dimension, setDimension] = useState('minecraft:overworld')
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('viewport')
   const [codeDraft, setCodeDraft] = useState('')
-  const workspaceOwner = useRef<number | null>(null)
+  const workspaceOwner = useRef<string | null>(null)
   const workspaceEpoch = useRef(0)
   const resetWorkspace = useCallback((): void => {
     workspaceEpoch.current++
@@ -31,44 +54,73 @@ function App(): React.JSX.Element {
   const logout = useCallback(() => {
     workspaceOwner.current = null
     resetWorkspace()
-    setUser(null)
+    setSession(null)
     setSettings(false)
     setLoginOpen(true)
   }, [resetWorkspace])
-  const changeView = useCallback((world: number, dimension: string) => {
-    setWorldId(world)
-    setDimension(dimension)
+  const changeView = useCallback((worldId: number, dimension: string) => {
+    setSession((current) =>
+      current?.account.worlds.some((world) => world.id === worldId)
+        ? { ...current, view: { worldId, dimension } }
+        : current
+    )
   }, [])
-  const login = useCallback(
+  const acceptAccount = useCallback(
     (account: Account) => {
-      if (workspaceOwner.current !== null && workspaceOwner.current !== account.id) resetWorkspace()
-      workspaceOwner.current = account.id
-      setUser(account)
-      setLoginOpen(false)
-      setWorldId(account.worlds[0]?.id || 0)
+      const viewKey = `cc-controller.last-world.v1:${JSON.stringify([
+        controllerOrigin(),
+        account.organisation.id,
+        account.id
+      ])}`
+      if (workspaceOwner.current !== null && workspaceOwner.current !== viewKey) resetWorkspace()
+      workspaceOwner.current = viewKey
+      const saved = readWorldView(viewKey)
+      setSession((current) => {
+        const preferred = current?.viewKey === viewKey ? current.view : saved
+        const world = account.worlds.find(({ id }) => id === preferred?.worldId)
+        const dimension = preferred?.dimension
+        const view = {
+          worldId: world?.id ?? account.worlds[0]?.id ?? 0,
+          dimension:
+            world &&
+            typeof dimension === 'string' &&
+            dimension.length <= 100 &&
+            /^[a-z0-9_.-]+:[a-z0-9_/.-]+$/.test(dimension)
+              ? dimension
+              : OVERWORLD
+        }
+        return { account, viewKey, view }
+      })
     },
     [resetWorkspace]
   )
+  const login = useCallback(
+    (account: Account) => {
+      acceptAccount(account)
+      setLoginOpen(false)
+    },
+    [acceptAccount]
+  )
   const refresh = useCallback(async () => {
+    const owner = workspaceOwner.current
+    const epoch = workspaceEpoch.current
     const [account, choices] = await Promise.all([
       api<Account>('/auth/me'),
       api<LoginOptions>('/auth/options')
     ])
-    if (workspaceOwner.current !== null && workspaceOwner.current !== account.id) resetWorkspace()
-    workspaceOwner.current = account.id
-    setUser(account)
+    if (workspaceOwner.current !== owner || workspaceEpoch.current !== epoch) return
+    acceptAccount(account)
     setOptions(choices)
-    setWorldId((current) =>
-      account.worlds.some((world) => world.id === current) ? current : account.worlds[0]?.id || 0
-    )
-  }, [resetWorkspace])
+  }, [acceptAccount])
   const restoreWorld = useCallback(
     async (world: number, nextDimension: string): Promise<void> => {
+      const owner = workspaceOwner.current
+      const epoch = workspaceEpoch.current
       await refresh()
-      setWorldId(world)
-      setDimension(nextDimension)
+      if (workspaceOwner.current === owner && workspaceEpoch.current === epoch)
+        changeView(world, nextDimension)
     },
-    [refresh]
+    [changeView, refresh]
   )
 
   const createWorld = useCallback(async (name: string, server_address?: string): Promise<void> => {
@@ -80,14 +132,28 @@ function App(): React.JSX.Element {
       server_address
     })
     if (workspaceOwner.current !== owner || workspaceEpoch.current !== epoch) return
-    setUser((current) =>
-      current?.id === owner
-        ? { ...current, worlds: [...current.worlds.filter((row) => row.id !== world.id), world] }
+    setSession((current) =>
+      current?.viewKey === owner
+        ? {
+            ...current,
+            account: {
+              ...current.account,
+              worlds: [...current.account.worlds.filter((row) => row.id !== world.id), world]
+            },
+            view: { worldId: world.id, dimension: OVERWORLD }
+          }
         : current
     )
-    setWorldId(world.id)
-    setDimension('minecraft:overworld')
   }, [])
+
+  useEffect(() => {
+    if (!session?.view.worldId) return
+    try {
+      window.localStorage.setItem(session.viewKey, JSON.stringify(session.view))
+    } catch {
+      // World switching still works for the current session when storage is blocked.
+    }
+  }, [session])
 
   useEffect(() => {
     const cycleWorkspace = (event: KeyboardEvent): void => {
@@ -134,7 +200,7 @@ function App(): React.JSX.Element {
     const expired = (): void => {
       workspaceOwner.current = null
       resetWorkspace()
-      setUser(null)
+      setSession(null)
       setSettings(false)
       setLoginOpen(true)
     }

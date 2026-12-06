@@ -1,5 +1,5 @@
 import { CanvasTexture, MeshDepthMaterial, NearestFilter, SRGBColorSpace } from 'three'
-import type { MeshStandardMaterial, Vector4 } from 'three'
+import type { MeshStandardMaterial, Vector2, Vector4 } from 'three'
 import { skyTextureFromImage } from './skyTextures'
 import { animationFrameAt, MAX_FLUID_FRAMES } from './textureAnimation'
 import { tintTerrainPixels } from './terrainTextures'
@@ -223,7 +223,8 @@ export function configureTerrainMaterial(
   atlas: TerrainAtlas | null,
   fluidFrames: Vector4[],
   caveShading = false,
-  blockLighting = false
+  blockLighting = false,
+  leafWind?: Vector2
 ): void {
   const depth = material instanceof MeshDepthMaterial
   if (!depth && atlas) {
@@ -233,23 +234,23 @@ export function configureTerrainMaterial(
   const animationCount = fluidFrames.length
   const textureChunk = depth ? '#include <map_fragment>' : '#include <color_fragment>'
   material.customProgramCacheKey = () =>
-    `terrain-${depth}-${Boolean(atlas)}-${animationCount}-${caveShading}-${blockLighting}`
+    `terrain-${depth}-${Boolean(atlas)}-${animationCount}-${caveShading}-${blockLighting}-${Boolean(leafWind)}`
   material.onBeforeCompile = (shader) => {
     if (depth) {
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
-          '#include <common>\nattribute float shadowCaster;\nvarying float vShadowCaster;'
+          '#include <common>\nattribute float terrainFlags;\nvarying float vTerrainFlags;'
         )
         .replace(
           '#include <begin_vertex>',
-          '#include <begin_vertex>\nvShadowCaster = shadowCaster;'
+          '#include <begin_vertex>\nvTerrainFlags = terrainFlags;'
         )
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vShadowCaster;')
+        .replace('#include <common>', '#include <common>\nvarying float vTerrainFlags;')
         .replace(
           '#include <alphatest_fragment>',
-          'if (vShadowCaster < 0.5 || diffuseColor.a < 0.5) discard;'
+          'if (mod(vTerrainFlags, 2.0) < 0.5 || diffuseColor.a < 0.5) discard;'
         )
     }
     if (caveShading) {
@@ -301,6 +302,16 @@ export function configureTerrainMaterial(
            totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.82, 0.61)
              * (vBlockLight * vBlockLight * 1.15);`
         )
+    }
+    if (!depth && leafWind) {
+      shader.uniforms.leafWind = { value: leafWind }
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float terrainFlags;\nuniform vec2 leafWind;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          if (terrainFlags >= 2.0) {
+            float wave = leafWind.x * 1.6 + dot(position, vec3(0.64, 0.45, 0.52));
+            transformed.xz += leafWind.y * vec2(sin(wave), 0.6 * sin(wave + 0.9));
+          }`)
     }
     if (!atlas) return
     shader.uniforms.terrainAtlas = { value: atlas.texture }

@@ -400,6 +400,7 @@ export function WorldCamera({
     if (
       !active ||
       !world.ready ||
+      flying ||
       !controls.current ||
       (framed.current && lastFocus.current === focus)
     )
@@ -425,7 +426,7 @@ export function WorldCamera({
     framed.current = true
     lastFocus.current = focus
     // Frame once per initial snapshot or explicit Focus request, never on movement.
-  }, [world.ready, world.computers, world.blocks, world.terrainAnchor, focus, camera, active, get])
+  }, [world.ready, world.computers, world.blocks, world.terrainAnchor, focus, camera, active, flying, get])
 
   useEffect(() => {
     if (view && view !== lastView.current && controls.current) {
@@ -1397,7 +1398,7 @@ function Map({
 
   const showFps = appearance.settings.showFps && workspaceView === 'viewport'
   const canFly =
-    workspaceView === 'viewport' && world.ready && !manualMode && !inMiningMode && tool === 'cursor'
+    workspaceView === 'viewport' && !manualMode && !inMiningMode && tool === 'cursor'
   const flying = canFly && flyCamera
   useEffect(() => {
     if (!canFly) stopFlying()
@@ -1497,6 +1498,7 @@ function Map({
                 fadedCells={manualFaded}
                 textured={appearance.settings.mode !== 'colors'}
                 animateFluids={appearance.settings.animateFluids}
+                animateLeaves={appearance.settings.animateLeaves}
                 caveShading={hasTimeOfDayLighting(lightingMode) && lightingEffects.caveShading}
                 blockLighting={lightingEffects.blockLight}
                 shadows={shadows}

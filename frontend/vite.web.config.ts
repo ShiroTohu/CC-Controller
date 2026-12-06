@@ -5,6 +5,9 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   root: resolve(__dirname, 'src/renderer'),
   plugins: [react()],
+  // These dependencies are normally discovered after the experimental renderer
+  // is enabled. Prebundle them so a running tab doesn't get an obsolete URL.
+  optimizeDeps: { include: ['three/webgpu', 'three/tsl'] },
   resolve: {
     alias: {
       '@renderer': resolve(__dirname, 'src/renderer/src')

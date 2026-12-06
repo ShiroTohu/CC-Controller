@@ -36,6 +36,22 @@ const flowerPot: Bounds[] = [
   [6, 0, 6, 10, 4, 10]
 ]
 
+const hopperBowl: Bounds[] = [
+  [0, 10, 0, 16, 11, 16],
+  [0, 11, 0, 2, 16, 16],
+  [14, 11, 0, 16, 16, 16],
+  [2, 11, 0, 14, 16, 2],
+  [2, 11, 14, 14, 16, 16],
+  [4, 4, 4, 12, 10, 12]
+]
+
+const anvil: Bounds[] = [
+  [2, 0, 2, 14, 4, 14],
+  [4, 4, 3, 12, 5, 13],
+  [6, 5, 4, 10, 10, 12],
+  [3, 10, 0, 13, 16, 16]
+]
+
 function rotate([x, y, z, right, top, back]: Bounds, facing: number): Bounds {
   switch (facing % 4) {
     case 1:
@@ -209,6 +225,13 @@ export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
   const facing = directions.indexOf(String(state.facing ?? direction))
   const powered = blockStateFlag(state.powered)
   const open = blockStateFlag(state.open)
+  if (/^(?:minecraft:)?hopper$/.test(name)) {
+    const pipe: Bounds = facing < 0 ? [6, 0, 6, 10, 4, 10] : rotate([6, 4, 0, 10, 8, 4], facing)
+    return [...hopperBowl, pipe]
+  }
+  if (/^(?:minecraft:)?(?:(?:chipped|damaged)_)?anvil$/.test(name)) {
+    return facing % 2 === 1 ? anvil.map((box) => rotate(box, 1)) : anvil
+  }
   if (name.endsWith('_pressure_plate') || name === 'pressure_plate') {
     const pressed = powered || Number(state.power) > 0
     return [[1, 0, 1, 15, pressed ? 0.5 : 1, 15]]
@@ -272,9 +295,8 @@ export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
       return boxes.map((box) => rotate(box, turn))
     }
     case 'door': {
-      if (facing < 0 || open === undefined) return undefined
-      const offset = open ? (state.hinge === 'left' ? 3 : state.hinge === 'right' ? 1 : -1) : 2
-      return offset < 0 ? undefined : [rotate([0, 0, 0, 16, 16, 3], facing + offset)]
+      const offset = open ? (state.hinge === 'right' ? 1 : 3) : 2
+      return [rotate([0, 0, 0, 16, 16, 3], Math.max(0, facing) + offset)]
     }
     case 'trapdoor':
       if (open === true && facing >= 0) return [rotate([0, 0, 13, 16, 16, 16], facing)]

@@ -10,6 +10,7 @@ import {
   MeshStandardMaterial,
   RGBADepthPacking,
   Sphere,
+  Vector2,
   Vector3,
   Vector4
 } from 'three'
@@ -54,6 +55,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
   fadedCells,
   textured = true,
   animateFluids = true,
+  animateLeaves = false,
   caveShading = false,
   blockLighting = false,
   shadows = false,
@@ -64,6 +66,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
   fadedCells?: ReadonlySet<string>
   textured?: boolean
   animateFluids?: boolean
+  animateLeaves?: boolean
   caveShading?: boolean
   blockLighting?: boolean
   shadows?: boolean
@@ -105,6 +108,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
         faded={false}
         textured={textured}
         animateFluids={animateFluids}
+        animateLeaves={animateLeaves}
         skylight={skylight}
         blockLight={blockLight}
         shadows={shadows}
@@ -117,6 +121,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
           faded
           textured={textured}
           animateFluids={animateFluids}
+          animateLeaves={animateLeaves}
           skylight={skylight}
           blockLight={blockLight}
           shadows={false}
@@ -132,6 +137,7 @@ const TerrainLayer = memo(function TerrainLayer({
   faded,
   textured,
   animateFluids,
+  animateLeaves,
   skylight,
   blockLight,
   shadows,
@@ -142,6 +148,7 @@ const TerrainLayer = memo(function TerrainLayer({
   faded: boolean
   textured: boolean
   animateFluids: boolean
+  animateLeaves: boolean
   skylight: TerrainSkylight | null
   blockLight: TerrainBlockLight | null
   shadows: boolean
@@ -157,13 +164,15 @@ const TerrainLayer = memo(function TerrainLayer({
     () => atlas?.fluidAnimations.map(({ tile }) => new Vector4(tile, tile, tile, 0)) ?? [],
     [atlas]
   )
+  const leafWind = useMemo(() => (animateLeaves ? new Vector2(0, 0.045) : undefined), [animateLeaves])
   useFrame(({ clock }) => {
     if (atlas && fluidFrames.length)
       updateFluidFrames(atlas, fluidFrames, animateFluids ? clock.elapsedTime * 20 : 0)
+    if (leafWind) leafWind.x = clock.elapsedTime
   })
   const materials = useMemo(() => {
     if (webGPU) {
-      const options = { atlas, fluidFrames, faded, caveShading, blockLighting, shadows }
+      const options = { atlas, fluidFrames, leafWind, faded, caveShading, blockLighting, shadows }
       const solid = webGPU.terrainMaterial({ ...options, blended: false })
       return faded ? [solid] : [solid, webGPU.terrainMaterial({ ...options, blended: true })]
     }
@@ -173,16 +182,16 @@ const TerrainLayer = memo(function TerrainLayer({
       opacity: faded ? 0.1 : 1,
       depthWrite: !faded
     })
-    if (atlas || caveShading || blockLighting)
-      configureTerrainMaterial(solid, atlas, fluidFrames, caveShading, blockLighting)
+    if (atlas || caveShading || blockLighting || leafWind)
+      configureTerrainMaterial(solid, atlas, fluidFrames, caveShading, blockLighting, leafWind)
     if (faded) return [solid]
     const blended = solid.clone()
     blended.transparent = true
     blended.depthWrite = false
-    if (atlas || caveShading || blockLighting)
-      configureTerrainMaterial(blended, atlas, fluidFrames, caveShading, blockLighting)
+    if (atlas || caveShading || blockLighting || leafWind)
+      configureTerrainMaterial(blended, atlas, fluidFrames, caveShading, blockLighting, leafWind)
     return [solid, blended]
-  }, [webGPU, atlas, caveShading, blockLighting, faded, fluidFrames, shadows])
+  }, [webGPU, atlas, caveShading, blockLighting, faded, fluidFrames, leafWind, shadows])
   useEffect(() => () => materials.forEach((material) => material.dispose()), [materials])
   const shadowMaterial = useMemo(() => {
     if (!shadows || webGPU) return undefined
@@ -290,8 +299,8 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
         : new BufferAttribute(light, 1, true)
     // Three r181's WebGPU backend does not support normalized scalar byte attributes.
     result.setAttribute(
-      'shadowCaster',
-      new BufferAttribute(webGPU ? Float32Array.from(mesh.shadowCasters) : mesh.shadowCasters, 1)
+      'terrainFlags',
+      new BufferAttribute(webGPU ? Float32Array.from(mesh.terrainFlags) : mesh.terrainFlags, 1)
     )
     if (mesh.light) result.setAttribute('skylight', lightAttribute(mesh.light))
     if (blockLighting) {
@@ -304,6 +313,7 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
     }
     result.boundingBox = new Box3(new Vector3(...mesh.min), new Vector3(...mesh.max))
     result.boundingSphere = new Sphere(new Vector3(...mesh.center), mesh.radius)
+    if (mesh.terrainFlags.some((flag) => flag >= 2)) result.boundingSphere.radius += 0.06
     return result
   }, [mesh, atlas, hasBlockLight, blockLighting, webGPU])
   useEffect(() => () => geometry?.dispose(), [geometry])

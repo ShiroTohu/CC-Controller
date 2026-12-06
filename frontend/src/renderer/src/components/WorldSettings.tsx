@@ -96,6 +96,14 @@ export function WorldSettings({
             />
             Show FPS counter
           </label>
+          <label className="world-fps-setting">
+            <input
+              type="checkbox"
+              checked={viewport.settings.animateLeaves}
+              onChange={(event) => viewport.update({ animateLeaves: event.currentTarget.checked })}
+            />
+            Animate leaves in the wind
+          </label>
         </>
       )}
       <h3>Background color</h3>

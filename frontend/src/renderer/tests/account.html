@@ -35,7 +35,7 @@
         oidc_available: false,
         setup_required: false
       }
-      let signedIn = false
+      let signedIn = new URLSearchParams(location.search).has('signed-in')
       window.accountFixture = { sockets: 0, requests: [], pendingSnapshots: [] }
       window.accountFixture.account = account
       window.accountFixture.options = options
@@ -166,6 +166,7 @@
         constructor(url) {
           if (!String(url).includes('/client/ws')) return new NativeSocket(url)
           window.accountFixture.sockets++
+          this.url = String(url)
           window.accountFixture.latestSocket = this
           setTimeout(() => {
             if (this.closed) return
