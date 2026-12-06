@@ -197,6 +197,7 @@ export function BlockPropertyEditor({
   }
   const displayed = row ?? block
   const properties = blockEditorProperties(displayed, inferredState)
+  const withoutManual = { ...displayed, manual_state: null }
   const disabled = !live || !row?.editable || !fresh || loading || saving || conflict
   return (
     <section className="block-property-editor" aria-label="Block details">
@@ -244,10 +245,11 @@ export function BlockPropertyEditor({
           {properties.map((property) => {
             const { key } = property
             const source = blockPropertyValue(displayed, key, inferredState)
+            const underlying = blockPropertyValue(withoutManual, key, inferredState)
             const staged = Object.hasOwn(edits, key)
             const value = staged
               ? edits[key] === null
-                ? blockPropertyValue({ ...displayed, manual_state: null }, key, inferredState).value
+                ? underlying.value
                 : edits[key]!
               : source.value
             return (
@@ -270,9 +272,9 @@ export function BlockPropertyEditor({
                       : 'Unsaved manual value'
                     : source.status}
                 </small>
-                {displayed.state?.[key] !== undefined &&
+                {underlying.status === 'Verified by turtle' &&
                   displayed.manual_state?.[key] !== undefined && (
-                    <small>Last verified: {String(displayed.state[key])}</small>
+                    <small>Last verified: {String(underlying.value)}</small>
                   )}
                 <button
                   type="button"

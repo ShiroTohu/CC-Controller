@@ -4,6 +4,7 @@ import {
   blockEditorProperties,
   blockPropertyValue
 } from '../../frontend/src/renderer/src/components/blockEditorProperties.ts'
+import { effectiveBlockState } from '../../frontend/src/renderer/src/lib/blockState.ts'
 
 const block = (name, extra = {}) => ({ name: `minecraft:${name}`, x: 0, y: 64, z: -1, direction: null, ...extra })
 const choices = (name, key) => blockEditorProperties(block(name)).find((p) => p.key === key)?.options
@@ -41,4 +42,17 @@ test('unknown families retain every observed scalar property and type', () => {
     ['enabled', 'boolean'], ['extra', 'boolean'], ['level', 'number'], ['mode', 'string']
   ])
   assert.equal(row.state.level, 3)
+})
+
+test('button edits override the legacy spelling without hiding the verified value', () => {
+  const observed = block('oak_button', { state: { pressed: true, face: 'floor' } })
+  const edited = { ...observed, manual_state: { powered: false } }
+  assert.deepEqual(effectiveBlockState(edited), { powered: false, face: 'floor' })
+  assert.deepEqual(observed.state, { pressed: true, face: 'floor' })
+  assert.deepEqual(blockEditorProperties(edited).map(({ key }) => key), ['face', 'facing', 'powered'])
+  assert.equal(blockPropertyValue(edited, 'powered').value, false)
+  assert.deepEqual(blockPropertyValue(observed, 'powered'), {
+    value: true,
+    status: 'Verified by turtle'
+  })
 })

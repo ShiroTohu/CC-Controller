@@ -15,6 +15,13 @@ export interface BlockProperty {
 const cardinal = ['north', 'east', 'south', 'west']
 const bool = [false, true]
 
+function buttonPowerKey(block: BlockData): 'powered' | 'pressed' {
+  const state = block.manual_state ?? {}
+  if (state.pressed !== undefined) return 'pressed'
+  if (state.powered !== undefined || block.state?.powered !== undefined) return 'powered'
+  return block.state?.pressed === undefined ? 'powered' : 'pressed'
+}
+
 /** Editor suggestions only. The server remains authoritative for validation. */
 export function blockEditorProperties(block: BlockData, inferred?: BlockState): BlockProperty[] {
   const properties = new Map<string, BlockProperty>()
@@ -35,7 +42,7 @@ export function blockEditorProperties(block: BlockData, inferred?: BlockState): 
   if (name.endsWith('_button') || name === 'lever') {
     choice('face', ['floor', 'wall', 'ceiling'])
     choice('facing', cardinal)
-    choice('powered', bool)
+    choice(name.endsWith('_button') ? buttonPowerKey(block) : 'powered', bool)
   }
   if (name.endsWith('wall_torch') || name === 'ladder') choice('facing', cardinal)
   if (name === 'lantern' || name === 'soul_lantern') {
@@ -92,6 +99,7 @@ export function blockEditorProperties(block: BlockData, inferred?: BlockState): 
     ...block.state,
     ...block.manual_state
   })) {
+    if (name.endsWith('_button') && (key === 'powered' || key === 'pressed')) continue
     if (!properties.has(key))
       properties.set(key, { key, type: typeof value as BlockProperty['type'] })
   }
@@ -105,8 +113,11 @@ export function blockPropertyValue(
 ): { value: PropertyValue | undefined; status: string } {
   if (block.manual_state?.[key] !== undefined)
     return { value: block.manual_state[key], status: 'Set manually — awaiting turtle confirmation' }
-  if (block.state?.[key] !== undefined)
-    return { value: block.state[key], status: 'Verified by turtle' }
+  const observed =
+    block.name.endsWith('_button') && (key === 'powered' || key === 'pressed')
+      ? (block.state?.[key] ?? block.state?.[key === 'powered' ? 'pressed' : 'powered'])
+      : block.state?.[key]
+  if (observed !== undefined) return { value: observed, status: 'Verified by turtle' }
   if (key === 'facing' && block.direction)
     return { value: block.direction, status: 'Recorded facing' }
   if (inferred?.[key] !== undefined)
