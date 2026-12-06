@@ -1,0 +1,29 @@
+{
+  "name": "Wide Castle",
+  "control": "b80c47e",
+  "viewport": { "width": 1200, "height": 800, "deviceScaleFactor": 1, "mobile": false },
+  "watchCenter": [0, 3, 0],
+  "writers": [[1, 65, 1], [17, 65, 1], [1, 65, 17], [-15, 65, 1]],
+  "latePage": [1, 65, -47],
+  "olderQueue": [1, 65, -63],
+  "landmarks": [[6, 66.5, 6], [-2246, 64.5, 6], [2246, 64.5, 6]],
+  "writtenBurst": { "rounds": 12, "pauseMs": 260 },
+  "fairness": {
+    "durationMs": 120000,
+    "tabs": 2,
+    "roundMs": 250,
+    "eligibleGapMs": { "index": 2000, "body": 5000, "publication": 2000 },
+    "latePageDeadlineMs": 35000,
+    "olderQueueDeadlineMs": 35000,
+    "responseToPresentationDeadlineMs": 25000
+  },
+  "comparison": {
+    "pairedRuns": 6,
+    "nearImprovement": 0.20,
+    "wholeImprovement": 0.15,
+    "maximumResponsivenessRegression": 0.10,
+    "responsivenessNoiseFloorMs": 100,
+    "residentMemoryImprovement": 0.20,
+    "longFrameMs": 50
+  }
+}

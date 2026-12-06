@@ -46,3 +46,11 @@ On the user's retry, GPG signed and verified the research pack (`e901c06`) and t
 ### Tick 4, 2026-12-06 18:28 AEST, implementation approval and baseline start
 
 The user explicitly asked to use the implementation goal prompt and start. Created the local `perf/viewport-performance` branch from the reviewed plan at `af900f6`. The application control is still `b80c47e`. Package A uses the synthetic `Wide Castle` substitute and private scratch services; actual Stonehill access and local merge, publication and deployment remain separate approvals. The initial package scope is in [A's brief](briefs/A-baseline.md).
+
+### Tick 5, 2026-12-06, baseline profile
+
+`Wide Castle` reproduced two distinct baseline problems: the second index page waited 11.96 seconds, and neither distant landmark appeared in the Fit readback despite complete scene readiness. The [baseline record](runs/2026-12-06-wide-castle-baseline.md) contains cold and warm measurements, separate heap and geometry counters, a known-air-only section and a zero-terrain scope-switch control. No production application behavior changed. The signed scope checkpoint timed out on GPG; work is saved on the feature branch pending an unlocked signing key.
+
+### Tick 6, 2026-12-06, two-tab control measured
+
+The fixed replay completed 477 of 480 offered write ticks across four writers, with 1,909 successful writes and no read throttles across the two tabs. The baseline paused 17.34 seconds between its first two index pages while near writes continued. Targeted checks passed (15 frontend, 10 backend). Package A's comparison inputs and results are recorded locally; the signed checkpoint is pending. Package B should compare index fairness, immediate watch and batch size separately against this baseline before integrating a scheduler change.
