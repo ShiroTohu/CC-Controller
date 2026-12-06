@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import type { BlockData } from './BlockData'
 import { blockCoordinates } from './blockEditorProperties'
+import { blockIndex, indexedBlock, worldBlocks } from '../lib/blockStore'
+import type { BlockSource } from '../lib/blockStore'
 
 const PAGE_SIZE = 40
 
@@ -12,22 +14,22 @@ export function BlockOccurrences({
   onSelect
 }: {
   name: string
-  blocks: BlockData[]
+  blocks: BlockSource
   selectedBlock?: BlockData | null
   onSelect: (block: BlockData) => void
 }): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
-  const rows = useMemo(
-    () =>
-      blocks
-        .filter(
-          (block) =>
-            block.name === name && blockCoordinates(block).includes(query.replace(/\s/g, ''))
-        )
-        .sort((a, b) => a.x - b.x || a.y - b.y || a.z - b.z),
-    [blocks, name, query]
-  )
+  const rows = useMemo(() => {
+    const matches: Pick<BlockData, 'x' | 'y' | 'z'>[] = []
+    const coordinateQuery = query.replace(/\s/g, '')
+    for (const block of worldBlocks(blocks)) {
+      if (block.name === name && blockCoordinates(block).includes(coordinateQuery)) {
+        matches.push({ x: block.x, y: block.y, z: block.z })
+      }
+    }
+    return matches.sort((a, b) => a.x - b.x || a.y - b.y || a.z - b.z)
+  }, [blocks, name, query])
   const lastPage = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1)
   const currentPage = Math.min(page, lastPage)
   return (
@@ -50,7 +52,10 @@ export function BlockOccurrences({
           aria-pressed={
             !!selectedBlock && blockCoordinates(selectedBlock) === blockCoordinates(block)
           }
-          onClick={() => onSelect(block)}
+          onClick={() => {
+            const selected = indexedBlock(blockIndex(blocks), block)
+            if (selected) onSelect(selected)
+          }}
         >
           {block.x}, {block.y}, {block.z}
         </button>

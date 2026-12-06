@@ -1,8 +1,9 @@
-import type { BlockData } from '../components/BlockData'
+import type { BlockGroup } from './blockStore'
 import TerrainWorker from './terrainMesh.worker?worker'
 import { buildTerrainMesh } from './terrainMeshData'
-import type { MeshInput, MeshRequest, PackedBlocks, TerrainMeshData } from './terrainMeshData'
-import { effectiveBlockState } from './blockState'
+import type { MeshInput, MeshRequest, TerrainMeshData } from './terrainMeshData'
+import { packBlocks } from './terrainWorkerBlocks'
+import type { PackedBlocks } from './terrainWorkerBlocks'
 
 interface Job {
   owner: object
@@ -16,7 +17,7 @@ interface Job {
 export class TerrainMesher {
   private readonly focus: () => { x: number; y: number; z: number }
   private readonly pending = new Map<object, Job>()
-  private readonly groups = new Map<BlockData[], number>()
+  private readonly groups = new Map<BlockGroup, number>()
   private lastAtlas?: MeshInput['atlas']
   private nextGroup = 0
   private nearbyBuilds = 0
@@ -81,7 +82,7 @@ export class TerrainMesher {
     this.building = job
     try {
       const request = this.pack(job.input)
-      const transfer = request.added.map(([, data]) => data.buffer)
+      const transfer = request.added.map(([, , data]) => data.buffer)
       worker.postMessage(request, transfer)
     } catch {
       this.fallback()
@@ -151,7 +152,7 @@ export class TerrainMesher {
 
   private pack({ chunk, atlas, skylight, blockLight }: MeshInput): MeshRequest {
     const added: PackedBlocks[] = []
-    const idFor = (blocks: BlockData[]): number => {
+    const idFor = (blocks: BlockGroup): number => {
       const previous = this.groups.get(blocks)
       if (previous !== undefined) {
         this.groups.delete(blocks)
@@ -159,28 +160,8 @@ export class TerrainMesher {
         return previous
       }
       const id = ++this.nextGroup
-      const data = new Int32Array(blocks.length * 4)
-      const styles: PackedBlocks[2] = []
-      const styleIds = new Map<string, number>()
-      blocks.forEach((block, i) => {
-        const { x, y, z, name, direction } = block
-        const state = effectiveBlockState(block)
-        const properties = state ? JSON.stringify(Object.entries(state).sort()) : ''
-        const key = `${name}\0${direction ?? ''}\0${properties}`
-        let style = styleIds.get(key)
-        if (style === undefined) {
-          style = styles.length
-          styleIds.set(key, style)
-          styles.push([name, direction, state ?? undefined])
-        }
-        const start = i * 4
-        data[start] = x
-        data[start + 1] = y
-        data[start + 2] = z
-        data[start + 3] = style
-      })
       this.groups.set(blocks, id)
-      added.push([id, data, styles])
+      added.push(packBlocks(id, blocks))
       return id
     }
     const entry = {

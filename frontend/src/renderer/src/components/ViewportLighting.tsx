@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
+import type { RefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Color, Vector3 } from 'three'
 import type { DirectionalLight } from 'three'
@@ -21,18 +22,21 @@ export function ViewportLighting({
   hours,
   skyColors,
   effects,
-  backgroundColor
+  backgroundColor,
+  light
 }: {
   mode: ViewportMode
   hours: number
   skyColors: SkyColors
   effects: LightingEffects
   backgroundColor?: string | null
+  light: RefObject<DirectionalLight | null>
 }): React.JSX.Element {
   const dynamic = hasTimeOfDayLighting(mode)
   const sky = mode === 'skybox'
   const shadows = usesViewportShadows(mode, effects)
-  const light = useRef<DirectionalLight>(null)
+  const shadowTarget = useRef(new Vector3())
+  const shadowPosition = useRef(new Vector3())
   const preset = useMemo(() => {
     const { sun, daylight, twilight, sunlight, moonlight, starlight } = daylightAt(hours)
     const sunDirection = new Vector3(...sun).normalize()
@@ -65,12 +69,14 @@ export function ViewportLighting({
   useEffect(() => {
     const shadow = light.current?.shadow
     if (!shadows || !shadow) return
+    shadow.autoUpdate = false
+    shadow.needsUpdate = true
     return () => {
       shadow.dispose()
       shadow.map = null
       shadow.mapPass = null
     }
-  }, [shadows])
+  }, [light, shadows])
 
   useFrame(({ controls, camera }) => {
     const source = light.current
@@ -81,6 +87,14 @@ export function ViewportLighting({
       else camera.getWorldDirection(source.target.position).multiplyScalar(32).add(camera.position)
       source.position.copy(source.target.position).add(preset.lightOffset)
       source.target.updateMatrixWorld()
+      if (
+        !shadowTarget.current.equals(source.target.position) ||
+        !shadowPosition.current.equals(source.position)
+      ) {
+        source.shadow.needsUpdate = true
+        shadowTarget.current.copy(source.target.position)
+        shadowPosition.current.copy(source.position)
+      }
     } else if (source.target.position.lengthSq()) {
       source.target.position.set(0, 0, 0)
       source.target.updateMatrixWorld()

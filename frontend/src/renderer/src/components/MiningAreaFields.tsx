@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { BlockTypeFilter } from './BlockTypeFilter'
-import type { BlockData } from './BlockData'
+import type { BlockSource } from '../lib/blockStore'
 import { areaCellCount, areaVolumeError } from '../lib/miningArea'
 import type { MiningArea, MiningAreaVolume, PinnedMiningArea } from '../lib/miningArea'
 import { chunkKey } from '../lib/chunkSelection'
@@ -93,7 +93,7 @@ export function MiningAreaTypes({
   onChange
 }: {
   label: string
-  blocks: BlockData[]
+  blocks: BlockSource
   types: string[]
   onChange: (names: string[]) => void
 }): React.JSX.Element {

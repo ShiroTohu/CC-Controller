@@ -1,5 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { MiningAreaTypes, MiningExactArea } from './MiningAreaFields'
+import { worldBlocks } from '../lib/blockStore'
+import type { BlockSource } from '../lib/blockStore'
 import type { BlockData } from './BlockData'
 import { api, APIError } from '../lib/api'
 import { deviceName } from '../lib/devicePresentation'
@@ -21,7 +23,7 @@ const scanner = 'advancedperipherals:geo_scanner'
 
 type SearchPanelProps = {
   scope: string
-  blocks: BlockData[]
+  blocks: BlockSource
   turtles: ComputerData[]
   live: boolean
   draftTargets: PaintedBlock[]
@@ -105,7 +107,13 @@ export function MiningSearchPanel(props: SearchPanelProps): React.JSX.Element {
     [draftTargets, picked]
   )
   const availableBlockTypes = useMemo(
-    () => blocks.filter((block) => /(?:_ore|:ancient_debris)$/.test(block.name)),
+    () => {
+      const ores: BlockData[] = []
+      for (const block of worldBlocks(blocks)) {
+        if (/(?:_ore|:ancient_debris)$/.test(block.name)) ores.push(block)
+      }
+      return ores
+    },
     [blocks]
   )
 

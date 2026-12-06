@@ -1,6 +1,7 @@
 import type { BlockData } from '../components/BlockData'
-import { blockIndex, chunkBlocks, observedNeighbor } from './blockStore.ts'
-import type { BlockIndex } from './blockStore.ts'
+import { blockChunkKey, blockIndex, chunkBlocks } from './blockStore.ts'
+import type { BlockGroup, BlockIndex, BlockSource } from './blockStore.ts'
+import { localCell } from './packedTerrain.ts'
 import {
   crossPlant,
   cropAge,
@@ -41,8 +42,8 @@ const plantCorners = [
 ] as const
 export interface TerrainChunk {
   key: string
-  blocks: BlockData[]
-  neighbors: BlockData[][]
+  blocks: BlockGroup
+  neighbors: BlockGroup[]
   /** Observed air, including neighboring chunks; absent keys are unknown. */
   air?: ReadonlySet<string>
 }
@@ -96,12 +97,12 @@ function neighborKeys(id: string): string[] {
 }
 function describeChunk(
   id: string,
-  blocks: BlockData[],
-  lookup: (id: string) => BlockData[] | undefined,
+  blocks: BlockGroup,
+  lookup: (id: string) => BlockGroup | undefined,
   index: BlockIndex,
   old?: TerrainChunk
 ): TerrainChunk {
-  const neighbors: BlockData[][] = []
+  const neighbors: BlockGroup[] = []
   for (const other of neighborKeys(id)) {
     const cells = lookup(other)
     if (cells) neighbors.push(cells)
@@ -110,11 +111,13 @@ function describeChunk(
   // full air data for every section in the request.
   let air: Set<string> | undefined
   if (index.air.size) {
-    for (const block of blocks) {
-      if (!isOrientationAttachment(block.name)) continue
+    const attachments = Array.isArray(blocks)
+      ? blocks.filter(({ name }) => isOrientationAttachment(name))
+      : blocks.positions(isOrientationAttachment)
+    for (const block of attachments) {
       for (const [dx, dy, dz] of neighborOffsets) {
         const point = { x: block.x + dx, y: block.y + dy, z: block.z + dz }
-        if (observedNeighbor(index, point) === null) {
+        if (index.air.get(blockChunkKey(point))?.has(localCell(point))) {
           air ??= new Set()
           air.add(key(point.x, point.y, point.z))
         }
@@ -133,7 +136,7 @@ function describeChunk(
 
 /** Live updates visit touched chunks and their neighbors, never regroup every world cell. */
 export function terrainChunks(
-  blocks: BlockData[],
+  blocks: BlockSource,
   previous = new Map<string, TerrainChunk>()
 ): Map<string, TerrainChunk> {
   const index = blockIndex(blocks),
@@ -147,7 +150,7 @@ export function terrainChunks(
       affected.add(id)
       for (const neighbor of neighborKeys(id)) affected.add(neighbor)
     }
-    const lookup = (id: string): BlockData[] | undefined => {
+    const lookup = (id: string): BlockGroup | undefined => {
       const cells = index.chunks.get(id)
       return cells ? chunkBlocks(cells) : undefined
     }
@@ -158,7 +161,7 @@ export function terrainChunks(
     }
   } else {
     // Authoritative snapshots/standalone callers need one full index build.
-    const groups = new Map<string, BlockData[]>()
+    const groups = new Map<string, BlockGroup>()
     for (const [id, cells] of index.chunks)
       groups.set(id, chunkBlocks(cells, previous.get(id)?.blocks))
     result = new Map()
@@ -175,7 +178,7 @@ export function terrainChunks(
 export interface TerrainGeometry {
   positions: Float32Array
   normals: Float32Array
-  indices: Uint32Array
+  indices: Uint16Array | Uint32Array
   blendedIndexStart: number
   materials: string[]
   opacities: number[]
@@ -206,11 +209,12 @@ export function meshTerrain(
   const blockLightAt = options?.blockLightAt
   const faceBlockLight = (block: BlockData, [x, y, z]: number[]): number | undefined =>
     blockLightAt && Math.max(blockLightAt(block.x, block.y, block.z), blockLightAt(x, y, z))
+  const cells = Array.isArray(chunk.blocks) ? chunk.blocks : Array.from(chunk.blocks)
   const occupied = new Map<string, BlockData>()
   const shapes = new Map<BlockData, NonNullable<ReturnType<typeof terrainBlockBoxes>>>()
   const chests = new Map<BlockData, NonNullable<ReturnType<typeof terrainChest>>>()
   const displayBlocks = new Map<BlockData, BlockData>()
-  for (const group of [chunk.blocks, ...chunk.neighbors])
+  for (const group of [cells, ...chunk.neighbors])
     for (const block of group) occupied.set(key(block.x, block.y, block.z), block)
   const neighborAt = (x: number, y: number, z: number): BlockData | null | undefined => {
     const cell = key(x, y, z)
@@ -243,7 +247,7 @@ export function meshTerrain(
     }
   >()
   const plants: { block: BlockData; model: CrossPlant; potted?: string }[] = []
-  for (const block of chunk.blocks) {
+  for (const block of cells) {
     const potted = flowerPotPlant(block.name)
     if (potted && potted !== 'cactus' && potted !== 'bamboo') {
       const model = crossPlant(potted) ?? {
@@ -430,7 +434,7 @@ export function meshTerrain(
       normals[i + 2] = nx * s + nz * c
     }
   }
-  for (const block of chunk.blocks) {
+  for (const block of cells) {
     const chest = chests.get(block)
     if (chest) {
       const halfSkin = chest.half ? tileForTexture?.(chest.skin + chest.half) : undefined
@@ -762,7 +766,9 @@ export function meshTerrain(
       }
     }
   }
-  const indices = new Uint32Array(opaqueIndices.length + blendedIndices.length)
+  // WebGL 2 reserves index 65535 for fixed-index primitive restart.
+  const IndexArray = positions.length / 3 <= 65535 ? Uint16Array : Uint32Array
+  const indices = new IndexArray(opaqueIndices.length + blendedIndices.length)
   indices.set(opaqueIndices)
   indices.set(blendedIndices, opaqueIndices.length)
   return {

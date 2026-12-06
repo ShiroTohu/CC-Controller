@@ -37,6 +37,7 @@ import { TurtleUpdateButton } from './TurtleUpdateButton'
 import { WorldSettings } from './WorldSettings'
 import { BlockTypeFilter } from './BlockTypeFilter'
 import type { BlockData, BlockState } from './BlockData'
+import type { BlockSource } from '../lib/blockStore'
 import { BlockPropertyEditor } from './BlockPropertyEditor'
 import { blockCoordinates } from './blockEditorProperties'
 import { useAuthRequest } from '../hooks/useAuthRequest'
@@ -256,7 +257,7 @@ export function DeviceExplorer({
   onCreateWorld?: (name: string, serverAddress?: string) => Promise<void>
   backgroundColor?: string | null
   onBackgroundColorChange?: (color: string | null) => void
-  blocks?: BlockData[]
+  blocks?: BlockSource
   selectedBlockTypes?: string[]
   onBlockTypesChange?: (names: string[]) => void
   selectedBlock?: BlockData | null

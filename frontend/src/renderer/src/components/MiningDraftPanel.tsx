@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { IconColorPicker } from '@tabler/icons-react'
 import { BlockTypeFilter } from './BlockTypeFilter'
-import type { BlockData } from './BlockData'
+import type { BlockSource } from '../lib/blockStore'
 import type { ScopedMiningDraft } from '../hooks/useMiningDraft'
 import {
   draftCubeBoundsError,
@@ -50,7 +50,7 @@ export function MiningDraftPanel({
   mineError
 }: {
   draft: ScopedMiningDraft
-  blocks: BlockData[]
+  blocks: BlockSource
   viewportTypes: string[]
   viewportActive: boolean
   onAddCube: () => void
@@ -328,7 +328,7 @@ function CubeEditor({
 }: {
   cube: MineCuboid
   editing: boolean
-  blocks: BlockData[]
+  blocks: BlockSource
   viewportTypes: string[]
   eyedropper: boolean
   viewportActive: boolean
@@ -416,7 +416,7 @@ function CubeEditor({
 }
 
 type ShapePolicyInputs = {
-  blocks: BlockData[]
+  blocks: BlockSource
   viewportTypes: string[]
   eyedropper: boolean
   onEyedropper: () => void

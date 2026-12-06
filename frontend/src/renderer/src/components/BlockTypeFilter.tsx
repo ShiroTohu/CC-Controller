@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { IconArrowsSort, IconCheck } from '@tabler/icons-react'
 import type { BlockData } from './BlockData'
+import type { BlockSource } from '../lib/blockStore'
 import { worldBlockTypes, sortBlockTypes } from '../lib/blockTypeFilter'
 import type { BlockTypeSort } from '../lib/blockTypeFilter'
 import { DropdownSurface } from './DropdownSurface'
@@ -23,7 +24,7 @@ export function BlockTypeFilter({
   selectedBlock,
   onSelectBlock
 }: {
-  blocks: BlockData[]
+  blocks: BlockSource
   selected: string[]
   onChange: (names: string[]) => void
   policy?: boolean

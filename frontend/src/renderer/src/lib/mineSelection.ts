@@ -1,4 +1,5 @@
 import { blockIndex, indexedBlock } from './blockStore.ts'
+import type { BlockSource } from './blockStore.ts'
 import type { BlockData } from '../components/BlockData'
 import type {
   MiningBox,
@@ -221,7 +222,7 @@ export function createMineSelection(
 /** Estimate draft coverage using only the loaded map. The server owns the actual terrain snapshot. */
 export function assessMineSelection(
   selection: MineSelection,
-  blocks: BlockData[]
+  blocks: BlockSource
 ): { error: string; volume: number; mapped: number; unmapped: number } {
   const { cuboids, painted, keep, run_shapes = [] } = selection
   const invalid = { volume: 0, mapped: 0, unmapped: 0 }

@@ -5,9 +5,9 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { BoxGeometry, Matrix4, Vector2, Vector3 } from 'three'
 import type { LineSegments } from 'three'
 import type { BlockData } from './BlockData'
+import type { BlockSource } from '../lib/blockStore'
 import type { ComputerData } from '../lib/worldState'
 import { createBlockPicker, easeBlockOutline } from '../lib/blockPicking'
-import { VIEW_DISTANCE } from './WorldGrid'
 
 export function BlockHover({
   blocks,
@@ -18,7 +18,7 @@ export function BlockHover({
   selectedBlock,
   active = true
 }: {
-  blocks: BlockData[]
+  blocks: BlockSource
   computers: ComputerData[]
   tooltip: RefObject<HTMLDivElement | null>
   active?: boolean
@@ -34,7 +34,7 @@ export function BlockHover({
   const lastCamera = useMemo(() => new Matrix4(), [])
   const normalized = useMemo(() => new Vector2(), [])
   const targetPosition = useMemo(() => new Vector3(), [])
-  const pick = useMemo(() => createBlockPicker(VIEW_DISTANCE), [])
+  const pick = useMemo(() => createBlockPicker(), [])
   const box = useMemo(() => new BoxGeometry(1.004, 1.004, 1.004), [])
   const select = useRef(onSelect)
   select.current = onSelect

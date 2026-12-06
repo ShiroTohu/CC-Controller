@@ -11,6 +11,7 @@ import { terrainBlockEmission } from '../../frontend/src/renderer/src/lib/terrai
 import { blockChunkKey, blockIndex, BlockEdits, materializeBlocks } from '../../frontend/src/renderer/src/lib/blockStore.ts'
 import { createBlockPicker, terrainHitCell } from '../../frontend/src/renderer/src/lib/blockPicking.ts'
 import { countViewportGeometry } from '../../frontend/src/renderer/src/lib/viewportStatistics.ts'
+import { packBlocks, unpackBlocks } from '../../frontend/src/renderer/src/lib/terrainWorkerBlocks.ts'
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { BufferGeometry, BufferAttribute, Mesh, MeshBasicMaterial, Scene, PerspectiveCamera, Vector2, Box3, Vector3 } = require('three')
 const block = (x,y,z,name='stone') => ({x,y,z,name,direction:null})
@@ -22,6 +23,32 @@ test('greedy merging reduces an opaque 16-cubed chunk to six quads / 24 vertices
   assert.equal(data.materials.length, 6)
   assert.equal(data.positions.length / 3, 24)
   assert.equal(data.indices.length, 36)
+  assert.ok(data.indices instanceof Uint16Array)
+})
+
+test('dense partial shapes keep full indices beyond WebGL’s 16-bit restart index', () => {
+  const [data] = meshAll(box(12, 12, 12).map((block) => ({ ...block, name: 'minecraft:lantern' })))
+  assert.ok(data.positions.length / 3 > 65535)
+  assert.ok(data.indices instanceof Uint32Array)
+  assert.equal(data.indices.reduce((highest, index) => Math.max(highest, index), 0),
+    data.positions.length / 3 - 1)
+})
+
+test('compact worker groups keep signed coordinates and effective render state', () => {
+  const blocks = [
+    { ...block(-16, -1, 31, 'minecraft:oak_button'), direction: 'north', state: { face: 'wall', powered: false },
+      manual_state: { powered: true } },
+    block(-1, -16, 16)
+  ]
+  const [id, origin, data, styles] = packBlocks(42, blocks)
+  assert.equal(id, 42)
+  assert.deepEqual(origin, [-16, -16, 16])
+  assert.equal(data.byteLength, 4 * blocks.length)
+  assert.deepEqual(unpackBlocks(origin, data, styles), [
+    { ...block(-16, -1, 31, 'minecraft:oak_button'), direction: 'north', state: { face: 'wall', powered: true } },
+    { ...blocks[1], state: undefined }
+  ])
+  assert.throws(() => packBlocks(43, [...blocks, block(0, -1, 31)]), /more than one terrain section/)
 })
 
 test('adjacent blocks hide shared faces but different materials do not merge', () => {

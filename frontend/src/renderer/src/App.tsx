@@ -195,11 +195,12 @@ function App(): React.JSX.Element {
         onCodeDraftChange={setCodeDraft}
       />
     )
+  const sharedMap = user.organisation.share_map || user.role === 'owner' || user.role === 'admin'
   return (
     <div className="authenticated-app">
       <div className="authenticated-map">
         <Map
-          key={`${user.id}:${worldId}:${dimension}`}
+          key={JSON.stringify([user.organisation.id, user.id, worldId, dimension, sharedMap])}
           worldId={worldId}
           dimension={dimension}
           compassXYZ={compassXYZ}

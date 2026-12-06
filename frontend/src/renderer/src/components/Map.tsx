@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { Box3, OrthographicCamera, Vector3 } from 'three'
-import type { PerspectiveCamera } from 'three'
+import { Box3, Fog, FogExp2, MathUtils, OrthographicCamera, Vector3 } from 'three'
+import type { DirectionalLight, Mesh, PerspectiveCamera } from 'three'
 import { useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, useProgress } from '@react-three/drei'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
@@ -68,10 +68,12 @@ import { geometryFromChunks } from '../lib/miningChunks'
 import { useManualControl } from '../hooks/useManualControl'
 import { manualOcclusionCells } from '../lib/manualView'
 import type { BlockData } from './BlockData'
-import { blockIndex, indexedBlock, observedNeighbor } from '../lib/blockStore'
+import { blockIndex, firstBlock, indexedBlock, observedNeighbor } from '../lib/blockStore'
+import type { BlockSource, Cells } from '../lib/blockStore'
+import { PackedSection } from '../lib/packedTerrain'
 import { blockForRendering } from '../lib/blockState'
 import { inferAttachmentState } from '../lib/terrainAttachments'
-import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
+import { WorldGrid, CHUNK_SIZE, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { ViewportLighting } from './ViewportLighting'
 import { ViewportWaterTint } from './ViewportWaterTint'
 import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
@@ -116,6 +118,8 @@ import { useDeviceSelection } from '../hooks/useDeviceSelection'
 import {
   panCamera,
   dollyCamera,
+  cameraViewHeight,
+  distanceToFitRadius,
   frameCamera,
   orbitCamera,
   restoreCameraPose,
@@ -187,7 +191,7 @@ export function WorldCamera({
   onFlyExit,
   onTerrainSection
 }: {
-  world: WorldState & { terrainAnchor?: Section | null }
+  world: Omit<WorldState, 'blocks'> & { blocks: BlockSource; terrainAnchor?: Section | null }
   focus: { x: number; y: number; z: number; request: number } | null
   view: { direction: CompassDirection; toggleOpposite?: boolean } | null
   navigation?: RefObject<((request: CameraNavigationRequest) => void) | null>
@@ -219,6 +223,39 @@ export function WorldCamera({
   const canvas = useThree((state) => state.gl.domElement)
   const execute = useRef<(request: CameraNavigationRequest) => void>(() => {})
   const flyInput = useRef<ReturnType<typeof bindFlyCamera> | null>(null)
+  const localOrbitLimit = VIEW_DISTANCE * 0.75
+  const sectionBounds = useRef(new WeakMap<Cells, Box3>())
+  const worldBounds = useMemo(() => {
+    const bounds = new Box3()
+    const point = new Vector3()
+    for (const cells of blockIndex(world.blocks).chunks.values()) {
+      let section = sectionBounds.current.get(cells)
+      if (!section) {
+        section = new Box3()
+        const positions = cells instanceof PackedSection ? cells.positions() : cells.values()
+        for (const { x, y, z } of positions) section.expandByPoint(point.set(x, y, z))
+        section.expandByScalar(0.5)
+        sectionBounds.current.set(cells, section)
+      }
+      bounds.union(section)
+    }
+    return bounds
+  }, [world.blocks])
+  const worldCenter = useMemo(() => worldBounds.getCenter(new Vector3()), [worldBounds])
+  const worldRadius = useMemo(() => worldBounds.getSize(new Vector3()).length() / 2, [worldBounds])
+  const aspect = size.width / Math.max(size.height, 1)
+  // Allow zooming out around a focus at the edge of the explored map.
+  const orbitLimit = Math.max(
+    localOrbitLimit,
+    distanceToFitRadius(worldRadius * 2.2, perspective.current.getEffectiveFOV(), aspect)
+  )
+
+  useLayoutEffect(() => {
+    const orbit = controls.current
+    if (!orbit || !(camera instanceof OrthographicCamera)) return
+    const halfFov = MathUtils.degToRad(perspective.current.getEffectiveFOV()) / 2
+    orbit.minZoom = Math.min(camera.zoom, (camera.top - camera.bottom) / (2 * orbitLimit * Math.tan(halfFov)))
+  }, [camera, orbitLimit])
 
   useEffect(() => {
     const handle = (request: CameraNavigationRequest): void => {
@@ -281,9 +318,26 @@ export function WorldCamera({
           point = new Vector3()
         const rows = request.selected
           ? world.computers.filter((row) => selectedIds.includes(row.id))
-          : [...world.computers, ...world.blocks]
+          : world.computers
         for (const row of rows) bounds.expandByPoint(point.set(row.x, row.y, row.z))
-        if (!bounds.isEmpty()) frameCamera(current, orbit, bounds.expandByScalar(0.5))
+        if (!bounds.isEmpty()) bounds.expandByScalar(0.5)
+        if (!request.selected) {
+          bounds.union(worldBounds)
+          const scene = get().scene
+          const meshBounds = new Box3()
+          scene.updateMatrixWorld()
+          scene.traverseVisible((object) => {
+            if (object.userData.terrainChunk && 'geometry' in object) {
+              const geometry = (object as Mesh).geometry
+              if (geometry.boundingBox) {
+                bounds.union(meshBounds.copy(geometry.boundingBox).applyMatrix4(object.matrixWorld))
+              }
+            }
+          })
+        }
+        if (!bounds.isEmpty()) {
+          frameCamera(current, orbit, bounds, !request.selected && orbit.maxDistance > localOrbitLimit)
+        }
       }
       if (request.type === 'frameBounds') {
         const advance = createBoundsFocus(current, orbit, request.bounds)
@@ -301,7 +355,7 @@ export function WorldCamera({
     return () => {
       if (navigation) navigation.current = null
     }
-  }, [navigation, get, set, onProjectionChange, world.computers, world.blocks, selectedIds])
+  }, [navigation, get, set, onProjectionChange, world.computers, selectedIds, localOrbitLimit, worldBounds])
 
   useEffect(() => {
     if (!navigationActive || flying) return
@@ -354,7 +408,7 @@ export function WorldCamera({
     const target = focus ||
       world.computers.find((row) => row.type === 'turtle') ||
       world.computers[0] ||
-      world.blocks[0] ||
+      firstBlock(world.blocks) ||
       world.terrainAnchor || { x: 0, y: SEA_LEVEL, z: 0 }
     if (focus) {
       transition.current = {
@@ -384,7 +438,7 @@ export function WorldCamera({
     }
   }, [view, camera])
 
-  useFrame((_, delta) => {
+  useFrame(({ camera: current, scene }, delta) => {
     const moving = transition.current
     if (moving) {
       moving.elapsed += delta
@@ -399,12 +453,38 @@ export function WorldCamera({
       )
         get().invalidate()
     }
-    if (active && framed.current && controls.current && onTerrainSection) {
-      const section = sectionAt(flying ? get().camera.position : controls.current.target)
-      const key = sectionKey(section)
-      if (key !== lastTerrainSection.current) {
-        lastTerrainSection.current = key
-        onTerrainSection(section)
+    if (orbit) {
+      const distance = current.position.distanceTo(orbit.target)
+      const normalHeight =
+        2 * localOrbitLimit * Math.tan(MathUtils.degToRad(perspective.current.getEffectiveFOV()) / 2)
+      const overview =
+        distance > localOrbitLimit || cameraViewHeight(current as NavigationCamera, orbit.target) > normalHeight
+      // Fit can put the orbit target in an empty part of the map. Keep the
+      // last local watch responsive until the user returns to a local view.
+      if (active && framed.current && onTerrainSection && (!overview || flying || !lastTerrainSection.current)) {
+        const section = sectionAt(flying ? current.position : orbit.target)
+        const key = sectionKey(section)
+        if (key !== lastTerrainSection.current) {
+          lastTerrainSection.current = key
+          onTerrainSection(section)
+        }
+      }
+      const extentDepth = distance + (worldRadius ? orbit.target.distanceTo(worldCenter) + worldRadius : 0)
+      const far = overview
+        ? Math.max(VIEW_DISTANCE * 2, Math.ceil((extentDepth + 2) / CHUNK_SIZE) * CHUNK_SIZE)
+        : VIEW_DISTANCE * 2
+      const near = current instanceof OrthographicCamera ? -far : 0.1
+      if (current.far !== far || current.near !== near) {
+        current.far = far
+        current.near = near
+        current.updateProjectionMatrix()
+      }
+      const fogRange = overview ? Math.max(VIEW_DISTANCE, 3 * extentDepth) : VIEW_DISTANCE
+      if (scene.fog instanceof Fog) {
+        scene.fog.near = fogRange / 3
+        scene.fog.far = fogRange
+      } else if (scene.fog instanceof FogExp2) {
+        scene.fog.density = 1.85 / fogRange
       }
     }
   })
@@ -422,7 +502,7 @@ export function WorldCamera({
       enableZoom
       enableRotate
       enabled={navigationActive && !flying}
-      maxDistance={VIEW_DISTANCE * 0.75}
+      maxDistance={orbitLimit}
     />
   )
 }
@@ -476,14 +556,27 @@ function Map({
   const tickSpeed = worlds.find((world) => world.id === worldId)?.tick_speed ?? 20
   const renderedTurtles = useMemo(() => new globalThis.Map<number, Vector3>(), [worldId, dimension])
   const [selectedBlockTypes, setSelectedBlockTypes] = useState<string[]>([])
-  const blockScope = `${controlUserId}:${worldId}:${dimension}`
+  const [terrainSection, setTerrainSection] = useState<Section | null>(null)
+  const world = useWorldStream(worldId, dimension, terrainSection)
+  const blockScope = `${controlUserId}:${worldId}:${dimension}:${world.visibilityEpoch}`
   const [blockSelection, setBlockSelection] = useState<{
     scope: string
     block: BlockData
     request: number
   } | null>(null)
   useEffect(() => setBlockSelection(null), [blockScope])
-  useEffect(() => setSelectedBlockTypes([]), [controlUserId, worldId, dimension])
+  useEffect(() => setSelectedBlockTypes([]), [blockScope])
+  useLayoutEffect(() => {
+    setStatistics({ blocks: 0, turtles: 0, vertices: 0 })
+    setTerrainSection(null)
+    setOrthographic(false)
+    setFlyCamera(false)
+    if (blockTooltip.current) {
+      blockTooltip.current.hidden = true
+      blockTooltip.current.textContent = ''
+      delete blockTooltip.current.dataset.block
+    }
+  }, [blockScope])
   useEffect(() => setBackgroundColor(null), [controlUserId, worldId, dimension])
   const [explorerSearch, setExplorerSearch] = useState('')
   const [miningPanelDismissed, setMiningPanelDismissed] = useState(false)
@@ -538,8 +631,6 @@ function Map({
     direction: CompassDirection
     toggleOpposite?: boolean
   } | null>(null)
-  const [terrainSection, setTerrainSection] = useState<Section | null>(null)
-  const world = useWorldStream(worldId, dimension, terrainSection)
   const terrainIndex = blockSelection?.scope === blockScope ? blockIndex(world.blocks) : null
   const selectedBlock =
     terrainIndex && blockSelection ? indexedBlock(terrainIndex, blockSelection.block) : undefined
@@ -560,6 +651,11 @@ function Map({
   const lightingMode = previewTime === null ? appearance.settings.mode : 'skybox'
   const lightingEffects = appearance.settings.lightingEffects
   const shadows = usesViewportShadows(lightingMode, lightingEffects)
+  const shadowLight = useRef<DirectionalLight>(null)
+  const invalidateShadows = useCallback(() => {
+    const light = shadowLight.current
+    if (light?.castShadow) light.shadow.needsUpdate = true
+  }, [])
   const lookAtSky = useCallback(() => {
     const { sun } = daylightAt(lightingTime)
     const side = sun[1] < 0 ? -1 : 1
@@ -568,7 +664,7 @@ function Map({
       direction: [sun[0] * side, Math.max(0.04, sun[1] * side), sun[2] * side]
     })
   }, [lightingTime, navigate])
-  const visibilityScope = `${controlUserId}:${worldId}:${dimension}`
+  const visibilityScope = blockScope
   const [visibility, setVisibility] = useState<{ scope: string; ids: number[] }>({
     scope: visibilityScope,
     ids: []
@@ -1334,6 +1430,7 @@ function Map({
           )}
           <div ref={viewportScene} className="viewport-scene" hidden={workspaceView !== 'viewport'}>
             <ViewportCanvas
+              key={blockScope}
               useWebGPU={appearance.settings.useWebGPU}
               frameloop={workspaceView === 'viewport' ? 'always' : 'never'}
               shadows={shadows && 'percentage'}
@@ -1398,6 +1495,7 @@ function Map({
                 caveShading={hasTimeOfDayLighting(lightingMode) && lightingEffects.caveShading}
                 blockLighting={lightingEffects.blockLight}
                 shadows={shadows}
+                onShadowChange={invalidateShadows}
               />
               <DeviceRectangleSelection
                 key={`${controlUserId}:${worldId}:${dimension}`}
@@ -1470,6 +1568,7 @@ function Map({
                     selected={selection.ids.includes(computer.id)}
                     interactive={objectCursor}
                     shadows={shadows}
+                    onShadowChange={invalidateShadows}
                     onSelect={(modifiers) => {
                       setBlockSelection(null)
                       selection.selectFromMap(computer.id, modifiers)
@@ -1503,6 +1602,7 @@ function Map({
                 skyColors={appearance.settings.skyColors}
                 effects={lightingEffects}
                 backgroundColor={backgroundColor}
+                light={shadowLight}
               />
               {appearance.settings.underwaterTint && (
                 <ViewportWaterTint blocks={world.blocks} viewport={viewportScene} />
@@ -1763,9 +1863,16 @@ function Map({
             onSelect={setSelectedId}
           />
           <ViewportLoading
+            label={
+              workspaceView === 'viewport' && world.status === 'live' && !assetsLoading
+                ? world.terrainDiscovery === 'discovering'
+                  ? 'Discovering mapped terrain'
+                  : 'Loading terrain sections'
+                : undefined
+            }
             loading={
               workspaceView === 'viewport'
-                ? world.status !== 'live' || assetsLoading
+                ? world.status !== 'live' || assetsLoading || world.terrainDiscovery !== 'ready'
                 : workspaceView === 'code-editor' && (editorLoading || turtleFile.loading)
             }
           />

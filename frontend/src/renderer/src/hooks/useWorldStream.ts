@@ -1,10 +1,12 @@
 import { startTransition, useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { initialWorld, worldBatchReducer } from '../lib/worldState'
 import type { WorldEvent, WorldState } from '../lib/worldState'
 import { worldSocketURL } from '../lib/apiServer'
 import { terrainChunks } from '../lib/terrainChunks'
-import type { Section } from '../lib/terrainChunks'
-import type { BlockData } from '../components/BlockData'
+import type { Section, TerrainDiscovery } from '../lib/terrainChunks'
+import { blockIndex } from '../lib/blockStore'
+import type { BlockIndex, BlockSource } from '../lib/blockStore'
 
 export type StreamStatus = 'connecting' | 'syncing' | 'live' | 'reconnecting'
 
@@ -12,15 +14,20 @@ export function useWorldStream(
   worldId: number,
   dimension: string,
   section: Section | null = null
-): WorldState & {
+): Omit<WorldState, 'blocks'> & {
+  blocks: BlockSource
   status: StreamStatus
   terrainAnchor: Section | null
+  terrainDiscovery: TerrainDiscovery
+  visibilityEpoch: number
   refreshBlock: (point: Section) => void
 } {
   const [world, dispatch] = useReducer(worldBatchReducer, initialWorld)
   const [status, setStatus] = useState<StreamStatus>('connecting')
-  const [terrainBlocks, setTerrainBlocks] = useState<BlockData[] | null>(null)
+  const [terrainBlocks, setTerrainBlocks] = useState<BlockIndex | null>(null)
   const [terrainAnchor, setTerrainAnchor] = useState<Section | null>(null)
+  const [terrainDiscovery, setTerrainDiscovery] = useState<TerrainDiscovery>('discovering')
+  const [visibilityEpoch, advanceVisibility] = useReducer((epoch: number) => epoch + 1, 0)
   const center = useRef<Section | null>(null)
   const moveWatch = useRef<(() => void) | null>(null)
   const refresh = useRef<{
@@ -45,15 +52,28 @@ export function useWorldStream(
     dispatch([{ message: 'reset', data: {} }])
     setTerrainBlocks(null)
     setTerrainAnchor(null)
+    setTerrainDiscovery('discovering')
     let stopped = false
     let socket: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
     let attempts = 0
     let chunked = false
+    let invalidateAuthorization: ((code: number) => void) | undefined
     const scope = new URLSearchParams({ world_id: String(worldId), dimension }).toString()
-    const terrain = terrainChunks(scope, (blocks) => {
-      if (!stopped) startTransition(() => setTerrainBlocks(blocks))
-    })
+    const terrain = terrainChunks(
+      scope,
+      (blocks) => {
+        if (!stopped) startTransition(() => setTerrainBlocks(blocks))
+      },
+      {
+        discovery(stage) {
+          if (!stopped) startTransition(() => setTerrainDiscovery(stage))
+        },
+        authorizationLost(status) {
+          invalidateAuthorization?.(status === 401 ? 4401 : 4003)
+        }
+      }
+    )
     refresh.current = {
       worldId,
       dimension,
@@ -77,14 +97,37 @@ export function useWorldStream(
       pending = []
     }
 
+    const resetVisibility = (): void => {
+      terrain.clear()
+      clearBatch()
+      // Remove the old scope before any queued render or socket reconnect.
+      flushSync(() => {
+        advanceVisibility()
+        setTerrainBlocks(null)
+        setTerrainAnchor(null)
+        setTerrainDiscovery('discovering')
+        setStatus('reconnecting')
+        dispatch([{ message: 'reset', data: {} }])
+      })
+    }
+
     const connect = (): void => {
       let accepting = true
+      let authorizationClose: number | undefined
       const url = worldSocketURL()
-      socket = new WebSocket(`${url}?${scope}&progressive=true&terrain=true`)
-      socket.onopen = () => {
+      const connection = new WebSocket(`${url}?${scope}&progressive=true&terrain=true`)
+      socket = connection
+      invalidateAuthorization = (code) => {
+        if (stopped || authorizationClose !== undefined) return
+        authorizationClose = code
+        accepting = false
+        resetVisibility()
+        connection.close(code)
+      }
+      connection.onopen = () => {
         if (!stopped) setStatus('syncing')
       }
-      socket.onmessage = (message) => {
+      connection.onmessage = (message) => {
         if (stopped || !accepting) return
         try {
           const event = JSON.parse(message.data)
@@ -97,9 +140,9 @@ export function useWorldStream(
               chunked = true
               attempts = 0
               setTerrainAnchor(event.data.anchor)
-              setTerrainBlocks((blocks) => blocks ?? [])
+              setTerrainBlocks((blocks) => blocks ?? blockIndex(initialWorld.blocks))
               setStatus('live')
-              terrain.watch(center.current, socket)
+              terrain.watch(center.current, connection)
             }
             return
           }
@@ -119,7 +162,9 @@ export function useWorldStream(
             // Let account/skin and explorer updates paint ahead of terrain work.
             startTransition(() => {
               dispatch([event])
+              setTerrainBlocks(null)
               setStatus('live')
+              setTerrainDiscovery('ready')
             })
             return
           }
@@ -129,7 +174,7 @@ export function useWorldStream(
             if (pending.length > 4096) {
               accepting = false
               clearBatch()
-              socket?.close(4000, 'Resync after live update backlog')
+              connection.close(4000, 'Resync after live update backlog')
               return
             }
             if (!batchTimer) batchTimer = setTimeout(flush, 100)
@@ -138,27 +183,26 @@ export function useWorldStream(
           console.error('Invalid world stream event', error)
         }
       }
-      socket.onclose = (event) => {
+      connection.onclose = (event) => {
         accepting = false
         if (stopped) return
+        invalidateAuthorization = undefined
         clearBatch()
         terrain.disconnect()
         chunked = false
-        if ([4003, 4401, 4403].includes(event.code)) {
-          terrain.clear()
-          setTerrainBlocks(null)
-          setTerrainAnchor(null)
-          dispatch([{ message: 'reset', data: {} }])
+        const code = authorizationClose ?? event.code
+        if ([4003, 4401, 4403].includes(code) && authorizationClose === undefined) {
+          resetVisibility()
         }
-        if (event.code === 4401) {
+        if (code === 4401) {
           window.dispatchEvent(new Event('cc-auth-expired'))
           return
         }
-        if (event.code === 4003) window.dispatchEvent(new Event('cc-auth-refresh'))
+        if (code === 4003) window.dispatchEvent(new Event('cc-auth-refresh'))
         setStatus('reconnecting')
         retry = setTimeout(connect, Math.min(1000 * 2 ** attempts++, 15000))
       }
-      socket.onerror = () => socket?.close()
+      connection.onerror = () => connection.close()
     }
 
     connect()
@@ -179,6 +223,8 @@ export function useWorldStream(
     ready: world.ready || terrainBlocks !== null,
     status,
     terrainAnchor,
+    terrainDiscovery,
+    visibilityEpoch,
     refreshBlock
   }
 }

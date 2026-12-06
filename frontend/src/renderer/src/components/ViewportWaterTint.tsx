@@ -4,13 +4,13 @@ import { useFrame } from '@react-three/fiber'
 import { Vector3 } from 'three'
 import { blockIndex, indexedBlock } from '../lib/blockStore'
 import { terrainMaterialName } from '../lib/terrainMeshing'
-import type { BlockData } from './BlockData'
+import type { BlockSource } from '../lib/blockStore'
 
 export function ViewportWaterTint({
   blocks,
   viewport
 }: {
-  blocks: BlockData[]
+  blocks: BlockSource
   viewport: RefObject<HTMLDivElement | null>
 }): null {
   const index = useMemo(() => blockIndex(blocks), [blocks])

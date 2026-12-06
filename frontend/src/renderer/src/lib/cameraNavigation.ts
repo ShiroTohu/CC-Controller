@@ -106,28 +106,31 @@ export function dollyCamera(camera: NavigationCamera, controls: OrbitControls, d
 export function frameCameraPose(
   camera: NavigationCamera,
   controls: OrbitControls,
-  bounds: Box3
+  bounds: Box3,
+  tight = false
 ): CameraPose | undefined {
   if (bounds.isEmpty()) return undefined
   const center = bounds.getCenter(new Vector3())
   const radius = Math.max(bounds.getSize(new Vector3()).length() / 2, 0.5) * 1.1
   const side = camera.position.clone().sub(controls.target).normalize()
   if (side.lengthSq() === 0) side.set(1, 1, 1).normalize()
+  const fit = tight ? fitBox(camera, bounds, center, side) : undefined
   let distance = camera.position.distanceTo(controls.target)
   let zoom = camera.zoom
   if (camera instanceof OrthographicCamera) {
-    // Zoom alone cannot bring content behind an orthographic camera into view.
-    distance = Math.min(controls.maxDistance, Math.max(distance, radius + camera.near * 2))
+    const nearest = fit ? fit.depth + Math.max(camera.near, 0.1) : radius + 2 * camera.near
+    distance = Math.min(controls.maxDistance, Math.max(distance, nearest))
     zoom = MathUtils.clamp(
-      Math.min(camera.right - camera.left, camera.top - camera.bottom) / (2 * radius),
-      Math.max(controls.minZoom, 1e-6),
+      Math.min(
+        (camera.right - camera.left) / (2 * (fit?.halfWidth ?? radius)),
+        (camera.top - camera.bottom) / (2 * (fit?.halfHeight ?? radius))
+      ),
+      Math.max(controls.minZoom, Number.EPSILON),
       controls.maxZoom
     )
   } else {
-    const vertical = MathUtils.degToRad(camera.getEffectiveFOV()) / 2
-    const horizontal = Math.atan(Math.tan(vertical) * camera.aspect)
     distance = MathUtils.clamp(
-      radius / Math.sin(Math.min(vertical, horizontal)),
+      fit?.distance ?? distanceToFitRadius(radius, camera.getEffectiveFOV(), camera.aspect),
       Math.max(controls.minDistance, 0.05),
       controls.maxDistance
     )
@@ -141,8 +144,49 @@ export function frameCameraPose(
   }
 }
 
-export function frameCamera(camera: NavigationCamera, controls: OrbitControls, bounds: Box3): void {
-  const pose = frameCameraPose(camera, controls, bounds)
+function fitBox(camera: NavigationCamera, bounds: Box3, center: Vector3, side: Vector3): {
+  halfWidth: number
+  halfHeight: number
+  depth: number
+  distance: number
+} {
+  camera.updateMatrixWorld()
+  const right = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0)
+  const up = new Vector3().setFromMatrixColumn(camera.matrixWorld, 1)
+  const vertical = camera instanceof OrthographicCamera
+    ? 1 : Math.tan(MathUtils.degToRad(camera.getEffectiveFOV()) / 2)
+  const horizontal = camera instanceof OrthographicCamera ? 1 : vertical * Math.max(camera.aspect, 0.01)
+  const corner = new Vector3()
+  let halfWidth = 0.5
+  let halfHeight = 0.5
+  let depth = 0
+  let distance = 0.05
+  for (const x of [bounds.min.x, bounds.max.x]) {
+    for (const y of [bounds.min.y, bounds.max.y]) {
+      for (const z of [bounds.min.z, bounds.max.z]) {
+        corner.set(x, y, z).sub(center)
+        const xInView = Math.abs(corner.dot(right)) * 1.1
+        const yInView = Math.abs(corner.dot(up)) * 1.1
+        const zInView = corner.dot(side)
+        halfWidth = Math.max(halfWidth, xInView)
+        halfHeight = Math.max(halfHeight, yInView)
+        depth = Math.max(depth, zInView)
+        // Near-side corners need more distance than their screen extents imply.
+        distance = Math.max(distance, zInView + Math.max(xInView / horizontal, yInView / vertical, camera.near))
+      }
+    }
+  }
+  return { halfWidth, halfHeight, depth, distance }
+}
+
+export function distanceToFitRadius(radius: number, verticalFov: number, aspect: number): number {
+  const vertical = MathUtils.degToRad(verticalFov) / 2
+  const horizontal = Math.atan(Math.tan(vertical) * Math.max(aspect, 0.01))
+  return radius / Math.sin(Math.min(vertical, horizontal))
+}
+
+export function frameCamera(camera: NavigationCamera, controls: OrbitControls, bounds: Box3, tight = false): void {
+  const pose = frameCameraPose(camera, controls, bounds, tight)
   if (!pose) return
   controls.target.copy(pose.target)
   camera.position.copy(pose.position)
@@ -184,7 +228,7 @@ export function zoomCamera(camera: NavigationCamera, controls: OrbitControls, dy
   if (camera instanceof OrthographicCamera) {
     camera.zoom = MathUtils.clamp(
       camera.zoom / factor,
-      Math.max(controls.minZoom, 1e-6),
+      Math.max(controls.minZoom, Number.EPSILON),
       controls.maxZoom
     )
     camera.updateProjectionMatrix()

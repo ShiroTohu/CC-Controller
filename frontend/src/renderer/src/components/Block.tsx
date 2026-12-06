@@ -21,7 +21,9 @@ import type { TerrainChunk } from '../lib/terrainMeshing'
 import { useResourcePackAtlas } from '../hooks/useResourcePacks'
 import { configureTerrainMaterial, updateFluidFrames } from '../lib/terrainAtlas'
 import type { TerrainAtlas } from '../lib/terrainAtlas'
-import { filterBlockTypes } from '../lib/blockTypeFilter'
+import { terrainTypeFilter } from '../lib/blockTypeFilter'
+import type { BlockGroup, BlockSource } from '../lib/blockStore'
+import { localCell, PackedSection } from '../lib/packedTerrain'
 import { TerrainSkylight } from '../lib/terrainSkylight'
 import type { SkylightRegion } from '../lib/terrainSkylight'
 import { TerrainBlockLight } from '../lib/terrainBlockLight'
@@ -54,9 +56,10 @@ export const TerrainBlocks = memo(function TerrainBlocks({
   animateFluids = true,
   caveShading = false,
   blockLighting = false,
-  shadows = false
+  shadows = false,
+  onShadowChange
 }: {
-  blocks: BlockData[]
+  blocks: BlockSource
   selectedTypes?: string[]
   fadedCells?: ReadonlySet<string>
   textured?: boolean
@@ -64,6 +67,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
   caveShading?: boolean
   blockLighting?: boolean
   shadows?: boolean
+  onShadowChange?: () => void
 }) {
   const get = useThree((state) => state.get)
   const mesher = useMemo(
@@ -75,10 +79,8 @@ export const TerrainBlocks = memo(function TerrainBlocks({
     [get]
   )
   useLayoutEffect(() => () => mesher.dispose(), [mesher])
-  const { solid, faded } = useMemo(
-    () => filterBlockTypes(blocks, selectedTypes, fadedCells),
-    [blocks, selectedTypes, fadedCells]
-  )
+  const partition = useMemo(() => terrainTypeFilter(selectedTypes, fadedCells), [selectedTypes, fadedCells])
+  const { solid, faded } = useMemo(() => partition(blocks), [blocks, partition])
   const previousSkylight = useRef<TerrainSkylight>(null)
   const skylight = useMemo(() => {
     const next = caveShading
@@ -106,8 +108,9 @@ export const TerrainBlocks = memo(function TerrainBlocks({
         skylight={skylight}
         blockLight={blockLight}
         shadows={shadows}
+        onShadowChange={onShadowChange}
       />
-      {!!faded.length && (
+      {!!(Array.isArray(faded) ? faded.length : faded.size) && (
         <TerrainLayer
           mesher={mesher}
           blocks={faded}
@@ -131,16 +134,18 @@ const TerrainLayer = memo(function TerrainLayer({
   animateFluids,
   skylight,
   blockLight,
-  shadows
+  shadows,
+  onShadowChange
 }: {
   mesher: TerrainMesher
-  blocks: BlockData[]
+  blocks: BlockSource
   faded: boolean
   textured: boolean
   animateFluids: boolean
   skylight: TerrainSkylight | null
   blockLight: TerrainBlockLight | null
   shadows: boolean
+  onShadowChange?: () => void
 }) {
   const previous = useRef(new Map<string, TerrainChunk>())
   const activeAtlas = useResourcePackAtlas()
@@ -209,6 +214,7 @@ const TerrainLayer = memo(function TerrainLayer({
           webGPU={Boolean(webGPU)}
           shadows={shadows}
           shadowMaterial={shadowMaterial}
+          onShadowChange={onShadowChange}
         />
       ))}
     </>
@@ -226,7 +232,8 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
   blockLighting,
   webGPU,
   shadows,
-  shadowMaterial
+  shadowMaterial,
+  onShadowChange
 }: {
   mesher: TerrainMesher
   chunk: TerrainChunk
@@ -239,12 +246,13 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
   webGPU: boolean
   shadows: boolean
   shadowMaterial?: MeshDepthMaterial
+  onShadowChange?: () => void
 }) {
   const shaded = Boolean(skylight)
   const hasBlockLight = Boolean(blockLight)
   const meshOwner = useRef({}).current
   const [finished, setFinished] = useState<{
-    blocks: BlockData[]
+    blocks: BlockGroup
     atlas: TerrainAtlas | null
     shaded: boolean
     data: TerrainMeshData
@@ -299,20 +307,34 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
     return result
   }, [mesh, atlas, hasBlockLight, blockLighting, webGPU])
   useEffect(() => () => geometry?.dispose(), [geometry])
+  useLayoutEffect(() => {
+    if (!geometry || !shadows) return
+    onShadowChange?.()
+    return onShadowChange
+  }, [geometry, materials, onShadowChange, shadowMaterial, shadows])
   const blocks = displayed?.blocks
   const userData = useMemo(() => {
     if (!blocks) return undefined
     const cellBounds = new Box3()
-    const blockLookup = new Map<string, BlockData>()
-    for (const block of blocks) {
+    const positions = blocks instanceof PackedSection ? blocks.positions() : blocks
+    for (const block of positions) {
       cellBounds.min.x = Math.min(cellBounds.min.x, block.x - 0.5)
       cellBounds.min.y = Math.min(cellBounds.min.y, block.y - 0.5)
       cellBounds.min.z = Math.min(cellBounds.min.z, block.z - 0.5)
       cellBounds.max.x = Math.max(cellBounds.max.x, block.x + 0.5)
       cellBounds.max.y = Math.max(cellBounds.max.y, block.y + 0.5)
       cellBounds.max.z = Math.max(cellBounds.max.z, block.z + 0.5)
-      blockLookup.set(`${block.x},${block.y},${block.z}`, block)
     }
+    const blockLookup = blocks instanceof PackedSection ? {
+      size: blocks.size,
+      get(key: string) {
+        const [x, y, z] = key.split(',').map(Number)
+        const [ox, oy, oz] = blocks.origin
+        if (x >= ox && x < ox + 16 && y >= oy && y < oy + 16 && z >= oz && z < oz + 16)
+          return blocks.get(localCell({ x, y, z }))
+        return undefined
+      }
+    } : new Map(blocks.map((block) => [`${block.x},${block.y},${block.z}`, block]))
     return {
       viewportKind: 'blocks',
       terrainChunk: true,

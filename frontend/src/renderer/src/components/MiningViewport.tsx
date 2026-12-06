@@ -5,7 +5,6 @@ import { useThree } from '@react-three/fiber'
 import { BoxGeometry, BufferGeometry, EdgesGeometry, Float32BufferAttribute, Vector2 } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import type { BlockData } from './BlockData'
-import { VIEW_DISTANCE } from './WorldGrid'
 import { createBlockPicker } from '../lib/blockPicking'
 import { cubeBoundsError, cubeSize, minePointKey } from '../lib/mineSelection'
 import type { MineBrush, MineCuboid, MinePoint, MineSelection } from '../lib/mineSelection'
@@ -50,7 +49,7 @@ export function MiningViewport({
 }): React.JSX.Element | null {
   const get = useThree((state) => state.get)
   const canvas = useThree((state) => state.gl.domElement)
-  const pick = useMemo(() => createBlockPicker(VIEW_DISTANCE), [])
+  const pick = useMemo(() => createBlockPicker(), [])
   const picking =
     enabled &&
     !area &&

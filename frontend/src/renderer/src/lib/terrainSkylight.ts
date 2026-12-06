@@ -1,10 +1,11 @@
 import type { BlockData } from '../components/BlockData'
 import { blockIndex } from './blockStore.ts'
+import type { BlockGroup, BlockSource, Cells } from './blockStore.ts'
+import { localCell, PackedSection } from './packedTerrain.ts'
 import { TERRAIN_CHUNK_SIZE as size, terrainBlocksSkylight } from './terrainMeshing.ts'
 
-type Cells = ReadonlyMap<number, BlockData>
 interface Section {
-  blockers: BlockData[]
+  blockers: BlockGroup
   roof: Float32Array
 }
 interface Column {
@@ -32,7 +33,7 @@ const neighbors = [-1, 1, -width, width, -stride, stride]
 const columnKey = (x: number, z: number) => `${x},${z}`
 const roofCell = (x: number, z: number) => (z & 15) * size + (x & 15)
 
-function sectionFor(cells: Cells): Section {
+function sectionFor(id: string, cells: Cells): Section {
   const cached = sections.get(cells)
   if (cached) return cached
   const roof = new Float32Array(size * size).fill(noRoof)
@@ -41,9 +42,15 @@ function sectionFor(cells: Cells): Section {
     if (!terrainBlocksSkylight(block)) continue
     const index = roofCell(block.x, block.z)
     roof[index] = Math.max(roof[index], block.y)
-    blockers.push(block)
+    // A skylight blocker is only a coordinate; its appearance is already in the terrain palette.
+    blockers.push({ x: block.x, y: block.y, z: block.z, name: 'minecraft:stone', direction: null })
   }
-  const section = { blockers, roof }
+  const section = {
+    blockers: cells instanceof PackedSection
+      ? PackedSection.from(id, new Map(blockers.map((block) => [localCell(block), block])))
+      : blockers,
+    roof
+  }
   sections.set(cells, section)
   return section
 }
@@ -55,7 +62,7 @@ export class TerrainSkylight {
   private readonly regions = new Map<string, SkylightRegion>()
   private readonly previousRegions?: ReadonlyMap<string, SkylightRegion>
 
-  constructor(blocks: BlockData[], previous?: TerrainSkylight) {
+  constructor(blocks: BlockSource, previous?: TerrainSkylight) {
     const index = blockIndex(blocks)
     this.version = index.version
     const incremental = previous && index.parentVersion === previous.version
@@ -71,8 +78,9 @@ export class TerrainSkylight {
         edits.set(key, levels)
       }
       const cells = index.chunks.get(id)
-      const section = cells && sectionFor(cells)
-      if (section?.blockers.length) levels.set(y, section)
+      const section = cells && sectionFor(id, cells)
+      if (section && (Array.isArray(section.blockers) ? section.blockers.length : section.blockers.size))
+        levels.set(y, section)
       else levels.delete(y)
     }
     for (const [key, levels] of edits) {
@@ -127,7 +135,7 @@ export class SkylightRegion {
     return columns.every((column, index) => this.columns[index] === column)
   }
 
-  snapshot(idFor: (blocks: BlockData[]) => number): SkylightSnapshot {
+  snapshot(idFor: (blocks: BlockGroup) => number): SkylightSnapshot {
     return {
       x: this.x,
       y: this.y,

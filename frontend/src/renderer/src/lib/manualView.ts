@@ -1,5 +1,5 @@
-import type { BlockData } from '../components/BlockData'
 import { blockIndex, indexedBlock } from './blockStore.ts'
+import type { BlockSource } from './blockStore.ts'
 
 export const MANUAL_CAMERA_OFFSET = { x: 12, y: 16, z: 12 }
 export const blockCellKey = (point: { x: number; y: number; z: number }): string =>
@@ -7,7 +7,7 @@ export const blockCellKey = (point: { x: number; y: number; z: number }): string
 
 /** Sample the short camera-to-body sight bundle using the existing spatial index. */
 export function manualOcclusionCells(
-  blocks: BlockData[],
+  blocks: BlockSource,
   target: { x: number; y: number; z: number }
 ): Set<string> {
   const result = new Set<string>()

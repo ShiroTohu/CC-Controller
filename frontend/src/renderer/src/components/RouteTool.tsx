@@ -5,11 +5,10 @@ import { Edges, Html, Line } from '@react-three/drei'
 import { Plane, Raycaster, Vector2, Vector3 } from 'three'
 import type { Mesh } from 'three'
 import type { ComputerData } from '../lib/worldState'
-import type { BlockData } from './BlockData'
+import type { BlockSource } from '../lib/blockStore'
 import { api } from '../lib/api'
 import { createBlockPicker } from '../lib/blockPicking'
 import { blockIndex, indexedBlock } from '../lib/blockStore'
-import { VIEW_DISTANCE } from './WorldGrid'
 import { useManualControl } from '../hooks/useManualControl'
 import {
   lockRoutePoint,
@@ -39,7 +38,7 @@ export function RouteTool({
   available: boolean
   scope: string
   contextKey: string
-  blocks: BlockData[]
+  blocks: BlockSource
   computers: ComputerData[]
   onClose: () => void
   editing?: boolean
@@ -83,7 +82,7 @@ export function RouteTool({
   const placing = !confirmed || extension !== null
   const get = useThree((s) => s.get),
     canvas = useThree((s) => s.gl.domElement)
-  const pick = useMemo(() => createBlockPicker(VIEW_DISTANCE), [])
+  const pick = useMemo(() => createBlockPicker(), [])
   const stop = (): void => {
     cancelled.current = true
     control.exit()

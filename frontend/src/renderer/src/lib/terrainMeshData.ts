@@ -1,5 +1,5 @@
 import { Box3, BufferAttribute, Color, Sphere } from 'three'
-import type { BlockData, BlockState } from '../components/BlockData'
+import type { BlockData } from '../components/BlockData'
 import { meshTerrain, terrainCastsShadow } from './terrainMeshing'
 import type { TerrainChunk } from './terrainMeshing'
 import { terrainFaceTile } from './terrainAtlas'
@@ -8,6 +8,8 @@ import type { SkylightRegion, SkylightSnapshot } from './terrainSkylight'
 import type { BlockLightRegion, BlockLightSnapshot } from './terrainBlockLight'
 import { blockForRendering } from './blockState'
 import { terrainPlantColor } from './terrainPlants'
+import type { PackedBlocks } from './terrainWorkerBlocks'
+import type { BlockGroup } from './blockStore'
 
 export type MeshAtlas = Pick<TerrainAtlas, 'tiles' | 'transparentTiles' | 'blendedTiles'>
 export interface MeshInput {
@@ -17,7 +19,6 @@ export interface MeshInput {
   blockLight?: BlockLightRegion
 }
 
-export type PackedBlocks = [number, Int32Array, [string, string | null, BlockState?][]]
 export interface MeshRequest {
   chunk: { key: string; blocks: number; neighbors: number[]; air?: ReadonlySet<string> }
   added: PackedBlocks[]
@@ -28,7 +29,8 @@ export interface MeshRequest {
 }
 
 const renderedGroups = new WeakMap<BlockData[], BlockData[]>()
-function renderedBlocks(blocks: BlockData[]): BlockData[] {
+function renderedBlocks(blocks: BlockGroup): BlockData[] {
+  if (!Array.isArray(blocks)) return Array.from(blocks, blockForRendering)
   const cached = renderedGroups.get(blocks)
   if (cached) return cached
   const rendered = blocks.some((block) => block.manual_state)
@@ -122,13 +124,4 @@ export function blockColor(name: string, color: Color): Color {
     blockColors.set(name, cached)
   }
   return color.copy(cached)
-}
-
-export function unpackBlocks(data: Int32Array, styles: PackedBlocks[2]): BlockData[] {
-  const blocks: BlockData[] = []
-  for (let i = 0; i < data.length; i += 4) {
-    const [name, direction, state] = styles[data[i + 3]]
-    blocks.push({ x: data[i], y: data[i + 1], z: data[i + 2], name, direction, state })
-  }
-  return blocks
 }

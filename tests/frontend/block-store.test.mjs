@@ -5,6 +5,9 @@ import { effectiveBlockState } from '../../frontend/src/renderer/src/lib/blockSt
 import { worldBatchReducer, worldReducer, initialWorld } from '../../frontend/src/renderer/src/lib/worldState.ts'
 import { terrainChunks } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
 import { inferAttachmentState } from '../../frontend/src/renderer/src/lib/terrainAttachments.ts'
+import { terrainTypeFilter, worldBlockTypes } from '../../frontend/src/renderer/src/lib/blockTypeFilter.ts'
+import { PackedSection } from '../../frontend/src/renderer/src/lib/packedTerrain.ts'
+import { packBlocks, unpackBlocks } from '../../frontend/src/renderer/src/lib/terrainWorkerBlocks.ts'
 const cell = (x,y=63,z=0,name='stone') => ({x,y,z,name,direction:null})
 
 test('one changed cell copies only its chunk, leaving prior snapshots immutable', () => {
@@ -52,6 +55,43 @@ test('versioned section replacement preserves unrelated cells and drops omitted 
   const remove = new BlockEdits(after)
   remove.replaceChunk('-1,3,0', [])
   assert.deepEqual(materializeBlocks(remove.commit()), [original[2]])
+})
+
+test('packed sections share styles and preserve exact observations through filtering and worker transfer', () => {
+  const slab = {
+    ...cell(-16, -64, 0, 'minecraft:oak_slab'),
+    state: { type: 'bottom', waterlogged: false },
+    manual_state: { type: 'top' }
+  }
+  const edits = new BlockEdits(blockIndex([]))
+  edits.replaceChunk('-1,-4,0', [slab, { ...slab, x: -15 }, cell(-14, -64)], [3])
+  edits.replaceChunk('4,-4,0', [cell(64, -64)])
+  const world = edits.commit()
+  const packed = world.chunks.get('-1,-4,0')
+  assert.ok(packed instanceof PackedSection)
+  assert.equal(packed.palette.length, 2)
+  assert.equal(packed.data.byteLength, 12)
+  assert.deepEqual(indexedBlock(world, slab), slab)
+  assert.equal(observedNeighbor(world, cell(-13, -64)), null)
+  assert.equal(observedNeighbor(world, cell(-12, -64)), undefined)
+  assert.deepEqual(worldBlockTypes(world), [['minecraft:oak_slab', 2], ['stone', 2]])
+
+  const split = terrainTypeFilter(['minecraft:oak_slab'])
+  const filtered = split(world)
+  assert.deepEqual(indexedBlock(filtered.solid, slab), slab)
+  assert.equal(observedNeighbor(filtered.solid, cell(-14, -64)), undefined)
+  assert.equal(observedNeighbor(filtered.solid, cell(-13, -64)), null)
+  assert.equal(indexedBlock(filtered.faded, cell(-14, -64)).name, 'stone')
+  const replace = new BlockEdits(world)
+  replace.replaceChunk('-1,-4,0', [{ ...slab, manual_state: null }])
+  const next = split(replace.commit())
+  assert.equal(next.faded.chunks.get('4,-4,0'), filtered.faded.chunks.get('4,-4,0'))
+  assert.equal(next.faded.parentVersion, filtered.faded.version)
+  assert.equal(indexedBlock(next.solid, slab).manual_state, null)
+
+  const [, origin, encoded, palette] = packBlocks(1, packed)
+  assert.notEqual(encoded.buffer, packed.data.buffer)
+  assert.deepEqual(unpackBlocks(origin, encoded, palette), [slab, { ...slab, x: -15 }, cell(-14, -64)])
 })
 
 test('section air observations resolve unknown neighbors without adding rendered blocks', () => {

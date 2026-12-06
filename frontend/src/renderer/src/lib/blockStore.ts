@@ -1,11 +1,14 @@
 import type { BlockData } from '../components/BlockData'
 import { sameBlockState } from './blockState.ts'
+import { localCell, PackedAir, PackedSection } from './packedTerrain.ts'
+import type { TerrainPoint as Point } from './packedTerrain.ts'
 
-type Cells = ReadonlyMap<number, BlockData>
-type Point = Pick<BlockData, 'x' | 'y' | 'z'>
+export type Cells = ReadonlyMap<number, BlockData> | PackedSection
+export type BlockSource = BlockData[] | BlockIndex
+export type BlockGroup = BlockData[] | PackedSection
 export interface BlockIndex {
   chunks: ReadonlyMap<string, Cells>
-  air: ReadonlyMap<string, ReadonlySet<number>>
+  air: ReadonlyMap<string, ReadonlySet<number> | PackedAir>
   size: number
   version: object
   parentVersion?: object
@@ -13,7 +16,7 @@ export interface BlockIndex {
 }
 
 const indexes = new WeakMap<BlockData[], BlockIndex>()
-const chunkArrays = new WeakMap<Cells, BlockData[]>()
+const chunkArrays = new WeakMap<ReadonlyMap<number, BlockData>, BlockData[]>()
 const air = new Set(['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'])
 export const isAirBlock = (block: BlockData) => air.has(block.name)
 
@@ -26,11 +29,15 @@ export function sameBlockAppearance(a: BlockData, b: BlockData): boolean {
   )
 }
 
+const sameStoredState = (a: BlockData['state'], b: BlockData['state']): boolean =>
+  a === b || (a != null && b != null && sameBlockState(a, b))
+
 export const blockChunkKey = (point: Point) =>
   `${Math.floor(point.x / 16)},${Math.floor(point.y / 16)},${Math.floor(point.z / 16)}`
-const cellKey = (point: Point) => (point.x & 15) | ((point.y & 15) << 4) | ((point.z & 15) << 8)
+const cellKey = localCell
 
-export function blockIndex(blocks: BlockData[]): BlockIndex {
+export function blockIndex(blocks: BlockSource): BlockIndex {
+  if (!Array.isArray(blocks)) return blocks
   const existing = indexes.get(blocks)
   if (existing) return existing
   const chunks = new Map<string, Map<number, BlockData>>()
@@ -75,20 +82,31 @@ export function observedNeighbor(index: BlockIndex, point: Point): BlockData | n
   return index.chunks.get(id)?.get(cell) ?? (index.air.get(id)?.has(cell) ? null : undefined)
 }
 
-export function chunkBlocks(cells: Cells, previous?: BlockData[]): BlockData[] {
+export function chunkBlocks(cells: Cells, previous?: BlockGroup): BlockGroup {
+  if (cells instanceof PackedSection) return cells
   const existing = chunkArrays.get(cells)
   if (existing) return existing
-  let same = previous?.length === cells.size
+  const previousArray = Array.isArray(previous) ? previous : undefined
+  let same = previousArray?.length === cells.size
   let offset = 0
   if (same)
     for (const block of cells.values())
-      if (previous![offset++] !== block) {
+      if (previousArray![offset++] !== block) {
         same = false
         break
       }
-  const result = same ? previous! : Array.from(cells.values())
+  const result = same ? previousArray! : Array.from(cells.values())
   chunkArrays.set(cells, result)
   return result
+}
+
+export function* worldBlocks(blocks: BlockSource): IterableIterator<BlockData> {
+  if (Array.isArray(blocks)) yield* blocks
+  else for (const cells of blocks.chunks.values()) yield* cells.values()
+}
+
+export function firstBlock(blocks: BlockSource): BlockData | undefined {
+  return Array.isArray(blocks) ? blocks[0] : worldBlocks(blocks).next().value
 }
 
 /** Compatibility flat view: allocate one reference array, not a full coordinate map. */
@@ -105,6 +123,7 @@ export function materializeBlocks(index: BlockIndex): BlockData[] {
 export class BlockEdits {
   private chunks?: Map<string, Cells>
   private edited = new Map<string, Map<number, BlockData>>()
+  private replaced = new Set<string>()
   private airUpdates = new Map<string, Set<number>>()
   private size: number
   private finished = false
@@ -121,7 +140,11 @@ export class BlockEdits {
     this.chunks ||= new Map(this.base.chunks)
     let cells = this.edited.get(id)
     if (!cells) {
-      cells = new Map(this.chunks.get(id))
+      const previous = this.chunks.get(id)
+      cells =
+        previous instanceof PackedSection
+          ? new Map(Array.from(previous, (block) => [cellKey(block), block]))
+          : new Map(previous)
       this.edited.set(id, cells)
     }
     // Re-inserting an emptied chunk preserves sequential event semantics.
@@ -164,7 +187,14 @@ export class BlockEdits {
     if (unchanged) {
       for (const [key, block] of cells) {
         const old = previous?.get(key)
-        if (!old || !sameBlockAppearance(old, block)) {
+        if (
+          !old ||
+          old.name !== block.name ||
+          old.direction !== block.direction ||
+          !sameStoredState(old.state, block.state) ||
+          !sameStoredState(old.manual_state, block.manual_state) ||
+          old.state_revision !== block.state_revision
+        ) {
           unchanged = false
           break
         }
@@ -173,9 +203,10 @@ export class BlockEdits {
     if (unchanged) return
 
     this.chunks ||= new Map(this.base.chunks)
-    if (cells.size) this.chunks.set(id, cells)
+    if (cells.size) this.chunks.set(id, PackedSection.from(id, cells))
     else this.chunks.delete(id)
-    this.edited.set(id, cells)
+    this.edited.delete(id)
+    this.replaced.add(id)
     this.size += cells.size - (previous?.size ?? 0)
   }
   delete(point: Point) {
@@ -206,7 +237,7 @@ export class BlockEdits {
     if (!this.chunks && !this.airUpdates.size) return this.base
     const knownAir = this.airUpdates.size ? new Map(this.base.air) : undefined
     for (const [id, cells] of this.airUpdates) {
-      if (cells.size) knownAir?.set(id, cells)
+      if (cells.size) knownAir?.set(id, new PackedAir(cells))
       else knownAir?.delete(id)
     }
     return {
@@ -215,7 +246,7 @@ export class BlockEdits {
       size: this.size,
       version: {},
       parentVersion: this.base.version,
-      changed: new Set([...this.edited.keys(), ...this.airUpdates.keys()])
+      changed: new Set([...this.edited.keys(), ...this.replaced, ...this.airUpdates.keys()])
     }
   }
 }

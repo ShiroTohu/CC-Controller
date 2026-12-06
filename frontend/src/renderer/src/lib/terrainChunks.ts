@@ -1,6 +1,7 @@
 import type { BlockData } from '../components/BlockData'
 import { APIError, api } from './api.ts'
-import { BlockEdits, blockIndex, materializeBlocks } from './blockStore.ts'
+import { BlockEdits, blockIndex } from './blockStore.ts'
+import type { BlockIndex } from './blockStore.ts'
 
 export interface Section {
   x: number
@@ -17,8 +18,15 @@ interface TerrainChunk extends VersionedSection {
   air?: number[]
 }
 
+export type TerrainDiscovery = 'discovering' | 'loading' | 'ready'
+
+interface TerrainObservers {
+  discovery?: (stage: TerrainDiscovery) => void
+  authorizationLost?: (status: number) => void
+}
+
 const MAX_INDEX_BACKLOG = 96
-const BATCH_SIZE = 4
+const BATCH_SIZE = 8
 const REQUEST_INTERVAL_MS = 250
 // Two tabs can continue paging without exhausting the shared index-read limit.
 const INDEX_PAGE_INTERVAL_MS = 1000
@@ -63,7 +71,8 @@ export function nearbySections(center: Section | null): Section[] {
 
 export function terrainChunks(
   scope: string,
-  publish: (blocks: BlockData[]) => void
+  publish: (blocks: BlockIndex) => void,
+  observers: TerrainObservers = {}
 ): {
   watch: (center: Section | null, socket?: WebSocket) => void
   change: (data: { generation: number; chunks: VersionedSection[] }) => void
@@ -74,6 +83,7 @@ export function terrainChunks(
   const revisions = new Map<string, string>()
   const pending = new Map<string, VersionedSection>()
   const indexed = new Set<string>()
+  let inFlight: Set<string> | undefined
   let terrain = blockIndex([])
   let active = new Set<string>()
   let generation = 0
@@ -86,21 +96,36 @@ export function terrainChunks(
   let nearbyBatches = 0
   let preferIndex = true
   let receivedWatch = false
-  let working = false
+  let request: AbortController | undefined
   let connected = false
+  let indexComplete = false
+  let discovery: TerrainDiscovery = 'discovering'
+
+  const updateDiscovery = (): void => {
+    // Once the first pass is served, routine revision refreshes do not make
+    // the existing coverage disappear or turn it back into initial loading.
+    if (discovery === 'ready') return
+    const next = !indexComplete ? 'discovering' : indexed.size ? 'loading' : 'ready'
+    if (discovery === next) return
+    discovery = next
+    observers.discovery?.(discovery)
+  }
 
   const publishEdits = (edits: BlockEdits): void => {
     const next = edits.commit()
     if (next === terrain) return
-    // Keep the flat view tied to the same section maps used by the mesher and skylight.
     terrain = next
-    publish(materializeBlocks(terrain))
+    publish(terrain)
   }
 
-  const loadIndex = async (requestEpoch: number): Promise<void> => {
+  const loadIndex = async (requestEpoch: number, signal: AbortSignal): Promise<void> => {
     const after = indexCursor ? `&after=${encodeURIComponent(indexCursor)}` : ''
     const page = await api<{ chunks: VersionedSection[]; next: string | null }>(
-      `/blocks/chunk-index?${scope}${after}`
+      `/blocks/chunk-index?${scope}${after}`,
+      'GET',
+      undefined,
+      undefined,
+      signal
     )
     if (requestEpoch !== epoch) return
     for (const chunk of page.chunks) {
@@ -110,12 +135,14 @@ export function terrainChunks(
       if (!pending.has(key)) pending.set(key, chunk)
     }
     indexCursor = page.next
+    if (indexCursor === null) indexComplete = true
+    updateDiscovery()
     // Review off-screen terrain at a slower cadence than the camera's live watch.
     indexDue = Date.now() + (indexCursor ? INDEX_PAGE_INTERVAL_MS : INDEX_REFRESH_MS)
   }
 
   const drain = async (): Promise<void> => {
-    if (working || pacing || !connected || !receivedWatch) return
+    if (request || pacing || !connected || !receivedWatch) return
     const near: VersionedSection[] = []
     const distant: VersionedSection[] = []
     const now = Date.now()
@@ -139,12 +166,13 @@ export function terrainChunks(
     }
 
     const requestEpoch = epoch
-    working = true
+    const controller = new AbortController()
+    request = controller
     try {
       if (readingIndex) {
         nearbyBatches = 0
         preferIndex = false
-        await loadIndex(requestEpoch)
+        await loadIndex(requestEpoch, controller.signal)
         return
       }
 
@@ -154,45 +182,68 @@ export function terrainChunks(
       } else {
         nearbyBatches = Math.min(nearbyBatches + 1, 2)
       }
-      for (const chunk of batch) pending.delete(sectionKey(chunk))
-      const response = await api<{ chunks: TerrainChunk[] }>(`/blocks/chunks?${scope}`, 'POST', {
-        chunks: batch.map(({ x, y, z }) => ({
-          x,
-          y,
-          z,
-          revision: revisions.get(sectionKey({ x, y, z }))
-        }))
-      })
+      inFlight = new Set(batch.map(sectionKey))
+      for (const key of inFlight) pending.delete(key)
+      const response = await api<{ chunks: TerrainChunk[] }>(
+        `/blocks/chunks?${scope}`,
+        'POST',
+        {
+          chunks: batch.map(({ x, y, z }) => ({
+            x,
+            y,
+            z,
+            revision: revisions.get(sectionKey({ x, y, z }))
+          }))
+        },
+        undefined,
+        controller.signal
+      )
       if (requestEpoch !== epoch) return
-      for (const chunk of batch) indexed.delete(sectionKey(chunk))
       const edits = new BlockEdits(terrain)
       for (const chunk of response.chunks) {
         const key = sectionKey(chunk)
+        if (!inFlight?.has(key)) continue
         if (revisions.get(key) === chunk.revision) continue
         revisions.set(key, chunk.revision)
         edits.replaceChunk(key, chunk.blocks, chunk.air)
       }
+      for (const key of inFlight ?? []) {
+        if (!pending.has(key)) indexed.delete(key)
+      }
       publishEdits(edits)
+      updateDiscovery()
     } catch (error) {
-      if (requestEpoch !== epoch || (error instanceof APIError && error.status === 401)) return
+      if (requestEpoch !== epoch) return
+      if (
+        error instanceof APIError &&
+        [401, 403, 404].includes(error.status) &&
+        observers.authorizationLost
+      ) {
+        observers.authorizationLost(error.status)
+        return
+      }
+      if (error instanceof APIError && error.status === 401) return
       if (readingIndex) {
         indexDue = retryAt(error, 5000)
       } else {
         bodyDue = retryAt(error, 1000)
         for (const chunk of batch) {
           const key = sectionKey(chunk)
-          if ((active.has(key) || indexed.has(key)) && !pending.has(key)) pending.set(key, chunk)
+          if (inFlight?.has(key) && (active.has(key) || indexed.has(key)) && !pending.has(key)) {
+            pending.set(key, chunk)
+          }
         }
       }
     } finally {
-      working = false
-      if (requestEpoch === epoch && connected) {
-        pacing = setTimeout(() => {
-          pacing = undefined
-          void drain()
-        }, REQUEST_INTERVAL_MS)
-      } else {
-        void drain()
+      if (request === controller) {
+        inFlight = undefined
+        request = undefined
+        if (connected) {
+          pacing = setTimeout(() => {
+            pacing = undefined
+            void drain()
+          }, REQUEST_INTERVAL_MS)
+        }
       }
     }
   }
@@ -201,9 +252,13 @@ export function terrainChunks(
     epoch++
     connected = false
     receivedWatch = false
+    request?.abort()
+    request = undefined
     pending.clear()
     indexed.clear()
+    inFlight = undefined
     indexCursor = null
+    indexComplete = false
     indexDue = bodyDue = nearbyBatches = 0
     preferIndex = true
     if (pacing) clearTimeout(pacing)
@@ -239,6 +294,8 @@ export function terrainChunks(
         const key = sectionKey(chunk)
         if (!active.has(key)) continue
         if (chunk.revision.endsWith(':0')) {
+          // A body read may have taken its snapshot before this removal.
+          inFlight?.delete(key)
           if (revisions.delete(key)) edits.replaceChunk(key, [])
           pending.delete(key)
           indexed.delete(key)
@@ -246,10 +303,11 @@ export function terrainChunks(
           pending.set(key, chunk)
         } else {
           pending.delete(key)
-          indexed.delete(key)
+          if (!inFlight?.has(key)) indexed.delete(key)
         }
       }
       publishEdits(edits)
+      updateDiscovery()
       void drain()
     },
     refreshAt(point) {
@@ -265,7 +323,9 @@ export function terrainChunks(
       disconnect()
       revisions.clear()
       terrain = blockIndex([])
-      publish(materializeBlocks(terrain))
+      discovery = 'discovering'
+      observers.discovery?.(discovery)
+      publish(terrain)
     }
   }
 }

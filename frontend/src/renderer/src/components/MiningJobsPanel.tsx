@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { BlockData } from './BlockData'
+import type { BlockSource } from '../lib/blockStore'
 import { MiningFootprint } from './MiningAreaFields'
 import { MiningAccessReview } from './MiningAccessReview'
 import { MiningRecoveryControls } from './MiningRecoveryControls'
@@ -75,7 +75,7 @@ export function MiningJobsPanel({
   service: ReturnType<typeof useMiningJobs>
   selectedJobs: readonly MiningJob[]
   draft?: MiningDraftForReview
-  blocks: BlockData[]
+  blocks: BlockSource
   turtles: ComputerData[]
   live: boolean
   selectedId: number | null
@@ -508,7 +508,7 @@ export function MineReviewSelection({
   blocks
 }: {
   selection: MineSelection
-  blocks: BlockData[]
+  blocks: BlockSource
 }): React.JSX.Element {
   const coverage = useMemo(() => assessMineSelection(selection, blocks), [selection, blocks])
   const geometry = selection.run_shapes?.length ? 'shape' : 'cube'

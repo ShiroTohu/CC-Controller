@@ -1,13 +1,13 @@
 import type { BlockData } from '../components/BlockData'
 import { blockForRendering } from './blockState.ts'
 import { blockIndex, chunkBlocks } from './blockStore.ts'
-import type { BlockIndex } from './blockStore.ts'
+import type { BlockGroup, BlockIndex, BlockSource } from './blockStore.ts'
 import { MAX_BLOCK_LIGHT, terrainBlockEmission } from './terrainEmission.ts'
 import { TERRAIN_CHUNK_SIZE as size, terrainBlocksSkylight } from './terrainMeshing.ts'
 
 type Source = [x: number, y: number, z: number, level: number]
 interface LightSection {
-  blocks: BlockData[]
+  blocks: BlockGroup
   sources: Source[]
 }
 export interface BlockLightSnapshot {
@@ -15,15 +15,15 @@ export interface BlockLightSnapshot {
   sections: { blocks: number; sources: Source[] }[]
 }
 
-const sections = new WeakMap<BlockData[], LightSection>()
-const blockers = new WeakMap<BlockData[], BlockData[]>()
+const sections = new WeakMap<BlockGroup, LightSection>()
+const blockers = new WeakMap<BlockGroup, Pick<BlockData, 'x' | 'y' | 'z'>[]>()
 const padding = MAX_BLOCK_LIGHT + 1
 const width = size + padding * 2
 const stride = width * width
 const blocked = 255
 const neighborOffsets = [-1, 1, -width, width, -stride, stride]
 
-function lightSection(blocks: BlockData[]): LightSection {
+function lightSection(blocks: BlockGroup): LightSection {
   const cached = sections.get(blocks)
   if (cached) return cached
   const sources: Source[] = []
@@ -42,7 +42,7 @@ export class TerrainBlockLight {
   private readonly previousRegions?: ReadonlyMap<string, BlockLightRegion | undefined>
   private readonly regions = new Map<string, BlockLightRegion | undefined>()
 
-  constructor(blocks: BlockData[], previous?: TerrainBlockLight) {
+  constructor(blocks: BlockSource, previous?: TerrainBlockLight) {
     this.index = blockIndex(blocks)
     this.previousRegions = previous?.regions
   }
@@ -84,7 +84,7 @@ export class BlockLightRegion {
     )
   }
 
-  snapshot(idFor: (blocks: BlockData[]) => number): BlockLightSnapshot {
+  snapshot(idFor: (blocks: BlockGroup) => number): BlockLightSnapshot {
     return {
       origin: this.origin,
       sections: this.sections.map(({ blocks, sources }) => ({ blocks: idFor(blocks), sources }))
@@ -127,7 +127,10 @@ export class BlockLightRegion {
     for (const { blocks } of this.sections) {
       let opaque = blockers.get(blocks)
       if (!opaque) {
-        opaque = blocks.filter(terrainBlocksSkylight)
+        opaque = []
+        for (const block of blocks) {
+          if (terrainBlocksSkylight(block)) opaque.push({ x: block.x, y: block.y, z: block.z })
+        }
         blockers.set(blocks, opaque)
       }
       for (const block of opaque) {

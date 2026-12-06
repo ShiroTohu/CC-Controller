@@ -1,6 +1,7 @@
-import { Box3, Frustum, Matrix4 } from 'three'
+import { Box3, Frustum, Matrix4, Vector3 } from 'three'
 import type { Camera, InstancedMesh, Mesh, Object3D } from 'three'
 import type { BlockData } from '../components/BlockData'
+import { PackedSection } from './packedTerrain.ts'
 
 export interface ViewportStatistics {
   blocks: number
@@ -17,6 +18,7 @@ export function countViewportGeometry(scene: Object3D, camera: Camera): Viewport
     camera.coordinateSystem
   )
   const bounds = new Box3()
+  const corner = new Vector3()
   const instance = new Matrix4()
   const world = new Matrix4()
   const result = { blocks: 0, turtles: 0, vertices: 0 }
@@ -38,11 +40,24 @@ export function countViewportGeometry(scene: Object3D, camera: Camera): Viewport
       const mesh = object as Mesh
       if (!meshVisible(mesh)) return
       const cells = mesh.userData.cellBounds as Box3
-      if (!frustum.intersectsBox(bounds.copy(cells).applyMatrix4(mesh.matrixWorld))) return
-      for (const block of mesh.userData.blocks as BlockData[]) {
-        bounds.min.set(block.x - 0.5, block.y - 0.5, block.z - 0.5)
-        bounds.max.set(block.x + 0.5, block.y + 0.5, block.z + 0.5)
-        if (frustum.intersectsBox(bounds.applyMatrix4(mesh.matrixWorld))) result.blocks++
+      bounds.copy(cells).applyMatrix4(mesh.matrixWorld)
+      if (!frustum.intersectsBox(bounds)) return
+      const blocks = mesh.userData.blocks as BlockData[] | PackedSection
+      const contained = frustum.planes.every((plane) => {
+        const { x, y, z } = plane.normal
+        corner.set(x < 0 ? bounds.max.x : bounds.min.x, y < 0 ? bounds.max.y : bounds.min.y,
+          z < 0 ? bounds.max.z : bounds.min.z)
+        return plane.distanceToPoint(corner) >= 0
+      })
+      if (contained) {
+        result.blocks += blocks instanceof PackedSection ? blocks.size : blocks.length
+      } else {
+        const positions = blocks instanceof PackedSection ? blocks.positions() : blocks
+        for (const block of positions) {
+          bounds.min.set(block.x - 0.5, block.y - 0.5, block.z - 0.5)
+          bounds.max.set(block.x + 0.5, block.y + 0.5, block.z + 0.5)
+          if (frustum.intersectsBox(bounds.applyMatrix4(mesh.matrixWorld))) result.blocks++
+        }
       }
       if (intersects(mesh, mesh.matrixWorld))
         result.vertices += mesh.geometry.getAttribute('position')?.count || 0

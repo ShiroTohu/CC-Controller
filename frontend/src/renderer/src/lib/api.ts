@@ -50,12 +50,14 @@ export async function api<T>(
   path: string,
   method = 'GET',
   body?: unknown,
-  session?: { csrfToken: string | undefined }
+  session?: { csrfToken: string | undefined },
+  signal?: AbortSignal
 ): Promise<T> {
   const server = getApiServer()
   const csrf = session ? session.csrfToken : getCsrfToken()
   const response = await fetch(apiURL(path), {
     method,
+    signal,
     credentials: server ? 'include' : 'same-origin',
     headers: {
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -63,6 +65,7 @@ export async function api<T>(
     },
     body: body === undefined ? undefined : JSON.stringify(body)
   })
+  signal?.throwIfAborted()
   const current = server === getApiServer() && (!session || getCsrfToken() === session.csrfToken)
   if (server && current) {
     const token = response.headers.get('X-CSRF-Token')
@@ -71,6 +74,7 @@ export async function api<T>(
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
+    signal?.throwIfAborted()
     if (response.status === 401 && path !== '/auth/login' && current)
       window.dispatchEvent(new Event('cc-auth-expired'))
     throw new APIError(

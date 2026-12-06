@@ -13,7 +13,7 @@ import type { MiningAccessPreview } from '../lib/miningAccess'
 import { miningShapeBounds, validateMiningGeometry } from '../lib/miningGeometry'
 import { canRemoveMiningJob } from '../lib/miningJobActions'
 import type { ComputerData } from '../lib/worldState'
-import type { BlockData } from './BlockData'
+import type { BlockSource } from '../lib/blockStore'
 import { MineReviewSelection } from './MiningJobsPanel'
 
 type Area = ReturnType<typeof createMineSelection> & { draft: MiningDraft }
@@ -59,7 +59,7 @@ export function MiningBatchAssignment({
   turtles: ComputerData[]
   live: boolean
   selectedId: number | null
-  blocks: BlockData[]
+  blocks: BlockSource
   scope: string
   world: string
   dimension: string

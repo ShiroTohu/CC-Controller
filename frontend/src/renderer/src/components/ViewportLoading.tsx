@@ -2,7 +2,13 @@ import { Presence } from '@radix-ui/react-presence'
 import { Spinner } from '@radix-ui/themes/components/spinner'
 
 /** Only the spinner component is imported, not Radix Themes' global stylesheet. */
-export function ViewportLoading({ loading }: { loading: boolean }): React.JSX.Element {
+export function ViewportLoading({
+  loading,
+  label = 'Loading'
+}: {
+  loading: boolean
+  label?: string
+}): React.JSX.Element {
   return (
     <div className="viewport-loading-layer" aria-hidden={loading ? undefined : true}>
       <Presence present={loading}>
@@ -13,7 +19,7 @@ export function ViewportLoading({ loading }: { loading: boolean }): React.JSX.El
           aria-live="polite"
           aria-atomic="true"
         >
-          <span>Loading</span>
+          <span>{label}</span>
           <Spinner className="viewport-loading-spinner" loading aria-hidden="true" />
         </div>
       </Presence>

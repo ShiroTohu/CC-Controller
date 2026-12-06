@@ -10,7 +10,14 @@ import { TURTLE_MODEL_YAW, turtleHeadingYaw } from '../lib/turtleOrientation'
 import { smoothTurtleAxis } from '../lib/turtleMotion'
 import modelUrl from '../assets/models/turtle.glb?url'
 
-function FallbackBody({ shadows }: { shadows: boolean }): React.JSX.Element {
+type TurtleShadows = { shadows: boolean; onShadowChange?: () => void }
+
+function FallbackBody({ shadows, onShadowChange }: TurtleShadows): React.JSX.Element {
+  useLayoutEffect(() => {
+    if (!shadows) return
+    onShadowChange?.()
+    return onShadowChange
+  }, [shadows, onShadowChange])
   return (
     <mesh castShadow={shadows} receiveShadow={shadows}>
       <boxGeometry args={[0.9, 0.9, 0.9]} />
@@ -20,7 +27,7 @@ function FallbackBody({ shadows }: { shadows: boolean }): React.JSX.Element {
 }
 
 class ModelBoundary extends Component<
-  { children: ReactNode; shadows: boolean },
+  { children: ReactNode } & TurtleShadows,
   { failed: boolean }
 > {
   state = { failed: false }
@@ -28,11 +35,13 @@ class ModelBoundary extends Component<
     return { failed: true }
   }
   render(): ReactNode {
-    return this.state.failed ? <FallbackBody shadows={this.props.shadows} /> : this.props.children
+    return this.state.failed
+      ? <FallbackBody shadows={this.props.shadows} onShadowChange={this.props.onShadowChange} />
+      : this.props.children
   }
 }
 
-function TurtleBody({ shadows }: { shadows: boolean }): React.JSX.Element {
+function TurtleBody({ shadows, onShadowChange }: TurtleShadows): React.JSX.Element {
   // This asset is uncompressed; do not initialize unused WASM decoders or
   // weaken the page's script-src policy just to load it.
   const { scene } = useGLTF(modelUrl, false, false)
@@ -47,7 +56,10 @@ function TurtleBody({ shadows }: { shadows: boolean }): React.JSX.Element {
     model.clone.traverse((part) => {
       if (part instanceof Mesh) part.castShadow = part.receiveShadow = shadows
     })
-  }, [model, shadows])
+    if (!shadows) return
+    onShadowChange?.()
+    return onShadowChange
+  }, [model, onShadowChange, shadows])
 
   return (
     <group scale={model.scale} rotation={[0, TURTLE_MODEL_YAW, 0]}>
@@ -57,11 +69,14 @@ function TurtleBody({ shadows }: { shadows: boolean }): React.JSX.Element {
 }
 
 /** Shared normalized asset; each view gets its own clone without disposing cached resources. */
-export function TurtleModel({ shadows = false }: { shadows?: boolean }): React.JSX.Element {
+export function TurtleModel({
+  shadows = false,
+  onShadowChange
+}: Partial<TurtleShadows>): React.JSX.Element {
   return (
-    <ModelBoundary shadows={shadows}>
-      <Suspense fallback={<FallbackBody shadows={shadows} />}>
-        <TurtleBody shadows={shadows} />
+    <ModelBoundary shadows={shadows} onShadowChange={onShadowChange}>
+      <Suspense fallback={<FallbackBody shadows={shadows} onShadowChange={onShadowChange} />}>
+        <TurtleBody shadows={shadows} onShadowChange={onShadowChange} />
       </Suspense>
     </ModelBoundary>
   )
@@ -76,7 +91,8 @@ export function Turtle({
   interactive = true,
   tickSpeed = 20,
   renderedPositions,
-  shadows = false
+  shadows = false,
+  onShadowChange
 }: {
   computer: ComputerData
   live: boolean
@@ -87,6 +103,7 @@ export function Turtle({
   tickSpeed?: number
   renderedPositions?: Map<number, Vector3>
   shadows?: boolean
+  onShadowChange?: () => void
 }): React.JSX.Element {
   const online = live && computer.online
   const heading = useRef<Group>(null)
@@ -97,6 +114,8 @@ export function Turtle({
   target.current.set(computer.x, computer.y, computer.z)
   const initialYaw = useRef(turtleHeadingYaw[computer.direction || 'north'] || 0)
   const turnVelocity = useRef(0)
+  const shadowPosition = useRef(new Vector3(NaN, NaN, NaN))
+  const shadowYaw = useRef(NaN)
   useLayoutEffect(() => {
     if (body.current) renderedPositions?.set(computer.id, body.current.position)
     return () => {
@@ -110,25 +129,33 @@ export function Turtle({
       velocity.current.set(0, 0, 0)
       heading.current.rotation.y = turtleHeadingYaw[computer.direction || 'north'] || 0
       turnVelocity.current = 0
-      return
+    } else {
+      for (const axis of ['x', 'y', 'z'] as const) {
+        const [value, speed] = smoothTurtleAxis(
+          body.current.position[axis],
+          velocity.current[axis],
+          target.current[axis],
+          delta,
+          tickSpeed
+        )
+        body.current.position[axis] = value
+        velocity.current[axis] = speed
+      }
+      const current = heading.current.rotation.y
+      const desired = turtleHeadingYaw[computer.direction || 'north'] || 0
+      const nearest = current + Math.atan2(Math.sin(desired - current), Math.cos(desired - current))
+      const [yaw, speed] = smoothTurtleAxis(current, turnVelocity.current, nearest, delta, tickSpeed)
+      heading.current.rotation.y = yaw
+      turnVelocity.current = speed
     }
-    for (const axis of ['x', 'y', 'z'] as const) {
-      const [value, speed] = smoothTurtleAxis(
-        body.current.position[axis],
-        velocity.current[axis],
-        target.current[axis],
-        delta,
-        tickSpeed
-      )
-      body.current.position[axis] = value
-      velocity.current[axis] = speed
+    if (shadows && (
+      !shadowPosition.current.equals(body.current.position) ||
+      shadowYaw.current !== heading.current.rotation.y
+    )) {
+      shadowPosition.current.copy(body.current.position)
+      shadowYaw.current = heading.current.rotation.y
+      onShadowChange?.()
     }
-    const current = heading.current.rotation.y
-    const desired = turtleHeadingYaw[computer.direction || 'north'] || 0
-    const nearest = current + Math.atan2(Math.sin(desired - current), Math.cos(desired - current))
-    const [yaw, speed] = smoothTurtleAxis(current, turnVelocity.current, nearest, delta, tickSpeed)
-    heading.current.rotation.y = yaw
-    turnVelocity.current = speed
   }, -2)
   return (
     <group
@@ -142,7 +169,7 @@ export function Turtle({
       }}
     >
       <group ref={heading} rotation={[0, initialYaw.current, 0]}>
-        <TurtleModel shadows={shadows} />
+        <TurtleModel shadows={shadows} onShadowChange={onShadowChange} />
       </group>
       <Html position={[0, 0.8, 0]} center style={{ pointerEvents: 'none' }}>
         <button
