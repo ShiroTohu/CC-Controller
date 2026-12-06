@@ -52,6 +52,8 @@ local dynamic = {
     redstone_lamp_on = true, redstone_lamp_off = true,
     daylight_detector = true, daylight_detector_inverted = true, tripwire = true,
     piston_extension = true,
+    light = true, respawn_anchor = true, cave_vines = true, cave_vines_plant = true,
+    redstone_ore = true, deepslate_redstone_ore = true, vault = true,
 }
 
 -- The scanner cannot distinguish state variants. Use the block ID to decide
@@ -60,6 +62,7 @@ function observation.scan_candidate(name)
     if type(name) ~= "string" then return false end
     local id = name:match("^[^:]+:(.+)$") or name
     return dynamic[id] == true or stateful[id:match("([a-z0-9]+)$")] == true
+        or id == "candle_cake" or id:match("_candle_cake$") ~= nil
 end
 
 return observation
