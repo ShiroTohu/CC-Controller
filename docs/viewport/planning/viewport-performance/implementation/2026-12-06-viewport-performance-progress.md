@@ -42,3 +42,7 @@ The separate plan reviewer closed all substantive findings in round 2. Verified 
 ### Tick 3, 2026-12-06 18:11 AEST, signed local research and planning
 
 On the user's retry, GPG signed and verified the research pack (`e901c06`) and the decision/spec (`cf12ef8`). The reviewed plan and this ledger follow in a separate signed local commit. No implementation, merge, push or deployment was requested.
+
+### Tick 4, 2026-12-06 18:28 AEST, implementation approval and baseline start
+
+The user explicitly asked to use the implementation goal prompt and start. Created the local `perf/viewport-performance` branch from the reviewed plan at `af900f6`. The application control is still `b80c47e`. Package A uses the synthetic `Wide Castle` substitute and private scratch services; actual Stonehill access and local merge, publication and deployment remain separate approvals. The initial package scope is in [A's brief](briefs/A-baseline.md).

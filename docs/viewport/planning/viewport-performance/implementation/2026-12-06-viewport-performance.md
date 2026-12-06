@@ -1,6 +1,6 @@
 # Viewport performance: staged implementation plan
 
-**Status: proposed, 2026-12-06, independently reviewed in two rounds, awaiting explicit approval to implement.** No application implementation has started. [Decision](../../../design-decisions/2026-12-06/001-exact-viewport-coverage-first.md) · [Spec](../../../../specs/viewport/2026-12-06-001-viewport-performance.md) · [Research](../research/04-reconciliation.md) · [Independent review record](notes/review-record.md).
+**Status: implementation authorized 2026-12-06 18:28 AEST; package A started on `perf/viewport-performance`.** The plan was independently reviewed in two rounds. [Decision](../../../design-decisions/2026-12-06/001-exact-viewport-coverage-first.md) · [Spec](../../../../specs/viewport/2026-12-06-001-viewport-performance.md) · [Research](../research/04-reconciliation.md) · [Independent review record](notes/review-record.md).
 
 **Read in this order:** §2, §3, §5, §6, then the [goal prompt](2026-12-06-viewport-performance-goal.md) and [ledger](2026-12-06-viewport-performance-progress.md).
 
@@ -141,7 +141,7 @@ Start with the absolute working directory. Include Package, exact Owns and reser
 
 ## 9. Reserved approvals and exclusions
 
-The current request ends at research and a reviewed plan. Require recorded approval to implement. Real Stonehill data capture or a supplied sanitized snapshot requires authorization; without it, run only the named synthetic corpus and leave real-world gates open. Private disk persistence needs permission. Lossy geometry needs Stonehill visual sign-off. Native hardware or packaged Electron use needs a suitable authorized target; do not change machine GPU configuration to make the probe pass. Publication, local merge and deployment require separate authorization. No backend migration, schema/storage redesign unrelated to viewport data, or blanket renderer dependency upgrade is included.
+The user authorized implementation via the goal prompt on 2026-12-06 at 18:28 AEST. Real Stonehill data capture or a supplied sanitized snapshot requires separate authorization; without it, run only the named synthetic corpus and leave real-world gates open. Private disk persistence needs permission. Lossy geometry needs Stonehill visual sign-off. Native hardware or packaged Electron use needs a suitable authorized target; do not change machine GPU configuration to make the probe pass. Publication, local merge and deployment require separate authorization. No backend migration, schema/storage redesign unrelated to viewport data, or blanket renderer dependency upgrade is included.
 
 ## Related
 
