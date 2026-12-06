@@ -5,6 +5,7 @@ import { crossPlant, cropAge, plantTextureNames } from './terrainPlants.ts'
 import type { CrossPlant } from './terrainPlants.ts'
 import {
   forEachBlockShapeFace,
+  isTerrainLantern,
   isTerrainTorch,
   terrainBlockBoxes,
   terrainSignAngle
@@ -60,7 +61,7 @@ export function terrainBlocksSkylight(name: string): boolean {
     fallbackOpacity(terrainMaterialName(name)) === 1 &&
     !crossPlant(name) &&
     !isTerrainTorch(name) &&
-    !/(?:^|[:_])lantern$/.test(name)
+    !isTerrainLantern(name)
   )
 }
 
@@ -442,7 +443,7 @@ export function meshTerrain(
     const display = displayBlocks.get(block) ?? block
     const torch = isTerrainTorch(block.name)
     const wallTorch = torch && block.name.includes('wall_torch')
-    const lantern = /(?:^|[:_])lantern$/.test(block.name)
+    const lantern = isTerrainLantern(block.name)
     const cauldron = /(?:^|[:_])cauldron$/.test(block.name)
     const signAngle = /(?:^|[:_])sign$/.test(block.name) ? terrainSignAngle(display) : 0
     const torchTexture = block.name.includes('redstone')

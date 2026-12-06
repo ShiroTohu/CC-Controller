@@ -110,6 +110,11 @@ export function isTerrainTorch(name: string): boolean {
   return /(?:^|[:_])torch(?:_on|_off)?$/.test(name)
 }
 
+export function isTerrainLantern(name: string): boolean {
+  const id = name.slice(name.indexOf(':') + 1)
+  return /(?:^|_)lantern$/.test(id) && id !== 'sea_lantern' && id !== 'jack_o_lantern'
+}
+
 export function terrainSignMount(
   name: string
 ): 'floor' | 'wall' | 'hanging' | 'wall-hanging' | 'legacy' | undefined {
@@ -240,6 +245,7 @@ export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
     case 'ladder':
       return [rotate([0, 0, 14, 16, 16, 16], Math.max(0, facing))]
     case 'lantern': {
+      if (!isTerrainLantern(name)) return undefined
       const hanging = blockStateFlag(state.hanging) === true
       const y = hanging ? 1 : 0
       return [

@@ -135,6 +135,17 @@ async function checkTextureAtlas() {
       return canvas.toDataURL().split(',')[1]
     }
     const solid=(r,g,b)=>png(Array(4).fill([r,g,b,255]))
+    const strip=(first,next)=>{
+      const image=document.createElement('canvas')
+      image.width=16
+      image.height=48
+      const brush=image.getContext('2d')
+      brush.fillStyle=first
+      brush.fillRect(0,0,16,16)
+      brush.fillStyle=next
+      brush.fillRect(0,16,16,32)
+      return image.toDataURL().split(',')[1]
+    }
     return {
       'block/grass_block_side':solid(100,60,30),
       'block/grass_block_side_overlay':png([[255,255,255,255],[255,255,255,128],[0,0,0,0],[0,0,0,0]]),
@@ -148,6 +159,11 @@ async function checkTextureAtlas() {
       'blocks/log_spruce':solid(90,60,30),
       'blocks/log_spruce_top':solid(180,150,90),
       'blocks/torch_on':solid(255,200,10),
+      'block/lantern':strip('#e09020','#335599'),
+      'block/soul_lantern':strip('#40c0e0','#e09020'),
+      'block/copper_lantern':strip('#c68457','#335599'),
+      'entity/chest/normal':solid(140,95,40),
+      'entity/chest/trapped_left':solid(170,75,40),
       'blocks/redstone_torch_off':solid(70,40,20),
       'block/short_grass':solid(184,183,184),
       'blocks/tallgrass':solid(255,0,0)
@@ -187,6 +203,9 @@ async function checkTextureAtlas() {
         authored:pixel('oak_leaves',24,24), birch:pixel('birch_leaves'),
         pale:pixel('pale_oak_leaves'), cherry:pixel('cherry_leaves'), azalea:pixel('azalea_leaves'),
         grass:pixel('short_grass'),
+        lantern:pixel('lantern',16,24), soulLantern:pixel('soul_lantern',16,24),
+        copperLantern:pixel('copper_lantern',16,24),
+        chest:pixel('entity/chest/normal'), trapped:pixel('entity/chest/trapped_left'),
         leafCutout:atlas.transparentTiles.has(leafTile)&&!atlas.blendedTiles.has(leafTile),
         sideOpaque:!atlas.transparentTiles.has(sideTile)&&!atlas.blendedTiles.has(sideTile),
         logEnds:[terrainFaceTile(atlas,spruce,0,1),terrainFaceTile(atlas,spruce,1,1)],
@@ -210,6 +229,11 @@ async function checkTextureAtlas() {
   assert.deepEqual(result.cherry, [245, 218, 239, 255], 'Cherry stays authored')
   assert.deepEqual(result.azalea, [112, 146, 45, 255], 'Azalea stays authored')
   assertPixel(result.grass, [105, 136, 64, 255], 'Current short grass wins over legacy tallgrass')
+  assert.deepEqual(result.lantern, [224, 144, 32, 255], 'Lantern uses the first strip frame')
+  assert.deepEqual(result.soulLantern, [64, 192, 224, 255], 'Soul lantern has its own strip')
+  assert.deepEqual(result.copperLantern, [198, 132, 87, 255], 'Copper lantern strips also load')
+  assert.deepEqual(result.chest, [140, 95, 40, 255], 'Chest entity textures enter the atlas')
+  assert.deepEqual(result.trapped, [170, 75, 40, 255], 'Double chest variants enter the atlas')
   assert.equal(result.leafCutout, true)
   assert.equal(result.sideOpaque, true)
   assert.deepEqual(result.logEnds, result.expectedLogEnds)

@@ -1,5 +1,10 @@
 import type { BlockData, BlockState } from '../components/BlockData'
-import { isTerrainTorch, terrainBlockBoxes, terrainSignMount } from './terrainBlockShapes.ts'
+import {
+  isTerrainLantern,
+  isTerrainTorch,
+  terrainBlockBoxes,
+  terrainSignMount
+} from './terrainBlockShapes.ts'
 import { crossPlant } from './terrainPlants.ts'
 import { blockStateFlag } from './blockState.ts'
 
@@ -14,7 +19,11 @@ const idOf = (name: string): string => name.slice(name.indexOf(':') + 1)
 
 /** Cheap prefilter for the parent chunk/known-air mux. */
 export function isOrientationAttachment(name: string): boolean {
-  return isTerrainTorch(name) || /(?:^|_)(?:button|lever|ladder|lantern|sign)$/.test(idOf(name))
+  return (
+    isTerrainTorch(name) ||
+    isTerrainLantern(name) ||
+    /(?:^|_)(?:button|lever|ladder|sign)$/.test(idOf(name))
+  )
 }
 
 type Candidate = { state: Record<string, string | boolean>; support: readonly number[] }
@@ -173,7 +182,7 @@ export function inferAttachmentState(
       candidates.push({ state, support: offsets[(i + 1) % 4] })
       candidates.push({ state, support: offsets[(i + 3) % 4] })
     })
-  } else if (id.endsWith('lantern')) {
+  } else if (isTerrainLantern(block.name)) {
     center = true
     candidates.push({ state: { hanging: false }, support: [0, -1, 0] })
     candidates.push({ state: { hanging: true }, support: [0, 1, 0] })

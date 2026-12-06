@@ -3,19 +3,14 @@ import type { MeshStandardMaterial, Vector4 } from 'three'
 import { skyTextureFromImage } from './skyTextures'
 import { animationFrameAt, MAX_FLUID_FRAMES } from './textureAnimation'
 import { tintTerrainPixels } from './terrainTextures'
+import { isTerrainLantern } from './terrainBlockShapes'
 export { terrainFaceTile } from './terrainTextures'
 
 const TILE_SIZE = 32
 const TILE_STRIDE = TILE_SIZE + 2
 const fluidBlocks = new Set(['minecraft:water', 'minecraft:lava'])
 const fluidTextures = new Set([...fluidBlocks].flatMap((id) => [id, `${id}_still`, `${id}_flow`]))
-const stripTextures = new Set([
-  'minecraft:magma',
-  'minecraft:magma_block',
-  'minecraft:lantern',
-  'minecraft:soul_lantern',
-  ...fluidTextures
-])
+const stripTextures = new Set(['minecraft:magma', 'minecraft:magma_block', ...fluidTextures])
 
 export interface TerrainAtlas {
   texture: CanvasTexture
@@ -120,8 +115,11 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
         if (drawnTiles.size > 1)
           fluidAnimations.push({ tile, frames, endTicks, interpolate: animated.interpolate })
       } else {
-        // For static strips (including magma), keep the first frame.
-        const image = await readStaticBlockTexture(entry, stripTextures.has(name))
+        // These texture strips use a static first frame in the viewport.
+        const image = await readStaticBlockTexture(
+          entry,
+          stripTextures.has(name) || isTerrainLantern(name)
+        )
         if (!image) continue
         try {
           const opacity = drawTile(image, tile, name)

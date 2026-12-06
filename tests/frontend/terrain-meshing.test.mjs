@@ -336,6 +336,13 @@ test('carpets always cover the floor at one model unit thick', () => {
   }
 })
 
+test('standing and hanging lanterns use small models, unlike sea lanterns and jack-o-lanterns', () => {
+  assert.ok(terrainBlockBoxes(atOrigin('lantern')))
+  assert.ok(terrainBlockBoxes(atOrigin('copper_lantern', { hanging: true })))
+  assert.equal(terrainBlockBoxes(atOrigin('sea_lantern')), undefined)
+  assert.equal(terrainBlockBoxes(atOrigin('jack_o_lantern')), undefined)
+})
+
 test('water cauldrons have an open bowl with an inset surface at the observed level', () => {
   const options = {
     tileForTexture: (name) => ({
