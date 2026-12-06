@@ -4,6 +4,8 @@
 
 **Read in this order:** §2, §3, §5, §6, then the [goal prompt](2026-12-06-viewport-performance-goal.md) and [ledger](2026-12-06-viewport-performance-progress.md).
 
+The [plan from the latest experiments](2026-12-06-viewport-performance-next-steps.md) summarizes the subsequent decisions and current next steps without changing the gates below.
+
 ## 1. What this is
 
 Reduce load time, long frame stalls and retained terrain memory while the entire mapped dimension fills automatically and remains visible through updates and detail changes. The 75-section prototype found a pacing win (7.33 to 3.01 s nearby, n = 1 signed-in reload each). The larger app fixture and the encoded-byte probe separated object/mesh and transfer costs; the reported Stonehill memory figure remains unclassified. These are the reasons to stage comparisons instead of switching renderers or storage on one broad change.

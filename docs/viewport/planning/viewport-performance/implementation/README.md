@@ -1,6 +1,6 @@
 # Viewport performance: implementation record
 
-**Status: opened 2026-12-06.** Working record for the [decision](../../../design-decisions/2026-12-06/001-exact-viewport-coverage-first.md) and [specification](../../../../specs/viewport/2026-12-06-001-viewport-performance.md). No application build work has started.
+**Status: baseline complete, first loading change on local `main`.** Working record for the [decision](../../../design-decisions/2026-12-06/001-exact-viewport-coverage-first.md) and [specification](../../../../specs/viewport/2026-12-06-001-viewport-performance.md). See the [current plan](2026-12-06-viewport-performance-next-steps.md) for the latest experiments and implementation order.
 
 ## The files
 
@@ -28,21 +28,18 @@ Wave 0/A establishes L0–L2. Wave 1/B passes L0–L2 and C proves range/visibil
 
 ## Pending approvals and gates
 
-Explicit sign-off to implement; separate scope for private Stonehill data or persistent terrain; native adapter and benchmark parity; Stonehill visual sign-off for lossy geometry; authorization to merge or deploy. See plan §9. Actual rollout is not part of research.
+Separate scope for private Stonehill data or persistent terrain; native renderer parity and performance; Stonehill visual sign-off for lossy geometry; authorization for future merges or deployments. See plan §9.
 
 ## Status
 
 | Item | State |
 | --- | --- |
-| Research pack and reproducible controls | Written; Stonehill attribution and native renderer tag remain open. |
-| Decision and spec | Proposed; independent review recorded. |
-| Implementation plan | Proposed; independent review closed with no substantive findings. |
-| A–E | Await implementation approval. |
+| Research pack and reproducible controls | Written; Stonehill memory attribution remains open. |
+| Decision, spec and implementation plan | Reviewed; implementation authorized. |
+| A | Signed baseline available. |
+| B | First scheduler change merged locally; larger batches, startup attribution, and the integrated loading gate remain open. |
+| C–E | Visibility and exact residency remain open; the native WebGPU trial did not beat the baseline. |
 
 ## Related
 
 [Reconciliation](../research/04-reconciliation.md) · [Running frontend performance notes](../../../../frontend-performance.md).
-
-## Pending, 2026-12-06
-
-Approve build scope before changing application behavior. If no Stonehill snapshot is available, record the synthetic corpus and which gates stay open.

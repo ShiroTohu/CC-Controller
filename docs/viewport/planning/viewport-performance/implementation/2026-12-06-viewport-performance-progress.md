@@ -62,3 +62,40 @@ On the user's signing retry, verified scope commit `3fbb5e7` and baseline commit
 ### Tick 8, 2026-12-06 19:13 AEST, first scheduler comparison
 
 The [index scheduling candidate](runs/2026-12-06-index-scheduling.md) advanced the next page during uploads from 17.34 to 2.05 seconds in individual two-tab replays. The later page's landmark did not draw sooner, and nearby readiness regressed in the short profile. Both sentinels still drew during the replay and no read was throttled. Keep G2 open and carry this isolated candidate forward for comparison with bounded larger body batches and immediate watches.
+
+### Tick 9, 2026-12-06, first local merge and independent trials
+
+At the user's request, `main` was fast-forwarded locally to signed `1a33627`.
+The eight-section JSON trial improved isolated loading on Wide Castle and
+Dense Castle. Startup long tasks occurred before the app received the first
+section-body response, and the larger batch has not passed the two-tab gate.
+The opt-in native WebGPU prototype on `perf/viewport-webgpu` was slower than
+WebGL 2 in the measured scenarios; signing timed out and the prototype is not
+on `main`. The [updated plan](2026-12-06-viewport-performance-next-steps.md)
+records the next loading, startup, visibility, packing, and renderer checks.
+
+### Tick 10, 2026-12-06, loading, Fit, packed residency and GPU trials
+
+The archived eight-section candidate advanced the late-page draw from 14.49
+to 9.32 seconds in one paired two-tab replay. Immediate first-watch replies
+did not establish a standalone improvement. The scope-revocation replay
+left no visible or pickable terrain after delivery of the held old response.
+A source-mapped Dense Castle profile attributes pre-body tasks to WebGL
+context setup and a synchronous shader program query. The legacy snapshot
+and both injected `Retry-After` lane controls passed in the browser. The
+integrated two-tab run had no read throttles or unresolved edits; it used a
+different Chromium launch mode from the archived pair.
+
+The working branch renders Fit landmarks in both projections, retains
+progressive data in exact palettes, and sends compact cells to the worker.
+Fit preserves the last local watch, with overview terminal edits drawing in
+0.61–1.16 seconds across two replays. Their frame-tail measurements disagreed.
+One matched native pair reduced settled main JS heap by 26% off and 30% with
+the filter, but backing storage limits the combined improvement to 13% and 4%.
+Native WebGL 2 shadow reuse removed idle shadow draws, including with the
+filter; both variants remained refresh-limited. Exact index compaction keeps
+32-bit indices for dense sections that need them. See the
+[frontend measurements](../../../../frontend-performance.md) for the
+counts, timings and limitations. Signing failed in GPG pinentry; the feature
+changes remain on the local branch. Stonehill measurement and the full
+promotion gates remain open.

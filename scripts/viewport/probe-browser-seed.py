@@ -35,9 +35,13 @@ database = get_engine().url
 if not scratch.name.startswith("cc-viewport-probe.") or database.query.get("host") != str(scratch):
     raise SystemExit("Refusing to seed a database outside the probe's private socket directory.")
 
-wide = os.environ["PROBE_FIXTURE"] == "wide"
+fixture_kind = os.environ["PROBE_FIXTURE"]
+dense = fixture_kind == "dense"
+wide = fixture_kind in {"wide", "dense"}
+scope_probe = os.environ.get("PROBE_MODE") == "scope"
+fit_probe = os.environ.get("PROBE_MODE") == "fit"
 manifest = json.loads(Path(os.environ["PROBE_MANIFEST"]).read_text())
-world_name = manifest["name"] if wide else "Synthetic terrain"
+world_name = "Dense Castle" if dense else manifest["name"] if wide else "Synthetic terrain"
 
 with ZipFile(scratch / "pack.zip", "w", ZIP_DEFLATED) as pack:
     def write(name, data):
@@ -73,6 +77,16 @@ for cx, cy, cz in near + distant:
                 name = "stone" if (x // 4 + z // 4) % 2 == 0 else "dirt"
                 set_cell(16 * cx + x, 16 * cy + dy, 16 * cz + z, name)
 
+if dense:
+    # Vary the per-response cell count without changing the set of indexed sections.
+    for cx in range(-2, 2):
+        for cz in range(-1, 1):
+            for x in range(16 * cx, 16 * (cx + 1)):
+                for y in range(48, 64):
+                    for z in range(16 * cz, 16 * (cz + 1)):
+                        if (x, y, z) not in cells:
+                            set_cell(x, y, z, "stone")
+
 if wide:
     for cx in range(-150, -138):
         for cz in range(-3, 3):
@@ -86,10 +100,13 @@ if wide:
             for dz in range(-1, 3):
                 set_cell(x + dx, y, z + dz, "probe_008")
     set_cell(-2422, 65, 6, "air")
+    # Keep the Fit control several samples wide at the whole-dimension scale.
+    # Loading and fairness retain the original marker sizes and cell totals.
+    landmark_half_width = 7 if fit_probe else 3
     for x, top, z in manifest["landmarks"]:
         y = int(top)
-        for dx in range(-3, 4):
-            for dz in range(-3, 4):
+        for dx in range(-landmark_half_width, landmark_half_width + 1):
+            for dz in range(-landmark_half_width, landmark_half_width + 1):
                 set_cell(x + dx, y, z + dz, "probe_landmark")
     for x in range(8, 25):
         for y in range(50, 59):
@@ -99,12 +116,16 @@ if wide:
 
 create_db_and_tables()
 with Session(get_engine()) as session:
-    session.add(Organisation(id=1, name="Viewport probe"))
+    session.add(Organisation(id=1, name="Viewport probe", share_map=scope_probe))
     session.flush()
     session.add(World(id=1, org_id=1, name=world_name))
     session.add(World(id=2, org_id=1, name="Empty control"))
-    session.add(User(id=1, org_id=1, username="viewport-probe", role="owner",
-                     password_hash=passwords.hash(os.environ["PROBE_BROWSER_PASSWORD"])))
+    password_hash = passwords.hash(os.environ["PROBE_BROWSER_PASSWORD"])
+    if scope_probe:
+        session.add(User(id=1, org_id=1, username="viewport-owner", role="owner", password_hash=password_hash))
+        session.add(User(id=2, org_id=1, username="viewport-probe", role="member", password_hash=password_hash))
+    else:
+        session.add(User(id=1, org_id=1, username="viewport-probe", role="owner", password_hash=password_hash))
     session.flush()
     scope = dict(org_id=1, owner_id=1, world_id=1, dimension="minecraft:overworld")
     session.add(Computer(id=81, **scope, x=0, y=63, z=0, direction="north",

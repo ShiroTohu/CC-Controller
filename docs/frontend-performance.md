@@ -2,7 +2,9 @@
 
 The [Stonehill viewport research](viewport/planning/viewport-performance/research/04-reconciliation.md) adds an isolated whole-map browser profile, packing and geometry controls, and a WebGPU availability check. The reported Stonehill memory figure remains unclassified; see the [reviewed implementation plan](viewport/planning/viewport-performance/implementation/2026-12-06-viewport-performance.md) for the matched baseline and acceptance gates.
 
-## What the browser holds today
+See [the plan from the latest experiments](viewport/planning/viewport-performance/implementation/2026-12-06-viewport-performance-next-steps.md) for the current implementation order.
+
+## What the signed baseline browser holds
 
 The viewport eventually loads **all mapped terrain visible to the account in the
 selected world and dimension**. That means stored observations from the turtles
@@ -61,6 +63,178 @@ uploads, queued revisions are coalesced per section, and some worker time
 is reserved for older queued sections. A stationary browser regression
 reproduced sections disappearing before the fix and verified progress with
 overlapping updates afterward.
+
+### Section size and request size
+
+The mesh worker builds one 16×16×16 section at a time. Those section boundaries
+let the viewport replace an edited area and cull terrain without rebuilding
+the whole map. The number of sections bundled into a single HTTP read is
+independent: the current client asks for four and the API allows eight.
+
+The worker removes greedy mesh generation from the main thread. The main
+thread still handles decoded responses, updates cell indexes, packs worker
+inputs, and publishes finished meshes. Batching more sections can reduce HTTP
+and database round trips while making individual responses larger. The loader
+can use bigger requests without changing picking, section geometry, or which
+cells are known air.
+
+The isolated batch trial compares the signed `1a33627` loader against an
+archived copy requesting up to eight sections. It uses the same worker,
+WebGL 2 renderer, known-air data, and 250 ms request pacing. Reproduce it in
+a visible Wayland browser with `PROBE_MODE=loading`, `PROBE_NATIVE_GPU=1`,
+`PROBE_APP_REVISION=1a33627`, and `PROBE_FIXTURE=wide` (or `dense` for the
+denser nearby sections). Run `scripts/viewport/probe-browser.sh` once with
+`PROBE_BODY_BATCH_SIZE` unset and once with `PROBE_BODY_BATCH_SIZE=8`.
+
+| Fixture | Sections per request | Nearby scene | Whole scene | Body reads | Largest body | Longest frame after first body request |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wide Castle (2 runs) | 4 | 8.71–8.72 s | 13.06–13.08 s | 44 | 137 kB | 33–50 ms |
+| Wide Castle (2 runs) | 8 | 5.53 s | 7.76–7.80 s | 23 | 270 kB | 33–300 ms |
+| Dense Castle (1 pair) | 4 | 9.51 s | 13.91 s | 44 | 607 kB | 33 ms |
+| Dense Castle (1 pair) | 8 | 6.65 s | 8.74 s | 23 | 742 kB | 300 ms |
+
+Scene times are relative to the first viewport watch. Both variants obtained
+all 175 sections, including the same 4,649 known-air cells, with no HTTP 429s
+in these single-tab loading runs. Total terrain transfer was 3.68 MB on Wide
+Castle and 5.54 MB on Dense Castle. The Wide Castle worker also completed
+about 20% fewer mesh jobs with eight-section reads. Loading p95 stayed at
+16.8 ms, but the eight-section variant had gaps of about 300 ms in one Wide
+Castle repeat and in the Dense Castle run.
+
+A diagnostic repeat of Dense Castle recorded the long frames alongside HTTP
+request timestamps and main-thread long tasks. Both variants had a roughly
+300 ms frame gap before the fetch handler received the first body response:
+the long tasks lasted 263 ms with four sections and 267 ms with eight. The eight-section run
+also had an earlier long task before its first body request. Those stalls
+cannot be attributed to parsing or meshing the larger responses. The follow-up
+trace below identifies the startup work.
+
+## Local feature branch results
+
+These experiments use synthetic terrain. The signed baseline remains `1a33627`.
+
+### Loading, authorization, and startup stalls
+
+- In the first two-tab comparison, eight-section reads advanced the late-page
+  draw from **14.49 to 9.32 seconds** and the older edit from **14.45 to 9.11
+  seconds**. Peak body reads per minute fell from 167 to 151, with no 429s or
+  unresolved edits in either run. A subsequent two-tab run of the integrated
+  branch on offscreen native WebGL 2 reached 10.26 and 10.17 seconds
+  respectively, with a peak of 149 reads per minute and zero unresolved edits
+  or 429s. The different launch mode makes it a separate correctness run.
+- Replying immediately to the first watch, with four-section requests, yielded
+  **13.21 seconds** for the whole scene versus 13.06–13.08 seconds in the four-section
+  controls. Combining it with eight-section requests yielded **7.60 seconds**
+  versus 7.76–7.80 seconds with eight alone. The sample does not establish a
+  benefit from immediate replies independently. The branch now wakes on the
+  first nonempty watch, since an empty initial watch can precede the camera's
+  subscription. Retargeting still uses the 750 ms cadence.
+- The viewport now distinguishes initial discovery and section downloads from
+  a live WebSocket. In a real browser, a member started with 174 shared terrain
+  meshes. Revoking sharing with the same world and dimension IDs removed the old
+  canvas; releasing a held old body left zero terrain meshes and zero pick entries.
+  The legacy snapshot control drew all 99 sections and 50,688 solids with
+  no terrain HTTP requests; the see-through filter still worked.
+- The browser retry controls injected a single `429` with `Retry-After: 2`
+  into each lane in turn. During the index cooldown, four body reads started;
+  during the body cooldown, the next eligible index page arrived. Neither
+  retry started early, and both runs finished the initial scene.
+- A source-mapped Dense Castle run attributed a **407 ms** task to WebGL context
+  and extension setup (389 leaf samples), and a **263 ms** task to the first
+  shader program query (239 samples in `getProgramInfoLog`). The app started
+  the first body request at 1,056 ms and received its response at 1,092 ms in
+  that run. Larger payloads do not explain either stall. These are CPU stack
+  samples around synchronous browser/driver calls, not GPU execution timings.
+  A follow-up offscreen Vulkan pair reported no startup tasks over 50 ms
+  with shader diagnostics enabled or disabled. That launch mode did not
+  reproduce the Wayland stall; shader diagnostics remain enabled in the app.
+
+For the browser controls, set `PROBE_FIXTURE=wide` and use `PROBE_MODE=scope`
+or `PROBE_MODE=loading` with `PROBE_RETRY_LANE=index` or `body`. Use
+`PROBE_MODE=legacy` with `PROBE_FIXTURE=smoke` for the snapshot path.
+
+### Wide Fit and exact terrain storage
+
+Fit now uses the extent of loaded blocks and mesh bounds, and the wide view
+extends the orbit, clip and fog ranges. The dedicated browser fixture covers
+landmarks at x = −2,246, 6, and 2,246. It uses 15×15 marker tops so they remain
+several pixels wide at overview scale. All three markers produced visible
+pixels in perspective and orthographic Fit and after zooming out further.
+This verifies wide visibility on the fixture; Stonehill shape and opening
+fidelity still need a matched view.
+
+Fit also keeps the last local revision watch instead of starting a watch at
+the map center. In two offscreen Wide Castle replays, the four terminal edits
+near the previous focus drew 0.61–1.16 seconds after the write response,
+versus 15.52–15.98 seconds when Fit moved the watch away. The filtered
+overview burst had a 116.7 ms p99 in the first run with the faster updates
+and 16.8 ms on repeat. The edit-latency improvement reproduced; the frame
+tail needs more paired runs.
+
+The progressive path stores exact section palettes and sorted local cell
+indices. Observed state and manual state stay separate. A separate compact
+known-air list preserves the difference between observed air and unknown.
+The see-through filter partitions compact sections; mesh jobs receive those
+sections directly and use a bounded worker cache. Picking uses the section
+snapshot associated with the displayed mesh. Existing JSON and legacy
+WebSocket snapshots still work.
+
+One matched offscreen native WebGL 2 pair compared the same Wide Castle build
+with object maps and a flat view versus packed residency. Both drew 174 terrain
+meshes, kept all 55,580 pickable cells and 4,649 known-air cells, and used the
+same 7.24 MB of scene geometry. Both retained a 16.8 ms or better sampled p99
+at idle, with the filter on and off. After forced garbage collection:
+
+| Main thread counter | Object storage, filter off | Packed, filter off | Object storage, filter on | Packed, filter on |
+| --- | ---: | ---: | ---: | ---: |
+| Live JS heap | 19.11 MB | 14.18 MB | 22.86 MB | 16.07 MB |
+| Backing storage | 14.19 MB | 14.66 MB | 18.21 MB | 23.19 MB |
+| Heap + backing storage | 33.30 MB | 28.84 MB | 41.07 MB | 39.26 MB |
+
+Worker heap stayed similar. Whole-browser process-tree PSS fell from 647 to
+520 MiB with the filter off and rose from 648 to 668 MiB with it on. These
+short samples include browser, renderer and GPU-process allocations, and
+the filtered backing-store increase is unattributed. The pair verifies the
+heap reduction but does not qualify the 20% retained-memory gate in both
+filter modes.
+
+The standalone [representation probe](../scripts/viewport/probe-representations.mjs)
+compares compressed wire formats separately. For the small, repetitive
+four-section batch, gzip JSON was 16,703 bytes versus 445 bytes for the adaptive
+packed format. On Node, gzip+encode took a median 4.02 vs. 1.67 ms; decode
+and apply after decompression took 6.92 vs. 4.24 ms. The adaptive format
+selected dense for the nearly full section, bitmap for sparse observations
+and air, and sparse for the smallest section. That measures a synthetic codec
+in Node; the authenticated API still sends JSON.
+
+### GPU work: shadow reuse and exact indices
+
+On Chromium 156 with ANGLE Vulkan on the RTX 3070, WebGL 2 reused the shadow
+map when the light and casters were stationary. The native paired fixture
+held the scene, pack, camera, and fixed night lighting constant; the control
+forced shadow updates every frame.
+
+| Workload | Terrain shadow draws, always → reused | CPU render-call p50 | GPU viewport p50 |
+| --- | ---: | ---: | ---: |
+| Idle | 9,240 → 0 | 1.6 → 1.2 ms | 0.135 → 0.103 ms |
+| Filter on, idle | 9,000 → 0 | 1.8 → 1.9 ms | 0.207 → 0.128 ms |
+| Filter on, Fit and 48 writes | 10,359 → 2,802 | 2.6 → 2.4 ms | 0.113 → 0.073 ms |
+
+Cadence held 60 FPS in both variants. GPU timings are from WebGL elapsed-time
+queries (10–19 samples per viewport workload). With reuse, the stationary
+shadow pass was skipped; during writes the sampled shadow pass still ran.
+The filtered viewport captures were pixel-identical and all four terminal
+edits drew. These timings do not include compositor work. The exact geometry
+also now uses 16-bit indices where no vertex reaches WebGL's reserved index,
+cutting Wide Castle's index buffers from 762,408 to 381,204 bytes (381 kB
+saved in both the CPU index arrays and their GPU uploads). Dense partial-shape
+sections retain 32-bit indices. No geometry is simplified.
+
+Run the branch GPU comparison with `PROBE_MODE=renderer`, `PROBE_FIXTURE=wide`,
+`PROBE_NATIVE_GPU=offscreen`, `PROBE_GPU_TIMING=1`, and
+`PROBE_RENDERER_LIGHTING=1`. Set `PROBE_SHADOW_ALWAYS=1` for the control.
+Verify the reported renderer before scoring the result. Batching and WebGPU
+render bundles have not been measured here; WebGL 2 remains the default.
 
 ## Viewport behavior to preserve
 
@@ -127,21 +301,74 @@ stationary live updates, filter results, and inspection still work.
 
 ### WebGL 2 versus WebGPU
 
-The viewport currently uses WebGL 2. WebGPU may reduce draw-call overhead
-when many terrain sections are visible. It does not by itself change the
-terrain requested over HTTP, CPU mesh building, or the map data retained in
-RAM. The terrain atlas and lighting use Three.js's [WebGL-only shader
-hook](https://threejs.org/docs/pages/Material.html#onBeforeCompile), so a
-WebGPU prototype needs equivalent materials before the results are comparable.
+WebGL 2 is the default. In the local prototype, **World settings → Use WebGPU (experimental)** requests
+a hardware adapter for the viewport; if it cannot initialize or the device is
+lost, the viewport returns to WebGL 2 and reports the fallback. The WebGPU
+code and its Three.js node materials load only when requested. Both renderers
+use the same terrain requests, CPU meshing, and picking data.
 
-Benchmark the same Stonehill snapshot, camera path, viewport resolution,
-resource pack, lighting, and filter settings on both renderers. Run once
-with updates idle and again with the same multi-turtle upload workload.
-Measure average FPS and median, 95th-, and 99th-percentile frame times to
-distinguish higher throughput from fewer long frames. Record the actual
-graphics backend, browser, and GPU; keep fallback runs separate. Compare the
-renderers before combining a renderer swap with changes to terrain storage
-or distant geometry.
+On Arch Linux with desktop Chromium 156 on Wayland, the app obtained a native NVIDIA
+Ampere WebGPU device on the RTX 3070. The original headless Chromium probe used
+SwiftShader and could not get a WebGPU adapter. Keep that software result and
+the native viewport timings separate.
+
+The matched **Wide Castle** fixture had 175 indexed sections, 55,580 solid
+cells, and 4,649 known-air cells. Both backends loaded all 175 sections and
+created 174 terrain meshes (one section was air-only). Both picked the same
+nearby landmark and showed the solid and faded terrain in the same filter view.
+The native shots preserve the terrain silhouettes and checkerboard, with
+differences in background tone and transparency blending. The existing distant
+Fit and fog limitation still applies.
+
+| Workload | WebGL 2 FPS | WebGPU FPS | WebGL 2 p95 / p99 | WebGPU p95 / p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Textures, idle | 60.0 | 56.4 | 16.8 / 16.8 ms | 33.3 / 33.3 ms |
+| Textures, filter on and idle | 60.0 | 58.5 | 16.8 / 16.8 ms | 16.8 / 33.4 ms |
+| Textures, filter on, Fit and 48 writes | 60.0 | 52.0 | 16.8 / 16.8 ms | 33.3 / 66.7 ms |
+| Night sky and soft shadows, idle | 60.0 | 56.0 | 16.8 / 16.8 ms | 33.4 / 33.4 ms |
+| Night sky and soft shadows, filter on and idle | 60.0 | 58.5 | 16.8 / 16.9 ms | 16.8 / 33.3 ms |
+| Night sky and soft shadows, filter on, Fit and 48 writes | 60.0 | 52.6 | 16.8 / 16.8 ms | 33.3 / 50.0 ms |
+
+Median frame intervals were 16.7 ms in all cases. In the textured Fit-and-write
+case, median CPU render-call time rose from 1.3 to 3.2 ms. With soft shadows
+it rose from 1.6 to 4.9 ms, and the longest WebGPU frame interval was 250 ms.
+Both backends submitted updated meshes for all four terminal edits. These
+were short runs on a 60 Hz display with a 1,200×800 browser viewport and an
+884×548 drawing buffer.
+
+Both backends transferred 3,681,902 bytes of terrain bodies. In the textured
+runs, the complete scene was ready 13.34 s after the first watch on WebGL 2
+and 12.99 s on WebGPU. Discovery can already be underway before the first
+watch, so this small difference does not establish faster loading. After
+loading, browser process-tree PSS was 663 MiB on WebGL 2 versus 710 MiB on
+WebGPU, and live main-thread JS heap after GC was 18.4 versus 21.7 MiB.
+Process PSS includes browser and GPU-process memory; it does not measure VRAM.
+
+A repeat WebGPU run averaged 51.2 FPS in the textured Fit-and-write case
+and had a 317 ms maximum interval. The same run switched back to WebGL 2
+through World settings without renderer errors. The software-browser control
+also fell back to WebGL 2 and reported the unavailable hardware adapter.
+
+To reproduce the native comparison on Wayland, keep the disposable browser
+window visible on the same display for both runs. A fullscreen application can
+occlude it and stop animation callbacks even if the tab reports itself visible.
+
+```sh
+for renderer in webgl2 webgpu; do
+  PROBE_FIXTURE=wide PROBE_MODE=renderer PROBE_NATIVE_GPU=1 \
+    PROBE_RENDERER="$renderer" bash scripts/viewport/probe-browser.sh
+done
+```
+
+Set `PYTHON` to the backend virtualenv's Python if it is not under `backend/.venv`.
+Set `PROBE_RENDERER_LIGHTING=1` for the fixed night sky and soft-shadow case.
+The probe records the actual backend, frame cadence, CPU time inside the render
+call, and process memory. It also saves matching screenshots, checks a nearby
+textured landmark and its exact hover coordinates, and exercises the see-through
+filter and live writes. Frame intervals measure browser animation callback cadence;
+CPU render-call duration is a separate measurement and does not measure GPU
+completion. These short fixture runs do not establish performance or memory
+usage on Stonehill Castle, or complete parity for every resource pack and tool.
 
 ## Live map responsiveness
 

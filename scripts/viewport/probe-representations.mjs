@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { gzipSync } from 'node:zlib'
+import { deserialize, serialize } from 'node:v8'
 import {
   BlockEdits,
   blockChunkKey,
@@ -292,13 +293,66 @@ function meshControls() {
 }
 
 function batchResults(chunks) {
-  const adaptive = chunks.map((section) => formats
+  const chosen = chunks.map((section) => formats
     .map((format) => ({ format, bytes: encode(section, format).out }))
-    .reduce((smallest, choice) => choice.bytes.length < smallest.bytes.length ? choice : smallest))
+    .reduce((smallest, choice) => choice.bytes.length < smallest.bytes.length ? choice : smallest).format)
+  const encodePacked = () => chunks.map((section, i) => encode(section, chosen[i]).out)
+  const packed = encodePacked()
+  const json = stringify({ chunks })
+  const jsonGzip = gzipSync(json)
+  const packedGzip = gzipSync(Buffer.concat(packed))
+  function medianMs(run) {
+    for (let i = 0; i < 10; i++) run()
+    const samples = Array.from({ length: 51 }, () => {
+      const start = performance.now()
+      run()
+      return performance.now() - start
+    }).sort((a, b) => a - b)
+    return samples[25]
+  }
+  function legacyIndex(sections) {
+    const blocks = sections.flatMap((section) => section.blocks.concat(
+      (section.air ?? []).map((cell) => ({
+        ...point(section, cell), name: 'minecraft:air', direction: null
+      }))
+    ))
+    return blockIndex(blocks)
+  }
+  const index = currentIndex(chunks)
+  const legacy = legacyIndex(chunks)
+  for (const section of chunks) verify(section, decode(encode(section, 'sparse').out), legacy)
+  const canonicalStorage = (source) => ({
+    solids: [...source.chunks].map(([key, cells]) => [key, Array.from(cells.values())]),
+    air: [...source.air].map(([key, cells]) => [key, [...cells]])
+  })
+  // Serialization sizes are a structure-size comparison, not measurements of live heap.
+  const packedStorage = {
+    solids: [...index.chunks].map(([key, { origin, data, palette }]) => [key, origin, data, palette]),
+    air: [...index.air].map(([key, { data }]) => [key, data])
+  }
+  const backingBytes = [...index.chunks.values(), ...index.air.values()]
+    .reduce((bytes, section) => bytes + section.data.byteLength, 0)
+  const clone = deserialize(serialize(packedStorage))
+  assert.equal(clone.solids.reduce((count, [, , data]) => count + data.length / 2, 0), index.size)
   return {
-    json: sizes(stringify({ chunks })),
-    adaptive: sizes(Buffer.concat(adaptive.map(({ bytes }) => bytes))),
-    chosen: adaptive.map(({ format }) => format)
+    json: sizes(json),
+    adaptive: sizes(Buffer.concat(packed)),
+    chosen,
+    cpuP50Ms: {
+      jsonEncode: medianMs(() => stringify({ chunks })),
+      packedEncode: medianMs(encodePacked),
+      jsonEncodeGzip: medianMs(() => gzipSync(stringify({ chunks }))),
+      packedEncodeGzip: medianMs(() => gzipSync(Buffer.concat(encodePacked()))),
+      jsonDecode: medianMs(() => JSON.parse(json)),
+      packedDecode: medianMs(() => packed.map(decode)),
+      jsonDecodeAndApply: medianMs(() => currentIndex(JSON.parse(json).chunks)),
+      packedDecodeAndApply: medianMs(() => currentIndex(packed.map(decode)))
+    },
+    residency: {
+      solids: index.size, backingBytes,
+      objectStructureBytes: serialize(canonicalStorage(legacy)).byteLength,
+      packedStructureBytes: serialize(packedStorage).byteLength
+    }
   }
 }
 
