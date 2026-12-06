@@ -28,6 +28,8 @@ export function ViewportOrientation({
   onNavigate,
   frameHovered,
   orthographic = false,
+  flying = false,
+  onFlyToggle,
   tool = 'cursor',
   onToolChange,
   onAddCube,
@@ -47,6 +49,8 @@ export function ViewportOrientation({
   onNavigate?: (request: CameraNavigationRequest) => void
   frameHovered?: RefObject<(() => boolean) | null>
   orthographic?: boolean
+  flying?: boolean
+  onFlyToggle?: () => void
   tool?: ViewportTool
   onToolChange?: (tool: ViewportTool) => void
   onAddCube?: () => void
@@ -107,13 +111,13 @@ export function ViewportOrientation({
       const footer = parseFloat(style.getPropertyValue('--world-footer-height')) || 26
       const gizmo = parseFloat(style.getPropertyValue('--viewport-gizmo-size')) || 86
       const clockWidth = clockRow.current?.offsetWidth ?? 84
-      // Three 32px buttons, gaps, padding and border make a 114px strip.
+      // Four 32px buttons, gaps, padding and border make a 150px strip.
       setScale(
         Math.max(
           0,
           Math.min(
             1,
-            (parent.clientHeight - footer - 20) / (gizmo + 8 + 114),
+            (parent.clientHeight - footer - 20) / (gizmo + 8 + 150),
             (parent.clientWidth - 20) / (gizmo + 10 + clockWidth)
           )
         )
@@ -148,6 +152,8 @@ export function ViewportOrientation({
         <ViewportIconMenu
           onNavigate={active ? onNavigate : undefined}
           orthographic={orthographic}
+          flying={flying}
+          onFlyToggle={active ? onFlyToggle : undefined}
         />
       </div>
       <ViewportIconMenu

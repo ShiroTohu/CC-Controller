@@ -6,6 +6,7 @@ import {
   IconZoomIn,
   IconArrowsMove,
   IconPerspective,
+  IconCompass,
   IconDeviceGamepad3,
   IconRouteSquare2
 } from '@tabler/icons-react'
@@ -21,6 +22,8 @@ export function ViewportIconMenu({
   placement = 'gizmo',
   onNavigate,
   orthographic = false,
+  flying = false,
+  onFlyToggle,
   tool = 'cursor',
   onToolChange,
   onAddCube,
@@ -32,6 +35,8 @@ export function ViewportIconMenu({
   placement?: 'gizmo' | 'left'
   onNavigate?: (request: CameraNavigationRequest) => void
   orthographic?: boolean
+  flying?: boolean
+  onFlyToggle?: () => void
   tool?: ViewportTool
   onToolChange?: (tool: ViewportTool) => void
   onAddCube?: () => void
@@ -76,7 +81,8 @@ export function ViewportIconMenu({
       : [
           { label: 'Zoom', icon: IconZoomIn },
           { label: 'Pan', icon: IconArrowsMove },
-          { label: 'Orthographic view', icon: IconPerspective }
+          { label: 'Orthographic view', icon: IconPerspective },
+          { label: 'Fly camera', icon: IconCompass }
         ]
   useLayoutEffect(() => {
     if (placement !== 'left') return
@@ -143,6 +149,7 @@ export function ViewportIconMenu({
           type="button"
           className={label === 'Mine' ? 'viewport-mine-button' : undefined}
           aria-label={label}
+          disabled={label === 'Fly camera' && !onFlyToggle}
           aria-disabled={
             placement === 'left'
               ? index === 0 || (onToolChange && !manualActive)
@@ -157,28 +164,31 @@ export function ViewportIconMenu({
                 : undefined
               : index === 2
                 ? orthographic
-                : undefined
+                : index === 3
+                  ? flying
+                  : undefined
           }
           data-navigation-tool={
-            placement === 'gizmo' ? ['zoom', 'pan', 'projection'][index] : undefined
+            placement === 'gizmo' ? ['zoom', 'pan', 'projection', 'fly'][index] : undefined
           }
           title={
             placement === 'gizmo'
               ? [
                   'Drag up/down to zoom; Enter zooms in, Shift+Enter zooms out',
                   'Drag to pan; Shift+arrow keys pan',
-                  orthographic ? 'Switch to perspective view' : 'Switch to orthographic view'
+                  orthographic ? 'Switch to perspective view' : 'Switch to orthographic view',
+                  'Fly camera — WASD to move, Space/Shift to rise or descend, click to look, Esc to exit'
                 ][index]
               : index === 0
                 ? `Cursor (${bindingLabel(getBinding('tool.cursor'))}) — click to select; drag a rectangle; Shift-drag to add; double-click a block to focus`
                 : 'Mine — add a new mining area'
           }
-          tabIndex={focused === index ? 0 : -1}
+          tabIndex={(focused === 3 && !onFlyToggle ? 0 : focused) === index ? 0 : -1}
           onFocus={() => setFocused(index)}
           onBlur={finishDrag}
           onPointerDown={(event) => {
             event.stopPropagation()
-            if (!enabled || index === 2 || event.button !== 0) return
+            if (!enabled || index >= 2 || event.button !== 0) return
             event.preventDefault()
             event.currentTarget.focus({ preventScroll: true })
             finishDrag()
@@ -213,7 +223,8 @@ export function ViewportIconMenu({
               return
             }
             if (!enabled) return
-            if (index === 2) onNavigate?.({ type: 'projection' })
+            if (index === 3) onFlyToggle?.()
+            else if (index === 2) onNavigate?.({ type: 'projection' })
             else if (index === 0 && event.detail === 0) {
               onNavigate?.({ type: 'begin' })
               onNavigate?.({ type: 'zoom', dy: event.shiftKey ? 30 : -30 })
@@ -227,7 +238,7 @@ export function ViewportIconMenu({
               finishDrag()
               return
             }
-            if (!enabled || index === 2 || !event.shiftKey || !event.key.startsWith('Arrow')) return
+            if (!enabled || index >= 2 || !event.shiftKey || !event.key.startsWith('Arrow')) return
             event.preventDefault()
             event.stopPropagation()
             onNavigate?.({ type: 'begin' })

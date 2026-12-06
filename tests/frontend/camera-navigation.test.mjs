@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import { cameraViewHeight, panCamera, toggleCameraProjection, zoomCamera, numpadNavigation, orbitCamera, dollyCamera, frameCamera, captureCameraPose, restoreCameraPose } from '../../frontend/src/renderer/src/lib/cameraNavigation.ts'
 import { createBoundsFocus, createTurtleFocus } from '../../frontend/src/renderer/src/lib/cameraFocus.ts'
+import { lookFromCamera, moveFlyCamera } from '../../frontend/src/renderer/src/lib/flyCamera.ts'
 
 const require = createRequire(new URL('../../frontend/package.json', import.meta.url))
 const { Box3, PerspectiveCamera, Vector3 } = require('three')
@@ -16,6 +17,21 @@ function rig() {
   return {camera,controls}
 }
 const close = (a,b) => assert.ok(Math.abs(a-b)<1e-7,`${a} != ${b}`)
+
+test('fly mode looks from a fixed eye and moves the orbit target with the camera', () => {
+  const camera = new PerspectiveCamera()
+  const target = new Vector3(0, 0, -8)
+  lookFromCamera(camera, target, Math.PI / .006, 0)
+  close(camera.position.length(), 0)
+  close(target.x, 8)
+  assert.equal(moveFlyCamera(camera, target, new Set(['KeyW']), .05), true)
+  close(camera.position.x, .9)
+  close(target.x, 8.9)
+  const before = camera.position.clone()
+  moveFlyCamera(camera, target, new Set(['Space']), .05)
+  close(camera.position.y - before.y, .9)
+  assert.equal(moveFlyCamera(camera, target, new Set(['KeyW', 'KeyS']), .05), false)
+})
 
 test('animated framing starts from the visible pose and reaches the fitted bounds in both projections', () => {
   for (const orthographic of [false, true]) {

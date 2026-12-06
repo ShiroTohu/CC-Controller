@@ -127,6 +127,7 @@ import { blenderMouseNavigation } from '../lib/blenderMouseNavigation'
 import { applyChunkBrush } from '../lib/chunkSelection'
 import type { ChunkCoordinate, ViewportTool, ChunkBrushMode } from '../lib/chunkSelection'
 import { useViewportToolShortcuts } from '../hooks/useViewportToolShortcuts'
+import { bindFlyCamera, lookFromCamera, moveFlyCamera } from '../lib/flyCamera'
 
 const NO_MOUSE_ACTIONS = {}
 
@@ -181,6 +182,8 @@ export function WorldCamera({
   selectedIds = [],
   active = true,
   navigationActive = active,
+  flying = false,
+  onFlyExit,
   onTerrainSection
 }: {
   world: WorldState & { terrainAnchor?: Section | null }
@@ -191,6 +194,8 @@ export function WorldCamera({
   selectedIds?: number[]
   active?: boolean
   navigationActive?: boolean
+  flying?: boolean
+  onFlyExit?: () => void
   onTerrainSection?: (section: Section) => void
 }): React.JSX.Element {
   const controls = useRef<OrbitControlsImpl>(null)
@@ -212,6 +217,7 @@ export function WorldCamera({
   const lastView = useRef<typeof view>(null)
   const canvas = useThree((state) => state.gl.domElement)
   const execute = useRef<(request: CameraNavigationRequest) => void>(() => {})
+  const flyInput = useRef<ReturnType<typeof bindFlyCamera> | null>(null)
 
   useEffect(() => {
     const handle = (request: CameraNavigationRequest): void => {
@@ -297,13 +303,34 @@ export function WorldCamera({
   }, [navigation, get, set, onProjectionChange, world.computers, world.blocks, selectedIds])
 
   useEffect(() => {
-    if (!navigationActive) return
+    if (!navigationActive || flying) return
     return blenderMouseNavigation(
       canvas,
       () => ({ camera: get().camera as NavigationCamera, controls: controls.current }),
       (request) => execute.current(request)
     )
-  }, [navigationActive, canvas, get])
+  }, [navigationActive, flying, canvas, get])
+
+  useEffect(() => {
+    const orbit = controls.current
+    if (!flying || !orbit || !onFlyExit) return
+    const current = get().camera
+    execute.current({ type: current instanceof OrthographicCamera ? 'projection' : 'begin' })
+    lookFromCamera(get().camera as NavigationCamera, orbit.target, 0, 0)
+    const input = bindFlyCamera(
+      canvas,
+      (dx, dy) => {
+        lookFromCamera(get().camera as NavigationCamera, orbit.target, dx, dy)
+        get().invalidate()
+      },
+      onFlyExit
+    )
+    flyInput.current = input
+    return () => {
+      input.dispose()
+      flyInput.current = null
+    }
+  }, [flying, canvas, get, onFlyExit])
 
   useEffect(() => {
     if (camera instanceof OrthographicCamera && size.width > 0 && size.height > 0) {
@@ -364,8 +391,15 @@ export function WorldCamera({
       if (moving.elapsed >= moving.duration) transition.current = null
     }
     if (!active) lastTerrainSection.current = null
+    const orbit = controls.current
+    if (flying && orbit && flyInput.current) {
+      if (
+        moveFlyCamera(get().camera as NavigationCamera, orbit.target, flyInput.current.keys, delta)
+      )
+        get().invalidate()
+    }
     if (active && framed.current && controls.current && onTerrainSection) {
-      const section = sectionAt(controls.current.target)
+      const section = sectionAt(flying ? get().camera.position : controls.current.target)
       const key = sectionKey(section)
       if (key !== lastTerrainSection.current) {
         lastTerrainSection.current = key
@@ -386,7 +420,7 @@ export function WorldCamera({
       enablePan
       enableZoom
       enableRotate
-      enabled={navigationActive}
+      enabled={navigationActive && !flying}
       maxDistance={VIEW_DISTANCE * 0.75}
     />
   )
@@ -434,6 +468,8 @@ function Map({
   const [statistics, setStatistics] = useState({ blocks: 0, turtles: 0, vertices: 0 })
   const [editorLoading, setEditorLoading] = useState(false)
   const [orthographic, setOrthographic] = useState(false)
+  const [flyCamera, setFlyCamera] = useState(false)
+  const stopFlying = useCallback(() => setFlyCamera(false), [])
   const [tool, setTool] = useState<ViewportTool>('cursor')
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
   const tickSpeed = worlds.find((world) => world.id === worldId)?.tick_speed ?? 20
@@ -490,8 +526,11 @@ function Map({
   const navigation = useRef<((request: CameraNavigationRequest) => void) | null>(null)
   const frameHovered = useRef<(() => boolean) | null>(null)
   const navigate = useCallback(
-    (request: CameraNavigationRequest) => navigation.current?.(request),
-    []
+    (request: CameraNavigationRequest) => {
+      stopFlying()
+      navigation.current?.(request)
+    },
+    [stopFlying]
   )
   const assetsLoading = useProgress((state) => state.active)
   const [view, setView] = useState<{
@@ -559,13 +598,18 @@ function Map({
   }
   const turtleFile = useTurtleFile(fileSource)
   const focusTurtle = (computer: ComputerData): void => {
+    stopFlying()
     setSelectedId(computer.id)
     const { x, y, z } = renderedTurtles.get(computer.id) ?? computer
     setFocus({ x, y, z, request: Date.now() })
   }
-  const focusBlock = useCallback((block: BlockData): void => {
-    setFocus({ x: block.x, y: block.y, z: block.z, request: performance.now() })
-  }, [])
+  const focusBlock = useCallback(
+    (block: BlockData): void => {
+      stopFlying()
+      setFocus({ x: block.x, y: block.y, z: block.z, request: performance.now() })
+    },
+    [stopFlying]
+  )
   const manualTurtle = turtles.find((computer) => computer.id === selectedId)
   const [routeIds, setRouteIds] = useState<number[]>([])
   const routeHandles = useRef(new globalThis.Map<number, RouteToolHandle>())
@@ -1250,7 +1294,15 @@ function Map({
   )
 
   const showFps = appearance.settings.showFps && workspaceView === 'viewport'
-  const objectCursor = !manualMode && !inMiningMode && (tool === 'cursor' || tool === 'mine')
+  const canFly =
+    workspaceView === 'viewport' && world.ready && !manualMode && !inMiningMode && tool === 'cursor'
+  const flying = canFly && flyCamera
+  useEffect(() => {
+    if (!canFly) stopFlying()
+  }, [canFly, stopFlying])
+  useEffect(stopFlying, [blockScope, stopFlying])
+  const objectCursor =
+    !flying && !manualMode && !inMiningMode && (tool === 'cursor' || tool === 'mine')
   const content = (
     <ViewportVisibilityContext.Provider value={viewportVisibility}>
       <ResizableWorldLayout
@@ -1432,6 +1484,8 @@ function Map({
                 selectedIds={selection.ids}
                 active={workspaceView === 'viewport' && !manualMode}
                 navigationActive={workspaceView === 'viewport'}
+                flying={flying}
+                onFlyExit={stopFlying}
                 onTerrainSection={setTerrainSection}
               />
               <ManualCamera
@@ -1636,6 +1690,8 @@ function Map({
               manualActive={manualMode}
               manualDisabled={!manualAvailable}
               orthographic={orthographic}
+              flying={flying}
+              onFlyToggle={canFly ? () => setFlyCamera((value) => !value) : undefined}
               active={workspaceView === 'viewport'}
               onSelectTurtle={(computer) => {
                 setSelectedId(computer.id)
@@ -1648,6 +1704,7 @@ function Map({
               compass={compass}
               xyz={compassXYZ}
               onView={(direction, toggleOpposite) => {
+                stopFlying()
                 setView({ direction, toggleOpposite })
               }}
             />

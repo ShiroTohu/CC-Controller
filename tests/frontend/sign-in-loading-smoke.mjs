@@ -127,6 +127,15 @@ try {
   }) })`)
   await wait(`${label}?.textContent.includes('type=top')`)
 
+  const fly = `document.querySelector('[aria-label="Fly camera"]')`
+  await evaluate(`${fly}.click()`)
+  await wait(`${fly}.getAttribute('aria-pressed') === 'true'`)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW' })
+  await wait(`!${tintedViewport}`)
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'w', code: 'KeyW' })
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
+  await wait(`${fly}.getAttribute('aria-pressed') === 'false'`)
+
   await evaluate(`document.querySelector('[data-minecraft-profile-trigger]').click()`)
   await wait(`document.querySelector('.minecraft-profile-account-actions button')`)
   await evaluate(`document.querySelector('.minecraft-profile-account-actions button').click()`)
