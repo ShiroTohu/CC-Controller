@@ -135,7 +135,12 @@ export function BlockPropertyEditor({
     },
     [endpoint]
   )
-  const observation = JSON.stringify([block.name, block.state, block.manual_state])
+  const observation = JSON.stringify([
+    block.name,
+    block.state,
+    block.manual_state,
+    block.state_revision
+  ])
   useEffect(() => {
     mounted.current = true
     return () => {
