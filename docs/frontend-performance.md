@@ -23,6 +23,12 @@ selected types as solid and the rest as faded terrain. It does not reduce the
 terrain downloaded or retained, and the two render layers can add geometry and
 picking work. The coordinate list for a type also comes from the loaded array.
 
+The [world WebSocket](../frontend/src/renderer/src/hooks/useWorldStream.ts) sends
+live device/log events and the revision numbers for watched terrain sections.
+The [terrain loader](../frontend/src/renderer/src/lib/terrainChunks.ts) reads
+actual block and known-air payloads via `POST /api/v1/blocks/chunks`. It uses
+`GET /api/v1/blocks/chunk-index` to discover mapped sections in the background.
+
 ## Loading measurements and fixes
 
 In an isolated Chromium/PostgreSQL test with 38,400 blocks in 75 watched
@@ -54,36 +60,50 @@ is reserved for older queued sections. A stationary browser regression
 reproduced sections disappearing before the fix and verified progress with
 overlapping updates afterward.
 
-## Plan for bounded loading and RAM
+## Viewport behavior to preserve
 
-1. **Keep detailed terrain around the view.** Request camera-centered sections
-   by visibility and distance, with a small preload margin. Keep a limited
-   cache for nearby and recently viewed sections so a small camera move
-   doesn't constantly reload them. Evict distant block and known-air data,
-   picking indexes, worker data, and mesh buffers when they leave the budget.
-   Do not use the whole-map index as an instruction to download every section.
-2. **Keep the context that rendering actually needs.** Load sections rather
-   than individual visible faces. Keep adjacent cells for face culling,
-   picking, and short-range block light. Skylight currently uses roofs from
-   all loaded heights; a bounded viewport needs compact column-roof data or
-   another explicit way to preserve that context. An unloaded cell stays
-   unknown; it is not air.
-3. **Load filter results on demand.** Fetch type counts and paginated
-   coordinates from the server for the current world, dimension, and account.
-   Query the latest visible observation per coordinate so overwritten and
-   private blocks are handled consistently. Keep the solid/faded behavior
-   inside nearby sections. For distant matches, load a result page or markers
-   until the user focuses an occurrence; then fetch the section and its local
-   context. A broad filter must not recreate a full-world RAM load.
-4. **Move whole-world operations off the resident render data.** Block lists,
-   map framing, route previews, and mining tools currently read `world.blocks`.
-   Give each operation the counts, bounds, or scoped terrain it needs before
-   making that array a bounded viewport cache. Nearby picking and block
-   editing must continue to work across live updates and eviction.
-5. **Prioritize and report the real load.** Send revisions promptly for a
-   new view, spend the request budget on nearby sections first, and
-   back off when the API is busy. Keep the controls usable while a
-   **Loading nearby terrain…** status reflects actual mesh progress.
+**Zooming out should show all mapped terrain in the selected world and
+dimension.** It should be the same 3D viewport, with the castle and surrounding
+terrain still recognizable, without having to visit each area or focus a
+turtle there first. Simpler distant textures are acceptable. Whether any
+geometry can be simplified without noticeably changing the view is still
+open. Initial terrain can arrive incrementally; once it has appeared, moving
+or zooming should not make an area disappear while its higher detail loads.
+
+## Directions to investigate for lower RAM
+
+1. **Separate whole-map rendering from full per-block data.** Compare storing
+   terrain in packed sections (for example, numeric block type and variant
+   IDs) with keeping compact, versioned section meshes for the whole view.
+   The browser can load the whole map in the background without retaining
+   every block's object, inspection properties, and picking indexes. Keep a
+   bounded cache for data or buffers that only help at close range. The
+   compact representation still grows with the map; measure its per-section
+   cost and the size of the high-detail cache separately.
+2. **Simplify distant textures separately.** This can reduce distant visual
+   noise and shading cost. It does not release per-cell records, and
+   sampling a simpler texture from the same resident atlas does not shrink
+   that atlas. Keep the terrain shape and colors recognizable while judging
+   these changes separately from RAM savings.
+3. **Keep filters and details independent of full-world object retention.**
+   Preserve the solid/faded view for block types across the mapped terrain.
+   Compare using compact material IDs already present in the map with fetching
+   scoped match data. Fetch counts, paginated coordinates and detailed block
+   properties separately if useful; querying a filter should not have to
+   reload all nearby and distant block records. Use the latest observation
+   visible to the account at each coordinate.
+4. **Check operations that use full block data today.** Block lists, map
+   framing, route previews, and mining tools read `world.blocks`. Give each
+   the counts, bounds, or scoped terrain it needs. Keep neighbors available
+   for face culling, picking, and lighting. Skylight currently needs roof
+   data from every loaded height; preserve that context if full cell records
+   are released. A cell absent from detailed data is unknown unless it has
+   been observed as air.
+5. **Prioritize visible terrain without making visibility a loading gate.**
+   Handle new nearby revision watches promptly and give them priority for
+   regular updates. Keep loading compact distant terrain in the background,
+   with controls usable and a status that reflects when terrain is actually
+   ready to draw.
 
 ### Stonehill Castle baseline to capture
 
@@ -97,10 +117,11 @@ buffer bytes, and resident/rendered section and cell counts separately.
 Capture time to first mesh and time to settle after initial load, focusing
 a distant turtle, and switching worlds. Repeat with the same resource pack
 and block filter, with turtles idle and with multiple turtles uploading.
-In a long pan-and-return run, resident terrain and geometry should level off
-instead of growing with the total mapped area. Confirm that returning to
-an evicted area reloads it and that stationary live updates still reach
-the renderer.
+A zoom-out with a stationary camera should show the full explored area once
+background loading has settled. In a long pan-and-return run, high-detail data
+should level off instead of growing with every area visited. Measure how the
+whole-map representation grows as observations accumulate. Verify that
+stationary live updates, filter results, and inspection still work.
 
 ## Live map responsiveness
 
