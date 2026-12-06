@@ -1,10 +1,10 @@
 import type { BlockData } from '../components/BlockData'
-import { blockIndex, chunkBlocks } from './blockStore.ts'
+import { blockIndex, chunkBlocks, observedNeighbor } from './blockStore.ts'
 import type { BlockIndex } from './blockStore.ts'
 import { crossPlant, cropAge, plantTextureNames } from './terrainPlants.ts'
 import type { CrossPlant } from './terrainPlants.ts'
 import { forEachBlockShapeFace, terrainBlockBoxes } from './terrainBlockShapes.ts'
-import { attachmentDisplayBlock } from './terrainAttachments.ts'
+import { attachmentDisplayBlock, isOrientationAttachment } from './terrainAttachments.ts'
 
 export const TERRAIN_CHUNK_SIZE = 16
 const size = TERRAIN_CHUNK_SIZE
@@ -57,21 +57,23 @@ export function terrainBlocksSkylight(name: string): boolean {
 }
 
 const renderIndexes = new WeakMap<Map<string, TerrainChunk>, BlockIndex>()
+const neighborOffsets = [
+  [-1, 0, 0],
+  [1, 0, 0],
+  [0, -1, 0],
+  [0, 1, 0],
+  [0, 0, -1],
+  [0, 0, 1]
+]
 function neighborKeys(id: string): string[] {
   const [x, y, z] = id.split(',').map(Number)
-  return [
-    key(x - 1, y, z),
-    key(x + 1, y, z),
-    key(x, y - 1, z),
-    key(x, y + 1, z),
-    key(x, y, z - 1),
-    key(x, y, z + 1)
-  ]
+  return neighborOffsets.map(([dx, dy, dz]) => key(x + dx, y + dy, z + dz))
 }
 function describeChunk(
   id: string,
   blocks: BlockData[],
   lookup: (id: string) => BlockData[] | undefined,
+  index: BlockIndex,
   old?: TerrainChunk
 ): TerrainChunk {
   const neighbors: BlockData[][] = []
@@ -79,12 +81,29 @@ function describeChunk(
     const cells = lookup(other)
     if (cells) neighbors.push(cells)
   }
+  // Mesh jobs only need observed air next to potential attachments, not the
+  // full air data for every section in the request.
+  let air: Set<string> | undefined
+  if (index.air.size) {
+    for (const block of blocks) {
+      if (!isOrientationAttachment(block.name)) continue
+      for (const [dx, dy, dz] of neighborOffsets) {
+        const point = { x: block.x + dx, y: block.y + dy, z: block.z + dz }
+        if (observedNeighbor(index, point) === null) {
+          air ??= new Set()
+          air.add(key(point.x, point.y, point.z))
+        }
+      }
+    }
+  }
   return old &&
     old.blocks === blocks &&
     old.neighbors.length === neighbors.length &&
-    neighbors.every((cells, i) => cells === old.neighbors[i])
+    neighbors.every((cells, i) => cells === old.neighbors[i]) &&
+    (old.air?.size ?? 0) === (air?.size ?? 0) &&
+    (!air || [...air].every((cell) => old.air?.has(cell)))
     ? old
-    : { key: id, blocks, neighbors }
+    : { key: id, blocks, neighbors, air }
 }
 
 /** Live updates visit touched chunks and their neighbors, never regroup every world cell. */
@@ -109,7 +128,7 @@ export function terrainChunks(
     }
     for (const id of affected) {
       const cells = lookup(id)
-      if (cells) result.set(id, describeChunk(id, cells, lookup, previous.get(id)))
+      if (cells) result.set(id, describeChunk(id, cells, lookup, index, previous.get(id)))
       else result.delete(id)
     }
   } else {
@@ -121,7 +140,7 @@ export function terrainChunks(
     for (const [id, cells] of groups)
       result.set(
         id,
-        describeChunk(id, cells, (other) => groups.get(other), previous.get(id))
+        describeChunk(id, cells, (other) => groups.get(other), index, previous.get(id))
       )
   }
   renderIndexes.set(result, index)
@@ -162,11 +181,13 @@ export function meshTerrain(
   const displayBlocks = new Map<BlockData, BlockData>()
   for (const group of [chunk.blocks, ...chunk.neighbors])
     for (const block of group) occupied.set(key(block.x, block.y, block.z), block)
-  const neighborAt = (x: number, y: number, z: number): BlockData | null | undefined =>
-    occupied.get(key(x, y, z)) ?? (chunk.air?.has(key(x, y, z)) ? null : undefined)
+  const neighborAt = (x: number, y: number, z: number): BlockData | null | undefined => {
+    const cell = key(x, y, z)
+    return occupied.get(cell) ?? (chunk.air?.has(cell) ? null : undefined)
+  }
   for (const block of occupied.values()) {
     const display = attachmentDisplayBlock(block, neighborAt)
-    displayBlocks.set(block, display)
+    if (display !== block) displayBlocks.set(block, display)
     const boxes = terrainBlockBoxes(display)
     if (boxes) shapes.set(block, boxes)
   }

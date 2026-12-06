@@ -7,10 +7,11 @@ import type { TerrainAtlas } from './terrainAtlas'
 import type { SkylightRegion, SkylightSnapshot } from './terrainSkylight'
 import { effectiveBlockState } from './blockState'
 import type { BlockWithManualState } from './blockState'
+import { terrainPlantColor } from './terrainPlants'
 
 export type MeshAtlas = Pick<TerrainAtlas, 'tiles' | 'transparentTiles' | 'blendedTiles'>
 export interface MeshInput {
-  chunk: TerrainChunk & { air?: ReadonlySet<string> }
+  chunk: TerrainChunk
   atlas: MeshAtlas | null
   skylight?: SkylightRegion
 }
@@ -89,7 +90,7 @@ export function blockColor(name: string, color: Color): Color {
   if (!cached) {
     let hash = 0
     for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash)
-    cached = new Color(`hsl(${Math.abs(hash) % 360}, 70%, 60%)`)
+    cached = new Color(terrainPlantColor(name) ?? `hsl(${Math.abs(hash) % 360}, 70%, 60%)`)
     blockColors.set(name, cached)
   }
   return color.copy(cached)

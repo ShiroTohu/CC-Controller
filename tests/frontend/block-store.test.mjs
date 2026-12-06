@@ -4,6 +4,7 @@ import { BlockEdits, blockIndex, chunkBlocks, indexedBlock, materializeBlocks, o
 import { effectiveBlockState } from '../../frontend/src/renderer/src/lib/blockState.ts'
 import { worldBatchReducer, worldReducer, initialWorld } from '../../frontend/src/renderer/src/lib/worldState.ts'
 import { terrainChunks } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
+import { inferAttachmentState } from '../../frontend/src/renderer/src/lib/terrainAttachments.ts'
 const cell = (x,y=63,z=0,name='stone') => ({x,y,z,name,direction:null})
 
 test('one changed cell copies only its chunk, leaving prior snapshots immutable', () => {
@@ -90,6 +91,26 @@ test('manual block state is used for rendering without discarding observation pr
   assert.notEqual(observed.blocks, edited.blocks)
   assert.equal(observed.blocks[0].manual_state, undefined)
   assert.deepEqual(effectiveBlockState(observed.blocks[0]), effectiveBlockState(manual))
+})
+
+test('observed air across a chunk edge refreshes the one viable attachment orientation', () => {
+  const torch = cell(15, 63, 8, 'minecraft:wall_torch')
+  const support = cell(14, 63, 8, 'minecraft:stone')
+  const missing = cell(16, 63, 8, 'minecraft:air')
+  const original = [
+    torch, support, cell(15, 63, 7, 'minecraft:air'), cell(15, 63, 9, 'minecraft:air')
+  ]
+  const before = terrainChunks(original)
+  const edits = new BlockEdits(blockIndex(original))
+  edits.set(missing)
+  const index = edits.commit()
+  const after = terrainChunks(materializeBlocks(index), before)
+  assert.notEqual(after.get('0,3,0'), before.get('0,3,0'))
+  assert.equal(before.get('0,3,0').air.has('16,63,8'), false)
+  assert.equal(after.get('0,3,0').air.has('16,63,8'), true)
+  assert.deepEqual(inferAttachmentState(torch, (x, y, z) => observedNeighbor(index, { x, y, z })), {
+    facing: 'east'
+  })
 })
 
 test('empty chunk removal/reinsertion matches individual reducer events', () => {
