@@ -35,7 +35,10 @@ import { MoveToFolderMenu } from './MoveToFolderMenu'
 import { TurtleUpdateButton } from './TurtleUpdateButton'
 import { WorldSettings } from './WorldSettings'
 import { BlockTypeFilter } from './BlockTypeFilter'
-import type { BlockData } from './BlockData'
+import type { BlockData, BlockState } from './BlockData'
+import { BlockPropertyEditor } from './BlockPropertyEditor'
+import { blockCoordinates } from './blockEditorProperties'
+import type { EditableBlockData } from './blockEditorProperties'
 
 const noBlocks: BlockData[] = []
 
@@ -181,6 +184,13 @@ export function DeviceExplorer({
   blocks = noBlocks,
   selectedBlockTypes,
   onBlockTypesChange,
+  selectedBlock,
+  blockDetailsRequest,
+  onSelectBlock,
+  onCloseBlock,
+  onFocusBlock,
+  inferredBlockState,
+  onBlockUpdated,
   miningOpen = false,
   mining,
   miningIcon = false,
@@ -210,6 +220,13 @@ export function DeviceExplorer({
   blocks?: BlockData[]
   selectedBlockTypes?: string[]
   onBlockTypesChange?: (names: string[]) => void
+  selectedBlock?: BlockData | null
+  blockDetailsRequest?: number
+  onSelectBlock?: (block: BlockData) => void
+  onCloseBlock?: () => void
+  onFocusBlock?: (block: BlockData) => void
+  inferredBlockState?: BlockState
+  onBlockUpdated?: (block: EditableBlockData) => void
   miningOpen?: boolean
   mining?: MiningExplorerSelection
   miningIcon?: boolean
@@ -236,6 +253,10 @@ export function DeviceExplorer({
     'device'
   )
   const [localBlockTypes, setLocalBlockTypes] = useState<string[]>([])
+  const blockSelectionKey = selectedBlock ? blockCoordinates(selectedBlock) : ''
+  useEffect(() => {
+    setDetailsView(blockSelectionKey ? 'filter' : 'device')
+  }, [blockSelectionKey, blockDetailsRequest])
   const [localBackgroundColor, setLocalBackgroundColor] = useState<string | null>(null)
   const explorer = useRef<HTMLElement>(null)
   const showDetails = (view: typeof detailsView): void => {
@@ -503,8 +524,23 @@ export function DeviceExplorer({
               status={status}
               selectedId={selectedId}
               selectedIds={selectedIds}
-              onSelectionChange={onSelectionChange}
-              onSelect={onSelect}
+              onSelectionChange={
+                onSelectionChange &&
+                ((ids) => {
+                  if (selectedBlock) {
+                    onCloseBlock?.()
+                    showDetails('device')
+                  }
+                  onSelectionChange(ids)
+                })
+              }
+              onSelect={(id) => {
+                if (selectedBlock) {
+                  onCloseBlock?.()
+                  showDetails('device')
+                }
+                onSelect(id)
+              }}
               onFocus={onFocus}
               onDeleteComputer={askDeleteTurtle}
               canDeleteComputer={canDeleteTurtle}
@@ -549,11 +585,35 @@ export function DeviceExplorer({
         }
         diagnostics={
           miningOpen ? null : detailsView === 'filter' ? (
-            <BlockTypeFilter
-              blocks={blocks}
-              selected={selectedBlockTypes ?? localBlockTypes}
-              onChange={onBlockTypesChange ?? setLocalBlockTypes}
-            />
+            <>
+              {selectedBlock && onCloseBlock && (
+                <BlockPropertyEditor
+                  key={`${ownerId}:${worldId}:${dimension}:${blockCoordinates(selectedBlock)}`}
+                  block={selectedBlock}
+                  worldId={worldId}
+                  dimension={dimension}
+                  live={status === 'live'}
+                  inferredState={inferredBlockState}
+                  onUpdated={onBlockUpdated}
+                  onClose={onCloseBlock}
+                  onFocus={onFocusBlock}
+                />
+              )}
+              <BlockTypeFilter
+                key={`${ownerId}:${worldId}:${dimension}`}
+                blocks={blocks}
+                selected={selectedBlockTypes ?? localBlockTypes}
+                onChange={onBlockTypesChange ?? setLocalBlockTypes}
+                selectedBlock={selectedBlock}
+                onSelectBlock={
+                  onSelectBlock &&
+                  ((block) => {
+                    showDetails('filter')
+                    onSelectBlock(block)
+                  })
+                }
+              />
+            </>
           ) : detailsView === 'world' ? (
             <WorldSettings
               key={worldId}
