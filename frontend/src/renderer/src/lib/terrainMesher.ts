@@ -2,6 +2,7 @@ import type { BlockData } from '../components/BlockData'
 import TerrainWorker from './terrainMesh.worker?worker'
 import { buildTerrainMesh } from './terrainMeshData'
 import type { MeshInput, MeshRequest, PackedBlocks, TerrainMeshData } from './terrainMeshData'
+import { effectiveBlockState } from './blockState'
 
 interface Job {
   input: MeshInput
@@ -140,7 +141,9 @@ export class TerrainMesher {
       const data = new Int32Array(blocks.length * 4)
       const styles: PackedBlocks[2] = []
       const styleIds = new Map<string, number>()
-      blocks.forEach(({ x, y, z, name, direction, state }, i) => {
+      blocks.forEach((block, i) => {
+        const { x, y, z, name, direction } = block
+        const state = effectiveBlockState(block)
         const properties = state ? JSON.stringify(Object.entries(state).sort()) : ''
         const key = `${name}\0${direction ?? ''}\0${properties}`
         let style = styleIds.get(key)
@@ -162,7 +165,8 @@ export class TerrainMesher {
     const entry = {
       key: chunk.key,
       blocks: idFor(chunk.blocks),
-      neighbors: chunk.neighbors.map(idFor)
+      neighbors: chunk.neighbors.map(idFor),
+      air: chunk.air
     }
     const lighting = skylight?.snapshot(idFor)
     const removed: number[] = []

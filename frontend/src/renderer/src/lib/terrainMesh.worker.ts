@@ -15,9 +15,9 @@ self.addEventListener('message', ({ data }: MessageEvent<MeshRequest>) => {
   for (const id of data.removed) groups.delete(id)
   for (const [id, blocks, styles] of data.added) groups.set(id, unpackBlocks(blocks, styles))
   if (data.atlas !== undefined) atlas = data.atlas
-  const { key, blocks, neighbors } = data.chunk
+  const { key, blocks, neighbors, air } = data.chunk
   const result = buildTerrainMesh({
-    chunk: { key, blocks: blocksFor(blocks), neighbors: neighbors.map(blocksFor) },
+    chunk: { key, blocks: blocksFor(blocks), neighbors: neighbors.map(blocksFor), air },
     atlas,
     skylight: data.skylight && SkylightRegion.fromSnapshot(data.skylight, blocksFor)
   })

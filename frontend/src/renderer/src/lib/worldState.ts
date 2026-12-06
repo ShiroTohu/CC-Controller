@@ -96,7 +96,7 @@ export function worldBatchReducer(state: WorldState, events: WorldEvent[]): Worl
       case 'snapshot':
         next = {
           ...event.data,
-          blocks: event.data.blocks.filter((block) => !isAirBlock(block)),
+          blocks: materializeBlocks(blockIndex(event.data.blocks)),
           logs: event.data.logs.slice(-LOG_LIMIT),
           ready: true
         }
@@ -106,15 +106,13 @@ export function worldBatchReducer(state: WorldState, events: WorldEvent[]): Worl
         const computer = event.data
         computers ||= new Map(next.computers.map((row) => [row.id, row]))
         computers.set(computer.id, computer)
-        if (findBlock(computer)) editBlocks().delete(computer)
+        editBlocks().delete(computer)
         break
       }
       case 'block': {
         const block = event.data
         const previous = findBlock(block)
-        if (isAirBlock(block)) {
-          if (previous) editBlocks().delete(block)
-        } else if (!previous || !sameBlockAppearance(previous, block)) {
+        if (isAirBlock(block) || !previous || !sameBlockAppearance(previous, block)) {
           editBlocks().set(block)
         }
         break
@@ -127,8 +125,10 @@ export function worldBatchReducer(state: WorldState, events: WorldEvent[]): Worl
         break
     }
   }
-  if (!blocks && !computers && !logs) return next
-  const blockArray = blocks ? materializeBlocks(blocks.commit()) : next.blocks
+  const index = blocks?.commit()
+  const blockArray =
+    index && index !== blockIndex(next.blocks) ? materializeBlocks(index) : next.blocks
+  if (blockArray === next.blocks && !computers && !logs) return next
   return {
     ...next,
     blocks: blockArray,

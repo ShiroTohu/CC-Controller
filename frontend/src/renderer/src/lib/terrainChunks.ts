@@ -14,6 +14,7 @@ interface VersionedSection extends Section {
 
 interface TerrainChunk extends VersionedSection {
   blocks: BlockData[]
+  air?: number[]
 }
 
 export const sectionAt = (position: Section): Section => ({
@@ -141,7 +142,7 @@ export function terrainChunks(
         const key = sectionKey(chunk)
         if (revisions.get(key) === chunk.revision) continue
         revisions.set(key, chunk.revision)
-        edits.replaceChunk(key, chunk.blocks)
+        edits.replaceChunk(key, chunk.blocks, chunk.air)
       }
       publishEdits(edits)
     } catch (error) {

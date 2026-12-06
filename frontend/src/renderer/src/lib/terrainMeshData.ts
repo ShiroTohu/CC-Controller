@@ -5,25 +5,45 @@ import type { TerrainChunk } from './terrainMeshing'
 import { terrainFaceTile } from './terrainAtlas'
 import type { TerrainAtlas } from './terrainAtlas'
 import type { SkylightRegion, SkylightSnapshot } from './terrainSkylight'
+import { effectiveBlockState } from './blockState'
+import type { BlockWithManualState } from './blockState'
 
 export type MeshAtlas = Pick<TerrainAtlas, 'tiles' | 'transparentTiles' | 'blendedTiles'>
 export interface MeshInput {
-  chunk: TerrainChunk
+  chunk: TerrainChunk & { air?: ReadonlySet<string> }
   atlas: MeshAtlas | null
   skylight?: SkylightRegion
 }
 
 export type PackedBlocks = [number, Int32Array, [string, string | null, BlockState?][]]
 export interface MeshRequest {
-  chunk: { key: string; blocks: number; neighbors: number[] }
+  chunk: { key: string; blocks: number; neighbors: number[]; air?: ReadonlySet<string> }
   added: PackedBlocks[]
   removed: number[]
   atlas?: MeshAtlas | null
   skylight?: SkylightSnapshot
 }
 
+const renderedGroups = new WeakMap<BlockData[], BlockData[]>()
+function renderedBlocks(blocks: BlockWithManualState[]): BlockData[] {
+  const cached = renderedGroups.get(blocks)
+  if (cached) return cached
+  const rendered = blocks.some((block) => block.manual_state)
+    ? blocks.map((block) =>
+        block.manual_state ? { ...block, state: effectiveBlockState(block) } : block
+      )
+    : blocks
+  renderedGroups.set(blocks, rendered)
+  return rendered
+}
+
 export function buildTerrainMesh({ chunk, atlas, skylight }: MeshInput) {
-  const { materials, opacities, skylightLevels, ...mesh } = meshTerrain(chunk, {
+  const rendered = {
+    ...chunk,
+    blocks: renderedBlocks(chunk.blocks),
+    neighbors: chunk.neighbors.map(renderedBlocks)
+  }
+  const { materials, opacities, skylightLevels, ...mesh } = meshTerrain(rendered, {
     tileForFace: atlas
       ? (block, axis, sign) => terrainFaceTile(atlas, block, axis, sign)
       : undefined,

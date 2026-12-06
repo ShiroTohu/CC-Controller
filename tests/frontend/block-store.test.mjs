@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { BlockEdits, blockIndex, chunkBlocks, indexedBlock, materializeBlocks } from '../../frontend/src/renderer/src/lib/blockStore.ts'
+import { BlockEdits, blockIndex, chunkBlocks, indexedBlock, materializeBlocks, observedNeighbor } from '../../frontend/src/renderer/src/lib/blockStore.ts'
+import { effectiveBlockState } from '../../frontend/src/renderer/src/lib/blockState.ts'
 import { worldBatchReducer, worldReducer, initialWorld } from '../../frontend/src/renderer/src/lib/worldState.ts'
 import { terrainChunks } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
 const cell = (x,y=63,z=0,name='stone') => ({x,y,z,name,direction:null})
@@ -50,6 +51,45 @@ test('versioned section replacement preserves unrelated cells and drops omitted 
   const remove = new BlockEdits(after)
   remove.replaceChunk('-1,3,0', [])
   assert.deepEqual(materializeBlocks(remove.commit()), [original[2]])
+})
+
+test('section air observations resolve unknown neighbors without adding rendered blocks', () => {
+  const support = cell(-17)
+  const index = blockIndex([support])
+  const point = cell(-16)
+  assert.equal(observedNeighbor(index, point), undefined)
+  const edits = new BlockEdits(index)
+  // y=63 is level 15 inside its section; x=-16 is local 0.
+  edits.replaceChunk('-1,3,0', [], [15 << 4])
+  const observed = edits.commit()
+  assert.equal(observedNeighbor(observed, point), null)
+  assert.equal(indexedBlock(observed, point), undefined)
+  assert.equal(observedNeighbor(index, point), undefined)
+  assert.deepEqual([...observed.changed], ['-1,3,0'])
+  assert.deepEqual(materializeBlocks(observed), [support])
+
+  const placed = new BlockEdits(observed)
+  placed.set(point)
+  assert.equal(observedNeighbor(placed.commit(), point), point)
+  const forgotten = new BlockEdits(observed)
+  forgotten.replaceChunk('-1,3,0', [])
+  assert.equal(observedNeighbor(forgotten.commit(), point), undefined)
+})
+
+test('manual block state is used for rendering without discarding observation provenance', () => {
+  const slab = { ...cell(1, 63, 0, 'minecraft:oak_slab'), state: { type: 'bottom', waterlogged: false } }
+  const manual = { ...slab, manual_state: { type: 'top' } }
+  const start = { ...initialWorld, blocks: [slab] }
+  const edited = worldReducer(start, { message: 'block', data: manual })
+  assert.notEqual(edited.blocks, start.blocks)
+  assert.deepEqual(effectiveBlockState(edited.blocks[0]), { type: 'top', waterlogged: false })
+  assert.equal(edited.blocks[0].state, slab.state)
+
+  const confirmed = { ...slab, state: { ...slab.state, type: 'top' } }
+  const observed = worldReducer(edited, { message: 'block', data: confirmed })
+  assert.notEqual(observed.blocks, edited.blocks)
+  assert.equal(observed.blocks[0].manual_state, undefined)
+  assert.deepEqual(effectiveBlockState(observed.blocks[0]), effectiveBlockState(manual))
 })
 
 test('empty chunk removal/reinsertion matches individual reducer events', () => {
