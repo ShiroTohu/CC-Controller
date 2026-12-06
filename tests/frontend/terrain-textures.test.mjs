@@ -24,6 +24,15 @@ const faces = (pack, name, state) =>
     [-1, 1].map((sign) => terrainFaceTile(pack, block(name, state), axis, sign))
   )
 
+test('dirt paths use dirt on the underside and decorated pots resolve the entity tiles', () => {
+  const pack = atlas('dirt', 'dirt_path_side', 'dirt_path_top',
+    'entity/decorated_pot/decorated_pot_side', 'entity/decorated_pot/decorated_pot_base')
+  assert.deepEqual(faces(pack, 'dirt_path'), [2, 2, 1, 3, 2, 2])
+  assert.deepEqual(faces(pack, 'grass_path'), [2, 2, 1, 3, 2, 2])
+  assert.equal(canonicalTerrainTexture('minecraft:grass_path_side'), 'minecraft:dirt_path_side')
+  assert.deepEqual(faces(pack, 'decorated_pot'), [4, 4, 5, 5, 4, 4])
+})
+
 test('carpets, signs and filled cauldrons use their vanilla block materials', () => {
   const pack = atlas('red_wool', 'moss_block', 'pale_moss_carpet', 'oak_planks',
     'cauldron_side', 'cauldron_bottom', 'cauldron_top')

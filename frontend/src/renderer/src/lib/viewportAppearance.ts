@@ -17,6 +17,7 @@ export const defaultLightingEffects = {
   sunMoonLighting: true,
   skyFill: true,
   caveShading: true,
+  blockLight: true,
   softShadows: false,
   atmosphericHaze: true,
   horizonGlow: true,

@@ -6,6 +6,7 @@ import { SkyColorPicker } from './SkyColorPicker'
 
 const phaseLabels = { dawn: 'Dawn', day: 'Day', dusk: 'Dusk', night: 'Night' }
 const terrainEffects = [
+  ['blockLight', 'Block light'],
   ['sunMoonLighting', 'Sun and moon lighting'],
   ['skyFill', 'Sky fill'],
   ['caveShading', 'Cave shading'],
@@ -79,7 +80,10 @@ export function WorldLightingSettings(): React.JSX.Element | null {
       )}
       <p>Personal to this world. Live lighting uses noon when the clock is unavailable.</p>
       <h3>Terrain lighting</h3>
-      <p>Applies in Time-of-day lighting and Skybox. Soft shadows cover nearby terrain.</p>
+      <p>
+        Block light works in all viewport modes. The other controls apply in Time-of-day lighting
+        and Skybox.
+      </p>
       {terrainEffects.map(effectToggle)}
       <h3>Skybox effects</h3>
       {skyEffects.map(effectToggle)}

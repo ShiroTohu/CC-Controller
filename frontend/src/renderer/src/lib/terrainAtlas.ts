@@ -122,7 +122,12 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
         )
         if (!image) continue
         try {
-          const opacity = drawTile(image, tile, name)
+          // Use the clay panel on the pot entity sheet for its cap and neck.
+          const scale = image.width / 32
+          const opacity =
+            name === 'minecraft:entity/decorated_pot/decorated_pot_base'
+              ? drawTile(image, tile, name, 0, 13 * scale, 14 * scale, 14 * scale)
+              : drawTile(image, tile, name)
           if (opacity.transparent) transparentTiles.add(tile)
           if (opacity.blended) blendedTiles.add(tile)
         } finally {
@@ -191,7 +196,8 @@ export function configureTerrainMaterial(
   material: MeshStandardMaterial | MeshDepthMaterial,
   atlas: TerrainAtlas | null,
   fluidFrames: Vector4[],
-  caveShading = false
+  caveShading = false,
+  blockLighting = false
 ): void {
   const depth = material instanceof MeshDepthMaterial
   if (!depth && atlas) {
@@ -201,7 +207,7 @@ export function configureTerrainMaterial(
   const animationCount = fluidFrames.length
   const textureChunk = depth ? '#include <map_fragment>' : '#include <color_fragment>'
   material.customProgramCacheKey = () =>
-    `terrain-${depth}-${Boolean(atlas)}-${animationCount}-${caveShading}`
+    `terrain-${depth}-${Boolean(atlas)}-${animationCount}-${caveShading}-${blockLighting}`
   material.onBeforeCompile = (shader) => {
     if (depth) {
       shader.vertexShader = shader.vertexShader
@@ -252,6 +258,22 @@ export function configureTerrainMaterial(
              vSkylight
            );
            reflectedLight.indirectSpecular *= vSkylight;`
+        )
+    }
+    if (!depth && blockLighting) {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nattribute float blockLight;\nvarying float vBlockLight;'
+        )
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBlockLight = blockLight;')
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vBlockLight;')
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+           totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.82, 0.61)
+             * (vBlockLight * vBlockLight * 1.15);`
         )
     }
     if (!atlas) return

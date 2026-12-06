@@ -54,6 +54,7 @@ try {
       {x:0,y:63,z:0,name:'minecraft:stone'},
       {x:55,y:113,z:50,name:'minecraft:water'},
       {x:51,y:109,z:46,name:'minecraft:oak_slab',state:{type:'bottom',waterlogged:false}},
+      {x:51,y:109,z:44,name:'minecraft:torch'},
     ];
     localStorage.removeItem('cc-controller.viewport-appearance.v1:' + location.origin + ':1:1');
     window.accountFixture.profile={uuid:'0123456789abcdef0123456789abcdef',username:'EarlySkin',has_skin:true,show_hat:true,skin_version:'loading-order',updated_at:null};
@@ -104,6 +105,15 @@ try {
   await evaluate(`${underwaterToggle}.click()`)
   await wait(tintedViewport)
 
+  const blockLightToggle = `[...document.querySelectorAll('.world-lighting-checkbox')].find(label =>
+    label.textContent.trim() === 'Block light')?.querySelector('input')`
+  await wait(`${blockLightToggle}?.checked`)
+  await evaluate(`${blockLightToggle}.click()`)
+  const savedBlockLight = `JSON.parse(localStorage.getItem('cc-controller.viewport-appearance.v1:' + location.origin + ':1:1')).lightingEffects.blockLight`
+  assert.equal(await evaluate(savedBlockLight), false, 'World settings remember disabled block light')
+  await evaluate(`${blockLightToggle}.click()`)
+  assert.equal(await evaluate(savedBlockLight), true, 'Block light can be re-enabled')
+
   await evaluate(`document.querySelector('button[aria-label="World settings"]').click()`)
   const center = await evaluate(`(() => {
     const r = document.querySelector('.viewport-scene canvas').getBoundingClientRect();
@@ -123,7 +133,7 @@ try {
   await wait(`document.querySelector('.signed-out-workspace')`)
   assert.equal(await evaluate(`!!document.querySelector('[data-device-id="501"]') || !!document.querySelector('[data-minecraft-profile-trigger]')`), false, 'Logout clears early device/profile state')
   assert.deepEqual(errors, [])
-  console.log('Sign-in loading, underwater tint and inspected block state passed')
+  console.log('Sign-in loading, underwater tint, block-light toggle and inspected block state passed')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

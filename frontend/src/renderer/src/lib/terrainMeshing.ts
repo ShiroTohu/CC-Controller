@@ -5,14 +5,17 @@ import { crossPlant, cropAge, plantTextureNames } from './terrainPlants.ts'
 import type { CrossPlant } from './terrainPlants.ts'
 import {
   forEachBlockShapeFace,
+  isDecoratedPot,
+  isDirtPath,
+  isIronBars,
   isTerrainLantern,
   isTerrainTorch,
   terrainBlockBoxes,
   terrainSignAngle
 } from './terrainBlockShapes.ts'
 import { attachmentDisplayBlock, isOrientationAttachment } from './terrainAttachments.ts'
-import { blockStateFlag } from './blockState.ts'
-import { chestTextureUV, terrainChest } from './terrainChests.ts'
+import { blockForRendering, blockStateFlag } from './blockState.ts'
+import { chestTextureUV, isTerrainChest, terrainChest } from './terrainChests.ts'
 
 export const TERRAIN_CHUNK_SIZE = 16
 const size = TERRAIN_CHUNK_SIZE
@@ -56,12 +59,13 @@ export function terrainCastsShadow(name: string, opacity: number): boolean {
   return opacity === 1 && (fallbackOpacity(name) === 1 || isFoliage(name))
 }
 
-export function terrainBlocksSkylight(name: string): boolean {
+export function terrainBlocksSkylight(block: BlockData): boolean {
+  const { name } = block
   return (
     fallbackOpacity(terrainMaterialName(name)) === 1 &&
     !crossPlant(name) &&
-    !isTerrainTorch(name) &&
-    !isTerrainLantern(name)
+    !isTerrainChest(name) &&
+    !terrainBlockBoxes(blockForRendering(block))
   )
 }
 
@@ -164,6 +168,7 @@ export interface TerrainGeometry {
   materials: string[]
   opacities: number[]
   skylightLevels: number[]
+  blockLightLevels: number[]
   blockUV: Float32Array
   blockTile: Float32Array
 }
@@ -177,6 +182,7 @@ export function meshTerrain(
     transparentTiles?: ReadonlySet<number>
     blendedTiles?: ReadonlySet<number>
     skylightAt?: (x: number, y: number, z: number) => number
+    blockLightAt?: (x: number, y: number, z: number) => number
   }
 ): TerrainGeometry {
   const tileForFace = options?.tileForFace
@@ -185,6 +191,9 @@ export function meshTerrain(
   const transparentTiles = options?.transparentTiles
   const blendedTiles = options?.blendedTiles
   const skylightAt = options?.skylightAt
+  const blockLightAt = options?.blockLightAt
+  const faceBlockLight = (block: BlockData, [x, y, z]: number[]): number | undefined =>
+    blockLightAt && Math.max(blockLightAt(block.x, block.y, block.z), blockLightAt(x, y, z))
   const occupied = new Map<string, BlockData>()
   const shapes = new Map<BlockData, NonNullable<ReturnType<typeof terrainBlockBoxes>>>()
   const chests = new Map<BlockData, NonNullable<ReturnType<typeof terrainChest>>>()
@@ -218,6 +227,7 @@ export function meshTerrain(
       cells: (string | undefined)[]
       tiles?: Uint16Array
       skylight?: Uint8Array
+      blockLight?: Uint8Array
     }
   >()
   const plants: { block: BlockData; model: CrossPlant }[] = []
@@ -261,7 +271,8 @@ export function meshTerrain(
             layer,
             cells: new Array(size * size),
             tiles: textured ? new Uint16Array(size * size) : undefined,
-            skylight: skylightAt && new Uint8Array(size * size)
+            skylight: skylightAt && new Uint8Array(size * size),
+            blockLight: blockLightAt && new Uint8Array(size * size)
           }
           planes.set(id, plane)
         }
@@ -273,6 +284,7 @@ export function meshTerrain(
         if (plane.skylight && skylightAt) {
           plane.skylight[index] = skylightAt(neighbor[0], neighbor[1], neighbor[2])
         }
+        if (plane.blockLight) plane.blockLight[index] = faceBlockLight(block, neighbor) ?? 0
       }
   }
   const positions: number[] = [],
@@ -283,7 +295,8 @@ export function meshTerrain(
     opacities: number[] = [],
     blockUV: number[] = [],
     blockTile: number[] = [],
-    skylightLevels: number[] = []
+    skylightLevels: number[] = [],
+    blockLightLevels: number[] = []
   const quad = (
     anchor: number[],
     axis: number,
@@ -293,7 +306,8 @@ export function meshTerrain(
     material: string,
     tile: number | undefined,
     light: number | undefined,
-    partial = false
+    partial = false,
+    emission?: number
   ): void => {
     const u = (axis + 1) % 3
     const v = (axis + 2) % 3
@@ -340,8 +354,9 @@ export function meshTerrain(
     materials.push(material)
     opacities.push(opacity)
     if (light !== undefined) skylightLevels.push(light)
+    if (emission !== undefined) blockLightLevels.push(emission)
   }
-  for (const { axis, sign, layer, cells, tiles, skylight } of planes.values()) {
+  for (const { axis, sign, layer, cells, tiles, skylight, blockLight } of planes.values()) {
     for (let y = 0; y < size; y++)
       for (let x = 0; x < size; x++) {
         const name = cells[y * size + x]
@@ -349,8 +364,12 @@ export function meshTerrain(
         const index = y * size + x
         const tile = tiles?.[index]
         const light = skylight?.[index]
+        const emission = blockLight?.[index]
         const matches = (index: number): boolean =>
-          cells[index] === name && tiles?.[index] === tile && skylight?.[index] === light
+          cells[index] === name &&
+          tiles?.[index] === tile &&
+          skylight?.[index] === light &&
+          blockLight?.[index] === emission
         let width = 1,
           height = 1
         while (x + width < size && matches(y * size + x + width)) width++
@@ -369,7 +388,9 @@ export function meshTerrain(
           [x - 0.5, y - 0.5, x + width - 0.5, y + height - 0.5],
           name,
           tile,
-          light
+          light,
+          false,
+          emission
         )
       }
   }
@@ -395,13 +416,27 @@ export function meshTerrain(
       const skin = halfSkin || tileForTexture?.(chest.skin)
       const anchor = [block.x, block.y, block.z]
       const light = skylightAt?.(block.x, block.y + 1, block.z)
+      const seam = chest.half === '_left' ? -1 : chest.half === '_right' ? 1 : 0
+      const partner = neighborAt(
+        block.x + Math.round(Math.cos(chest.angle) * seam),
+        block.y,
+        block.z + Math.round(Math.sin(chest.angle) * seam)
+      )
+      const joinedWith = seam && partner && chests.get(partner)
+      const joined =
+        joinedWith &&
+        joinedWith.skin === chest.skin &&
+        joinedWith.angle === chest.angle &&
+        joinedWith.half &&
+        joinedWith.half !== chest.half
       for (const part of chest.parts) {
         forEachBlockShapeFace([part.bounds], (axis, sign, plane, left, bottom, right, top) => {
           // The lid and body meet without gaps. The latch's rear touches the chest.
           if (
             (part.kind === 'body' && axis === 1 && sign > 0) ||
             (part.kind === 'lid' && axis === 1 && sign < 0) ||
-            (part.kind === 'latch' && axis === 2 && sign < 0)
+            (part.kind === 'latch' && axis === 2 && sign < 0) ||
+            (joined && axis === 0 && sign === seam)
           )
             return
           const start = positions.length
@@ -414,7 +449,8 @@ export function meshTerrain(
             block.name,
             textured ? skin || tileForFace?.(block, axis, sign) || 0 : undefined,
             light,
-            true
+            true,
+            blockLightAt?.(block.x, block.y, block.z)
           )
           if (skin) {
             const uvStart = blockUV.length - 8
@@ -452,16 +488,22 @@ export function meshTerrain(
         : 'redstone_torch'
       : block.name.includes('soul')
         ? 'soul_torch'
-        : 'torch'
+        : block.name.includes('copper')
+          ? 'copper_torch'
+          : 'torch'
     const torchTile = torch ? tileForTexture?.(`minecraft:${torchTexture}`) : undefined
     const anchor = [block.x, block.y, block.z]
     const material = terrainMaterialName(block.name)
+    const path = isDirtPath(block.name)
+    const pot = isDecoratedPot(block.name)
+    const bars = isIronBars(block.name)
     forEachBlockShapeFace(boxes, (axis, sign, plane, left, bottom, right, top) => {
       const outside = !wallTorch && !signAngle && plane === (sign > 0 ? 16 : 0)
       const lightPoint = [...anchor]
       if (outside) {
         lightPoint[axis] += sign
         const adjacent = occupied.get(key(lightPoint[0], lightPoint[1], lightPoint[2]))
+        if (path && axis !== 1 && adjacent && isDirtPath(adjacent.name)) return
         if (adjacent && !partial(adjacent)) {
           const adjacentTile = tileForFace?.(adjacent, axis, -sign) ?? 0
           if (
@@ -476,7 +518,12 @@ export function meshTerrain(
         (axis === 1
           ? plane === 4 && sign > 0
           : plane === (sign > 0 ? 2 : 14) && (axis === 0 ? left : bottom) >= 4)
-      const modelTile = insideCauldron ? tileForTexture?.('minecraft:cauldron_inner') : torchTile
+      const potNeck = pot && axis !== 1 && (axis === 0 ? left : bottom) >= 16
+      const modelTile = potNeck
+        ? tileForTexture?.('minecraft:entity/decorated_pot/decorated_pot_base')
+        : insideCauldron
+          ? tileForTexture?.('minecraft:cauldron_inner')
+          : torchTile
       const start = positions.length
       quad(
         anchor,
@@ -487,8 +534,17 @@ export function meshTerrain(
         material,
         textured ? modelTile || tileForFace?.(display, axis, sign) || 0 : undefined,
         skylightAt?.(lightPoint[0], lightPoint[1], lightPoint[2]),
-        true
+        true,
+        faceBlockLight(block, lightPoint)
       )
+      if (bars && textured) {
+        // Gaps are already modeled. Sample the opaque center bar rather than
+        // cutting additional holes into the mesh with the planar sprite.
+        for (let uv = blockUV.length - 8; uv < blockUV.length; uv += 2) {
+          blockUV[uv] = (7.5 + blockUV[uv]) / 16
+          if (axis === 1) blockUV[uv + 1] = (7.5 + blockUV[uv + 1]) / 16
+        }
+      }
       if (signAngle) rotateQuadY(start, block.x, block.z, signAngle)
       if (torch) {
         if (textured && axis === 1) {
@@ -573,7 +629,8 @@ export function meshTerrain(
               0
           : undefined,
         skylightAt?.(block.x, block.y + 1, block.z),
-        true
+        true,
+        blockLightAt?.(block.x, block.y, block.z)
       )
     }
   }
@@ -593,6 +650,7 @@ export function meshTerrain(
     const height = tile ? 1 : model.crop ? (cropAge(block) + 2) / 10 : model.height
     const indices = blendedTiles?.has(tile) ? blendedIndices : opaqueIndices
     const light = skylightAt?.(x, y, z)
+    const emission = blockLightAt?.(x, y, z)
     // Vanilla crops have four parallel, inset planes instead of a single X.
     const planes = model.crop
       ? [
@@ -625,6 +683,7 @@ export function meshTerrain(
       materials.push(name)
       opacities.push(1)
       if (light !== undefined) skylightLevels.push(light)
+      if (emission !== undefined) blockLightLevels.push(emission)
     }
     // The sunflower's top sprite contains its stem/leaves. Its colored flower
     // head is a separate front/back sprite in vanilla and legacy packs.
@@ -648,6 +707,7 @@ export function meshTerrain(
         materials.push(name)
         opacities.push(1)
         if (light !== undefined) skylightLevels.push(light)
+        if (emission !== undefined) blockLightLevels.push(emission)
       }
     }
   }
@@ -662,6 +722,7 @@ export function meshTerrain(
     materials,
     opacities,
     skylightLevels,
+    blockLightLevels,
     blockUV: new Float32Array(blockUV),
     blockTile: new Float32Array(blockTile)
   }

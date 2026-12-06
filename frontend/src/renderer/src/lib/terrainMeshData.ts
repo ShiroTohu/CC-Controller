@@ -5,6 +5,7 @@ import type { TerrainChunk } from './terrainMeshing'
 import { terrainFaceTile } from './terrainAtlas'
 import type { TerrainAtlas } from './terrainAtlas'
 import type { SkylightRegion, SkylightSnapshot } from './terrainSkylight'
+import type { BlockLightRegion, BlockLightSnapshot } from './terrainBlockLight'
 import { blockForRendering } from './blockState'
 import { terrainPlantColor } from './terrainPlants'
 
@@ -13,6 +14,7 @@ export interface MeshInput {
   chunk: TerrainChunk
   atlas: MeshAtlas | null
   skylight?: SkylightRegion
+  blockLight?: BlockLightRegion
 }
 
 export type PackedBlocks = [number, Int32Array, [string, string | null, BlockState?][]]
@@ -22,6 +24,7 @@ export interface MeshRequest {
   removed: number[]
   atlas?: MeshAtlas | null
   skylight?: SkylightSnapshot
+  blockLight?: BlockLightSnapshot
 }
 
 const renderedGroups = new WeakMap<BlockData[], BlockData[]>()
@@ -35,25 +38,30 @@ function renderedBlocks(blocks: BlockData[]): BlockData[] {
   return rendered
 }
 
-export function buildTerrainMesh({ chunk, atlas, skylight }: MeshInput) {
+export function buildTerrainMesh({ chunk, atlas, skylight, blockLight }: MeshInput) {
   const rendered = {
     ...chunk,
     blocks: renderedBlocks(chunk.blocks),
     neighbors: chunk.neighbors.map(renderedBlocks)
   }
-  const { materials, opacities, skylightLevels, ...mesh } = meshTerrain(rendered, {
-    tileForFace: atlas
-      ? (block, axis, sign) => terrainFaceTile(atlas, block, axis, sign)
-      : undefined,
-    tileForTexture: atlas ? (name) => atlas.tiles.get(name) : undefined,
-    transparentTiles: atlas?.transparentTiles,
-    blendedTiles: atlas?.blendedTiles,
-    skylightAt: skylight?.sampler()
-  })
+  const { materials, opacities, skylightLevels, blockLightLevels, ...mesh } = meshTerrain(
+    rendered,
+    {
+      tileForFace: atlas
+        ? (block, axis, sign) => terrainFaceTile(atlas, block, axis, sign)
+        : undefined,
+      tileForTexture: atlas ? (name) => atlas.tiles.get(name) : undefined,
+      transparentTiles: atlas?.transparentTiles,
+      blendedTiles: atlas?.blendedTiles,
+      skylightAt: skylight?.sampler(),
+      blockLightAt: blockLight?.sampler()
+    }
+  )
   const vertices = mesh.positions.length / 3
   const colors = new Float32Array(vertices * 4)
   const shadowCasters = new Uint8Array(vertices)
   const light = skylight && new Uint8Array(vertices)
+  const emittedLight = blockLight && new Uint8Array(vertices)
   const color = new Color()
   materials.forEach((name, quad) => {
     blockColor(name, color)
@@ -63,6 +71,7 @@ export function buildTerrainMesh({ chunk, atlas, skylight }: MeshInput) {
       colors[vertex * 4 + 3] = opacities[quad]
       shadowCasters[vertex] = Number(castsShadow)
       if (light) light[vertex] = skylightLevels[quad]
+      if (emittedLight) emittedLight[vertex] = blockLightLevels[quad]
     }
   })
   const bounds = new Box3().setFromBufferAttribute(new BufferAttribute(mesh.positions, 3))
@@ -72,6 +81,7 @@ export function buildTerrainMesh({ chunk, atlas, skylight }: MeshInput) {
     colors,
     shadowCasters,
     light,
+    blockLight: emittedLight,
     min: bounds.min.toArray(),
     max: bounds.max.toArray(),
     center: sphere.center.toArray(),
@@ -89,6 +99,10 @@ const modelColors = new Map([
   ['water_cauldron', '#4b474a'],
   ['lava_cauldron', '#4b474a'],
   ['powder_snow_cauldron', '#4b474a'],
+  ['dirt_path', '#896835'],
+  ['grass_path', '#896835'],
+  ['decorated_pot', '#a3654d'],
+  ['iron_bars', '#8d8b8b'],
   ['chest', '#a76f35'],
   ['trapped_chest', '#985731'],
   ['ender_chest', '#28484b']

@@ -44,13 +44,14 @@ test('viewport appearance restores valid personal preferences and defaults malfo
 
 test('lighting effects restore independently and shadows require a time-of-day light', () => {
   const { lightingEffects } = parseViewportAppearance(
-    '{"lightingEffects":{"softShadows":true,"stars":false,"caveShading":false,"atmosphericHaze":"false"}}'
+    '{"lightingEffects":{"softShadows":true,"stars":false,"caveShading":false,"blockLight":false,"atmosphericHaze":"false"}}'
   )
   assert.deepEqual(lightingEffects, {
     ...defaultLightingEffects,
     softShadows: true,
     stars: false,
-    caveShading: false
+    caveShading: false,
+    blockLight: false
   })
   assert.equal(usesViewportShadows('skybox', lightingEffects), true)
   assert.equal(usesViewportShadows('lighting', lightingEffects), true)

@@ -1342,6 +1342,7 @@ function Map({
                 textured={appearance.settings.mode !== 'colors'}
                 animateFluids={appearance.settings.animateFluids}
                 caveShading={hasTimeOfDayLighting(lightingMode) && lightingEffects.caveShading}
+                blockLighting={lightingEffects.blockLight}
                 shadows={shadows}
               />
               <DeviceRectangleSelection

@@ -22,6 +22,8 @@ import type { TerrainAtlas } from '../lib/terrainAtlas'
 import { filterBlockTypes } from '../lib/blockTypeFilter'
 import { TerrainSkylight } from '../lib/terrainSkylight'
 import type { SkylightRegion } from '../lib/terrainSkylight'
+import { TerrainBlockLight } from '../lib/terrainBlockLight'
+import type { BlockLightRegion } from '../lib/terrainBlockLight'
 import { TerrainMesher } from '../lib/terrainMesher'
 import { blockColor } from '../lib/terrainMeshData'
 import type { TerrainMeshData } from '../lib/terrainMeshData'
@@ -48,6 +50,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
   textured = true,
   animateFluids = true,
   caveShading = false,
+  blockLighting = false,
   shadows = false
 }: {
   blocks: BlockData[]
@@ -56,6 +59,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
   textured?: boolean
   animateFluids?: boolean
   caveShading?: boolean
+  blockLighting?: boolean
   shadows?: boolean
 }) {
   const get = useThree((state) => state.get)
@@ -80,6 +84,14 @@ export const TerrainBlocks = memo(function TerrainBlocks({
     previousSkylight.current = next
     return next
   }, [blocks, caveShading])
+  const previousBlockLight = useRef<TerrainBlockLight>(null)
+  const blockLight = useMemo(() => {
+    const next = blockLighting
+      ? new TerrainBlockLight(blocks, previousBlockLight.current ?? undefined)
+      : null
+    previousBlockLight.current = next
+    return next
+  }, [blocks, blockLighting])
   return (
     <>
       <TerrainLayer
@@ -89,6 +101,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
         textured={textured}
         animateFluids={animateFluids}
         skylight={skylight}
+        blockLight={blockLight}
         shadows={shadows}
       />
       {!!faded.length && (
@@ -99,6 +112,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
           textured={textured}
           animateFluids={animateFluids}
           skylight={skylight}
+          blockLight={blockLight}
           shadows={false}
         />
       )}
@@ -113,6 +127,7 @@ const TerrainLayer = memo(function TerrainLayer({
   textured,
   animateFluids,
   skylight,
+  blockLight,
   shadows
 }: {
   mesher: TerrainMesher
@@ -121,12 +136,14 @@ const TerrainLayer = memo(function TerrainLayer({
   textured: boolean
   animateFluids: boolean
   skylight: TerrainSkylight | null
+  blockLight: TerrainBlockLight | null
   shadows: boolean
 }) {
   const previous = useRef(new Map<string, TerrainChunk>())
   const activeAtlas = useResourcePackAtlas()
   const atlas = textured ? activeAtlas : null
   const caveShading = Boolean(skylight)
+  const blockLighting = Boolean(blockLight)
   const fluidFrames = useMemo(
     () => atlas?.fluidAnimations.map(({ tile }) => new Vector4(tile, tile, tile, 0)) ?? [],
     [atlas]
@@ -142,14 +159,16 @@ const TerrainLayer = memo(function TerrainLayer({
       opacity: faded ? 0.1 : 1,
       depthWrite: !faded
     })
-    if (atlas || caveShading) configureTerrainMaterial(solid, atlas, fluidFrames, caveShading)
+    if (atlas || caveShading || blockLighting)
+      configureTerrainMaterial(solid, atlas, fluidFrames, caveShading, blockLighting)
     if (faded) return [solid]
     const blended = solid.clone()
     blended.transparent = true
     blended.depthWrite = false
-    if (atlas || caveShading) configureTerrainMaterial(blended, atlas, fluidFrames, caveShading)
+    if (atlas || caveShading || blockLighting)
+      configureTerrainMaterial(blended, atlas, fluidFrames, caveShading, blockLighting)
     return [solid, blended]
-  }, [atlas, caveShading, faded, fluidFrames])
+  }, [atlas, caveShading, blockLighting, faded, fluidFrames])
   useEffect(() => () => materials.forEach((material) => material.dispose()), [materials])
   const shadowMaterial = useMemo(() => {
     if (!shadows) return undefined
@@ -176,6 +195,8 @@ const TerrainLayer = memo(function TerrainLayer({
           atlas={atlas}
           faded={faded}
           skylight={skylight?.forChunk(key)}
+          blockLight={blockLight?.forChunk(key)}
+          blockLighting={blockLighting}
           shadowMaterial={shadowMaterial}
         />
       ))}
@@ -190,6 +211,8 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
   atlas,
   faded,
   skylight,
+  blockLight,
+  blockLighting,
   shadowMaterial
 }: {
   mesher: TerrainMesher
@@ -198,9 +221,12 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
   atlas: TerrainAtlas | null
   faded: boolean
   skylight?: SkylightRegion
+  blockLight?: BlockLightRegion
+  blockLighting: boolean
   shadowMaterial?: MeshDepthMaterial
 }) {
   const shaded = Boolean(skylight)
+  const hasBlockLight = Boolean(blockLight)
   const [finished, setFinished] = useState<{
     blocks: BlockData[]
     atlas: TerrainAtlas | null
@@ -209,10 +235,10 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
   }>()
   useLayoutEffect(
     () =>
-      mesher.request({ chunk, atlas, skylight }, (data) => {
+      mesher.request({ chunk, atlas, skylight, blockLight }, (data) => {
         setFinished({ blocks: chunk.blocks, atlas, shaded, data })
       }),
-    [mesher, chunk, atlas, skylight, shaded]
+    [mesher, chunk, atlas, skylight, blockLight, shaded]
   )
   const mesh =
     finished?.atlas === atlas && finished.blocks === chunk.blocks && finished.shaded === shaded
@@ -236,10 +262,20 @@ const TerrainChunkMesh = memo(function TerrainChunkMesh({
     result.setAttribute('color', new BufferAttribute(mesh.colors, 4))
     result.setAttribute('shadowCaster', new BufferAttribute(mesh.shadowCasters, 1))
     if (mesh.light) result.setAttribute('skylight', new BufferAttribute(mesh.light, 1, true))
+    if (blockLighting)
+      result.setAttribute(
+        'blockLight',
+        new BufferAttribute(
+          (hasBlockLight ? mesh.blockLight : undefined) ??
+            new Uint8Array(mesh.positions.length / 3),
+          1,
+          true
+        )
+      )
     result.boundingBox = new Box3(new Vector3(...mesh.min), new Vector3(...mesh.max))
     result.boundingSphere = new Sphere(new Vector3(...mesh.center), mesh.radius)
     return result
-  }, [mesh, atlas])
+  }, [mesh, atlas, hasBlockLight, blockLighting])
   useEffect(() => () => geometry?.dispose(), [geometry])
   const blocks = geometry ? chunk.blocks : undefined
   const userData = useMemo(() => {

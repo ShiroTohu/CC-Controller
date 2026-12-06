@@ -2,6 +2,7 @@ import type { BlockData } from '../components/BlockData'
 import { buildTerrainMesh, unpackBlocks } from './terrainMeshData'
 import type { MeshAtlas, MeshRequest } from './terrainMeshData'
 import { SkylightRegion } from './terrainSkylight'
+import { BlockLightRegion } from './terrainBlockLight'
 
 const groups = new Map<number, BlockData[]>()
 let atlas: MeshAtlas | null = null
@@ -19,7 +20,8 @@ self.addEventListener('message', ({ data }: MessageEvent<MeshRequest>) => {
   const result = buildTerrainMesh({
     chunk: { key, blocks: blocksFor(blocks), neighbors: neighbors.map(blocksFor), air },
     atlas,
-    skylight: data.skylight && SkylightRegion.fromSnapshot(data.skylight, blocksFor)
+    skylight: data.skylight && SkylightRegion.fromSnapshot(data.skylight, blocksFor),
+    blockLight: data.blockLight && BlockLightRegion.fromSnapshot(data.blockLight, blocksFor)
   })
   const transfer: ArrayBuffer[] = []
   for (const value of Object.values(result)) {

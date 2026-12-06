@@ -14,6 +14,10 @@ const chestSkins: Readonly<Record<string, string>> = {
 
 const chestFacings = ['south', 'west', 'north', 'east']
 
+export function isTerrainChest(name: string): boolean {
+  return /^(?:minecraft:)?(?:trapped_|ender_)?chest$/.test(name)
+}
+
 export function terrainChest(block: BlockData):
   | {
       parts: ChestPart[]
@@ -22,9 +26,8 @@ export function terrainChest(block: BlockData):
       angle: number
     }
   | undefined {
-  if (!block.name.endsWith('chest')) return undefined
+  if (!isTerrainChest(block.name)) return undefined
   const id = block.name.replace(/^minecraft:/, '')
-  if (!Object.hasOwn(chestSkins, id)) return undefined
   const skin = `minecraft:entity/chest/${chestSkins[id]}`
   const type = id === 'ender_chest' ? 'single' : block.state?.type
   const half = type === 'left' ? '_left' : type === 'right' ? '_right' : ''

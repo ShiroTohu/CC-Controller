@@ -6,6 +6,8 @@ import { terrainBlockBoxes, stairFacing } from '../../frontend/src/renderer/src/
 import { inferAttachmentState, isOrientationAttachment } from '../../frontend/src/renderer/src/lib/terrainAttachments.ts'
 import { crossPlant, terrainPlantColor } from '../../frontend/src/renderer/src/lib/terrainPlants.ts'
 import { TerrainSkylight } from '../../frontend/src/renderer/src/lib/terrainSkylight.ts'
+import { BlockLightRegion, TerrainBlockLight } from '../../frontend/src/renderer/src/lib/terrainBlockLight.ts'
+import { terrainBlockEmission } from '../../frontend/src/renderer/src/lib/terrainEmission.ts'
 import { blockChunkKey, blockIndex, BlockEdits, materializeBlocks } from '../../frontend/src/renderer/src/lib/blockStore.ts'
 import { createBlockPicker, terrainHitCell } from '../../frontend/src/renderer/src/lib/blockPicking.ts'
 import { countViewportGeometry } from '../../frontend/src/renderer/src/lib/viewportStatistics.ts'
@@ -185,6 +187,57 @@ test('greedy meshing splits faces at a skylight boundary and still merges evenly
   assert.equal(meshTerrain(chunk).skylightLevels.length, 0)
 })
 
+test('partial roofs such as fences, chests and pots do not seal a skylight', () => {
+  for (const name of ['oak_fence', 'chest', 'decorated_pot']) {
+    const sky = new TerrainSkylight([block(0, 4, 0, `minecraft:${name}`)])
+    assert.equal(sky.forChunk('0,0,0').sampler()(0, 3, 0), 255, name)
+  }
+})
+
+test('block light falls off around an opaque block and reaches nearby chunks', () => {
+  const source = block(15, 2, 3, 'minecraft:torch')
+  const obstruction = block(16, 2, 3, 'minecraft:stone')
+  const blocks = [source, obstruction]
+  const light = new TerrainBlockLight(blocks)
+  const first = light.forChunk('1,0,0')
+  const sample = first.sampler()
+  assert.equal(sample(15, 2, 3), 14 * 17, 'A torch lights its own surface')
+  assert.equal(sample(16, 2, 3), 0, 'Stone blocks its cell')
+  assert.equal(sample(17, 2, 3), 10 * 17, 'Light must travel around the stone')
+  assert.equal(light.forChunk('3,0,0'), undefined, 'Distant sections need no light field')
+
+  const groups = []
+  const snapshot = first.snapshot((group) => groups.push(group) - 1)
+  assert.equal(BlockLightRegion.fromSnapshot(snapshot, (id) => groups[id]).sampler()(17, 2, 3), 170)
+  const edits = new BlockEdits(blockIndex(blocks))
+  edits.set({ ...obstruction, name: 'minecraft:oak_fence' })
+  const opened = new TerrainBlockLight(materializeBlocks(edits.commit()), light)
+  const next = opened.forChunk('1,0,0')
+  assert.notEqual(next, first)
+  assert.equal(next.sampler()(17, 2, 3), 12 * 17, 'The fence does not act as a solid cube')
+  const removed = new TerrainBlockLight([obstruction], opened)
+  assert.equal(removed.forChunk('1,0,0'), undefined, 'Removing a source clears its light')
+})
+
+test('vanilla emission uses current state and splits terrain faces at lighting changes', () => {
+  for (const [name, state, level] of [
+    ['magma_block', undefined, 3], ['wall_torch', undefined, 14], ['stone', undefined, 0],
+    ['lava', undefined, 15], ['soul_lantern', undefined, 10], ['redstone_torch', { lit: false }, 0],
+    ['redstone_lamp', { lit: 'true' }, 15], ['furnace', { lit: true }, 13],
+    ['waxed_oxidized_copper_bulb', { lit: true }, 4], ['red_candle', { lit: true, candles: 3 }, 9],
+    ['respawn_anchor', { charges: 2 }, 7], ['cave_vines_plant', { berries: true }, 14],
+    ['light', { level: '6' }, 6], ['sea_pickle', { pickles: 4, waterlogged: false }, 0]
+  ]) assert.equal(terrainBlockEmission({ name: `minecraft:${name}`, state }), level, name)
+  const lamp = { ...block(0, 0, 0, 'minecraft:redstone_lamp'), state: { lit: true }, manual_state: { lit: false } }
+  assert.equal(new TerrainBlockLight([lamp]).forChunk('0,0,0'), undefined)
+
+  const chunk = terrainChunks([block(0,0,0), block(1,0,0)]).get('0,0,0')
+  const data = meshTerrain(chunk, { blockLightAt: (x, y) => x === 1 && y === 1 ? 187 : 0 })
+  assert.equal(data.materials.length, 7)
+  assert.equal(data.blockLightLevels.filter((value) => value === 187).length, 1)
+  assert.equal(meshTerrain(chunk).blockLightLevels.length, 0)
+})
+
 test('live boundary additions/removals invalidate both sides, not unrelated chunks', () => {
   const cells = [block(15,0,0),block(16,0,0),block(1000,0,0)]
   const first = terrainChunks(cells)
@@ -327,6 +380,38 @@ const atOrigin = (name, state, direction = null) => ({
 const meshOne = (b, options) => meshTerrain(terrainChunks([b]).values().next().value, options)
 const coordinates = (data, axis) => [...data.positions].filter((_, i) => i % 3 === axis)
 
+test('dirt paths have a seamless 15-unit surface across chunk boundaries', () => {
+  const path = { ...atOrigin('dirt_path'), x: 15 }
+  const neighbor = { ...atOrigin('grass_path'), x: 16 }
+  const chunks = terrainChunks([path, neighbor])
+  for (const chunk of chunks.values()) {
+    const mesh = meshTerrain(chunk)
+    assert.equal(Math.max(...coordinates(mesh, 1)), .4375)
+    assert.equal(mesh.materials.length, 5, 'Only exterior faces are drawn')
+  }
+})
+
+test('the decorated pot has an inset body and can be picked at its raised rim', () => {
+  const pot = atOrigin('decorated_pot')
+  const mesh = meshOne(pot)
+  assert.equal(Math.max(...coordinates(mesh, 0)), .4375)
+  assert.equal(Math.max(...coordinates(mesh, 1)), .75)
+  const geometry = new BufferGeometry().setAttribute('position', new BufferAttribute(mesh.positions, 3))
+  geometry.setIndex(new BufferAttribute(mesh.indices, 1))
+  const object = new Mesh(geometry, new MeshBasicMaterial())
+  object.userData = {
+    viewportKind: 'blocks',
+    terrainChunk: true,
+    blockLookup: new Map([['0,0,0', pot]])
+  }
+  const scene = new Scene()
+  scene.add(object)
+  const camera = new PerspectiveCamera()
+  camera.position.set(.22, 3, .22)
+  camera.lookAt(.22, 0, .22)
+  assert.equal(createBlockPicker()(scene, camera, new Vector2(0, 0)), pot)
+})
+
 test('carpets always cover the floor at one model unit thick', () => {
   for (const name of ['red_carpet', 'moss_carpet', 'pale_moss_carpet']) {
     const carpet = atOrigin(name, undefined, 'east')
@@ -386,6 +471,14 @@ test('chests use the entity skin and an inset model with a latch facing the reco
   assert.deepEqual(new Set(ender.blockTile), new Set([7]))
 })
 
+test('matching double chest halves omit the middle faces across a section edge', () => {
+  const left = { ...atOrigin('chest', { type: 'left', facing: 'north' }), x: 15 }
+  const right = { ...atOrigin('chest', { type: 'right', facing: 'north' }), x: 16 }
+  const pair = terrainChunks([left, right])
+  for (const chunk of pair.values()) assert.equal(meshTerrain(chunk).materials.length, 12)
+  assert.equal(meshOne(left).materials.length, 15, 'The open edge is present if the other half is missing')
+})
+
 test('fences connect across chunk edges while recorded sides and incompatible fences take precedence', () => {
   const oak = { ...atOrigin('oak_fence'), x: 15 }
   const spruce = { ...atOrigin('spruce_fence'), x: 16 }
@@ -398,6 +491,22 @@ test('fences connect across chunk edges while recorded sides and incompatible fe
   assert.equal(edge({ ...oak, state: { east: false } }, spruce), 15.125)
   assert.equal(edge(oak, { ...spruce, name: 'minecraft:nether_brick_fence' }), 15.125)
   assert.equal(oak.state, undefined)
+})
+
+test('iron bars have a narrow post and open lattice arms toward compatible neighbors', () => {
+  const bars = { ...atOrigin('iron_bars'), x: 15 }
+  const pane = { ...atOrigin('glass_pane'), x: 16 }
+  assert.deepEqual(terrainBlockBoxes(bars), [[7, 0, 7, 9, 16, 9]])
+  const alone = meshOne(bars)
+  assert.equal(Math.max(...coordinates(alone, 0)), 15.0625)
+  const joined = meshTerrain(terrainChunks([bars, pane]).get('0,0,0'), {
+    tileForFace: () => 1
+  })
+  assert.equal(Math.max(...coordinates(joined, 0)), 15.5, 'Pane connections work across sections')
+  assert.ok(joined.materials.length > alone.materials.length, 'The connected arm has separate rods and links')
+  const arm = terrainBlockBoxes({ ...bars, state: { east: true } })
+  assert.ok(!arm.some(([x, y, , right, top]) => x < 15 && right >= 15 && y <= 12 && top >= 12))
+  assert.equal(inferAttachmentState({ ...bars, state: { east: false } }, (x) => x === 16 ? pane : null), undefined)
 })
 
 test('legacy/current grasses and every flower have cutout planes, never solid cubes', () => {

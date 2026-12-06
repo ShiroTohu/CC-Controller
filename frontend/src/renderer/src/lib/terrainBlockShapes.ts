@@ -115,6 +115,32 @@ export function isTerrainLantern(name: string): boolean {
   return /(?:^|_)lantern$/.test(id) && id !== 'sea_lantern' && id !== 'jack_o_lantern'
 }
 
+export function isDirtPath(name: string): boolean {
+  return /^(?:minecraft:)?(?:dirt|grass)_path$/.test(name)
+}
+
+export function isDecoratedPot(name: string): boolean {
+  return name === 'minecraft:decorated_pot' || name === 'decorated_pot'
+}
+
+export function isIronBars(name: string): boolean {
+  return name === 'minecraft:iron_bars' || name === 'iron_bars'
+}
+
+function ironBars(state: BlockState): Bounds[] {
+  const boxes: Bounds[] = [[7, 0, 7, 9, 16, 9]]
+  directions.forEach((direction, side) => {
+    if (!blockStateFlag(state[direction])) return
+    const joint = side < 2 ? 2 : 12
+    boxes.push(
+      rotate([7, 0, 2, 9, 16, 4], side),
+      rotate([7, 7, 0, 9, 9, 4], side),
+      rotate([7, joint, 4, 9, joint + 2, 8], side)
+    )
+  })
+  return boxes
+}
+
 export function terrainSignMount(
   name: string
 ): 'floor' | 'wall' | 'hanging' | 'wall-hanging' | 'legacy' | undefined {
@@ -142,6 +168,20 @@ export function terrainSignAngle(block: BlockData): number {
 export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
   const { name, state: observed, direction } = block
   const state = observed ?? {}
+  if (name === 'minecraft:light' || name === 'light') return []
+  if (isIronBars(name)) return ironBars(state)
+  if (isDirtPath(name)) return [[0, 0, 0, 16, 15, 16]]
+  if (isDecoratedPot(name)) {
+    return [
+      [1, 0, 1, 15, 16, 15],
+      [5, 16, 5, 11, 17, 11],
+      [4, 17, 4, 12, 18, 12],
+      [4, 18, 4, 5, 20, 12],
+      [11, 18, 4, 12, 20, 12],
+      [5, 18, 4, 11, 20, 5],
+      [5, 18, 11, 11, 20, 12]
+    ]
+  }
   if (isTerrainTorch(name)) {
     // Wall-torch vertices are tilted by the mesher. This marker keeps small
     // fixtures from occluding adjacent full cubes.

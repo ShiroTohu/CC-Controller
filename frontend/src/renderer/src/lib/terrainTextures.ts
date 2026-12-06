@@ -44,6 +44,8 @@ export function tintTerrainPixels(data: Uint8ClampedArray, texture: string): boo
 }
 
 const legacyTextures: Record<string, string> = {
+  grass_path_top: 'dirt_path_top',
+  grass_path_side: 'dirt_path_side',
   grass_top: 'grass_block_top',
   grass_side: 'grass_block_side',
   grass_side_overlay: 'grass_block_side_overlay',
@@ -134,6 +136,16 @@ export function terrainFaceTile(
   let material = id.slice(namespace.length)
   const get = (name: string): number | undefined => tiles.get(namespace + name)
   if (namespace === 'minecraft:') {
+    if (material === 'grass_path') material = 'dirt_path'
+    if (/^waxed_(?:(?:exposed|weathered|oxidized)_)?copper_lantern$/.test(material))
+      return get(material) ?? get(material.slice(6)) ?? 0
+    if (material === 'dirt_path' && axis === 1 && sign < 0) return get('dirt') ?? 0
+    if (material === 'decorated_pot') {
+      const part = axis === 1 ? 'base' : 'side'
+      return (
+        get(material) ?? get(`entity/decorated_pot/decorated_pot_${part}`) ?? get('terracotta') ?? 0
+      )
+    }
     if (material === 'bubble_column') material = 'water'
     if (material === 'water' || material === 'lava')
       return get(material) ?? get(`${material}_still`) ?? get(`${material}_flow`) ?? 0
@@ -148,7 +160,7 @@ export function terrainFaceTile(
       return get(`${wood || 'oak'}_planks`) ?? get(material) ?? 0
     }
 
-    if (/^(?:(?:redstone|soul)_)?(?:wall_)?torch$/.test(material)) {
+    if (/^(?:(?:redstone|soul|copper)_)?(?:wall_)?torch$/.test(material)) {
       const torch = material.replace('wall_', '')
       const suffix =
         torch === 'redstone_torch' && (state?.lit === false || state?.lit === 'false') ? '_off' : ''

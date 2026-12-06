@@ -38,7 +38,7 @@ function sectionFor(cells: Cells): Section {
   const roof = new Float32Array(size * size).fill(noRoof)
   const blockers: BlockData[] = []
   for (const block of cells.values()) {
-    if (!terrainBlocksSkylight(block.name)) continue
+    if (!terrainBlocksSkylight(block)) continue
     const index = roofCell(block.x, block.z)
     roof[index] = Math.max(roof[index], block.y)
     blockers.push(block)

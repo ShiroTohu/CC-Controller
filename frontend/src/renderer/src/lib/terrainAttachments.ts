@@ -1,5 +1,6 @@
 import type { BlockData, BlockState } from '../components/BlockData'
 import {
+  isIronBars,
   isTerrainLantern,
   isTerrainTorch,
   terrainBlockBoxes,
@@ -99,8 +100,12 @@ function supports(
   return true
 }
 
-function fenceConnections(block: BlockData, neighborAt: NeighborLookup): BlockState | undefined {
+function horizontalConnections(
+  block: BlockData,
+  neighborAt: NeighborLookup
+): BlockState | undefined {
   const id = idOf(block.name)
+  const bars = isIronBars(block.name)
   const connections: Record<string, boolean> = {}
   directions.forEach((direction, side) => {
     if (blockStateFlag(block.state?.[direction]) !== undefined) return
@@ -108,9 +113,13 @@ function fenceConnections(block: BlockData, neighborAt: NeighborLookup): BlockSt
     const neighbor = neighborAt(block.x + offset[0], block.y, block.z + offset[2])
     if (!neighbor) return
     const other = idOf(neighbor.name)
+    if (bars && (other.endsWith('_pane') || other.endsWith('_bars') || other.endsWith('_wall'))) {
+      connections[direction] = true
+      return
+    }
     if (other.endsWith('_fence')) {
       // Wooden fences can join one another, but not nether brick fences.
-      if ((other === 'nether_brick_fence') === (id === 'nether_brick_fence'))
+      if (!bars && (other === 'nether_brick_fence') === (id === 'nether_brick_fence'))
         connections[direction] = true
       return
     }
@@ -118,7 +127,7 @@ function fenceConnections(block: BlockData, neighborAt: NeighborLookup): BlockSt
       const facing = directions.findIndex(
         (value) => value === (neighbor.state?.facing ?? neighbor.direction)
       )
-      if (facing >= 0 && facing % 2 !== side % 2) connections[direction] = true
+      if (!bars && facing >= 0 && facing % 2 !== side % 2) connections[direction] = true
       return
     }
     if (/(?:^|_)(?:leaves|shulker_box|glass|ice|trapdoor|barrier)$/.test(other)) return
@@ -138,7 +147,8 @@ export function inferAttachmentState(
 ): BlockState | undefined {
   const id = idOf(block.name),
     known = block.state ?? {}
-  if (id.endsWith('_fence')) return fenceConnections(block, neighborAt)
+  if (id.endsWith('_fence') || isIronBars(block.name))
+    return horizontalConnections(block, neighborAt)
   if (!isOrientationAttachment(block.name)) return undefined
   const sign = terrainSignMount(block.name)
   const facing = known.facing ?? block.direction

@@ -128,7 +128,7 @@ export class TerrainMesher {
     this.schedule()
   }
 
-  private pack({ chunk, atlas, skylight }: MeshInput): MeshRequest {
+  private pack({ chunk, atlas, skylight, blockLight }: MeshInput): MeshRequest {
     const added: PackedBlocks[] = []
     const idFor = (blocks: BlockData[]): number => {
       const previous = this.groups.get(blocks)
@@ -169,6 +169,7 @@ export class TerrainMesher {
       air: chunk.air
     }
     const lighting = skylight?.snapshot(idFor)
+    const localLight = blockLight?.snapshot(idFor)
     const removed: number[] = []
     // Reuse neighboring block data without holding a second copy of the world.
     for (const [blocks, id] of this.groups) {
@@ -185,6 +186,13 @@ export class TerrainMesher {
             blendedTiles: atlas.blendedTiles
           }
     this.lastAtlas = atlas
-    return { chunk: entry, added, removed, skylight: lighting, atlas: tiles }
+    return {
+      chunk: entry,
+      added,
+      removed,
+      skylight: lighting,
+      blockLight: localLight,
+      atlas: tiles
+    }
   }
 }

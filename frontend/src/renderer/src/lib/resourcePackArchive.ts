@@ -13,6 +13,8 @@ const TEXTURE_PATH =
   /^assets\/([a-z0-9_.-]+)\/textures\/blocks?\/([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*)\.png$/
 const CHEST_TEXTURE_PATH =
   /^assets\/(minecraft)\/textures\/(entity\/chest\/(?:(?:normal|trapped)(?:_left|_right)?|ender))\.png$/
+const POT_TEXTURE_PATH =
+  /^assets\/(minecraft)\/textures\/(entity\/decorated_pot\/decorated_pot_(?:base|side))\.png$/
 const skyTexturePaths = {
   sun: 'celestial/sun',
   moon: 'celestial/moon/full_moon',
@@ -97,7 +99,8 @@ export async function scanResourcePack(
     for (const [name, entry] of entries) {
       if (!name.startsWith(folder) || entry.uncompressedSize > MAX_TEXTURE_BYTES) continue
       const path = name.slice(folder.length)
-      const match = TEXTURE_PATH.exec(path) ?? CHEST_TEXTURE_PATH.exec(path)
+      const match =
+        TEXTURE_PATH.exec(path) ?? CHEST_TEXTURE_PATH.exec(path) ?? POT_TEXTURE_PATH.exec(path)
       if (match) {
         const original = `${match[1]}:${match[2]}`
         const canonical = canonicalTerrainTexture(original)

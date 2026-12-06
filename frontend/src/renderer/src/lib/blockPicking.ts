@@ -3,6 +3,7 @@ import type { Camera, InstancedMesh, Mesh, Object3D, Vector2 } from 'three'
 import type { BlockData } from '../components/BlockData'
 import { setCameraRay } from './cameraRay.ts'
 import { crossPlant } from './terrainPlants.ts'
+import { isDecoratedPot } from './terrainBlockShapes.ts'
 
 /** Step just inside the hit face so merged rectangles still select one voxel. */
 export function terrainHitCell(
@@ -69,7 +70,14 @@ export function createViewportPicker(maxDistance = Infinity) {
     let matrix = hit.object.matrixWorld
     if (hit.object.userData.terrainChunk && hit.face) {
       localPoint.copy(hit.point).applyMatrix4(inverse.copy(matrix).invert())
-      block = hit.object.userData.blockLookup?.get(terrainHitCell(localPoint, hit.face.normal))
+      const lookup: ReadonlyMap<string, BlockData> | undefined = hit.object.userData.blockLookup
+      block = lookup?.get(terrainHitCell(localPoint, hit.face.normal))
+      if (!block && lookup) {
+        // A decorated pot's neck sticks out into the cell above its body.
+        const below = { x: localPoint.x, y: localPoint.y - 1, z: localPoint.z }
+        const pot = lookup.get(terrainHitCell(below, hit.face.normal))
+        if (pot && isDecoratedPot(pot.name) && localPoint.y <= pot.y + 0.75) block = pot
+      }
     } else if (hit.instanceId !== undefined) {
       const mesh = hit.object as InstancedMesh
       const blocks = mesh.userData.blocks as BlockData[] | undefined
