@@ -1,6 +1,7 @@
 import type { BlockData, BlockState } from '../components/BlockData'
-import { terrainBlockBoxes } from './terrainBlockShapes.ts'
+import { isTerrainTorch, terrainBlockBoxes } from './terrainBlockShapes.ts'
 import { crossPlant } from './terrainPlants.ts'
+import { blockStateFlag } from './blockState.ts'
 
 const directions = ['north', 'east', 'south', 'west'] as const
 const offsets = [
@@ -13,7 +14,7 @@ const idOf = (name: string): string => name.slice(name.indexOf(':') + 1)
 
 /** Cheap prefilter for the parent chunk/known-air mux. */
 export function isOrientationAttachment(name: string): boolean {
-  return /(?:^|_)(?:button|torch|lever|ladder|lantern)$/.test(idOf(name))
+  return isTerrainTorch(name) || /(?:^|_)(?:button|lever|ladder|lantern)$/.test(idOf(name))
 }
 
 type Candidate = { state: Record<string, string | boolean>; support: readonly number[] }
@@ -32,6 +33,7 @@ function supports(
   if (
     crossPlant(block.name) ||
     isOrientationAttachment(block.name) ||
+    id === 'bubble_column' ||
     /(?:^|_)(?:air|water|lava|fire|vine|vines|rail|carpet|pressure_plate|wire|tripwire|repeater|comparator|sign|banner)$/.test(
       id
     )
@@ -114,7 +116,7 @@ export function inferAttachmentState(
     )
   }
   let center = false
-  if (id.endsWith('torch')) {
+  if (isTerrainTorch(block.name)) {
     if (id.includes('wall_torch')) wall()
     else {
       center = true
@@ -136,7 +138,12 @@ export function inferAttachmentState(
   const viable = candidates.filter(({ state, support }) => {
     if (
       Object.entries(state).some(([key, value]) => {
-        const observed = key === 'facing' ? facing : known[key]
+        const observed =
+          key === 'facing'
+            ? facing
+            : typeof value === 'boolean'
+              ? blockStateFlag(known[key])
+              : known[key]
         return observed !== undefined && observed !== null && observed !== value
       })
     )

@@ -65,6 +65,8 @@ class BlockService:
             if value is None:
                 manual.pop(key, None)
             else:
+                if row.name.endswith("_button") and key in ("powered", "pressed"):
+                    manual.pop("pressed" if key == "powered" else "powered", None)
                 manual[key] = value
         if len(manual) > 64:
             raise HTTPException(422, "Too many manual properties")
@@ -114,7 +116,7 @@ class BlockService:
         if replaced:
             changes.setdefault("state", None)
         row.manual_state = remaining_manual(
-            row.manual_state, replaced=replaced, observed=changes.get("state")
+            row.manual_state, name=row.name, replaced=replaced, observed=changes.get("state")
         )
         for key, value in changes.items():
             if key == "name" and value is None:

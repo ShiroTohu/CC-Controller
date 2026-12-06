@@ -68,6 +68,9 @@ import { geometryFromChunks } from '../lib/miningChunks'
 import { useManualControl } from '../hooks/useManualControl'
 import { manualOcclusionCells } from '../lib/manualView'
 import type { BlockData } from './BlockData'
+import { blockIndex, indexedBlock, observedNeighbor } from '../lib/blockStore'
+import { blockForRendering } from '../lib/blockState'
+import { inferAttachmentState } from '../lib/terrainAttachments'
 import { WorldGrid, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { ViewportLighting } from './ViewportLighting'
 import { ViewportWaterTint } from './ViewportWaterTint'
@@ -497,15 +500,16 @@ function Map({
   } | null>(null)
   const [terrainSection, setTerrainSection] = useState<Section | null>(null)
   const world = useWorldStream(worldId, dimension, terrainSection)
+  const terrainIndex = blockSelection?.scope === blockScope ? blockIndex(world.blocks) : null
   const selectedBlock =
-    blockSelection?.scope === blockScope
-      ? (world.blocks.find(
-          ({ x, y, z }) =>
-            x === blockSelection.block.x &&
-            y === blockSelection.block.y &&
-            z === blockSelection.block.z
-        ) ?? blockSelection.block)
-      : null
+    terrainIndex && blockSelection ? indexedBlock(terrainIndex, blockSelection.block) : undefined
+  const inferredBlockState =
+    terrainIndex && selectedBlock
+      ? inferAttachmentState(blockForRendering(selectedBlock), (x, y, z) => {
+          const neighbor = observedNeighbor(terrainIndex, { x, y, z })
+          return neighbor ? blockForRendering(neighbor) : neighbor
+        })
+      : undefined
   const appearance = useViewportAppearance(controllerOrigin(), controlUserId, worldId)
   const [liveGameTime, setLiveGameTime] = useState<number | null>(null)
   const lightingTime = viewportLightTime(
@@ -1929,6 +1933,8 @@ function Map({
           selectedBlockTypes={selectedBlockTypes}
           onBlockTypesChange={setSelectedBlockTypes}
           selectedBlock={selectedBlock}
+          inferredBlockState={inferredBlockState}
+          onBlockUpdated={world.refreshBlock}
           blockDetailsRequest={blockSelection?.request}
           onSelectBlock={selectBlock}
           onCloseBlock={() => setBlockSelection(null)}

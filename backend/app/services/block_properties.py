@@ -8,19 +8,18 @@ BOOLEAN = frozenset((True, False, "true", "false"))
 
 def supported_properties(name):
     """Known Java property domains; unknown blocks may edit existing scalars."""
-    if not name.startswith("minecraft:"):
-        return {}
-    block = name.removeprefix("minecraft:")
+    block = name.rsplit(":", 1)[-1]
     domains = {}
     if block.endswith("_slab"):
-        domains["type"] = {"top", "bottom", "double"}
+        domains.update(type={"top", "bottom", "double"}, waterlogged=BOOLEAN)
     elif block.endswith("_stairs"):
         domains.update(
             facing=CARDINAL, half={"top", "bottom"},
             shape={"straight", "inner_left", "inner_right", "outer_left", "outer_right"},
+            waterlogged=BOOLEAN,
         )
     elif block.endswith("_trapdoor"):
-        domains.update(facing=CARDINAL, half={"top", "bottom"}, open=BOOLEAN, powered=BOOLEAN)
+        domains.update(facing=CARDINAL, half={"top", "bottom"}, open=BOOLEAN, powered=BOOLEAN, waterlogged=BOOLEAN)
     elif block.endswith("_door"):
         domains.update(
             facing=CARDINAL, half={"upper", "lower"}, hinge={"left", "right"},
@@ -31,6 +30,10 @@ def supported_properties(name):
             face={"floor", "wall", "ceiling"}, facing=CARDINAL,
             powered=BOOLEAN, pressed=BOOLEAN,
         )
+    elif block == "lever":
+        domains.update(face={"floor", "wall", "ceiling"}, facing=CARDINAL, powered=BOOLEAN)
+    elif block in ("lantern", "soul_lantern"):
+        domains.update(hanging=BOOLEAN, waterlogged=BOOLEAN)
     elif block.endswith("_pressure_plate"):
         if block in ("light_weighted_pressure_plate", "heavy_weighted_pressure_plate"):
             domains["power"] = frozenset((*range(16), *map(str, range(16))))
@@ -38,12 +41,17 @@ def supported_properties(name):
             domains["powered"] = BOOLEAN
     elif block == "wheat":
         domains["age"] = frozenset((*range(8), *map(str, range(8))))
+    elif block in (
+        "tall_grass", "large_fern", "sunflower", "lilac",
+        "rose_bush", "peony", "pitcher_plant", "tall_seagrass",
+    ):
+        domains["half"] = {"lower", "upper"}
     elif block.endswith(("_log", "_wood", "_hyphae")) or block in (
         "crimson_stem", "warped_stem", "stripped_crimson_stem", "stripped_warped_stem",
         "bamboo_block", "stripped_bamboo_block",
     ):
         domains["axis"] = {"x", "y", "z"}
-    elif block in ("wall_torch", "soul_wall_torch", "redstone_wall_torch"):
+    elif block in ("ladder", "wall_torch", "soul_wall_torch", "redstone_wall_torch"):
         domains["facing"] = CARDINAL
     if block in ("redstone_torch", "redstone_wall_torch"):
         domains["lit"] = BOOLEAN
@@ -72,8 +80,11 @@ def validate_properties(name, observed, manual, properties):
             raise HTTPException(422, f"Unsupported property or value: {key}")
 
 
-def remaining_manual(manual, *, replaced=False, observed=None):
+def remaining_manual(manual, *, name, replaced=False, observed=None):
     """Direct properties retire manual keys whether they agree or disagree."""
-    if replaced:
+    if replaced or not manual:
         return None
-    return {key: value for key, value in (manual or {}).items() if key not in (observed or {})} or None
+    confirmed = set(observed or {})
+    if name.endswith("_button") and confirmed.intersection(("powered", "pressed")):
+        confirmed.update(("powered", "pressed"))
+    return {key: value for key, value in manual.items() if key not in confirmed} or None

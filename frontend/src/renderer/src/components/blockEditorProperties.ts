@@ -21,7 +21,7 @@ export function blockEditorProperties(block: BlockData, inferred?: BlockState): 
   const choice = (key: string, options: readonly PropertyValue[]): void => {
     properties.set(key, { key, type: typeof options[0] as BlockProperty['type'], options })
   }
-  const name = block.name.replace(/^minecraft:/, '')
+  const name = block.name.slice(block.name.indexOf(':') + 1)
   if (name.endsWith('_slab')) {
     choice('type', ['bottom', 'top', 'double'])
     choice('waterlogged', bool)
@@ -37,7 +37,11 @@ export function blockEditorProperties(block: BlockData, inferred?: BlockState): 
     choice('facing', cardinal)
     choice('powered', bool)
   }
-  if (name.endsWith('wall_torch')) choice('facing', cardinal)
+  if (name.endsWith('wall_torch') || name === 'ladder') choice('facing', cardinal)
+  if (name === 'lantern' || name === 'soul_lantern') {
+    choice('hanging', bool)
+    choice('waterlogged', bool)
+  }
   if (name === 'redstone_torch' || name === 'redstone_wall_torch') choice('lit', bool)
   if (name.endsWith('_door') || name.endsWith('_trapdoor')) {
     choice('facing', cardinal)
@@ -61,7 +65,8 @@ export function blockEditorProperties(block: BlockData, inferred?: BlockState): 
       Array.from({ length: 8 }, (_, i) => i)
     )
   if (
-    /_(log|wood|stem|hyphae)$/.test(name) ||
+    /_(log|wood|hyphae)$/.test(name) ||
+    /^(?:stripped_)?(?:crimson|warped)_stem$/.test(name) ||
     name === 'bamboo_block' ||
     name === 'stripped_bamboo_block'
   )
@@ -74,6 +79,7 @@ export function blockEditorProperties(block: BlockData, inferred?: BlockState): 
       'lilac',
       'rose_bush',
       'peony',
+      'pitcher_plant',
       'tall_seagrass'
     ].includes(name)
   )
@@ -101,6 +107,8 @@ export function blockPropertyValue(
     return { value: block.manual_state[key], status: 'Set manually — awaiting turtle confirmation' }
   if (block.state?.[key] !== undefined)
     return { value: block.state[key], status: 'Verified by turtle' }
+  if (key === 'facing' && block.direction)
+    return { value: block.direction, status: 'Recorded facing' }
   if (inferred?.[key] !== undefined)
     return { value: inferred[key], status: 'Inferred — unverified' }
   return { value: undefined, status: 'Unknown' }

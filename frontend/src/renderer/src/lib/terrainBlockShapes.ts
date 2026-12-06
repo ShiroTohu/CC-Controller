@@ -1,4 +1,5 @@
 import type { BlockData, BlockState } from '../components/BlockData'
+import { blockStateFlag } from './blockState.ts'
 
 // Minecraft model units, with the block extending from 0 to 16 on each axis.
 export type Bounds = [number, number, number, number, number, number]
@@ -89,17 +90,28 @@ export function stairFacing(block: BlockData): number {
   return (hash >>> 0) % 4
 }
 
+export function isTerrainTorch(name: string): boolean {
+  return /(?:^|[:_])torch(?:_on|_off)?$/.test(name)
+}
+
 /** Partial models use observed properties first, then display-only defaults. */
 export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
   const { name, state: observed, direction } = block
   const state = observed ?? {}
+  if (isTerrainTorch(name)) {
+    // Wall-torch vertices are tilted by the mesher. This marker keeps small
+    // fixtures from occluding adjacent full cubes.
+    return [[7, 0, 7, 9, 10, 9]]
+  }
   const kind = name
     .slice(name.indexOf(':') + 1)
     .split('_')
     .at(-1)
   const facing = directions.indexOf(String(state.facing ?? direction))
+  const powered = blockStateFlag(state.powered)
+  const open = blockStateFlag(state.open)
   if (name.endsWith('_pressure_plate') || name === 'pressure_plate') {
-    const pressed = state.powered === true || Number(state.power) > 0
+    const pressed = powered || Number(state.power) > 0
     return [[1, 0, 1, 15, pressed ? 0.5 : 1, 15]]
   }
   switch (kind) {
@@ -109,7 +121,7 @@ export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
     case 'stairs':
       return stairs({ ...state, half: state.half ?? 'bottom' }, stairFacing(block))
     case 'button': {
-      const depth = state.powered === true ? 1 : 2
+      const depth = (blockStateFlag(state.pressed) ?? powered) ? 1 : 2
       const turn = Math.max(0, facing)
       if (state.face === 'floor') return [rotate([5, 0, 6, 11, depth, 10], turn)]
       if (state.face === 'ceiling') return [rotate([5, 16 - depth, 6, 11, 16, 10], turn)]
@@ -121,44 +133,34 @@ export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
         state.face === 'floor'
           ? [
               [5, 0, 4, 11, 3, 12],
-              [7, 3, state.powered === true ? 4 : 9, 9, 11, state.powered === true ? 6 : 11]
+              [7, 3, powered ? 4 : 9, 9, 11, powered ? 6 : 11]
             ]
           : state.face === 'ceiling'
             ? [
                 [5, 13, 4, 11, 16, 12],
-                [7, 5, state.powered === true ? 4 : 9, 9, 13, state.powered === true ? 6 : 11]
+                [7, 5, powered ? 4 : 9, 9, 13, powered ? 6 : 11]
               ]
             : [
                 [5, 4, 13, 11, 12, 16],
-                [7, state.powered === true ? 4 : 9, 5, 9, state.powered === true ? 6 : 11, 13]
+                [7, powered ? 4 : 9, 5, 9, powered ? 6 : 11, 13]
               ]
       return boxes.map((box) => rotate(box, turn))
     }
-    case 'torch':
-      // Wall-torch vertices are tilted by the mesher; this marker also prevents
-      // these small fixtures from occluding adjacent full cubes.
-      return [[7, 0, 7, 9, 10, 9]]
     case 'door': {
-      if (facing < 0 || typeof state.open !== 'boolean') return undefined
-      const offset = state.open
-        ? state.hinge === 'left'
-          ? 3
-          : state.hinge === 'right'
-            ? 1
-            : -1
-        : 2
+      if (facing < 0 || open === undefined) return undefined
+      const offset = open ? (state.hinge === 'left' ? 3 : state.hinge === 'right' ? 1 : -1) : 2
       return offset < 0 ? undefined : [rotate([0, 0, 0, 16, 16, 3], facing + offset)]
     }
     case 'trapdoor':
-      if (state.open === true && facing >= 0) return [rotate([0, 0, 13, 16, 16, 16], facing)]
-      if (state.open === false && (state.half === 'bottom' || state.half === 'top')) {
+      if (open === true && facing >= 0) return [rotate([0, 0, 13, 16, 16, 16], facing)]
+      if (open === false && (state.half === 'bottom' || state.half === 'top')) {
         const lower = state.half === 'top' ? 13 : 0
         return [[0, lower, 0, 16, lower + 3, 16]]
       }
       return undefined
     case 'gate':
-      if (name.endsWith('_fence_gate') && facing >= 0 && typeof state.open === 'boolean')
-        return fenceGate(state.open, facing, state.in_wall === true)
+      if (name.endsWith('_fence_gate') && facing >= 0 && open !== undefined)
+        return fenceGate(open, facing, blockStateFlag(state.in_wall) === true)
       return undefined
     case 'fence':
     case 'wall':
@@ -171,6 +173,15 @@ export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
       return undefined
     case 'ladder':
       return [rotate([0, 0, 14, 16, 16, 16], Math.max(0, facing))]
+    case 'lantern': {
+      const hanging = blockStateFlag(state.hanging) === true
+      const y = hanging ? 1 : 0
+      return [
+        [5, y, 5, 11, y + 7, 11],
+        [6, y + 7, 6, 10, y + 9, 10],
+        [7, y + 9, 7, 9, hanging ? 16 : 11, 9]
+      ]
+    }
     case 'snow':
       if (typeof state.layers === 'number' && state.layers >= 1 && state.layers < 8)
         return [[0, 0, 0, 16, state.layers * 2, 16]]

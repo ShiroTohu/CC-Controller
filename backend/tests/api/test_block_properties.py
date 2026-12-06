@@ -167,15 +167,19 @@ def test_aba_content_and_delete_recreate_do_not_reuse_revisions(client):
 
 
 @pytest.mark.parametrize("name,properties", [
-    ("oak_slab", {"type": "double"}),
-    ("stone_stairs", {"facing": "west", "half": "top", "shape": "outer_right"}),
+    ("oak_slab", {"type": "double", "waterlogged": False}),
+    ("stone_stairs", {"facing": "west", "half": "top", "shape": "outer_right", "waterlogged": True}),
     ("oak_door", {"half": "upper", "hinge": "right", "facing": "east", "open": True, "powered": "false"}),
-    ("iron_trapdoor", {"half": "bottom", "facing": "south", "open": "true", "powered": False}),
+    ("iron_trapdoor", {"half": "bottom", "facing": "south", "open": "true", "powered": False, "waterlogged": False}),
     ("wall_torch", {"facing": "north"}),
     ("soul_wall_torch", {"facing": "west"}),
     ("redstone_wall_torch", {"facing": "south", "lit": False}),
     ("stone_button", {"face": "ceiling", "facing": "east", "powered": True}),
     ("oak_button", {"face": "floor", "pressed": "false"}),
+    ("lever", {"face": "ceiling", "facing": "north", "powered": True}),
+    ("ladder", {"facing": "north"}),
+    ("soul_lantern", {"hanging": True, "waterlogged": False}),
+    ("tall_grass", {"half": "upper"}),
     ("oak_pressure_plate", {"powered": False}),
     ("heavy_weighted_pressure_plate", {"power": 15}),
     ("light_weighted_pressure_plate", {"power": "0"}),
@@ -192,6 +196,21 @@ def test_valid_mojang_domains(client, name, properties):
     assert response.status_code == 200, response.text
     assert response.json()["manual_state"] == properties
     assert response.json()["state"] is None
+
+
+def test_button_inspection_confirms_powered_and_pressed_as_one_property(client, session):
+    initial = create(client, name="minecraft:oak_button", state={"powered": False})
+    edited = patch(client, initial["state_revision"], {"pressed": "true"}).json()
+    assert edited["manual_state"] == {"pressed": "true"}
+    device = turtle(session)
+    store_observations(
+        session, device,
+        [BlockCreate(**CELL, name="minecraft:oak_button", state={"powered": False})],
+    )
+    session.commit()
+    confirmed = client.get(PATH).json()
+    assert confirmed["state"] == {"powered": False}
+    assert not confirmed.get("manual_state")
 
 
 @pytest.mark.parametrize("name,properties", [

@@ -222,6 +222,7 @@ test('stairs use half, facing and corner shape; doors and trapdoors use live ope
   assert.deepEqual(shapes('oak_door', { facing: 'east', open: true, hinge: 'right' }), [[0, 0, 13, 16, 16, 16]])
   assert.deepEqual(shapes('oak_trapdoor', { open: false, half: 'top' }), [[0, 13, 0, 16, 16, 16]])
   assert.deepEqual(shapes('oak_trapdoor', { open: true, facing: 'north' }), [[0, 0, 13, 16, 16, 16]])
+  assert.deepEqual(shapes('oak_trapdoor', { open: 'true', facing: 'north' }), [[0, 0, 13, 16, 16, 16]])
   assert.deepEqual(shapes('oak_slab', undefined), [[0, 0, 0, 16, 8, 16]])
   assert.equal(shapes('oak_slab', { type: 'double' }), undefined)
 })

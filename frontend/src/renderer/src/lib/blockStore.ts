@@ -1,6 +1,5 @@
 import type { BlockData } from '../components/BlockData'
 import { sameBlockState } from './blockState.ts'
-import type { BlockWithManualState } from './blockState.ts'
 
 type Cells = ReadonlyMap<number, BlockData>
 type Point = Pick<BlockData, 'x' | 'y' | 'z'>
@@ -18,7 +17,7 @@ const chunkArrays = new WeakMap<Cells, BlockData[]>()
 const air = new Set(['minecraft:air', 'minecraft:cave_air', 'minecraft:void_air'])
 export const isAirBlock = (block: BlockData) => air.has(block.name)
 
-export function sameBlockAppearance(a: BlockWithManualState, b: BlockWithManualState): boolean {
+export function sameBlockAppearance(a: BlockData, b: BlockData): boolean {
   return (
     a.name === b.name &&
     a.direction === b.direction &&

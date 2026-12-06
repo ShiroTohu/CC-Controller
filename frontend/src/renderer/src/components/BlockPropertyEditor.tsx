@@ -196,6 +196,7 @@ export function BlockPropertyEditor({
     }
   }
   const displayed = row ?? block
+  const properties = blockEditorProperties(displayed, inferredState)
   const disabled = !live || !row?.editable || !fresh || loading || saving || conflict
   return (
     <section className="block-property-editor" aria-label="Block details">
@@ -240,13 +241,13 @@ export function BlockPropertyEditor({
       >
         <fieldset disabled={disabled}>
           <legend>Properties</legend>
-          {blockEditorProperties(displayed, inferredState).map((property) => {
+          {properties.map((property) => {
             const { key } = property
             const source = blockPropertyValue(displayed, key, inferredState)
             const staged = Object.hasOwn(edits, key)
             const value = staged
               ? edits[key] === null
-                ? (displayed.state?.[key] ?? inferredState?.[key])
+                ? blockPropertyValue({ ...displayed, manual_state: null }, key, inferredState).value
                 : edits[key]!
               : source.value
             return (
@@ -283,9 +284,7 @@ export function BlockPropertyEditor({
               </div>
             )
           })}
-          {!blockEditorProperties(displayed, inferredState).length && (
-            <p>No known properties for this block.</p>
-          )}
+          {!properties.length && <p>No known properties for this block.</p>}
         </fieldset>
         <div className="block-filter-actions">
           <button type="submit" disabled={disabled || !Object.keys(edits).length}>

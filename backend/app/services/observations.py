@@ -63,6 +63,7 @@ def store_observations(
         direction, state = row.direction, row.state
         manual = remaining_manual(
             old[3] if old else None,
+            name=row.name,
             replaced=bool(old and old[0] != row.name),
             observed=row.state,
         )

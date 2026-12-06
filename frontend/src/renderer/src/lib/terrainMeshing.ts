@@ -3,8 +3,9 @@ import { blockIndex, chunkBlocks, observedNeighbor } from './blockStore.ts'
 import type { BlockIndex } from './blockStore.ts'
 import { crossPlant, cropAge, plantTextureNames } from './terrainPlants.ts'
 import type { CrossPlant } from './terrainPlants.ts'
-import { forEachBlockShapeFace, terrainBlockBoxes } from './terrainBlockShapes.ts'
+import { forEachBlockShapeFace, isTerrainTorch, terrainBlockBoxes } from './terrainBlockShapes.ts'
 import { attachmentDisplayBlock, isOrientationAttachment } from './terrainAttachments.ts'
+import { blockStateFlag } from './blockState.ts'
 
 export const TERRAIN_CHUNK_SIZE = 16
 const size = TERRAIN_CHUNK_SIZE
@@ -52,7 +53,8 @@ export function terrainBlocksSkylight(name: string): boolean {
   return (
     fallbackOpacity(terrainMaterialName(name)) === 1 &&
     !crossPlant(name) &&
-    !/(?:^|[:_])(?:torch|lantern)$/.test(name)
+    !isTerrainTorch(name) &&
+    !/(?:^|[:_])lantern$/.test(name)
   )
 }
 
@@ -361,10 +363,11 @@ export function meshTerrain(
     const boxes = shapes.get(block)
     if (!boxes) continue
     const display = displayBlocks.get(block) ?? block
-    const torch = /(?:^|[:_])torch$/.test(block.name)
+    const torch = isTerrainTorch(block.name)
     const wallTorch = torch && block.name.includes('wall_torch')
+    const lantern = /(?:^|[:_])lantern$/.test(block.name)
     const torchTexture = block.name.includes('redstone')
-      ? display.state?.lit === false
+      ? blockStateFlag(display.state?.lit) === false || /(?:unlit_|_off$)/.test(block.name)
         ? 'redstone_torch_off'
         : 'redstone_torch'
       : block.name.includes('soul')
@@ -436,6 +439,23 @@ export function meshTerrain(
             const n = transform(normals[i], normals[i + 1], normals[i + 2], true)
             normals.splice(i, 3, ...n)
           }
+        }
+      }
+      if (lantern && textured) {
+        // The lantern sprite packs its body, cap and handle into different
+        // regions, rather than covering the whole face of a voxel.
+        const hanging = blockStateFlag(display.state?.hanging) === true
+        const y = hanging ? 1 : 0
+        const level = axis === 1 ? plane : axis === 0 ? (left + right) / 2 : (bottom + top) / 2
+        const [modelX, modelTop, tileX, sideY, capY] =
+          level <= y + 7
+            ? [5, y + 7, 0, 2, 9]
+            : level <= y + 9
+              ? [6, y + 9, 1, 0, 10]
+              : [7, hanging ? 16 : 11, 11, hanging ? 6 : 1, 10]
+        for (let i = blockUV.length - 8; i < blockUV.length; i += 2) {
+          blockUV[i] += (tileX - modelX) / 16
+          blockUV[i + 1] += axis === 1 ? (capY - modelX) / 16 : (modelTop + sideY - 16) / 16
         }
       }
     })

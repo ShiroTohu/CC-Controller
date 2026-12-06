@@ -5,8 +5,7 @@ import type { TerrainChunk } from './terrainMeshing'
 import { terrainFaceTile } from './terrainAtlas'
 import type { TerrainAtlas } from './terrainAtlas'
 import type { SkylightRegion, SkylightSnapshot } from './terrainSkylight'
-import { effectiveBlockState } from './blockState'
-import type { BlockWithManualState } from './blockState'
+import { blockForRendering } from './blockState'
 import { terrainPlantColor } from './terrainPlants'
 
 export type MeshAtlas = Pick<TerrainAtlas, 'tiles' | 'transparentTiles' | 'blendedTiles'>
@@ -26,13 +25,11 @@ export interface MeshRequest {
 }
 
 const renderedGroups = new WeakMap<BlockData[], BlockData[]>()
-function renderedBlocks(blocks: BlockWithManualState[]): BlockData[] {
+function renderedBlocks(blocks: BlockData[]): BlockData[] {
   const cached = renderedGroups.get(blocks)
   if (cached) return cached
   const rendered = blocks.some((block) => block.manual_state)
-    ? blocks.map((block) =>
-        block.manual_state ? { ...block, state: effectiveBlockState(block) } : block
-      )
+    ? blocks.map(blockForRendering)
     : blocks
   renderedGroups.set(blocks, rendered)
   return rendered
