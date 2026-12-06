@@ -2,6 +2,7 @@ import { Uint8ArrayReader, ZipReader } from '@zip.js/zip.js/index-native.js'
 import type { FileEntry } from '@zip.js/zip.js/index-native.js'
 import { MAX_RESOURCE_PACK_BYTES } from '../../../shared/resourcePacks'
 import { textureAnimation } from './textureAnimation'
+import { canonicalTerrainTexture } from './terrainTextures'
 
 const MAX_ENTRIES = 20_000
 const MAX_TEXTURES = 2_048
@@ -9,7 +10,7 @@ const MAX_TEXTURE_BYTES = 4 * 1024 * 1024
 const MAX_TEXTURE_DIMENSION = 1_024
 const MAX_STRIP_PIXELS = 4 * 1024 * 1024
 const TEXTURE_PATH =
-  /^assets\/([a-z0-9_.-]+)\/textures\/block\/([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*)\.png$/
+  /^assets\/([a-z0-9_.-]+)\/textures\/blocks?\/([a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*)\.png$/
 const skyTexturePaths = {
   sun: 'celestial/sun',
   moon: 'celestial/moon/full_moon',
@@ -90,11 +91,20 @@ export async function scanResourcePack(
 
     const folder = metadataPath.slice(0, -'pack.mcmeta'.length)
     const textures = new Map<string, FileEntry>()
+    const priorities = new Map<string, number>()
     for (const [name, entry] of entries) {
       if (!name.startsWith(folder) || entry.uncompressedSize > MAX_TEXTURE_BYTES) continue
       const match = TEXTURE_PATH.exec(name.slice(folder.length))
       if (match) {
-        textures.set(`${match[1]}:${match[2]}`, entry)
+        const original = `${match[1]}:${match[2]}`
+        const canonical = canonicalTerrainTexture(original)
+        // Prefer current IDs/folders regardless of ZIP entry order.
+        const priority =
+          Number(original === canonical) * 2 + Number(name.includes('/textures/block/'))
+        if (priority >= (priorities.get(canonical) ?? -1)) {
+          textures.set(canonical, entry)
+          priorities.set(canonical, priority)
+        }
         if (textures.size > MAX_TEXTURES) {
           throw new Error('This resource pack contains more than 2,048 block textures.')
         }
@@ -129,7 +139,10 @@ export async function readStaticBlockTexture(
   )
 }
 
-export async function readFluidTexture(entry: FileEntry, metadata?: FileEntry) {
+export async function readFluidTexture(
+  entry: FileEntry,
+  metadata?: FileEntry
+): Promise<(NonNullable<ReturnType<typeof textureAnimation>> & { image: ImageBitmap }) | null> {
   if (!metadata) return null
   try {
     const section = JSON.parse(

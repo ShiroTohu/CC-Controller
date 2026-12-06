@@ -1,54 +1,15 @@
 import { CanvasTexture, MeshDepthMaterial, NearestFilter, SRGBColorSpace } from 'three'
 import type { MeshStandardMaterial, Vector4 } from 'three'
-import type { BlockData } from '../components/BlockData'
-import { terrainMaterialName } from './terrainMeshing'
 import { skyTextureFromImage } from './skyTextures'
 import { animationFrameAt, MAX_FLUID_FRAMES } from './textureAnimation'
+import { tintTerrainPixels } from './terrainTextures'
+export { terrainFaceTile } from './terrainTextures'
 
 const TILE_SIZE = 32
 const TILE_STRIDE = TILE_SIZE + 2
 const fluidBlocks = new Set(['minecraft:water', 'minecraft:lava'])
 const fluidTextures = new Set([...fluidBlocks].flatMap((id) => [id, `${id}_still`, `${id}_flow`]))
 const stripTextures = new Set(['minecraft:magma', 'minecraft:magma_block', ...fluidTextures])
-
-type Rgb = readonly [red: number, green: number, blue: number]
-const plainsWater: Rgb = [0x3f, 0x76, 0xe4]
-const plainsFoliage: Rgb = [0x77, 0xab, 0x2f]
-const plainsGrass: Rgb = [0x91, 0xbd, 0x59]
-const textureTints = new Map<string, Rgb>([
-  ['minecraft:water', plainsWater],
-  ['minecraft:water_still', plainsWater],
-  ['minecraft:water_flow', plainsWater],
-  ['minecraft:grass_block_top', plainsGrass],
-  ['minecraft:fern', plainsGrass],
-  ['minecraft:large_fern_bottom', plainsGrass],
-  ['minecraft:large_fern_top', plainsGrass],
-  ['minecraft:sugar_cane', plainsGrass],
-  ['minecraft:short_grass', plainsGrass],
-  ['minecraft:tall_grass_bottom', plainsGrass],
-  ['minecraft:tall_grass_top', plainsGrass],
-  ['minecraft:oak_leaves', plainsFoliage],
-  ['minecraft:jungle_leaves', plainsFoliage],
-  ['minecraft:acacia_leaves', plainsFoliage],
-  ['minecraft:dark_oak_leaves', plainsFoliage],
-  ['minecraft:vine', plainsFoliage],
-  ['minecraft:spruce_leaves', [0x61, 0x99, 0x61]],
-  ['minecraft:birch_leaves', [0x80, 0xa7, 0x55]],
-  ['minecraft:mangrove_leaves', [0x92, 0xc6, 0x48]]
-])
-
-function tintGrayscale(data: Uint8ClampedArray, [red, green, blue]: Rgb): boolean {
-  // Leave packs that supply their own color as authored.
-  for (let i = 0; i < data.length; i += 4) {
-    if (data[i + 3] && (data[i] !== data[i + 1] || data[i] !== data[i + 2])) return false
-  }
-  for (let i = 0; i < data.length; i += 4) {
-    data[i] = (data[i] * red) / 255
-    data[i + 1] = (data[i + 1] * green) / 255
-    data[i + 2] = (data[i + 2] * blue) / 255
-  }
-  return true
-}
 
 export interface TerrainAtlas {
   texture: CanvasTexture
@@ -92,7 +53,7 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
     const drawTile = (
       image: ImageBitmap,
       tile: number,
-      tint: Rgb | undefined,
+      name: string,
       left = 0,
       top = 0,
       width = image.width,
@@ -102,7 +63,7 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
       const y = Math.floor(tile / columns) * TILE_STRIDE + 1
       context.drawImage(image, left, top, width, height, x, y, TILE_SIZE, TILE_SIZE)
       const pixels = context.getImageData(x, y, TILE_SIZE, TILE_SIZE)
-      if (tint && tintGrayscale(pixels.data, tint)) context.putImageData(pixels, x, y)
+      if (tintTerrainPixels(pixels.data, name)) context.putImageData(pixels, x, y)
       const { data } = pixels
       let transparent = false
       for (let i = 3; i < data.length; i += 4) {
@@ -115,7 +76,6 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
 
     for (const [name, entry] of textures) {
       const tile = tiles.size + 1
-      const tint = textureTints.get(name)
       const animated = fluidTextures.has(name)
         ? await readFluidTexture(entry, metadataFor(entry))
         : null
@@ -133,7 +93,7 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
               const opacity = drawTile(
                 image,
                 frameTile,
-                tint,
+                name,
                 (frame.index % columns) * width,
                 Math.floor(frame.index / columns) * height,
                 width,
@@ -158,7 +118,7 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
         const image = await readStaticBlockTexture(entry, stripTextures.has(name))
         if (!image) continue
         try {
-          const opacity = drawTile(image, tile, tint)
+          const opacity = drawTile(image, tile, name)
           if (opacity.transparent) transparentTiles.add(tile)
           if (opacity.blended) blendedTiles.add(tile)
         } finally {
@@ -166,6 +126,24 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
         }
       }
       tiles.set(name, tile)
+    }
+    // Vanilla draws the tinted cutout overlay over the untinted dirt side.
+    // Composite in the atlas so geometry still needs just one face/tile.
+    const side = tiles.get('minecraft:grass_block_side')
+    const overlay = tiles.get('minecraft:grass_block_side_overlay')
+    if (side !== undefined && overlay !== undefined) {
+      const x = (side % columns) * TILE_STRIDE + 1
+      const y = Math.floor(side / columns) * TILE_STRIDE + 1
+      const ox = (overlay % columns) * TILE_STRIDE + 1
+      const oy = Math.floor(overlay / columns) * TILE_STRIDE + 1
+      context.drawImage(canvas, ox, oy, TILE_SIZE, TILE_SIZE, x, y, TILE_SIZE, TILE_SIZE)
+      const { data } = context.getImageData(x, y, TILE_SIZE, TILE_SIZE)
+      transparentTiles.delete(side)
+      blendedTiles.delete(side)
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] < 255) transparentTiles.add(side)
+        if (data[i] > 0 && data[i] < 255) blendedTiles.add(side)
+      }
     }
     if (!tiles.size)
       throw new Error('This pack does not contain any supported static block textures.')
@@ -193,55 +171,6 @@ export function disposeTerrainAtlas(atlas: TerrainAtlas | null): void {
   atlas.texture.dispose()
   atlas.sky.sun?.dispose()
   atlas.sky.moon?.dispose()
-}
-
-const bottomDirt = new Set(['minecraft:grass_block', 'minecraft:mycelium', 'minecraft:podzol'])
-const positiveSide = ['east', 'up', 'south']
-const negativeSide = ['west', 'down', 'north']
-
-export function terrainFaceTile(
-  atlas: Pick<TerrainAtlas, 'tiles'>,
-  { name, direction, state }: BlockData,
-  axis: number,
-  sign: number
-): number {
-  const id = terrainMaterialName(name.includes(':') ? name : `minecraft:${name}`)
-  const tiles = atlas.tiles
-  const tile = (suffix: string): number | undefined => tiles.get(id + suffix)
-  if (fluidBlocks.has(id)) return tile('') ?? tile('_still') ?? tile('_flow') ?? 0
-  if (id.endsWith('_door')) {
-    const panel = tile(state?.half === 'upper' ? '_top' : '_bottom')
-    if (panel) return panel
-  }
-  const face = (sign > 0 ? positiveSide : negativeSide)[axis]
-  const front =
-    (state?.facing ?? direction) === face
-      ? ((state?.lit === true ? tile('_front_on') : undefined) ?? tile('_front'))
-      : undefined
-  if (front) return front
-  const pillarAxis = state?.axis
-  if (pillarAxis === 'x' || pillarAxis === 'y' || pillarAxis === 'z') {
-    if ('xyz'[axis] === pillarAxis) {
-      const end = tile('_end') ?? tile('_top') ?? tile('_bottom')
-      if (end) return end
-    }
-  } else if (axis === 1) {
-    if (sign < 0 && bottomDirt.has(id)) return tiles.get('minecraft:dirt') ?? 0
-    const vertical = tile(sign > 0 ? '_top' : '_bottom') ?? tile('_end') ?? tile('_top')
-    if (vertical) return vertical
-  }
-  const alias = id === 'minecraft:magma_block' ? tiles.get('minecraft:magma') : undefined
-  const own = tile('_side') ?? (state?.lit === true ? tile('_on') : undefined) ?? tile('') ?? alias
-  if (own) return own
-  const base = id.replace(/_(?:slab|stairs|fence_gate|fence|wall|pane)$/, '')
-  if (base === id) return 0
-  return (
-    (axis === 1 ? tiles.get(`${base}_top`) : undefined) ??
-    tiles.get(`${base}_side`) ??
-    tiles.get(base) ??
-    tiles.get(`${base}_planks`) ??
-    0
-  )
 }
 
 export function updateFluidFrames(atlas: TerrainAtlas, uniforms: Vector4[], ticks: number): void {
