@@ -54,3 +54,11 @@ The user explicitly asked to use the implementation goal prompt and start. Creat
 ### Tick 6, 2026-12-06, two-tab control measured
 
 The fixed replay completed 477 of 480 offered write ticks across four writers, with 1,909 successful writes and no read throttles across the two tabs. The baseline paused 17.34 seconds between its first two index pages while near writes continued. Targeted checks passed (15 frontend, 10 backend). Package A's comparison inputs and results are recorded locally; the signed checkpoint is pending. Package B should compare index fairness, immediate watch and batch size separately against this baseline before integrating a scheduler change.
+
+### Tick 7, 2026-12-06 19:05 AEST, signed baseline and first scheduling candidate
+
+On the user's signing retry, verified scope commit `3fbb5e7` and baseline commit `626f208`. Package A is available as a signed local control. The first B candidate separates index progress, nearby and distant bodies, and rate-limit cooldowns while keeping the original four-section batch and watch cadence. Compare its isolated profile and two-tab replay before combining it with any other optimization.
+
+### Tick 8, 2026-12-06 19:13 AEST, first scheduler comparison
+
+The [index scheduling candidate](runs/2026-12-06-index-scheduling.md) advanced the next page during uploads from 17.34 to 2.05 seconds in individual two-tab replays. The later page's landmark did not draw sooner, and nearby readiness regressed in the short profile. Both sentinels still drew during the replay and no read was throttled. Keep G2 open and carry this isolated candidate forward for comparison with bounded larger body batches and immediate watches.

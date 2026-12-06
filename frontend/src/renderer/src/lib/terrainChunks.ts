@@ -1,6 +1,6 @@
 import type { BlockData } from '../components/BlockData'
-import { APIError, api } from './api'
-import { BlockEdits, blockIndex, materializeBlocks } from './blockStore'
+import { APIError, api } from './api.ts'
+import { BlockEdits, blockIndex, materializeBlocks } from './blockStore.ts'
 
 export interface Section {
   x: number
@@ -15,6 +15,25 @@ interface VersionedSection extends Section {
 interface TerrainChunk extends VersionedSection {
   blocks: BlockData[]
   air?: number[]
+}
+
+const MAX_INDEX_BACKLOG = 96
+const BATCH_SIZE = 4
+const REQUEST_INTERVAL_MS = 250
+// Two tabs can continue paging without exhausting the shared index-read limit.
+const INDEX_PAGE_INTERVAL_MS = 1000
+const INDEX_REFRESH_MS = 15000
+
+function retryAt(error: unknown, fallback: number): number {
+  const now = Date.now()
+  const header = error instanceof APIError && error.status === 429 ? error.retryAfter : undefined
+  if (header?.trim()) {
+    const seconds = Number(header)
+    if (Number.isFinite(seconds) && seconds >= 0) return now + seconds * 1000
+    const date = Date.parse(header)
+    if (Number.isFinite(date)) return Math.max(now, date)
+  }
+  return now + fallback
 }
 
 export const sectionAt = (position: Section): Section => ({
@@ -63,7 +82,9 @@ export function terrainChunks(
   let refresh: ReturnType<typeof setTimeout> | undefined
   let indexCursor: string | null = null
   let indexDue = 0
+  let bodyDue = 0
   let nearbyBatches = 0
+  let preferIndex = true
   let receivedWatch = false
   let working = false
   let connected = false
@@ -90,43 +111,49 @@ export function terrainChunks(
     }
     indexCursor = page.next
     // Review off-screen terrain at a slower cadence than the camera's live watch.
-    indexDue = indexCursor ? 0 : Date.now() + 15000
+    indexDue = Date.now() + (indexCursor ? INDEX_PAGE_INTERVAL_MS : INDEX_REFRESH_MS)
   }
 
   const drain = async (): Promise<void> => {
     if (working || pacing || !connected || !receivedWatch) return
     const near: VersionedSection[] = []
     const distant: VersionedSection[] = []
-    for (const [key, chunk] of pending) (active.has(key) ? near : distant).push(chunk)
-    const backgroundTurn = nearbyBatches >= 3 || !near.length
-    const readingIndex = backgroundTurn && !distant.length && Date.now() >= indexDue
-    const batch = (backgroundTurn && distant.length ? distant : near).slice(0, 4)
+    const now = Date.now()
+    if (now >= bodyDue) {
+      for (const [key, chunk] of pending) (active.has(key) ? near : distant).push(chunk)
+    }
+    const canPageIndex = indexed.size < MAX_INDEX_BACKLOG
+    const indexReady = canPageIndex && now >= indexDue
+    const backgroundTurn = nearbyBatches >= 2 || !near.length
+    // Alternate eligible background work. Draining a page's bodies before
+    // asking for the next page can leave entire regions undiscovered for seconds.
+    const readingIndex = backgroundTurn && indexReady && (preferIndex || !distant.length)
+    const readingDistant = backgroundTurn && !readingIndex && distant.length > 0
+    const batch = (readingDistant ? distant : near).slice(0, BATCH_SIZE)
+    if (refresh) clearTimeout(refresh)
+    refresh = undefined
     if (!readingIndex && !batch.length) {
-      if (!refresh) {
-        refresh = setTimeout(
-          () => {
-            refresh = undefined
-            void drain()
-          },
-          Math.max(0, indexDue - Date.now())
-        )
-      }
+      const next = Math.min(canPageIndex ? indexDue : Infinity, pending.size ? bodyDue : Infinity)
+      if (Number.isFinite(next)) refresh = setTimeout(() => void drain(), Math.max(0, next - now))
       return
     }
 
     const requestEpoch = epoch
     working = true
-    if (refresh) clearTimeout(refresh)
-    refresh = undefined
-    let delay = 250
     try {
       if (readingIndex) {
         nearbyBatches = 0
+        preferIndex = false
         await loadIndex(requestEpoch)
         return
       }
 
-      nearbyBatches = backgroundTurn && distant.length ? 0 : nearbyBatches + 1
+      if (readingDistant) {
+        nearbyBatches = 0
+        preferIndex = true
+      } else {
+        nearbyBatches = Math.min(nearbyBatches + 1, 2)
+      }
       for (const chunk of batch) pending.delete(sectionKey(chunk))
       const response = await api<{ chunks: TerrainChunk[] }>(`/blocks/chunks?${scope}`, 'POST', {
         chunks: batch.map(({ x, y, z }) => ({
@@ -148,10 +175,10 @@ export function terrainChunks(
       publishEdits(edits)
     } catch (error) {
       if (requestEpoch !== epoch || (error instanceof APIError && error.status === 401)) return
-      delay = 1000
       if (readingIndex) {
-        indexDue = Date.now() + 5000
+        indexDue = retryAt(error, 5000)
       } else {
+        bodyDue = retryAt(error, 1000)
         for (const chunk of batch) {
           const key = sectionKey(chunk)
           if ((active.has(key) || indexed.has(key)) && !pending.has(key)) pending.set(key, chunk)
@@ -163,7 +190,7 @@ export function terrainChunks(
         pacing = setTimeout(() => {
           pacing = undefined
           void drain()
-        }, delay)
+        }, REQUEST_INTERVAL_MS)
       } else {
         void drain()
       }
@@ -177,7 +204,8 @@ export function terrainChunks(
     pending.clear()
     indexed.clear()
     indexCursor = null
-    indexDue = nearbyBatches = 0
+    indexDue = bodyDue = nearbyBatches = 0
+    preferIndex = true
     if (pacing) clearTimeout(pacing)
     if (refresh) clearTimeout(refresh)
     pacing = refresh = undefined
@@ -197,7 +225,7 @@ export function terrainChunks(
       if (socket?.readyState === WebSocket.OPEN && (changed || !connected)) {
         connected = true
         socket.send(JSON.stringify({ generation: ++generation, chunks }))
-        if (center && !chunks.length) {
+        if (!chunks.length) {
           receivedWatch = true
           void drain()
         }
