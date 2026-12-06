@@ -1,5 +1,6 @@
 import type { BlockData, BlockState } from '../components/BlockData'
 import { blockStateFlag } from './blockState.ts'
+import { flowerPotPlant, isFlowerPot } from './terrainPlants.ts'
 
 // Minecraft model units, with the block extending from 0 to 16 on each axis.
 export type Bounds = [number, number, number, number, number, number]
@@ -25,6 +26,14 @@ const cauldron: Bounds[] = [
   [0, 0, 12, 2, 3, 14],
   [12, 0, 14, 16, 3, 16],
   [14, 0, 12, 16, 3, 14]
+]
+
+const flowerPot: Bounds[] = [
+  [5, 0, 5, 6, 6, 11],
+  [10, 0, 5, 11, 6, 11],
+  [6, 0, 5, 10, 6, 6],
+  [6, 0, 10, 10, 6, 11],
+  [6, 0, 6, 10, 4, 10]
 ]
 
 function rotate([x, y, z, right, top, back]: Bounds, facing: number): Bounds {
@@ -171,6 +180,12 @@ export function terrainBlockBoxes(block: BlockData): Bounds[] | undefined {
   if (name === 'minecraft:light' || name === 'light') return []
   if (isIronBars(name)) return ironBars(state)
   if (isDirtPath(name)) return [[0, 0, 0, 16, 15, 16]]
+  if (isFlowerPot(name)) {
+    const plant = flowerPotPlant(name)
+    if (plant === 'cactus') return [...flowerPot, [7, 4, 7, 9, 14, 9]]
+    if (plant === 'bamboo') return [...flowerPot, [7, 4, 7, 9, 16, 9]]
+    return flowerPot
+  }
   if (isDecoratedPot(name)) {
     return [
       [1, 0, 1, 15, 16, 15],

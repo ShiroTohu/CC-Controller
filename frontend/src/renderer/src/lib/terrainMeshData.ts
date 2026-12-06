@@ -102,6 +102,7 @@ const modelColors = new Map([
   ['dirt_path', '#896835'],
   ['grass_path', '#896835'],
   ['decorated_pot', '#a3654d'],
+  ['flower_pot', '#a15440'],
   ['iron_bars', '#8d8b8b'],
   ['chest', '#a76f35'],
   ['trapped_chest', '#985731'],

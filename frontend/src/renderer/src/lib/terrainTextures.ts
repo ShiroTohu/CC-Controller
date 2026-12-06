@@ -137,6 +137,7 @@ export function terrainFaceTile(
   const get = (name: string): number | undefined => tiles.get(namespace + name)
   if (namespace === 'minecraft:') {
     if (material === 'grass_path') material = 'dirt_path'
+    if (material.startsWith('potted_')) return get(material) ?? get('flower_pot') ?? 0
     if (/^waxed_(?:(?:exposed|weathered|oxidized)_)?copper_lantern$/.test(material))
       return get(material) ?? get(material.slice(6)) ?? 0
     if (material === 'dirt_path' && axis === 1 && sign < 0) return get('dirt') ?? 0

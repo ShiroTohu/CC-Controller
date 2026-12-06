@@ -479,6 +479,27 @@ test('matching double chest halves omit the middle faces across a section edge',
   assert.equal(meshOne(left).materials.length, 15, 'The open edge is present if the other half is missing')
 })
 
+test('chest faces use the separately cropped skin tiles when available', () => {
+  const root = 'minecraft:entity/chest/normal'
+  const tiles = new Map([[root, 4], [`${root}/latch/2/1`, 7]])
+  const chest = meshOne(atOrigin('chest'), { tileForTexture: (name) => tiles.get(name) })
+  const latch = [...chest.blockTile].indexOf(7)
+  assert.ok(latch >= 0)
+  assert.ok(Math.max(...chest.blockUV.slice(latch * 2, latch * 2 + 8)) > .95)
+})
+
+test('flower pots use a hollow six-pixel clay pot, soil, and a plant where present', () => {
+  const tileForTexture = (name) => new Map([['minecraft:dirt', 2], ['minecraft:poppy', 3]]).get(name)
+  const options = { tileForTexture, tileForFace: () => 1, transparentTiles: new Set([1, 3]) }
+  const empty = meshOne(atOrigin('flower_pot'), options)
+  assert.equal(Math.max(...coordinates(empty, 0)), .1875)
+  assert.equal(Math.max(...coordinates(empty, 1)), -.125)
+  assert.ok(empty.blockTile.includes(2), 'The recessed floor uses dirt')
+  const poppy = meshOne(atOrigin('potted_poppy'), options)
+  assert.equal(Math.max(...coordinates(poppy, 1)), .5)
+  assert.ok(poppy.blockTile.includes(3), 'The plant uses its own texture')
+})
+
 test('fences connect across chunk edges while recorded sides and incompatible fences take precedence', () => {
   const oak = { ...atOrigin('oak_fence'), x: 15 }
   const spruce = { ...atOrigin('spruce_fence'), x: 16 }

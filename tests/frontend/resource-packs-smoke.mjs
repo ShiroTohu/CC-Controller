@@ -206,6 +206,7 @@ async function checkTextureAtlas() {
         lantern:pixel('lantern',16,24), soulLantern:pixel('soul_lantern',16,24),
         copperLantern:pixel('copper_lantern',16,24),
         chest:pixel('entity/chest/normal'), trapped:pixel('entity/chest/trapped_left'),
+        chestFace:pixel('entity/chest/normal/latch/2/1'),
         leafCutout:atlas.transparentTiles.has(leafTile)&&!atlas.blendedTiles.has(leafTile),
         sideOpaque:!atlas.transparentTiles.has(sideTile)&&!atlas.blendedTiles.has(sideTile),
         logEnds:[terrainFaceTile(atlas,spruce,0,1),terrainFaceTile(atlas,spruce,1,1)],
@@ -234,6 +235,7 @@ async function checkTextureAtlas() {
   assert.deepEqual(result.copperLantern, [198, 132, 87, 255], 'Copper lantern strips also load')
   assert.deepEqual(result.chest, [140, 95, 40, 255], 'Chest entity textures enter the atlas')
   assert.deepEqual(result.trapped, [170, 75, 40, 255], 'Double chest variants enter the atlas')
+  assert.deepEqual(result.chestFace, [140, 95, 40, 255], 'The separate latch tile preserves skin texels')
   assert.equal(result.leafCutout, true)
   assert.equal(result.sideOpaque, true)
   assert.deepEqual(result.logEnds, result.expectedLogEnds)

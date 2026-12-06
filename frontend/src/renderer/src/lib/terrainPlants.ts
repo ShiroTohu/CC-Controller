@@ -92,6 +92,14 @@ export function crossPlant(name: string): CrossPlant | undefined {
   return byName.get(name)
 }
 
+export function flowerPotPlant(name: string): string | undefined {
+  return /^(?:minecraft:)?potted_(.+)$/.exec(name)?.[1]
+}
+
+export function isFlowerPot(name: string): boolean {
+  return name === 'minecraft:flower_pot' || name === 'flower_pot' || !!flowerPotPlant(name)
+}
+
 /** Display-only fallback: never write an age or half into the observed block. */
 export function plantTextureNames(block: BlockData, model: CrossPlant, upper: boolean): string[] {
   if (model.crop) {

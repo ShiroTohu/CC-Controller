@@ -1,7 +1,7 @@
 import type { BlockData } from '../components/BlockData'
 import type { Bounds } from './terrainBlockShapes'
 
-interface ChestPart {
+export interface ChestPart {
   bounds: Bounds
   kind: 'body' | 'lid' | 'latch'
 }
@@ -13,6 +13,62 @@ const chestSkins: Readonly<Record<string, string>> = {
 }
 
 const chestFacings = ['south', 'west', 'north', 'east']
+
+const chestFaces = [
+  [0, -1],
+  [0, 1],
+  [1, -1],
+  [1, 1],
+  [2, -1],
+  [2, 1]
+] as const
+const chestParts = ['body', 'lid', 'latch'] as const
+
+export const chestFaceTileName = (
+  skin: string,
+  part: ChestPart['kind'],
+  axis: number,
+  sign: number
+): string => `${skin}/${part}/${axis}/${sign}`
+
+export function chestSkinFaces(
+  skin: string
+): { name: string; region: [number, number, number, number] }[] {
+  const double = /_(?:left|right)$/.test(skin)
+  return chestParts.flatMap((part) =>
+    chestFaces.flatMap(([axis, sign]) => {
+      if (
+        (part === 'body' && axis === 1 && sign > 0) ||
+        (part === 'lid' && axis === 1 && sign < 0) ||
+        (part === 'latch' && axis === 2 && sign < 0)
+      )
+        return []
+      return [
+        {
+          name: chestFaceTileName(skin, part, axis, sign),
+          region: chestFaceRegion(part, axis, sign, double)
+        }
+      ]
+    })
+  )
+}
+
+export function chestFaceRegion(
+  part: ChestPart['kind'],
+  axis: number,
+  sign: number,
+  double: boolean
+): [number, number, number, number] {
+  const latch = part === 'latch'
+  const body = part === 'body'
+  const width = latch ? (double ? 1 : 2) : double ? 15 : 14
+  const depth = latch ? 1 : 14
+  const height = latch ? 4 : body ? 10 : 5
+  const row = body ? 19 : 0
+  if (axis === 1) return [depth + (sign > 0 ? width : 0), row, width, depth]
+  if (axis === 0) return [sign < 0 ? 0 : depth + width, row + depth, depth, height]
+  return [sign < 0 ? depth : 2 * depth + width, row + depth, width, height]
+}
 
 export function isTerrainChest(name: string): boolean {
   return /^(?:minecraft:)?(?:trapped_|ender_)?chest$/.test(name)
@@ -59,15 +115,14 @@ export function chestTextureUV(
   modelZ: number,
   doubleSkin: boolean
 ): [number, number] {
-  const [x, y, z, right, top, back] = bounds
+  const [x, y, z, right, , back] = bounds
   const latch = kind === 'latch'
-  const body = kind === 'body'
   const width = latch ? (doubleSkin ? 1 : 2) : doubleSkin ? 15 : 14
   const depth = back - z
   const dx = ((modelX - x) * width) / (right - x)
-  const dy = ((modelY - y) * (body ? 10 : top - y)) / (top - y)
+  const dy = modelY - y
   const dz = modelZ - z
-  const row = body ? 19 : 0
+  const row = kind === 'body' ? 19 : 0
 
   if (axis === 1) return [(depth + (sign > 0 ? width : 0) + dx) / 64, (row + depth - dz) / 64]
   const u =

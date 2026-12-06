@@ -1,7 +1,13 @@
 import type { BlockData } from '../components/BlockData'
 import { blockIndex, chunkBlocks, observedNeighbor } from './blockStore.ts'
 import type { BlockIndex } from './blockStore.ts'
-import { crossPlant, cropAge, plantTextureNames } from './terrainPlants.ts'
+import {
+  crossPlant,
+  cropAge,
+  flowerPotPlant,
+  isFlowerPot,
+  plantTextureNames
+} from './terrainPlants.ts'
 import type { CrossPlant } from './terrainPlants.ts'
 import {
   forEachBlockShapeFace,
@@ -15,7 +21,13 @@ import {
 } from './terrainBlockShapes.ts'
 import { attachmentDisplayBlock, isOrientationAttachment } from './terrainAttachments.ts'
 import { blockForRendering, blockStateFlag } from './blockState.ts'
-import { chestTextureUV, isTerrainChest, terrainChest } from './terrainChests.ts'
+import {
+  chestFaceRegion,
+  chestFaceTileName,
+  chestTextureUV,
+  isTerrainChest,
+  terrainChest
+} from './terrainChests.ts'
 
 export const TERRAIN_CHUNK_SIZE = 16
 const size = TERRAIN_CHUNK_SIZE
@@ -230,8 +242,17 @@ export function meshTerrain(
       blockLight?: Uint8Array
     }
   >()
-  const plants: { block: BlockData; model: CrossPlant }[] = []
+  const plants: { block: BlockData; model: CrossPlant; potted?: string }[] = []
   for (const block of chunk.blocks) {
+    const potted = flowerPotPlant(block.name)
+    if (potted && potted !== 'cactus' && potted !== 'bamboo') {
+      const model = crossPlant(potted) ?? {
+        texture: `minecraft:${potted}`,
+        halfWidth: 0.28,
+        height: 0.65
+      }
+      plants.push({ block, model, potted })
+    }
     if (shapes.has(block) || chests.has(block)) continue
     const model = crossPlant(block.name)
     if (model) {
@@ -414,6 +435,7 @@ export function meshTerrain(
     if (chest) {
       const halfSkin = chest.half ? tileForTexture?.(chest.skin + chest.half) : undefined
       const skin = halfSkin || tileForTexture?.(chest.skin)
+      const skinName = halfSkin ? chest.skin + chest.half : chest.skin
       const anchor = [block.x, block.y, block.z]
       const light = skylightAt?.(block.x, block.y + 1, block.z)
       const seam = chest.half === '_left' ? -1 : chest.half === '_right' ? 1 : 0
@@ -440,6 +462,9 @@ export function meshTerrain(
           )
             return
           const start = positions.length
+          const faceTile = skin
+            ? tileForTexture?.(chestFaceTileName(skinName, part.kind, axis, sign))
+            : undefined
           quad(
             anchor,
             axis,
@@ -447,13 +472,14 @@ export function meshTerrain(
             modelPoint(plane),
             [modelPoint(left), modelPoint(bottom), modelPoint(right), modelPoint(top)],
             block.name,
-            textured ? skin || tileForFace?.(block, axis, sign) || 0 : undefined,
+            textured ? faceTile || skin || tileForFace?.(block, axis, sign) || 0 : undefined,
             light,
             true,
             blockLightAt?.(block.x, block.y, block.z)
           )
           if (skin) {
             const uvStart = blockUV.length - 8
+            const region = faceTile && chestFaceRegion(part.kind, axis, sign, !!halfSkin)
             for (let vertex = 0; vertex < 4; vertex++) {
               const i = start + vertex * 3
               const [u, v] = chestTextureUV(
@@ -465,8 +491,12 @@ export function meshTerrain(
                 (positions[i + 2] - block.z + 0.5) * 16,
                 !!halfSkin
               )
-              blockUV[uvStart + vertex * 2] = u
-              blockUV[uvStart + vertex * 2 + 1] = v
+              blockUV[uvStart + vertex * 2] = region
+                ? ((u * 64 - region[0]) / region[2]) * 0.999
+                : u
+              blockUV[uvStart + vertex * 2 + 1] = region
+                ? ((v * 64 - region[1]) / region[3]) * 0.999
+                : v
             }
           }
           if (chest.angle) rotateQuadY(start, block.x, block.z, chest.angle)
@@ -493,7 +523,9 @@ export function meshTerrain(
           : 'torch'
     const torchTile = torch ? tileForTexture?.(`minecraft:${torchTexture}`) : undefined
     const anchor = [block.x, block.y, block.z]
-    const material = terrainMaterialName(block.name)
+    const flowerPot = isFlowerPot(block.name)
+    const pottedPlant = flowerPot ? flowerPotPlant(block.name) : undefined
+    const material = flowerPot ? 'minecraft:flower_pot' : terrainMaterialName(block.name)
     const path = isDirtPath(block.name)
     const pot = isDecoratedPot(block.name)
     const bars = isIronBars(block.name)
@@ -519,11 +551,21 @@ export function meshTerrain(
           ? plane === 4 && sign > 0
           : plane === (sign > 0 ? 2 : 14) && (axis === 0 ? left : bottom) >= 4)
       const potNeck = pot && axis !== 1 && (axis === 0 ? left : bottom) >= 16
-      const modelTile = potNeck
-        ? tileForTexture?.('minecraft:entity/decorated_pot/decorated_pot_base')
-        : insideCauldron
-          ? tileForTexture?.('minecraft:cauldron_inner')
-          : torchTile
+      const soil = flowerPot && axis === 1 && sign > 0 && plane === 4
+      const stem =
+        (pottedPlant === 'cactus' || pottedPlant === 'bamboo') &&
+        (axis === 1 ? plane > 6 : (plane === 7 || plane === 9) && (axis === 0 ? left : bottom) >= 4)
+      const stemTexture =
+        pottedPlant === 'bamboo' ? 'bamboo_stalk' : axis === 1 ? 'cactus_top' : 'cactus_side'
+      const modelTile = soil
+        ? tileForTexture?.('minecraft:dirt')
+        : stem
+          ? tileForTexture?.(`minecraft:${stemTexture}`)
+          : potNeck
+            ? tileForTexture?.('minecraft:entity/decorated_pot/decorated_pot_base')
+            : insideCauldron
+              ? tileForTexture?.('minecraft:cauldron_inner')
+              : torchTile
       const start = positions.length
       quad(
         anchor,
@@ -531,7 +573,7 @@ export function meshTerrain(
         sign,
         modelPoint(plane),
         [modelPoint(left), modelPoint(bottom), modelPoint(right), modelPoint(top)],
-        material,
+        soil ? 'minecraft:dirt' : stem ? `minecraft:${pottedPlant}` : material,
         textured ? modelTile || tileForFace?.(display, axis, sign) || 0 : undefined,
         skylightAt?.(lightPoint[0], lightPoint[1], lightPoint[2]),
         true,
@@ -634,7 +676,7 @@ export function meshTerrain(
       )
     }
   }
-  for (const { block, model } of plants) {
+  for (const { block, model, potted } of plants) {
     const { x, y, z, name } = block
     // Older map records lack the half state. The observed lower half also
     // counts when it lives across the vertical chunk boundary.
@@ -646,8 +688,17 @@ export function meshTerrain(
       plantTextureNames(block, model, upper)
         .map((name) => tileForTexture?.(name))
         .find((tile) => tile !== undefined && tile !== 0) ?? 0
-    const halfWidth = tile ? 0.45 : model.halfWidth
-    const height = tile ? 1 : model.crop ? (cropAge(block) + 2) / 10 : model.height
+    const halfWidth = potted ? 0.338 : tile ? 0.45 : model.halfWidth
+    const baseY = potted ? y - 0.25 : y - 0.5
+    const height = potted
+      ? tile
+        ? 0.75
+        : Math.min(0.75, model.height)
+      : tile
+        ? 1
+        : model.crop
+          ? (cropAge(block) + 2) / 10
+          : model.height
     const indices = blendedTiles?.has(tile) ? blendedIndices : opaqueIndices
     const light = skylightAt?.(x, y, z)
     const emission = blockLightAt?.(x, y, z)
@@ -668,7 +719,7 @@ export function meshTerrain(
       for (const [side, top] of plantCorners) {
         positions.push(
           x + side * halfWidth * dx + (dx === 0 ? offset : 0),
-          y - 0.5 + top * height,
+          baseY + top * height,
           z + side * halfWidth * dz + (dz === 0 ? offset : 0)
         )
         // Minecraft shades crossed plants like up-facing faces on both sides.
@@ -680,7 +731,7 @@ export function meshTerrain(
       }
       indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
       indices.push(base + 2, base + 1, base, base + 3, base + 2, base)
-      materials.push(name)
+      materials.push(potted ? `minecraft:${potted}` : name)
       opacities.push(1)
       if (light !== undefined) skylightLevels.push(light)
       if (emission !== undefined) blockLightLevels.push(emission)

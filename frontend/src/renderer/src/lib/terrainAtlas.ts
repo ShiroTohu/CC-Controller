@@ -4,6 +4,7 @@ import { skyTextureFromImage } from './skyTextures'
 import { animationFrameAt, MAX_FLUID_FRAMES } from './textureAnimation'
 import { tintTerrainPixels } from './terrainTextures'
 import { isTerrainLantern } from './terrainBlockShapes'
+import { chestSkinFaces } from './terrainChests'
 export { terrainFaceTile } from './terrainTextures'
 
 const TILE_SIZE = 32
@@ -40,8 +41,14 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
   const fluidAnimations: FluidAnimation[] = []
   let columns = 1
   await scanResourcePack(zip, async (textures, skyEntries, metadataFor) => {
+    const chestCuts = new Map(
+      [...textures.keys()]
+        .filter((name) => name.startsWith('minecraft:entity/chest/'))
+        .map((name) => [name, chestSkinFaces(name)])
+    )
     // Tile zero is reserved for blocks that use the original map colors.
-    let nextFrameTile = textures.size + 1
+    let nextFrameTile =
+      textures.size + 1 + [...chestCuts.values()].reduce((sum, faces) => sum + faces.length, 0)
     const animatedEntries = [...fluidTextures].filter((name) => {
       const entry = textures.get(name)
       return entry && metadataFor(entry)
@@ -130,6 +137,25 @@ export async function loadTerrainAtlas(zip: ArrayBuffer): Promise<TerrainAtlas> 
               : drawTile(image, tile, name)
           if (opacity.transparent) transparentTiles.add(tile)
           if (opacity.blended) blendedTiles.add(tile)
+          const cuts = chestCuts.get(name)
+          if (cuts) {
+            const scale = image.width / 64
+            cuts.forEach(({ name: face, region: [x, y, w, h] }, index) => {
+              const faceTile = tile + index + 1
+              const opacity = drawTile(
+                image,
+                faceTile,
+                face,
+                x * scale,
+                y * scale,
+                w * scale,
+                h * scale
+              )
+              tiles.set(face, faceTile)
+              if (opacity.transparent) transparentTiles.add(faceTile)
+              if (opacity.blended) blendedTiles.add(faceTile)
+            })
+          }
         } finally {
           image.close()
         }
