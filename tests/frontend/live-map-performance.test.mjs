@@ -7,9 +7,13 @@ import { terrainChunks } from '../../frontend/src/renderer/src/lib/terrainMeshin
 const block = (x, name = 'stone') => ({ x, y: 63, z: 0, name, direction: null })
 const computer = (x) => ({ id:1, x, y:63, z:0, label:'Scout', type:'turtle', direction:'north', online:true, last_online:'2026-11-27' })
 
-test('air and duplicate observations do not invalidate terrain or GPU groups', () => {
+test('distant air and duplicate observations leave existing GPU groups intact', () => {
   const state = { ...initialWorld, blocks:[block(0)], ready:true }
-  assert.equal(worldReducer(state, { message:'block', data:block(100, 'minecraft:air') }), state)
+  const chunks = terrainChunks(state.blocks)
+  const air = { message:'block', data:block(100, 'minecraft:air') }
+  const observed = worldReducer(state, air)
+  assert.equal(terrainChunks(observed.blocks, chunks).get('0,3,0'), chunks.get('0,3,0'))
+  assert.equal(worldReducer(observed, air), observed)
   assert.equal(worldReducer(state, { message:'block', data:block(0) }), state)
   const moved = worldReducer(state, { message:'computer', data:computer(100) })
   assert.equal(moved.blocks, state.blocks)
