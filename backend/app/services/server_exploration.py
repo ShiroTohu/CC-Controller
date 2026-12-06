@@ -36,6 +36,7 @@ _locks = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
 _planning_slots = threading.BoundedSemaphore(get_settings().exploration_parallel_plans)
 MAX_SCAN_HISTORY = 128
+MOVE_FUEL_MARGIN = 2
 
 
 def device_lock(computer_id):
@@ -221,26 +222,37 @@ def plan(session, job, computer, owner, request):
             "Press R to retry, or H twice to make the current position home.",
         )
         return None
-    if (
-        isinstance(request.fuel, int)
-        and request.fuel
-        <= len(route_home) + get_settings().exploration_fuel_reserve + 2
-    ):
+    home_steps = len(route_home)
+    reserve = get_settings().exploration_fuel_reserve
+    minimum_fuel = home_steps + reserve + MOVE_FUEL_MARGIN + 1
+    fuel = request.fuel
+    low_fuel = isinstance(fuel, int) and fuel < minimum_fuel
+    if low_fuel:
         job.return_mode = True
     if job.return_mode:
         if not route_home:
-            job.status, job.reason = "completed", "Home; refuel and press R to continue"
+            job.status = "completed"
+            if low_fuel:
+                job.reason = (
+                    f"Low fuel at home: have {fuel}, need at least {minimum_fuel} to explore "
+                    f"({reserve} kept in reserve). Refuel, then press R."
+                )
+            else:
+                job.reason = "Reached home. Press R to check for more unexplored terrain."
             return None
-        if isinstance(request.fuel, int) and request.fuel < len(route_home):
+        if isinstance(fuel, int) and fuel < home_steps:
             job.status, job.reason = (
                 "paused",
-                "Insufficient fuel for the known return path; refuel and press R",
+                f"Cannot return home: have {fuel} fuel, need {home_steps} for the known route. "
+                "Refuel, then press R.",
             )
             return None
         route = route_home
-        job.status, job.reason = (
-            "returning",
-            "Returning home before fuel reserve is exhausted",
+        job.status = "returning"
+        job.reason = (
+            "Returning home to protect the fuel reserve"
+            if low_fuel
+            else "Following the return route home"
         )
     else:
         route = None
@@ -271,7 +283,7 @@ def plan(session, job, computer, owner, request):
         return {"kind": "survey"}
     command = {"kind": "move", "target": coordinates(route[0])}
     if job.status == "running":
-        command["geo_fuel"] = geo_fuel_budget(request.fuel, len(route_home))
+        command["geo_fuel"] = geo_fuel_budget(fuel, home_steps)
         if world.has_scans:
             command["frontier"] = coordinates(route[-1])
     return command
@@ -280,7 +292,7 @@ def plan(session, job, computer, owner, request):
 def geo_fuel_budget(fuel, home_steps):
     if not isinstance(fuel, int):
         return 0
-    return max(0, fuel - home_steps - get_settings().exploration_fuel_reserve - 2)
+    return max(0, fuel - home_steps - get_settings().exploration_fuel_reserve - MOVE_FUEL_MARGIN)
 
 
 def reply(session, job, request, command=None):

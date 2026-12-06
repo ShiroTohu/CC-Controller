@@ -4,6 +4,7 @@ from app.models.auth import DeviceCredential
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.models.exploration import ExplorationJob, ExplorationScan, ExplorationVisit
+from app.models.turtle_logs import TurtleLog
 from app.schemas.block import BlockCreate
 from app.services.observations import store_observations
 from sqlmodel import select
@@ -459,7 +460,9 @@ def test_planning_budget_pauses_without_losing_acknowledged_observations(
     assert session.get(ExplorationVisit, (81, 0, 63, 0)).scanned
 
 
-def test_server_routes_home_before_fuel_reserve(client, session):
+def test_server_routes_home_before_fuel_reserve(client, session, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("app.core.rate_limits.monotonic", lambda: clock[0])
     headers = device(session)
     ready(client, headers)
     for x in (1, 2):
@@ -498,6 +501,60 @@ def test_server_routes_home_before_fuel_reserve(client, session):
     )
     assert response["status"] == "returning"
     assert response["command"]["target"] == {"x": 1, "y": 63, "z": 0}
+
+    current["x"] = 1
+    clock[0] += 3
+    response = call(
+        client,
+        headers,
+        payload(
+            "step",
+            2,
+            run="fuel-run",
+            pose=current,
+            fuel=0,
+            result={"command_id": 1, "success": True, "observations": observations(current)},
+        ),
+    )
+    assert response["status"] == "paused" and response["command"] is None
+    assert "have 0 fuel, need 1 for the known route" in response["reason"]
+
+
+def test_stop_at_home_logs_reported_fuel_and_exact_minimum(client, session, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("app.core.rate_limits.monotonic", lambda: clock[0])
+    headers = device(session)
+    ready(client, headers)
+    reserve = get_settings().exploration_fuel_reserve
+    minimum = reserve + 3
+
+    def survey(run, fuel):
+        started = call(client, headers, payload(run=run, fuel=fuel))
+        assert started["command"]["kind"] == "survey"
+        return call(
+            client,
+            headers,
+            payload(
+                "step",
+                1,
+                run=run,
+                fuel=fuel,
+                result={"command_id": 0, "success": True, "observations": observations(POSE)},
+            ),
+        )
+
+    stopped = survey("low-fuel", minimum - 1)
+    assert stopped["status"] == "completed" and stopped["command"] is None
+    assert f"have {minimum - 1}, need at least {minimum}" in stopped["reason"]
+    assert f"{reserve} kept in reserve" in stopped["reason"]
+    entry = session.exec(
+        select(TurtleLog).where(TurtleLog.message == "Exploration: " + stopped["reason"])
+    ).one()
+    assert entry.computer_id == 81
+
+    clock[0] += 3
+    resumed = survey("refueled", minimum)
+    assert resumed["command"]["kind"] == "move"
 
 
 def test_terrain_quota_pauses_explicitly_and_resumes_after_policy_change(
@@ -601,6 +658,7 @@ def test_server_explores_tree_and_cave_then_returns_home(client, session, monkey
             ),
         )
     assert response["status"] == "completed", response
+    assert "refuel" not in response["reason"].lower(), response
     assert {axis: current[axis] for axis in ("x", "y", "z")} == {
         "x": 0,
         "y": 63,
