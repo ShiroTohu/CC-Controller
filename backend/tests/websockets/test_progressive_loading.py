@@ -123,3 +123,22 @@ def test_logout_during_map_load_discards_the_pending_private_snapshot(
             assert closed.value.code == 4003
     finally:
         release.set()
+
+
+def test_first_terrain_watch_replies_without_waiting_for_the_poll(client, monkeypatch):
+    first_query = Event()
+    original = client_socket.stream_versions
+
+    def observed(context, keys):
+        first_query.set()
+        return original(context, keys)
+
+    monkeypatch.setattr(client_socket, "stream_versions", observed)
+    monkeypatch.setattr(client_socket, "TERRAIN_WATCH_INTERVAL", 120)
+    with client.websocket_connect("/client/ws?progressive=true&terrain=true") as browser:
+        assert browser.receive_json()["message"] == "devices"
+        browser.send_json({"generation": 1, "chunks": []})
+        assert not first_query.wait(0.1), "An empty initial watch consumed the immediate response"
+        browser.send_json({"generation": 2, "chunks": [{"x": 0, "y": 4, "z": 0}]})
+        assert first_query.wait(5), "The initial subscription waited for the periodic poll"
+        assert browser.receive_json()["data"]["generation"] == 2

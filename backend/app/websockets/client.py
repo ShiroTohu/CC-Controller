@@ -19,6 +19,7 @@ from sqlmodel import Session
 from app.core.rate_limits import rate_limits
 
 router = APIRouter()
+TERRAIN_WATCH_INTERVAL = 0.75
 
 
 @router.websocket("/client/ws")
@@ -69,6 +70,7 @@ async def client_websocket_endpoint(
     # intervening observations, replayed after the snapshot so none are lost.
     queue = client_events.subscribe(websocket, None, context, chunked=terrain)
     watch = None
+    first_watch = asyncio.Event()
 
     async def write():
         if terrain:
@@ -110,6 +112,8 @@ async def client_websocket_endpoint(
             if terrain:
                 try:
                     watch = ChunkWatch.model_validate_json(raw)
+                    if watch.chunks:
+                        first_watch.set()
                 except ValidationError:
                     client_events.stop(websocket, 1008, "Invalid terrain subscription")
                     await asyncio.Future()  # The writer sends the close reason.
@@ -127,10 +131,15 @@ async def client_websocket_endpoint(
 
     async def watch_terrain():
         last_watch, last_versions = None, {}
+        # The browser can initially watch no sections while discovery starts.
+        # Respond as soon as the first real camera watch arrives, then coalesce
+        # retargeting into the polling cadence.
+        await first_watch.wait()
+        assert watch is not None
         while True:
-            await asyncio.sleep(0.75)
             current = watch
-            if current is None:
+            if not current.chunks:
+                await asyncio.sleep(TERRAIN_WATCH_INTERVAL)
                 continue
             versions = await run_in_threadpool(
                 stream_versions, context, {chunk.key() for chunk in current.chunks}
@@ -138,23 +147,23 @@ async def client_websocket_endpoint(
             if versions is None:
                 client_events.stop(websocket)
                 return
-            if watch is not current:
-                continue
-            previous = last_versions if current is last_watch else {}
-            changes = [
-                {"x": x, "y": y, "z": z, "revision": revision}
-                for (x, y, z), revision in versions.items()
-                if previous.get((x, y, z)) != revision
-            ]
-            if changes:
-                client_events.enqueue(
-                    websocket,
-                    {
-                        "message": "terrain",
-                        "data": {"generation": current.generation, "chunks": changes},
-                    },
-                )
-            last_watch, last_versions = current, versions
+            if watch is current:
+                previous = last_versions if current is last_watch else {}
+                changes = [
+                    {"x": x, "y": y, "z": z, "revision": revision}
+                    for (x, y, z), revision in versions.items()
+                    if previous.get((x, y, z)) != revision
+                ]
+                if changes:
+                    client_events.enqueue(
+                        websocket,
+                        {
+                            "message": "terrain",
+                            "data": {"generation": current.generation, "chunks": changes},
+                        },
+                    )
+                last_watch, last_versions = current, versions
+            await asyncio.sleep(TERRAIN_WATCH_INTERVAL)
 
     terrain_watcher = asyncio.create_task(watch_terrain()) if terrain else None
     tasks = [reader, writer, watchdog]
