@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { terrainChunks, meshTerrain } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
-import { terrainBlockBoxes } from '../../frontend/src/renderer/src/lib/terrainBlockShapes.ts'
+import { terrainBlockBoxes, stairFacing } from '../../frontend/src/renderer/src/lib/terrainBlockShapes.ts'
+import { inferAttachmentState, isOrientationAttachment } from '../../frontend/src/renderer/src/lib/terrainAttachments.ts'
+import { crossPlant, terrainPlantColor } from '../../frontend/src/renderer/src/lib/terrainPlants.ts'
 import { TerrainSkylight } from '../../frontend/src/renderer/src/lib/terrainSkylight.ts'
 import { blockChunkKey, blockIndex, BlockEdits, materializeBlocks } from '../../frontend/src/renderer/src/lib/blockStore.ts'
 import { createBlockPicker, terrainHitCell } from '../../frontend/src/renderer/src/lib/blockPicking.ts'
@@ -220,7 +222,7 @@ test('stairs use half, facing and corner shape; doors and trapdoors use live ope
   assert.deepEqual(shapes('oak_door', { facing: 'east', open: true, hinge: 'right' }), [[0, 0, 13, 16, 16, 16]])
   assert.deepEqual(shapes('oak_trapdoor', { open: false, half: 'top' }), [[0, 13, 0, 16, 16, 16]])
   assert.deepEqual(shapes('oak_trapdoor', { open: true, facing: 'north' }), [[0, 0, 13, 16, 16, 16]])
-  assert.equal(shapes('oak_slab', undefined), undefined)
+  assert.deepEqual(shapes('oak_slab', undefined), [[0, 0, 0, 16, 8, 16]])
   assert.equal(shapes('oak_slab', { type: 'double' }), undefined)
 })
 
@@ -316,4 +318,295 @@ test('footer counts actual merged geometry, not the old full-cube vertex estimat
   const camera = new PerspectiveCamera(75,1,.1,100)
   camera.position.set(0,0,10); camera.lookAt(0,0,0)
   assert.deepEqual(countViewportGeometry(scene,camera),{blocks:8,turtles:0,vertices:24})
+})
+
+const atOrigin = (name, state, direction = null) => ({
+  ...block(0, 0, 0, `minecraft:${name}`), state, direction
+})
+const meshOne = (b, options) => meshTerrain(terrainChunks([b]).values().next().value, options)
+const coordinates = (data, axis) => [...data.positions].filter((_, i) => i % 3 === axis)
+
+test('legacy/current grasses and every flower have cutout planes, never solid cubes', () => {
+  for (const name of ['grass', 'short_grass', 'tall_grass', 'dandelion', 'poppy',
+    'blue_orchid', 'allium', 'azure_bluet', 'red_tulip', 'orange_tulip', 'white_tulip',
+    'pink_tulip', 'oxeye_daisy', 'cornflower', 'lily_of_the_valley', 'wither_rose',
+    'torchflower', 'sunflower', 'lilac', 'rose_bush', 'peony', 'pitcher_plant']) {
+    const b = atOrigin(name)
+    assert.ok(crossPlant(b.name), name)
+    assert.match(terrainPlantColor(b.name), /^#[a-f0-9]{6}$/)
+    const colored = meshOne(b)
+    assert.equal(colored.positions.length, 24, name)
+    assert.equal(colored.indices.length, 24, 'Both sides are present')
+    assert.ok(Math.max(...coordinates(colored, 0)) < .5)
+    const textured = meshOne(b, { tileForTexture: () => 4, transparentTiles: new Set([4]) })
+    assert.deepEqual([...textured.blockTile], Array(8).fill(4))
+    assert.equal(textured.blockUV.length, 16, 'Texture-only lookup creates complete UV attributes')
+    assert.equal(textured.blendedIndexStart, 24, 'Cutouts use opaque alpha-test pass')
+    assert.ok(textured.opacities.every(value => value === 1))
+  }
+  assert.equal(crossPlant('minecraft:grass'), crossPlant('minecraft:short_grass'))
+  assert.equal(crossPlant('minecraft:grass_block'), undefined)
+})
+
+test('plant aliases use tileForTexture when modern sprites are absent', () => {
+  for (const name of ['grass', 'short_grass']) {
+    for (const alias of ['minecraft:grass', 'minecraft:tallgrass']) {
+      const mesh = meshOne(atOrigin(name), { tileForTexture: texture => texture === alias ? 9 : undefined })
+      assert.deepEqual([...mesh.blockTile], Array(8).fill(9))
+    }
+  }
+  const legacyTall = meshOne(atOrigin('tall_grass', { half: 'upper' }), {
+    tileForTexture: name => name === 'minecraft:double_plant_grass_top' ? 8 : undefined
+  })
+  assert.deepEqual([...legacyTall.blockTile], Array(8).fill(8))
+})
+
+test('explicit plant halves override neighbor inference and state-only updates change sprites', () => {
+  for (const name of ['tall_grass', 'large_fern', 'sunflower', 'lilac', 'rose_bush', 'peony']) {
+    const options = { tileForTexture: texture => texture.endsWith('_top') ? 3 : texture.endsWith('_bottom') ? 2 : undefined }
+    const upper = meshOne(atOrigin(name, { half: 'upper' }), options)
+    assert.deepEqual([...upper.blockTile], Array(8).fill(3), 'Explicit upper needs no lower observation')
+    const lower = atOrigin(name, { half: 'lower' })
+    const below = { ...atOrigin(name), y: -1 }
+    const chunk = { key: '0,0,0', blocks: [lower], neighbors: [[below]] }
+    assert.deepEqual([...meshTerrain(chunk, options).blockTile], Array(8).fill(2),
+      'Explicit lower wins over a same-type block below')
+    const unknown = { ...lower, state: undefined }
+    assert.deepEqual([...meshTerrain({ ...chunk, blocks: [unknown] }, options).blockTile],
+      Array(8).fill(3))
+    assert.equal(unknown.state, undefined, 'Do not persist display inference')
+  }
+})
+
+test('upper sunflowers include their separate front/back flower head cutouts', () => {
+  const data = meshOne(atOrigin('sunflower', { half: 'upper' }), {
+    tileForTexture: name => ({
+      'minecraft:sunflower_top': 2,
+      'minecraft:sunflower_front': 3,
+      'minecraft:sunflower_back': 4
+    })[name]
+  })
+  assert.deepEqual([...data.blockTile], [...Array(8).fill(2), ...Array(4).fill(3), ...Array(4).fill(4)])
+  assert.equal(data.indices.length, 36)
+  assert.equal(data.blendedIndexStart, 36)
+})
+
+test('wheat uses four crop planes and stage0 through stage7 including visible missing-stage fallbacks', () => {
+  for (let age = 0; age <= 7; age++) {
+    const b = atOrigin('wheat', { age })
+    const requests = []
+    const data = meshOne(b, {
+      tileForTexture: name => {
+        requests.push(name)
+        return name === `minecraft:wheat_stage${age}` ? age + 1 : undefined
+      }
+    })
+    assert.equal(data.positions.length / 3, 16)
+    assert.equal(data.indices.length, 48)
+    assert.deepEqual([...data.blockTile], Array(16).fill(age + 1))
+    assert.equal(requests[0], `minecraft:wheat_stage${age}`)
+    assert.equal(Math.min(...coordinates(data, 1)), -.5)
+    const colored = meshOne(b)
+    assert.ok(Math.max(...coordinates(colored, 1)) <= .400001)
+    if (age === 0) assert.ok(Math.max(...coordinates(colored, 1)) < 0)
+  }
+  const b = atOrigin('wheat')
+  assert.deepEqual([...meshOne(b, { tileForTexture: name =>
+    name === 'minecraft:wheat_stage7' ? 8 : undefined }).blockTile], Array(16).fill(8))
+  assert.equal(b.state, undefined)
+  assert.deepEqual([...meshOne(atOrigin('wheat', { age: 2 }), { tileForTexture: name =>
+    name === 'minecraft:wheat_stage_7' ? 9 : undefined }).blockTile], Array(16).fill(9))
+  assert.deepEqual([...meshOne(atOrigin('wheat', { age: 0 }), { tileForTexture: name =>
+    name === 'minecraft:wheat_stage_0' ? 1 : undefined }).blockTile], Array(16).fill(1))
+})
+
+test('unknown slabs stay bottom; unknown stairs are stable, varied and honor state then legacy facing', () => {
+  assert.deepEqual(terrainBlockBoxes(atOrigin('stone_slab')), [[0, 0, 0, 16, 8, 16]])
+  assert.deepEqual(terrainBlockBoxes(atOrigin('stone_slab', { type: 'top' })), [[0, 8, 0, 16, 16, 16]])
+  assert.equal(terrainBlockBoxes(atOrigin('stone_slab', { type: 'double' })), undefined)
+  const facings = new Set()
+  for (let x = -16; x < 16; x++) {
+    const b = { ...atOrigin('oak_stairs'), x }
+    const before = terrainBlockBoxes(b)
+    assert.equal(before.length, 3)
+    assert.deepEqual(before[0], [0, 0, 0, 16, 8, 16])
+    assert.deepEqual(terrainBlockBoxes(structuredClone(b)), before)
+    facings.add(stairFacing(b))
+    assert.equal(b.state, undefined)
+  }
+  assert.equal(facings.size, 4)
+  assert.equal(stairFacing(atOrigin('oak_stairs', undefined, 'east')), 1)
+  assert.equal(stairFacing(atOrigin('oak_stairs', { facing: 'west' }, 'east')), 3)
+  assert.deepEqual(terrainBlockBoxes(atOrigin('oak_stairs', { half: 'top', shape: 'outer_left' }, 'north')),
+    [[0, 8, 0, 16, 16, 16], [0, 0, 0, 8, 8, 8]])
+})
+
+test('button floor, wall, ceiling and pressed models have the vanilla mounting bounds', () => {
+  for (const facing of ['north', 'east', 'south', 'west']) {
+    for (const face of ['floor', 'wall', 'ceiling']) {
+      const raised = terrainBlockBoxes(atOrigin('oak_button', { face, facing }))[0]
+      const pressed = terrainBlockBoxes(atOrigin('oak_button', { face, facing, powered: true }))[0]
+      const axis = face === 'wall' ? ['north', 'south'].includes(facing) ? 2 : 0 : 1
+      assert.equal(raised[axis + 3] - raised[axis], 2)
+      assert.equal(pressed[axis + 3] - pressed[axis], 1)
+      if (face === 'floor') assert.equal(raised[1], 0)
+      if (face === 'ceiling') assert.equal(raised[4], 16)
+    }
+  }
+  assert.deepEqual(terrainBlockBoxes(atOrigin('stone_button', { face: 'wall', facing: 'north' })),
+    [[5, 6, 14, 11, 10, 16]], 'North faces away from its south support')
+})
+
+test('pressure plates use thin inset raised/pressed shapes for wood, stone and metal', () => {
+  for (const name of ['oak_pressure_plate', 'stone_pressure_plate',
+    'polished_blackstone_pressure_plate', 'light_weighted_pressure_plate', 'heavy_weighted_pressure_plate']) {
+    assert.deepEqual(terrainBlockBoxes(atOrigin(name)), [[1, 0, 1, 15, 1, 15]])
+    for (const state of [{ powered: true }, { power: 1 }, { power: 15 }])
+      assert.deepEqual(terrainBlockBoxes(atOrigin(name, state)), [[1, 0, 1, 15, .5, 15]])
+    assert.deepEqual(terrainBlockBoxes(atOrigin(name, { powered: false, power: 0 })), [[1, 0, 1, 15, 1, 15]])
+  }
+})
+
+test('standing/wall torches use matching variants, tilted geometry, bounded picking cells and outward winding', () => {
+  for (const family of ['', 'soul_', 'redstone_']) {
+    for (const wall of [false, true]) {
+      for (const facing of ['north', 'east', 'south', 'west']) {
+        for (const lit of [true, false]) {
+          const name = `${family}${wall ? 'wall_' : ''}torch`
+          const texture = `minecraft:${family}torch${family === 'redstone_' && !lit ? '_off' : ''}`
+          const b = atOrigin(name, { facing, lit })
+          const data = meshOne(b, { tileForTexture: name => name === texture ? 6 : undefined })
+          assert.deepEqual([...data.blockTile], Array(24).fill(6), name)
+          assert.equal(data.positions.length / 3, 24)
+          assert.ok([...data.positions].every(value => value >= -.5 && value <= .5))
+          assert.ok(Math.max(...coordinates(data, 1)) < .4)
+          if (wall) {
+            const axis = ['north', 'south'].includes(facing) ? 2 : 0
+            const coords = coordinates(data, axis)
+            const mean = coords.reduce((sum, n) => sum + n, 0) / coords.length
+            assert.equal(Math.sign(mean), ['north', 'west'].includes(facing) ? 1 : -1)
+            assert.ok(new Set(coordinates(data, 1)).size > 2, 'Wall torch is tilted, not a cuboid')
+          } else assert.equal(Math.min(...coordinates(data, 1)), -.5)
+          for (let i = 0; i < data.positions.length; i += 12) {
+            const a = new Vector3().fromArray(data.positions, i)
+            const b = new Vector3().fromArray(data.positions, i + 3).sub(a)
+            const c = new Vector3().fromArray(data.positions, i + 6).sub(a)
+            assert.ok(b.cross(c).dot(new Vector3().fromArray(data.normals, i)) > 0)
+          }
+        }
+      }
+    }
+  }
+})
+
+const six = [[-1,0,0],[1,0,0],[0,-1,0],[0,1,0],[0,0,-1],[0,0,1]]
+function observedNeighbors(entries, unknown = []) {
+  const cells = new Map(entries.map(b => [`${b.x},${b.y},${b.z}`, b]))
+  return (x,y,z) => cells.get(`${x},${y},${z}`) ??
+    (unknown.includes(`${x},${y},${z}`) ? undefined : null)
+}
+
+test('attachment inference distinguishes observed air, unsupported blocks, unknowns and rotational symmetry', () => {
+  const button = atOrigin('oak_button')
+  assert.equal(isOrientationAttachment(button.name), true)
+  assert.equal(isOrientationAttachment('minecraft:stone'), false)
+  assert.equal(inferAttachmentState(button, () => undefined), undefined)
+  assert.equal(inferAttachmentState(button, () => null), undefined)
+  assert.equal(inferAttachmentState(button, observedNeighbors([], ['0,0,1'])), undefined,
+    'Do not infer a mount without a confirmed support')
+  const south = block(0,0,1), below = block(0,-1,0), above = block(0,1,0)
+  assert.deepEqual(inferAttachmentState(button, observedNeighbors([south])), { face: 'wall', facing: 'north' })
+  assert.deepEqual(inferAttachmentState(button, observedNeighbors([below])), { face: 'floor' },
+    'Sole floor support does not determine a horizontal facing')
+  assert.deepEqual(inferAttachmentState(button, observedNeighbors([above])), { face: 'ceiling' })
+  assert.equal(inferAttachmentState(button, observedNeighbors([south], ['0,-1,0'])), undefined,
+    'An unobserved lower neighbor is still a possible floor support')
+  assert.deepEqual(inferAttachmentState(button, observedNeighbors([south, block(0,0,-1)])), { face: 'wall' },
+    'Opposing supports determine the mount but not its facing')
+  assert.deepEqual(inferAttachmentState(button, observedNeighbors([south, { ...below, name: 'minecraft:poppy' }])),
+    { face: 'wall', facing: 'north' }, 'A known flower is not a support')
+  assert.equal(inferAttachmentState(atOrigin('oak_button', { face: 'floor' }),
+    observedNeighbors([south])), undefined, 'Known mount wins even if no support can be inferred')
+  assert.deepEqual(inferAttachmentState(atOrigin('oak_button', { facing: 'north' }),
+    observedNeighbors([south])), { face: 'wall' })
+  assert.deepEqual(inferAttachmentState(atOrigin('oak_button', undefined, 'north'),
+    observedNeighbors([south])), { face: 'wall' }, 'Legacy direction constrains inference')
+  assert.equal(inferAttachmentState(atOrigin('oak_button', { face: 'floor' }),
+    observedNeighbors([below])), undefined, 'Do not return known fields as inferred')
+})
+
+test('attachment inference respects ID mounting rules, vanilla facing and partial support faces', () => {
+  for (const [offset, facing] of [[[0,0,1], 'north'], [[-1,0,0], 'east'],
+    [[0,0,-1], 'south'], [[1,0,0], 'west']]) {
+    const support = block(...offset)
+    assert.deepEqual(inferAttachmentState(atOrigin('wall_torch'), observedNeighbors([support])), { facing })
+    assert.equal(inferAttachmentState(atOrigin('torch'), observedNeighbors([support])), undefined,
+      'A standing torch ID cannot become a wall torch')
+    assert.deepEqual(inferAttachmentState(atOrigin('ladder'), observedNeighbors([support])), { facing })
+  }
+  assert.equal(inferAttachmentState(atOrigin('wall_torch'), observedNeighbors([block(0,-1,0)])), undefined,
+    'A wall torch ID cannot attach to the floor')
+  const southSlab = { ...block(0,0,1,'minecraft:oak_slab'), state: { type: 'bottom' } }
+  assert.equal(inferAttachmentState(atOrigin('wall_torch'), observedNeighbors([southSlab])), undefined)
+  const belowSlab = { ...southSlab, y: -1, z: 0, state: { type: 'top' } }
+  assert.deepEqual(inferAttachmentState(atOrigin('stone_button'), observedNeighbors([belowSlab])), { face: 'floor' })
+  assert.equal(inferAttachmentState(atOrigin('stone_button'),
+    observedNeighbors([{ ...belowSlab, state: { type: 'bottom' } }])), undefined)
+  assert.equal(inferAttachmentState(atOrigin('stone_button'),
+    observedNeighbors([{ ...belowSlab, state: undefined }])), undefined,
+    'Unknown slabs cannot prove a sturdy top')
+  assert.deepEqual(inferAttachmentState(atOrigin('lantern'), observedNeighbors([block(0,-1,0)])),
+    { hanging: false })
+})
+
+test('meshing infers across chunk boundaries using only explicit known air, passes display state to texture lookup', () => {
+  const torch = { ...atOrigin('wall_torch'), x: 15 }
+  const support = block(16,0,0)
+  const chunk = terrainChunks([torch, support]).get('0,0,0')
+  const facings = []
+  const options = { tileForFace: b => { if (b === torch || b.name === torch.name) facings.push(b.state?.facing); return 1 } }
+  meshTerrain(chunk, options)
+  assert.ok(facings.every(facing => facing === undefined), 'Unknown neighbors keep inference ambiguous')
+  facings.length = 0
+  chunk.air = new Set(six.map(([x,y,z]) => `${x+15},${y},${z}`))
+  meshTerrain(chunk, options)
+  assert.ok(facings.length > 0 && facings.every(facing => facing === 'west'))
+  assert.equal(torch.state, undefined, 'Display state does not pollute observations')
+  facings.length = 0
+  meshTerrain({ ...chunk, blocks: [{ ...torch, state: { facing: 'east' } }] }, options)
+  assert.ok(facings.every(facing => facing === 'east'), 'Observed/manual state is consumed before inference')
+})
+
+test('selection hits actual plant/fixture geometry, not the old cell cube', () => {
+  const camera = new PerspectiveCamera(75, 1, .1, 100)
+  const pointer = new Vector2(), pick = createBlockPicker()
+  for (const name of ['grass', 'poppy', 'wheat', 'torch', 'soul_torch', 'redstone_torch',
+    'oak_button', 'stone_pressure_plate', 'oak_slab', 'oak_stairs']) {
+    const b = atOrigin(name)
+    const scene = new Scene()
+    scene.add(terrainMesh([b]))
+    camera.position.set(0, -.47, 10); camera.lookAt(0, -.47, 0)
+    // Unknown buttons display an unverified wall model, centered vertically.
+    if (name === 'oak_button') {
+      camera.position.set(0, 0, 10); camera.lookAt(0, 0, 0)
+    }
+    assert.equal(pick(scene, camera, pointer), b, `${name} is actually pickable`)
+    if (name !== 'oak_stairs') {
+      camera.position.set(.48, .45, 10); camera.lookAt(.48, .45, 0)
+      assert.equal(pick(scene, camera, pointer), null, `${name} does not have an invisible full-cube target`)
+    }
+  }
+  for (const facing of ['north', 'east', 'south', 'west']) {
+    const b = atOrigin('wall_torch', { facing })
+    const data = meshOne(b)
+    const center = [0,1,2].map(axis => {
+      const values = coordinates(data, axis)
+      return (Math.max(...values) + Math.min(...values)) / 2
+    })
+    const scene = new Scene()
+    scene.add(terrainMesh([b]))
+    camera.position.set(center[0], center[1], 10)
+    camera.lookAt(...center)
+    assert.equal(pick(scene, camera, pointer), b, `Tilted ${facing} torch is picked in its own cell`)
+  }
 })
