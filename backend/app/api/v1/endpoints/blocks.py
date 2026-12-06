@@ -1,21 +1,24 @@
 from fastapi import APIRouter, HTTPException, Query
 from app.core.database import SessionDep
-from app.schemas.block import BlockCreate, BlockUpdate, BlockResponse
+from app.schemas.block import BlockCreate, BlockUpdate, BlockResponse, BlockPropertiesPatch
 from app.schemas.terrain import ChunkReads
 from app.core.rate_limits import rate_limits
 from app.services.access import RequestScope
 from app.services.block_service import BlockService
 from app.services.terrain import chunk_index, read_chunks
+from app.services.telemetry_service import serialize
+from app.websockets.events import client_events
 
 router = APIRouter(prefix="/blocks", tags=["blocks"])
 
 
-@router.get("/", response_model=list[BlockResponse])
+@router.get("/", response_model=list[BlockResponse], response_model_exclude_unset=True)
 def get_blocks(session: SessionDep, scope: RequestScope):
-    return BlockService(session, scope).get_all_blocks()
+    service = BlockService(session, scope)
+    return [service.response(row) for row in service.get_all_blocks()]
 
 
-@router.get("/area/", response_model=list[BlockResponse])
+@router.get("/area/", response_model=list[BlockResponse], response_model_exclude_unset=True)
 def get_blocks_in_area(
     x1: int,
     y1: int,
@@ -26,7 +29,11 @@ def get_blocks_in_area(
     session: SessionDep,
     scope: RequestScope,
 ):
-    return BlockService(session, scope).get_blocks_in_area(x1, y1, z1, x2, y2, z2)
+    service = BlockService(session, scope)
+    return [
+        service.response(row)
+        for row in service.get_blocks_in_area(x1, y1, z1, x2, y2, z2)
+    ]
 
 
 @router.post("/chunks")
@@ -45,24 +52,41 @@ def get_chunk_index(
     return chunk_index(session, scope, tuple(map(int, after.split(","))) if after else None)
 
 
-@router.get("/{x}/{y}/{z}", response_model=BlockResponse)
+@router.get("/{x}/{y}/{z}", response_model=BlockResponse, response_model_exclude_unset=True)
 def get_block(x: int, y: int, z: int, session: SessionDep, scope: RequestScope):
-    row = BlockService(session, scope).get_block_by_position(x, y, z)
+    service = BlockService(session, scope)
+    row = service.get_block_by_position(x, y, z)
     if row is None:
         raise HTTPException(404, f"Block not found at ({x}, {y}, {z})")
-    return row
+    return service.response(row, details=True)
 
 
-@router.post("/", response_model=BlockResponse, status_code=201)
+@router.patch("/{x}/{y}/{z}/properties", response_model=BlockResponse, response_model_exclude_unset=True)
+async def patch_properties(
+    x: int, y: int, z: int, data: BlockPropertiesPatch,
+    session: SessionDep, scope: RequestScope,
+):
+    from starlette.concurrency import run_in_threadpool
+
+    rate_limits.consume(("block-properties", scope.user.id), 120, burst=20)
+    service = BlockService(session, scope)
+    row = await run_in_threadpool(service.patch_properties, x, y, z, data)
+    await client_events.publish("block", serialize(row))
+    return service.response(row, details=True)
+
+
+@router.post("/", response_model=BlockResponse, status_code=201, response_model_exclude_unset=True)
 def create_block(data: BlockCreate, session: SessionDep, scope: RequestScope):
-    return BlockService(session, scope).create_block(data)
+    service = BlockService(session, scope)
+    return service.response(service.create_block(data))
 
 
-@router.put("/{x}/{y}/{z}", response_model=BlockResponse)
+@router.put("/{x}/{y}/{z}", response_model=BlockResponse, response_model_exclude_unset=True)
 def update_block(
     x: int, y: int, z: int, data: BlockUpdate, session: SessionDep, scope: RequestScope
 ):
-    return BlockService(session, scope).update_block(x, y, z, data)
+    service = BlockService(session, scope)
+    return service.response(service.update_block(x, y, z, data))
 
 
 @router.delete("/{x}/{y}/{z}", status_code=204)

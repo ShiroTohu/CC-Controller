@@ -99,7 +99,8 @@ def configure_sqlite(connection):
     moved = " OR ".join(f"NEW.{field} IS NOT OLD.{field}" for field in fields)
     changed = (
         f"({moved}) OR NEW.name IS NOT OLD.name OR NEW.direction IS NOT OLD.direction "
-        "OR NEW.state IS NOT OLD.state"
+        "OR NEW.state IS NOT OLD.state OR NEW.manual_state IS NOT OLD.manual_state "
+        "OR NEW.state_revision IS NOT OLD.state_revision"
     )
     connection.exec_driver_sql("DROP TRIGGER IF EXISTS terrain_after_update")
     for action, when, body in (

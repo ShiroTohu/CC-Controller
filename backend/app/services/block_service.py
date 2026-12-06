@@ -9,6 +9,8 @@ from app.models.computers import Computer
 from app.schemas.block import BlockCreate, BlockUpdate
 from app.services.access import Scope
 from app.services.device_service import check_block_quota, lock_terrain_writes
+from app.services.block_properties import remaining_manual, validate_properties
+from app.services.terrain import AIR
 
 
 class BlockService:
@@ -28,7 +30,49 @@ class BlockService:
             self.scope.query(Block, kind="map", owned=owned)
             .where(Block.x == x, Block.y == y, Block.z == z)
             .order_by(Block.id.desc())
+            .execution_options(populate_existing=True)
         ).first()
+
+    def response(self, row, *, details=False):
+        data = {
+            key: getattr(row, key)
+            for key in ("x", "y", "z", "name", "direction", "state")
+        }
+        if row.manual_state is not None:
+            data["manual_state"] = row.manual_state
+        if details:
+            data.update(
+                state_revision=row.state_revision,
+                editable=row.owner_id == self.scope.user.id and row.name not in AIR,
+            )
+        return data
+
+    def patch_properties(self, x, y, z, data):
+        lock_terrain_writes(self.session, self.scope.user.org_id)
+        # Select the displayed winner, not an older owned row hidden behind it.
+        row = self.get_block_by_position(x, y, z)
+        if row is None:
+            raise HTTPException(404, "Block not found")
+        if row.owner_id != self.scope.user.id:
+            raise HTTPException(403, "Shared block observations are read-only")
+        if row.state_revision != data.expected_revision:
+            raise HTTPException(409, "Block changed; reload its details before editing")
+        if row.name in AIR:
+            raise HTTPException(422, "Air has no editable properties")
+        manual = dict(row.manual_state or {})
+        validate_properties(row.name, row.state or {}, manual, data.properties)
+        for key, value in data.properties.items():
+            if value is None:
+                manual.pop(key, None)
+            else:
+                manual[key] = value
+        if len(manual) > 64:
+            raise HTTPException(422, "Too many manual properties")
+        row.manual_state = manual or None
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+        return row
 
     def create_block(self, data: BlockCreate):
         config = policy(self.session)
@@ -66,8 +110,12 @@ class BlockService:
         if row is None:
             raise HTTPException(404, "Block not found")
         changes = data.model_dump(exclude_unset=True)
-        if changes.get("name", row.name) != row.name:
+        replaced = changes.get("name", row.name) != row.name
+        if replaced:
             changes.setdefault("state", None)
+        row.manual_state = remaining_manual(
+            row.manual_state, replaced=replaced, observed=changes.get("state")
+        )
         for key, value in changes.items():
             if key == "name" and value is None:
                 raise HTTPException(422, "Name cannot be null")

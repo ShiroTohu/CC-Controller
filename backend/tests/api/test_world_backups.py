@@ -468,3 +468,62 @@ def test_world_limit_is_enforced_before_new_world_import(client, session):
         client.post(URL + "/import", json={"backup": archive(999)}).status_code == 409
     )
     assert len(session.exec(select(World)).all()) == 100
+
+
+def test_manual_properties_backup_roundtrip_is_separate_and_revisions_are_fresh(client):
+    path = "/api/v1/blocks/1/64/2"
+    assert client.post("/api/v1/blocks/", json={
+        "x": 1, "y": 64, "z": 2, "name": "minecraft:oak_slab", "state": {"type": "bottom"},
+    }).status_code == 201
+    old = client.get(path).json()
+    edited = client.patch(path + "/properties", json={
+        "expected_revision": old["state_revision"], "properties": {"type": "top"},
+    }).json()
+    data = client.get(URL + "/export?world_id=1").json()
+    saved = data["blocks"][0]
+    assert saved["state"] == {"type": "bottom"}
+    assert saved["manual_state"] == {"type": "top"}
+    assert "state_revision" not in saved and "editable" not in saved
+    plan = preview(client, data)
+    restored = client.post(URL + "/import", json={
+        "backup": data, "overwrite": True, "expected_revision": plan["revision"],
+    })
+    assert restored.status_code == 200, restored.text
+    details = client.get(path).json()
+    assert details["state"] == saved["state"]
+    assert details["manual_state"] == saved["manual_state"]
+    assert details["state_revision"] != edited["state_revision"]
+    assert client.patch(path + "/properties", json={
+        "expected_revision": edited["state_revision"], "properties": {"type": "double"},
+    }).status_code == 409
+
+
+def test_manual_change_invalidates_backup_preview(client):
+    path = "/api/v1/blocks/1/64/2"
+    client.post("/api/v1/blocks/", json={
+        "x": 1, "y": 64, "z": 2, "name": "minecraft:oak_slab",
+    })
+    data = client.get(URL + "/export?world_id=1").json()
+    plan = preview(client, data)
+    details = client.get(path).json()
+    assert client.patch(path + "/properties", json={
+        "expected_revision": details["state_revision"], "properties": {"type": "top"},
+    }).status_code == 200
+    assert client.post(URL + "/import", json={
+        "backup": data, "overwrite": True, "expected_revision": plan["revision"],
+    }).status_code == 409
+    assert client.get(path).json()["manual_state"] == {"type": "top"}
+
+
+@pytest.mark.parametrize("values", [
+    {"state_revision": "a" * 32},
+    {"manual_state": {"type": "invalid"}},
+    {"manual_state": {"Bad Key": True}},
+    {"manual_state": {"type": []}},
+    {"manual_state": {"type": 1.5}},
+])
+def test_backup_manual_properties_are_strict_and_do_not_accept_revisions(client, values):
+    data = archive()
+    data["blocks"][0]["name"] = "minecraft:oak_slab"
+    data["blocks"][0].update(values)
+    assert client.post(URL + "/preview", json={"backup": data}).status_code == 422

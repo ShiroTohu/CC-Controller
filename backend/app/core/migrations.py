@@ -15,6 +15,25 @@ def migrate_block_state(engine):
             connection.execute(text(f"ALTER TABLE block ADD COLUMN state {column_type}"))
 
 
+def migrate_manual_block_state(engine):
+    columns = {column["name"] for column in inspect(engine).get_columns("block")}
+    column_type = "JSONB" if engine.dialect.name == "postgresql" else "JSON"
+    with engine.begin() as connection:
+        if "manual_state" not in columns:
+            connection.execute(text(f"ALTER TABLE block ADD COLUMN manual_state {column_type}"))
+        if "state_revision" not in columns:
+            connection.execute(text("ALTER TABLE block ADD COLUMN state_revision VARCHAR(32)"))
+        # Generate a distinct incarnation for every pre-existing row, without
+        # requiring a PostgreSQL extension or rewriting an existing revision.
+        for batch in connection.execute(
+            text("SELECT id FROM block WHERE state_revision IS NULL")
+        ).partitions(1000):
+            connection.execute(
+                text("UPDATE block SET state_revision = :revision WHERE id = :id"),
+                [{"id": row.id, "revision": uuid4().hex} for row in batch],
+            )
+
+
 def migrate_gps_layout(engine):
     inspector = inspect(engine)
     if not inspector.has_table("gpshost"):
@@ -179,6 +198,10 @@ def migrate_ownership(engine):
             extra_source = ", 'minecraft:overworld'" + (
                 ', "id"' if name == "computer" else ""
             )
+            if name == "block" and "state_revision" not in columns:
+                # INSERT ... SELECT bypasses Python column defaults.
+                extra_target += ', "state_revision"'
+                extra_source += ", lower(hex(randomblob(16)))"
             connection.execute(
                 text(
                     f'INSERT INTO "{temporary}" ({target}{extra_target}) SELECT {target}{extra_source} FROM "{name}"'
