@@ -177,6 +177,11 @@ def lock_terrain_writes(session: Session, org_id: int):
         session.execute(
             text("SELECT pg_advisory_xact_lock(17371, :org_id)"), {"org_id": org_id}
         )
+    elif session.get_bind().dialect.name == "sqlite":
+        connection = session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            # Serialize read/check/write, including revision checks, on SQLite.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 def check_block_quota(session: Session, owner_id: int, org_id: int, *, count: int = 1):

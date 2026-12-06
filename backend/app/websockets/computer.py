@@ -36,6 +36,7 @@ from app.core.security import audit, policy
 from app.services.device_service import (
     authenticate_device,
     ingestion_limit,
+    lock_terrain_writes,
 )
 from app.services.mine_runtime import mine_tick, reset_mine_connection
 
@@ -86,6 +87,7 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
         if computer is None:
             return None
         if data:
+            lock_terrain_writes(session, computer.org_id)
             from app.models.gps_host import GPSHost
 
             host = session.get(GPSHost, computer_id) if computer.type == "gps" else None

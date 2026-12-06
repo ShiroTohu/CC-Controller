@@ -101,3 +101,60 @@ def test_terrain_stream_sends_section_versions_instead_of_blocks(client):
         changed = after["data"]["chunks"]
         assert len(changed) == 1 and changed != first["data"]["chunks"]
         assert {axis: changed[0][axis] for axis in CHUNK} == CHUNK
+
+
+def test_observed_air_ordinals_are_optional_and_use_local_negative_coordinates(client):
+    cells = [
+        (-16, -16, -16, "minecraft:air"),
+        (-15, -16, -16, "minecraft:cave_air"),
+        (-16, -15, -16, "minecraft:void_air"),
+        (-16, -16, -15, "minecraft:stone"),
+    ]
+    for x, y, z, name in cells:
+        assert client.post("/api/v1/blocks/", json=dict(x=x, y=y, z=z, name=name)).status_code == 201
+    response = client.post("/api/v1/blocks/chunks", json={"chunks": [{"x": -1, "y": -1, "z": -1}]})
+    section = response.json()["chunks"][0]
+    assert set(section["air"]) == {0, 1, 16}
+    assert len(section["air"]) == 3
+    assert [row["name"] for row in section["blocks"]] == ["minecraft:stone"]
+    assert "air" not in fetch(client)[0]  # An unmapped section is not air.
+
+
+def test_air_uses_same_shared_and_private_winners_as_blocks(client, session):
+    from app.models.blocks import Block
+
+    org = session.get(Organisation, 1)
+    member = User(org_id=1, username="air-viewer", password_hash="fixture", role="member")
+    session.add(member)
+    session.commit()
+    shared = dict(org_id=1, world_id=1, y=64, z=0)
+    session.add_all([
+        Block(**shared, owner_id=1, x=0, name="minecraft:air"),
+        Block(**shared, owner_id=1, x=1, name="minecraft:stone"),
+    ])
+    session.commit()
+    session.add_all([
+        Block(**shared, owner_id=member.id, x=0, name="minecraft:stone"),
+        Block(**shared, owner_id=member.id, x=1, name="minecraft:void_air"),
+    ])
+    session.commit()
+    request = ChunkRead(x=0, y=4, z=0)
+    # Private member's rows win only within that member's map.
+    org.share_map = False
+    session.add(org)
+    session.commit()
+    private = read_chunks(session, get_scope(session, member, 1), [request])[0]
+    assert private["air"] == [1] and [row["x"] for row in private["blocks"]] == [0]
+    org.share_map = True
+    session.add(org)
+    session.commit()
+    merged = read_chunks(session, get_scope(session, member, 1), [request])[0]
+    assert merged["air"] == [1] and [row["x"] for row in merged["blocks"]] == [0]
+    # A still-newer shared solid suppresses the earlier air, rather than
+    # producing both an air ordinal and a block at the same cell.
+    session.add(Block(**shared, owner_id=1, x=2, name="minecraft:cave_air"))
+    session.commit()
+    session.add(Block(**shared, owner_id=member.id, x=2, name="minecraft:dirt"))
+    session.commit()
+    merged = read_chunks(session, get_scope(session, member, 1), [request])[0]
+    assert merged["air"] == [1] and {row["x"] for row in merged["blocks"]} == {0, 2}

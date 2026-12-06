@@ -32,7 +32,7 @@ def count_rows(session, model, **filters):
 
 def block_rows(session, scope):
     return session.exec(
-        select(Block.x, Block.y, Block.z, Block.name, Block.direction, Block.state)
+        select(Block.x, Block.y, Block.z, Block.name, Block.direction, Block.state, Block.manual_state)
         .filter_by(**scope)
         .order_by(Block.x, Block.y, Block.z)
         .execution_options(yield_per=1000)
@@ -75,7 +75,8 @@ def export_world(session, scope):
         "blocks": [
             {"x": x, "y": y, "z": z, "name": name, "direction": direction}
             | ({"state": state} if state is not None else {})
-            for x, y, z, name, direction, state in block_rows(session, scope.owned())
+            | ({"manual_state": manual} if manual is not None else {})
+            for x, y, z, name, direction, state, manual in block_rows(session, scope.owned())
         ],
         "folders": [
             {"name": name}

@@ -118,10 +118,18 @@ def read_chunks(session: Session, scope: Scope, requests):
                     "name": row.name,
                     "direction": row.direction,
                     **({"state": row.state} if row.state is not None else {}),
+                    **({"manual_state": row.manual_state} if row.manual_state is not None else {}),
                 }
                 for row in cells.values()
                 if row.name not in AIR
             ],
+            **(
+                {"air": [
+                    (row.x & 15) | ((row.y & 15) << 4) | ((row.z & 15) << 8)
+                    for row in cells.values() if row.name in AIR
+                ]}
+                if any(row.name in AIR for row in cells.values()) else {}
+            ),
         }
         for (x, y, z), cells in changed.items()
     ]

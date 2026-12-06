@@ -1,6 +1,6 @@
 """Block schemas for API validation."""
 from typing import Annotated
-from pydantic import BaseModel, Field, StrictBool, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, field_validator
 from pydantic_core import PydanticCustomError
 
 
@@ -17,6 +17,21 @@ BlockState = Annotated[
     Field(max_length=64),
 ]
 FACINGS = frozenset(("north", "south", "east", "west", "up", "down"))
+
+PropertyKey = Annotated[
+    str, StringConstraints(strict=True, min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+]
+PropertyValue = (
+    StrictBool
+    | Annotated[int, Field(strict=True, ge=-2147483648, le=2147483647)]
+    | Annotated[str, StringConstraints(strict=True, max_length=128)]
+)
+
+
+class BlockPropertiesPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=128)]
+    properties: dict[PropertyKey, PropertyValue | None] = Field(min_length=1, max_length=64)
 
 
 class BlockBase(BaseModel):
@@ -66,5 +81,8 @@ class BlockResponse(BlockBase):
     x: int
     y: int
     z: int
+    manual_state: BlockState | None = None
+    state_revision: str | None = None
+    editable: bool | None = None
     
     model_config = {"from_attributes": True}
