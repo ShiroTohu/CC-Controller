@@ -57,6 +57,30 @@ test('versioned section replacement preserves unrelated cells and drops omitted 
   assert.deepEqual(materializeBlocks(remove.commit()), [original[2]])
 })
 
+test('scanned turtles become unknown terrain in snapshots, section loads, and live observations', () => {
+  const normal = cell(0, 63, 0, 'computercraft:turtle_normal')
+  const advanced = cell(1, 63, 0, 'computercraft:turtle_advanced')
+  const stone = cell(2)
+  const device = { id: 7, x: 0, y: 63, z: 0, type: 'turtle' }
+  const snapshot = worldReducer(initialWorld, {
+    message: 'snapshot',
+    data: { computers: [device], blocks: [cell(0), normal, advanced, stone], logs: [] }
+  })
+  assert.deepEqual(snapshot.blocks, [stone])
+  assert.deepEqual(snapshot.computers, [device])
+
+  const edits = new BlockEdits(blockIndex([cell(0), cell(1, 63, 0, 'minecraft:air')]))
+  edits.replaceChunk('0,3,0', [normal, advanced, stone])
+  const versioned = edits.commit()
+  assert.equal(observedNeighbor(versioned, normal), undefined)
+  assert.equal(observedNeighbor(versioned, advanced), undefined)
+  assert.deepEqual(materializeBlocks(versioned), [stone])
+
+  const updated = worldReducer(snapshot, { message: 'block', data: { ...normal, x: stone.x } })
+  assert.equal(observedNeighbor(blockIndex(updated.blocks), stone), undefined)
+  assert.deepEqual(updated.computers, [device])
+})
+
 test('packed sections share styles and preserve exact observations through filtering and worker transfer', () => {
   const slab = {
     ...cell(-16, -64, 0, 'minecraft:oak_slab'),
