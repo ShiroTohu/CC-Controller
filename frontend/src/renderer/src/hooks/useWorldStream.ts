@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useReducer, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { initialWorld, worldBatchReducer } from '../lib/worldState'
 import type { WorldEvent, WorldState } from '../lib/worldState'
 import { worldSocketURL } from '../lib/apiServer'
@@ -12,13 +12,29 @@ export function useWorldStream(
   worldId: number,
   dimension: string,
   section: Section | null = null
-): WorldState & { status: StreamStatus; terrainAnchor: Section | null } {
+): WorldState & {
+  status: StreamStatus
+  terrainAnchor: Section | null
+  refreshBlock: (point: Section) => void
+} {
   const [world, dispatch] = useReducer(worldBatchReducer, initialWorld)
   const [status, setStatus] = useState<StreamStatus>('connecting')
   const [terrainBlocks, setTerrainBlocks] = useState<BlockData[] | null>(null)
   const [terrainAnchor, setTerrainAnchor] = useState<Section | null>(null)
   const center = useRef<Section | null>(null)
   const moveWatch = useRef<(() => void) | null>(null)
+  const refresh = useRef<{
+    worldId: number
+    dimension: string
+    request: (point: Section) => void
+  } | null>(null)
+  const refreshBlock = useCallback(
+    (point: Section) => {
+      const current = refresh.current
+      if (current?.worldId === worldId && current.dimension === dimension) current.request(point)
+    },
+    [worldId, dimension]
+  )
 
   useEffect(() => {
     center.current = section
@@ -38,6 +54,13 @@ export function useWorldStream(
     const terrain = terrainChunks(scope, (blocks) => {
       if (!stopped) startTransition(() => setTerrainBlocks(blocks))
     })
+    refresh.current = {
+      worldId,
+      dimension,
+      request(point) {
+        if (chunked) terrain.refreshAt(point)
+      }
+    }
     moveWatch.current = () => {
       if (chunked) terrain.watch(center.current, socket)
     }
@@ -142,6 +165,7 @@ export function useWorldStream(
     return () => {
       stopped = true
       moveWatch.current = null
+      refresh.current = null
       terrain.clear()
       clearBatch()
       if (retry) clearTimeout(retry)
@@ -154,6 +178,7 @@ export function useWorldStream(
     blocks: terrainBlocks ?? world.blocks,
     ready: world.ready || terrainBlocks !== null,
     status,
-    terrainAnchor
+    terrainAnchor,
+    refreshBlock
   }
 }

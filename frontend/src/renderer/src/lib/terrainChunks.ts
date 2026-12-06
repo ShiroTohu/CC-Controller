@@ -48,6 +48,7 @@ export function terrainChunks(
 ): {
   watch: (center: Section | null, socket?: WebSocket) => void
   change: (data: { generation: number; chunks: VersionedSection[] }) => void
+  refreshAt: (point: Section) => void
   disconnect: () => void
   clear: () => void
 } {
@@ -221,6 +222,14 @@ export function terrainChunks(
         }
       }
       publishEdits(edits)
+      void drain()
+    },
+    refreshAt(point) {
+      if (!connected) return
+      const chunk = sectionAt(point)
+      const key = sectionKey(chunk)
+      indexed.add(key)
+      if (!pending.has(key)) pending.set(key, { ...chunk, revision: revisions.get(key) ?? '' })
       void drain()
     },
     disconnect,
