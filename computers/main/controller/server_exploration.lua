@@ -184,11 +184,13 @@ function executor.run(stopping, services, set_home)
                 and math.abs(current.y - center.y) < radius and math.abs(current.z - center.z) < radius
         end
         if snapshot and not snapshot.occupied then covered = false; geo_coverage = nil end
-        if command.geo_route and covered then
+        if command.geo_route and covered and (command.kind == "move" or snapshot) then
             -- Inspect nearby stateful candidates without leaving the assigned route.
             local scanned, rows = survey(geo_candidates, obstruction)
             return moved and scanned, rows, false, snapshot
         end
+        -- A separate survey command means the server needs observations now,
+        -- even if an older scan still covers the position on the turtle.
         local scanned, rows = survey()
         return moved and scanned, rows, false, snapshot
     end

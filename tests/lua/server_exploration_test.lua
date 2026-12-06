@@ -81,6 +81,7 @@ local function simulation(options)
                 end
             end
             local kind = request.op == "step" and "move" or "survey"
+            if options.extra_survey and request.sequence == 1 then kind = "survey" end
             if options.stop_before_move and kind == "move" then options.stopping = true end
             local target = {x=current.x + 1,y=63,z=0}
             if options.target then target = options.target(copy(current),moves) end
@@ -123,6 +124,10 @@ assert(#scanning.scans == 2 and scanning.scans[1].center.x == 0 and scanning.sca
 assert(scanning.turns() == 1, "Only turn east to move; do not spin to survey while using Geo Scanner")
 assert(#scanning.calls[2].result.geo.occupied == 8986 and not scanning.calls[2].result.observations)
 assert(not scanning.calls[3].result.geo and not scanning.calls[3].result.observations)
+local resurvey = simulation({geo_fuel=0,geo_route=true,extra_survey=true})
+executor.run(function() return false end,resurvey.services)
+assert(#resurvey.calls[3].result.observations == 6,
+    "An explicit server survey inspects all neighbors when no new scan is available")
 local blocked_scan = simulation({geo_fuel=0,geo_route=true,solid=true})
 executor.run(function() return false end,blocked_scan.services)
 assert(blocked_scan.moves() == 0 and blocked_scan.turns() == 1)
