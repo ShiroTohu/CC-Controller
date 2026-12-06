@@ -22,6 +22,13 @@ local function same(a, b)
     return a.x == b.x and a.y == b.y and a.z == b.z and a.direction == b.direction
 end
 
+local function covers_neighbors(coverage, current)
+    if not coverage then return false end
+    local center, radius = coverage.center, coverage.radius
+    return math.abs(current.x - center.x) < radius
+        and math.abs(current.y - center.y) < radius and math.abs(current.z - center.z) < radius
+end
+
 function executor.run(stopping, services, set_home)
     local controller = services or require("controller/turtle")
     local bot, pose, network, logger = controller.turtle or turtle, controller.position, controller.network, controller.logger
@@ -160,18 +167,14 @@ function executor.run(stopping, services, set_home)
             if not moved then logger.warning("Step obstructed; reporting to server for rerouting") end
         end
         local snapshot
-        if last.status == "running" and type(command.geo_fuel) == "number" and alive() then
-            -- A translation can cost one fuel and add one step to the route home.
-            local spent = command.kind == "move" and moved and 2 or 0
-            local budget = math.max(0, command.geo_fuel - spent)
-            local cooldown, failure
-            snapshot, cooldown, failure = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
-            if failure then geo_coverage = nil end
-            if not snapshot and command.geo_route and command.kind == "survey"
-                and cooldown and cooldown <= 5000 and wait(cooldown / 1000) and alive() then
-                snapshot, cooldown, failure = scan(pose.get(), bot.getFuelLevel(), budget, epoch())
-                if failure then geo_coverage = nil end
-            end
+        local current = pose.get()
+        if last.status == "running" and type(command.geo_fuel) == "number" and moved
+            and not covers_neighbors(geo_coverage, current) and alive() then
+            -- A sweep is for finding new terrain. Keep movement fuel for the
+            -- route, and use direct inspections when a free sweep is unavailable.
+            snapshot = scan(current, bot.getFuelLevel(), 0, epoch(), nil, function()
+                if not alive() then return "stopped" end
+            end)
         end
         if command.geo_route and snapshot and snapshot.occupied then
             geo_coverage = { center = snapshot.center, radius = snapshot.radius }
@@ -180,16 +183,8 @@ function executor.run(stopping, services, set_home)
                 if observation.scan_candidate(row.name) then geo_candidates[cell_key(row.x, row.y, row.z)] = true end
             end
         end
-        local covered = geo_coverage ~= nil
-        if covered then
-            local current, center, radius = pose.get(), geo_coverage.center, geo_coverage.radius
-            -- All six neighbors must still be in the known scan cube. At edges,
-            -- corners or after an unavailable/incomplete scan, survey normally.
-            covered = math.abs(current.x - center.x) < radius
-                and math.abs(current.y - center.y) < radius and math.abs(current.z - center.z) < radius
-        end
-        if snapshot and not snapshot.occupied then covered = false; geo_coverage = nil end
-        if command.geo_route and covered and (command.kind == "move" or snapshot) then
+        if snapshot and not snapshot.occupied then geo_coverage = nil end
+        if command.geo_route and covers_neighbors(geo_coverage, current) and (command.kind == "move" or snapshot) then
             -- Inspect nearby stateful candidates without leaving the assigned route.
             local scanned, rows = survey(geo_candidates, obstruction)
             return moved and scanned, rows, false, snapshot

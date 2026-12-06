@@ -12,7 +12,8 @@ local function simulation(options)
     local now, moves, turns, calls, scans, suppressed, connected = 0, 0, 0, {}, {}, false, true
     local directions = {"north","east","south","west"}
     local offsets = {north={0,0,-1},east={1,0,0},south={0,0,1},west={-1,0,0}}
-    local bot = {getFuelLevel=function() return 1000 end}
+    local fuel = options.fuel or 1000
+    local bot = {getFuelLevel=function() return fuel end}
     for name, shift in pairs({turnRight=1,turnLeft=-1}) do
         bot[name] = function()
             for i,direction in ipairs(directions) do if current.direction == direction then current.direction = directions[(i-1+shift)%4+1]; break end end
@@ -43,6 +44,7 @@ local function simulation(options)
             assert(not options.solid, "must not move into inspected obstacles")
             local d = delta or offsets[current.direction]
             current.x,current.y,current.z = current.x+d[1],current.y+d[2],current.z+d[3]
+            fuel = fuel - 1
             moves = moves + 1; now = now + 400
             if options.drift and moves == 1 then current.x = current.x + 4; return true, nil, true end
             if options.disconnect then connected = false end
@@ -154,6 +156,44 @@ assert(stairs.x == 1 and stairs.z == -1 and stairs.direction == "west" and stair
 assert(verifying.calls[3].pose.direction == "east" and verifying.turns() == 3)
 assert(not verifying.scans[1].rows[1].state and #verifying.scans[1].rows == 3,
     "Distant scan rows stay unverified; nearby inspection does not alter the scan")
+
+local sweeps = 0
+local free_radius, paid_cost = 4, 50
+peripheral.wrap = function() return {
+    cost = function(radius) return radius <= free_radius and 0 or paid_cost end,
+    scan = function(radius)
+        sweeps = sweeps + 1
+        return {
+            {x=0,y=0,z=0,name="computercraft:turtle_advanced"},
+            {x=0,y=-1,z=0,name="minecraft:oak_slab"},
+            {x=1,y=0,z=-1,name="minecraft:oak_stairs"},
+        }
+    end,
+} end
+local free = simulation({geo_fuel=500,geo_route=true,stateful=true,extra_survey=true})
+executor.run(function() return false end,free.services)
+assert(sweeps == 1 and free.scans[1].radius == 4 and free.moves() == 1)
+assert(#free.calls[3].result.observations == 6 and not free.calls[3].result.geo,
+    "A survey within the last sweep verifies block state without rescanning covered terrain")
+assert(free.calls[4].result.observations[1].state.shape == "inner_left")
+
+free_radius, paid_cost = 0, 9
+local paid_only = simulation({fuel=31,geo_fuel=9,geo_route=true,stateful=true})
+executor.run(function() return false end,paid_only.services)
+assert(sweeps == 1 and paid_only.moves() == 1 and paid_only.calls[2].fuel == 31 and paid_only.calls[3].fuel == 30)
+assert(#paid_only.calls[2].result.observations == 6 and not paid_only.calls[2].result.geo,
+    "If every sweep costs fuel, exploration still inspects its neighbors and moves")
+
+local ready_at = 4999
+peripheral.wrap = function() return {
+    cost = function() return 0 end,
+    getOperationCooldown = function() return ready_at end,
+    scan = function() error("Must not scan while on cooldown") end,
+} end
+local cooling = simulation({fuel=31,geo_fuel=9,geo_route=true})
+executor.run(function() return false end,cooling.services)
+assert(cooling.moves() == 1 and cooling.now() < ready_at and #cooling.calls[2].result.observations == 6,
+    "Exploration does not wait on scanner cooldown before inspecting or moving")
 
 local observation = require("controller/block_observation")
 for _, name in ipairs({
