@@ -67,7 +67,7 @@ function executor.run(stopping, services, set_home)
     local function data(op)
         local current = pose.get()
         current.facing = nil
-        return { op = op, run = run, sequence = sequence, pose = current, fuel = bot.getFuelLevel() }
+        return { op = op, run = run, sequence = sequence, pose = current, fuel = bot.getFuelLevel(), region_protocol = 1 }
     end
     local function request(body)
         local failures = 0
@@ -172,6 +172,26 @@ function executor.run(stopping, services, set_home)
                 if attempt < 3 and not wait(0.5) then return false, {} end
             end
             if not moved then logger.warning("Step obstructed; reporting to server for rerouting") end
+        end
+        -- Exact scoped inspections also fence transit/return moves: an empty
+        -- list means no autonomous survey here. The pre-move safety inspection
+        -- above is still mandatory. Never use an unclippable Geo Scanner sweep.
+        if command.scan_targets ~= nil then
+            if type(command.scan_targets) ~= "table" then error("Invalid scoped scan targets", 0) end
+            if not moved then
+                return false, obstruction and { obstruction } or {}, false, nil
+            end
+            local candidates = {}
+            local current = pose.get()
+            for _, target in ipairs(command.scan_targets) do
+                if not point(target) or math.abs(target.x-current.x) + math.abs(target.y-current.y)
+                    + math.abs(target.z-current.z) ~= 1 then
+                    error("Scoped scan target must be an immediate neighbor", 0)
+                end
+                candidates[cell_key(target.x, target.y, target.z)] = true
+            end
+            local scanned, rows = survey(candidates, obstruction)
+            return moved and scanned, rows, false, nil
         end
         local snapshot
         local current = pose.get()

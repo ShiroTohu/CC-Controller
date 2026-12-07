@@ -100,6 +100,7 @@ local function simulation(options)
             if options.nonadjacent then target.x=10 end
             reply.command={id=request.sequence,kind=kind,expected=copy(current),target=target,
                 geo_fuel=options.geo_fuel,geo_route=options.geo_route}
+            if options.scoped then reply.command.scan_targets = options.scoped(copy(current), kind, target) end
             return reply
         end,
     }
@@ -112,6 +113,27 @@ executor.run(function() return false end,normal.services)
 assert(normal.moves() == 1 and not normal.suppressed())
 assert(#normal.calls[2].result.observations == 6)
 assert(not normal.calls[1].set_home)
+assert(normal.calls[1].region_protocol == 1)
+local scoped = simulation({geo_fuel=999,geo_route=true,scoped=function(current,kind,target)
+    local at = kind == "move" and target or current
+    return {{x=at.x+1,y=at.y,z=at.z}}
+end})
+executor.run(function() return false end, scoped.services)
+assert(scoped.moves() == 1 and #scoped.scans == 0)
+assert(#scoped.calls[2].result.observations == 1 and scoped.calls[2].result.observations[1].x == 1)
+assert(#scoped.calls[3].result.observations == 1 and scoped.calls[3].result.observations[1].x == 2)
+local transit = simulation({scoped=function() return {} end})
+executor.run(function() return false end, transit.services)
+assert(transit.moves() == 1 and #transit.scans == 0)
+assert(not transit.calls[2].result.observations and not transit.calls[3].result.observations,
+    "Transit and return instructions do not survey outside the region")
+local scoped_blocked = simulation({solid=true,scoped=function(current)
+    return {{x=current.x+1,y=current.y,z=current.z}}
+end})
+executor.run(function() return false end, scoped_blocked.services)
+assert(scoped_blocked.moves() == 0)
+assert(#scoped_blocked.calls[3].result.observations == 1 and
+    scoped_blocked.calls[3].result.observations[1].name == "minecraft:oak_log")
 local drift = simulation({drift=true,moves_needed=2})
 executor.run(function() return false end,drift.services,true)
 assert(drift.moves() == 2)
@@ -135,6 +157,10 @@ assert(#scanning.scans == 2 and scanning.scans[1].center.x == 0 and scanning.sca
 assert(scanning.turns() == 1, "Only turn east to move; do not spin to survey while using Geo Scanner")
 assert(#scanning.calls[2].result.geo.occupied == 8986 and not scanning.calls[2].result.observations)
 assert(not scanning.calls[3].result.geo and not scanning.calls[3].result.observations)
+local scoped_with_scanner = simulation({geo_fuel=999,geo_route=true,scoped=function() return {} end})
+executor.run(function() return false end, scoped_with_scanner.services)
+assert(scoped_with_scanner.moves() == 1 and #scoped_with_scanner.scans == 0,
+    "Exact regions suppress even an equipped free Geo Scanner")
 local resurvey = simulation({geo_fuel=0,geo_route=true,extra_survey=true})
 executor.run(function() return false end,resurvey.services)
 assert(#resurvey.calls[3].result.observations == 6,

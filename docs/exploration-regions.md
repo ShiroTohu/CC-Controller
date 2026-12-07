@@ -1,0 +1,95 @@
+# Bounded exploration and Fill Mode
+
+## Define an exploration region
+
+- Select one turtle and open **Exploration region** in the **Pathfinding**
+  toolbar. It uses the existing
+  `/computers/{id}/program` start/pause controls; authoring does not start movement.
+- Opening the region editor suspends route editing. It does not stop a
+  confirmed route; stop it before starting autonomous exploration.
+- `ExplorationWorkflow` owns its domain UI and invokes the actual Mining
+  viewport/gesture/geometry implementations for Move, Scale, Extrude, Loop Cut,
+  duplicate, history, and chunk authoring. It does not publish mining jobs.
+- `useScopedMiningDraft` has an optional third `namespace` argument. Its default
+  preserves existing Mining storage keys unchanged. Exploration passes
+  `exploration:{computer_id}` in addition to controller/account/world/dimension
+  scope, so it cannot edit an existing Mining draft.
+- **Ctrl+Shift+R** or the **Loop Cut** toolbar button starts a cut. **Ctrl+R**
+  opens the radial mode menu.
+
+## Exact policy
+
+The browser submits canonical inclusive X runs using the existing
+`MiningRunRegion` schema. Limits are 65,536 cells and 16,384 runs. Closed geometry
+is required to apply a cube region; unclosed and oversized drafts remain editable.
+Full-height chunks may need Scale before review. Applied bounds are durable in
+the new optional `ExplorationRegion` table (registered with the existing
+exploration models). Existing schema initialization creates this new table;
+there is no rewrite of legacy jobs or maps.
+
+Routes may traverse known air outside the region to reach it or return home.
+Frontier scoring considers only unknown cells inside the exact mask. A known-air
+cell immediately outside a gap can be used as an entry vantage, but its scan
+instruction targets only selected adjacent cells. Unknown cells are never entered
+until an inspection has established air. Unreachable targets do not permit
+digging, blind entry, or exploration of unrelated outside terrain.
+
+Scoped commands carry a finite `scan_targets` list, including an empty list for
+transit/return instructions. The executor inspects only these targets, plus the
+mandatory pre-move collision check. The server validates reported observations
+against that command. Spherical Geo Scanner sweeps/uploads are disabled for exact
+regions because a sweep cannot be clipped to arbitrary authored geometry.
+Controllers must advertise `region_protocol: 1`; older controllers are refused
+before a scoped run can move. No region preserves the original exploration path.
+
+Region editing requires the same scoped turtle-control permission as program
+controls. Changing/removing bounds requires a paused or completed planner.
+Pause and Apply are deliberately separate actions; pause acceptance does not
+pretend the turtle has already stopped. Start uses the **applied** region, never
+an unapplied preview.
+
+## Fill semantics
+
+Fill Mode picks the unknown cell next to a clicked terrain face, or accepts
+explicit seed XYZ. It sends the seed and an inclusive, explicit bounding box to
+the server; the whole box must fit within 65,536 cells and contain the seed
+strictly inside it.
+
+Fill uses a six-connected void and a solid enclosure whose blocks may touch
+diagonally (26-neighbor contact). Known air is not selected and is traversed for
+leak detection, so air cannot falsely seal a gap. If the connected void reaches
+any bounding face, the operation fails instead of silently clipping an open gap.
+Map permissions and existing visits/scan coverage determine what is known.
+The returned exact unknown runs are previewed before Apply. A rejected Fill
+does not fall back to a previous cube selection; **Use cube region** explicitly
+returns to cube authoring.
+
+## Safe local checks
+
+From the worktree root:
+
+```sh
+node --experimental-strip-types --test tests/frontend/exploration-region.test.mjs tests/frontend/mining-chunks.test.mjs tests/frontend/mining-geometry.test.mjs tests/frontend/mining-viewport.test.mjs tests/frontend/routes.test.mjs tests/frontend/camera-navigation.test.mjs
+lua tests/lua/server_exploration_test.lua
+node tests/frontend/exploration-smoke.mjs
+```
+
+The smoke starts an isolated fixture-only Vite middleware server on an ephemeral
+loopback HTTP port and a disposable Chromium profile under ignored
+`frontend/out/exploration-probe`. API requests are mocked. It does not use a live
+app, shared browser, backend service, or database, and stops its own processes.
+
+From `frontend`, use the existing dependencies:
+
+```sh
+./node_modules/.bin/tsc --noEmit -p tsconfig.web.json --composite false
+./node_modules/.bin/eslint src/renderer/src/components/ExplorationWorkflow.tsx src/renderer/src/lib/explorationRegion.ts src/renderer/src/components/useMiningViewportGestures.ts src/renderer/src/hooks/useMiningDraft.ts
+```
+
+From the worktree's `backend` (never another checkout):
+
+```sh
+PYTHONPATH="$PWD" OTEL_ENABLED=false DATABASE_URL=sqlite:///:memory: "$HOME/.cache/cc-viewport-probes/backend-venv/bin/python" -m pytest tests/unit/test_exploration_planner.py tests/unit/test_exploration_region.py tests/api/test_exploration_region.py tests/api/test_server_exploration.py tests/api/test_delete_turtle.py -q
+```
+
+Local fixtures and tests do not establish live-controller or CI verification.

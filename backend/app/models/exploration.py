@@ -4,6 +4,19 @@ from sqlalchemy import Index
 from sqlmodel import Field, SQLModel
 
 
+class ExplorationRegion(SQLModel, table=True):
+    """Separate optional table: legacy jobs keep their unbounded behavior."""
+
+    computer_id: int = Field(
+        primary_key=True, foreign_key="computer.id", ondelete="CASCADE"
+    )
+    org_id: int
+    owner_id: int
+    world_id: int
+    dimension: str
+    region_json: str
+
+
 class ExplorationJob(SQLModel, table=True):
     computer_id: int = Field(primary_key=True, foreign_key="computer.id")
     org_id: int

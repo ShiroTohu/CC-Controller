@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { MODE_LABELS, VIEWPORT_MODES, viewportModeShortcut } from '../lib/viewportMode'
 import type { InteractionMode } from '../lib/viewportMode'
 import '../assets/viewport-modes.css'
@@ -9,13 +9,15 @@ export function ViewportModeMenu({
   interactionMode,
   onModeChange,
   enabled,
-  selectedTurtle
+  selectedTurtle,
+  children
 }: {
   viewport: RefObject<HTMLDivElement | null>
   interactionMode: InteractionMode
   onModeChange: (mode: InteractionMode) => boolean
   enabled: boolean
   selectedTurtle?: number
+  children?: ReactNode
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
@@ -90,6 +92,7 @@ export function ViewportModeMenu({
           </span>
         )}
         {interactionMode === 'build' && <span>Build planning tools</span>}
+        {children}
       </div>
       {open && enabled && (
         <div

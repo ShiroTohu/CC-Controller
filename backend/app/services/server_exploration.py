@@ -31,6 +31,7 @@ from app.services.exploration_planner import (
 from app.services.observations import store_observations
 from app.services.telemetry_service import serialize
 from app.core.observability import observed
+from app.services.exploration_region import load_region, scan_targets
 
 _locks = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
@@ -96,6 +97,12 @@ def acknowledge(session, job, computer, request):
             409, "Unexpected turtle pose; no further instruction issued"
         )
     observed = {point(row.model_dump()) for row in result.observations}
+    if "scan_targets" in command:
+        permitted = {point(row) for row in command["scan_targets"]}
+        if command["kind"] == "move" and not result.success:
+            permitted.add(target)  # Mandatory pre-move obstruction inspection.
+        if result.geo or not observed <= permitted:
+            raise HTTPException(422, "Observation is outside the scoped scan instruction")
     if len(observed) != len(result.observations) or any(
         distance(current, cell) != 1 for cell in observed
     ):
@@ -174,7 +181,8 @@ def plan(session, job, computer, owner, request):
             "Importing legacy trail; old checkpoint remains untouched",
         )
         return None
-    if request.op in ("start", "import"):
+    region = load_region(session, computer)
+    if region is None and request.op in ("start", "import"):
         job.status, job.reason = "running", "Exploring"
         return {"kind": "survey"}
     current = point(pose_data(request))
@@ -191,6 +199,8 @@ def plan(session, job, computer, owner, request):
         for key, until in json.loads(job.avoided_json).items()
         if until > time()
     }
+    if region is not None:
+        return plan_region(world, job, request, current, home, avoided, region)
     needs_survey = not job.return_mode and not world.scanned(current)
     if needs_survey and not world.has_scans:
         job.status, job.reason = "running", "Exploring"
@@ -278,6 +288,46 @@ def plan(session, job, computer, owner, request):
     return command
 
 
+def plan_region(world, job, request, current, home, avoided, region):
+    """Unrestricted known-air transit, but only selected unknown scan targets.
+
+    Scoped runs deliberately use direct inspections, not spherical Geo Scanner
+    sweeps which cannot be clipped at an exact authored boundary.
+    """
+    route_home = search(world, current, home, avoided=avoided)
+    if route_home is None:
+        job.status, job.reason = "paused", "No known safe route home; region exploration paused"
+        return None
+    fuel = request.fuel
+    low_fuel = isinstance(fuel, int) and fuel < (
+        len(route_home) + get_settings().exploration_fuel_reserve + MOVE_FUEL_MARGIN + 1
+    )
+    if low_fuel:
+        job.return_mode = True
+    route = None
+    if not job.return_mode:
+        route = search(world, current, home=home, avoided=avoided, region=region)
+        if route is not None:
+            job.status, job.reason = "running", "Exploring selected region"
+            destination = route[0] if route else current
+            targets = [coordinates(cell) for cell in scan_targets(world, destination, region)]
+            if not route:
+                return {"kind": "survey", "scan_targets": targets}
+            return {"kind": "move", "target": coordinates(destination), "scan_targets": targets}
+        job.return_mode = True
+    if not route_home:
+        job.status, job.reason = "completed", (
+            "Low fuel at home; refuel then resume" if low_fuel
+            else "No reachable unknown cells in selected region; reached home"
+        )
+        return None
+    if isinstance(fuel, int) and fuel < len(route_home):
+        job.status, job.reason = "paused", "Not enough fuel for the known route home"
+        return None
+    job.status, job.reason = "returning", "Returning home from selected region"
+    return {"kind": "move", "target": coordinates(route_home[0]), "scan_targets": []}
+
+
 def geo_fuel_budget(fuel, home_steps):
     if not isinstance(fuel, int):
         return 0
@@ -330,6 +380,8 @@ def control(authorization: str | None, request: ExplorationRequest):
             raise HTTPException(
                 409, "Only a turtle can execute exploration instructions"
             )
+        if load_region(session, computer) is not None and request.region_protocol != 1:
+            raise HTTPException(409, "Update the controller before using bounded exploration")
         if not -64 <= request.pose.y <= 319:
             raise HTTPException(
                 422, "Exploration pose is outside supported world height"
@@ -476,6 +528,8 @@ def upload_geoscan(authorization: str | None, data: GeoScanBatch):
     with device_lock(computer_id), Session(get_engine()) as session:
         computer, _ = authenticate_device(session, authorization)
         job = session.get(ExplorationJob, computer.id)
+        if load_region(session, computer) is not None:
+            raise HTTPException(409, "Geo Scanner sweeps are disabled for exact exploration regions")
         center = point(data.center.model_dump())
         if (
             computer.type != "turtle"

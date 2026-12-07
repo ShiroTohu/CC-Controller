@@ -120,9 +120,11 @@ class ComputerService:
         from app.models.exploration import (
             ExplorationJob,
             ExplorationScan,
+            ExplorationRegion,
             ExplorationVisit,
         )
         self.session.exec(delete(ExplorationVisit).where(ExplorationVisit.computer_id == computer_id))
+        self.session.exec(delete(ExplorationRegion).where(ExplorationRegion.computer_id == computer_id))
         self.session.exec(
             delete(ExplorationScan).where(ExplorationScan.computer_id == computer_id)
         )

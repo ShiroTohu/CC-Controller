@@ -1,0 +1,345 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Html } from '@react-three/drei'
+import { useThree } from '@react-three/fiber'
+import { Vector2, Vector3 } from 'three'
+import { api } from '../lib/api'
+import type { ComputerData } from '../lib/worldState'
+import type { MiningDraftScope, MinePoint } from '../lib/mineSelection'
+import { MINE_AXES, MINE_BOUNDS } from '../lib/mineSelection'
+import { newMiningId, useScopedMiningDraft } from '../hooks/useMiningDraft'
+import { MiningViewport } from './MiningViewport'
+import type { MiningViewportDraft } from './MiningViewport'
+import type { MiningElementMode, MiningTool } from './MiningViewportControls'
+import { MiningChunkSelection } from './MiningChunkSelection'
+import { BlocksOverlay } from './MiningViewportOverlay'
+import { applyChunkBrush } from '../lib/chunkSelection'
+import type { ChunkBrushMode, ChunkCoordinate } from '../lib/chunkSelection'
+import { geometryFromChunks } from '../lib/miningChunks'
+import { loopCutLimit, miningRunVolume } from '../lib/miningGeometry'
+import { createBlockPicker } from '../lib/blockPicking'
+import { editExplorationGeometry, explorationSurface, fillBounds } from '../lib/explorationRegion'
+import type { ExplorationRegion } from '../lib/explorationRegion'
+
+/** Canvas child, isolated per account/world/dimension/turtle by its Map key.
+ * Integration seam: mount while interactionMode === 'pathfinding' and the
+ * exploration tool is selected. Ctrl+R is deliberately not claimed here.
+ */
+export function ExplorationWorkflow({
+  computer, available, scope, onClose
+}: {
+  computer: ComputerData
+  available: boolean
+  scope: MiningDraftScope
+  onClose: () => void
+}): React.JSX.Element {
+  const draft = useScopedMiningDraft(scope, true, `exploration:${computer.id}`)
+  const anchor = useRef<(() => MinePoint) | null>(null)
+  const [elementMode, setElementMode] = useState<MiningElementMode>('cube')
+  const [requestedTool, setRequestedTool] = useState<{ tool: MiningTool } | null>(null)
+  const [loopCut, setLoopCut] = useState(false)
+  const [chunkActive, setChunkActive] = useState(false)
+  const [chunks, setChunks] = useState<ChunkCoordinate[]>([])
+  const [fillActive, setFillActive] = useState(false)
+  const [fill, setFill] = useState(() => fillBounds(computer))
+  const [gap, setGap] = useState<ExplorationRegion | null>(null)
+  const [selectionSource, setSelectionSource] = useState<'geometry' | 'fill'>('geometry')
+  const [saved, setSaved] = useState<ExplorationRegion | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [gestureOpen, setGestureOpen] = useState(false)
+  const [message, setMessage] = useState('')
+  const active = draft.activeDraft
+  const shape = active?.shapes.find(({ id }) => id === draft.editorSelection.shapeId)
+  const selectedFace = draft.editorSelection.element?.kind === 'face'
+    ? draft.editorSelection.element.index : undefined
+  const query = new URLSearchParams({ world_id: String(scope.worldId), dimension: scope.dimension })
+  const endpoint = `/exploration/${computer.id}`
+  const path = `${endpoint}/region?${query}`
+  const mounted = useRef(false)
+  const created = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  useEffect(() => {
+    if (!active && !created.current) {
+      created.current = true
+      draft.createDraft('Exploration region')
+    }
+    else if (draft.mode !== 'mining') draft.setMode('mining')
+  }, [active, draft]) // Methods are context-fenced by the shared editor hook.
+  useEffect(() => {
+    const abort = new AbortController()
+    void api<{ region: ExplorationRegion | null }>(path, 'GET', undefined, undefined, abort.signal)
+      .then(({ region }) => { setSaved(region); setLoaded(true) })
+      .catch((error) => { if (!abort.signal.aborted) setMessage(error.message) })
+    return () => abort.abort()
+  }, [path])
+
+  const shapes = useMemo(() => (active?.shapes ?? []).map(({ id, geometry }) => ({
+    id, draftId: active!.id, geometry, surface: explorationSurface(geometry)
+  })), [active])
+  const paintChunks = useCallback((cells: ChunkCoordinate[], mode: ChunkBrushMode) => {
+    setChunks((current) => applyChunkBrush(current, cells, mode))
+  }, [])
+  const addChunks = (): void => {
+    if (!active) return
+    const result = geometryFromChunks(chunks, scope.dimension, 32 - active.shapes.length)
+    if (!result.ok) { setMessage(result.error); return }
+    draft.addShapes(result.geometries.map((geometry) => ({
+      id: newMiningId(), geometry, block_types: null
+    })))
+    setChunks([]); setChunkActive(false); setGap(null)
+    setSelectionSource('geometry')
+    setMessage('Chunks added. Scale tall chunks down to at most 65,536 cells before applying.')
+  }
+  const addCube = (): void => {
+    draft.addBox(anchor.current?.() ?? computer)
+    setGap(null); setFillActive(false); setChunkActive(false)
+    setSelectionSource('geometry')
+  }
+  const viewport: MiningViewportDraft = {
+    scopeKey: draft.reference?.scopeKey ?? path,
+    draftId: draft.selectedId,
+    mode: 'mining',
+    canEnterMining: true,
+    onModeChange: () => {},
+    display: 'shape',
+    shapes,
+    activeShapeId: shape?.id ?? null,
+    selectedFace,
+    requestedTool,
+    showOpenBoundaries: draft.hasOpenBoundaries,
+    onSelect: (_draftId, shapeId, face) => draft.setEditorSelection({
+      shapeId, element: face === undefined ? undefined : { kind: 'face', index: face }
+    }),
+    onClearSelection: () => draft.setEditorSelection({ shapeId: null }),
+    onClearFace: () => draft.setEditorSelection({ shapeId: shape?.id ?? null }),
+    onHideSelection: () => { if (shape) draft.deleteShape(shape.id) },
+    onAddMenu: addCube,
+    onShapeMenu: (_point, picked) => draft.setEditorSelection({ shapeId: picked.id }),
+    onHistory: (direction) => {
+      setGap(null)
+      setSelectionSource('geometry')
+      if (direction === 'undo') draft.undoGeometry()
+      else draft.redoGeometry()
+    },
+    brushActive: false,
+    chunkActive: chunkActive || fillActive || busy,
+    onAddChunks: addChunks,
+    elementMode,
+    onElementModeChange: setElementMode,
+    loopCutActive: loopCut,
+    onLoopCutChange: setLoopCut,
+    cutLimit: loopCutLimit,
+    previewCut: (geometry, axis, cuts) => {
+      const result = editExplorationGeometry(geometry, { shapeId: '', kind: 'loop-cut', axis, cuts })
+      return result ? explorationSurface(result) : undefined
+    },
+    previewTransform: (geometry, edit) => {
+      const result = editExplorationGeometry(geometry, { shapeId: '', ...edit })
+      return result ? explorationSurface(result) : undefined
+    },
+    onEdit: (edit): string | void => {
+      const target = active?.shapes.find(({ id }) => id === edit.shapeId)
+      const result = target && editExplorationGeometry(target.geometry, edit)
+      if (!result) return 'This edit cannot be applied to the selected shape.'
+      setGap(null)
+      setSelectionSource('geometry')
+      draft.commitGeometry(edit.shapeId, result)
+    },
+    onStatusChange: setMessage,
+    onPreviewOpenChange: setGestureOpen
+  }
+  const region = selectionSource === 'fill' ? gap : (draft.areaRuns ? { runs: draft.areaRuns } : null)
+  const run = async (action: () => Promise<void>): Promise<void> => {
+    if (busy) return
+    setBusy(true); setMessage('')
+    try { await action() }
+    catch (error) {
+      if (mounted.current) setMessage(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (mounted.current) setBusy(false)
+    }
+  }
+  const previewGap = (data = fill): void => {
+    setGap(null)
+    setSelectionSource('fill')
+    void run(async () => {
+      const { region } = await api<{ region: ExplorationRegion }>(`${endpoint}/fill?${query}`, 'POST', data)
+      if (!mounted.current) return
+      setGap(region); setFillActive(false)
+      setMessage('Enclosed unknown gap selected. Apply region to save it for this turtle.')
+    })
+  }
+  const transform = (tool: MiningTool): void => {
+    setChunkActive(false); setFillActive(false); setLoopCut(false); setGap(null)
+    setSelectionSource('geometry')
+    setRequestedTool({ tool })
+  }
+  return (
+    <>
+      <MiningViewport enabled selection={{ painted: [], keep: [] }} brush="paint"
+        onPick={() => {}} anchor={anchor} draft={viewport} />
+      {chunkActive && <MiningChunkSelection enabled selected={chunks} onPaint={paintChunks} dimension={scope.dimension} />}
+      {gap && <BlocksOverlay runs={gap.runs} name="Unknown exploration gap preview" />}
+      {!gap && saved && <BlocksOverlay runs={saved.runs} name="Applied exploration region" />}
+      <FillGapPicker enabled={fillActive && !busy} onPick={(seed) => {
+        setFill((current) => ({ ...current, seed }))
+        setGap(null)
+        setMessage('Gap seed picked. Check the explicit bounds, then select enclosed gap.')
+      }} />
+      <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]}
+        style={{ pointerEvents: 'none' }}>
+        <section aria-label="Exploration region" style={{
+          pointerEvents: 'auto', position: 'absolute', right: 16, top: 80,
+          width: 350, maxWidth: 'calc(100% - 32px)', boxSizing: 'border-box',
+          maxHeight: 'calc(100% - 96px)', overflow: 'auto', padding: 12,
+          background: 'var(--color-panel-solid, #202020)', border: '2px solid #eabf39',
+          borderRadius: 8, color: 'var(--gray-12, white)'
+        }} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}>
+          <strong>Pathfinding · Exploration region · #{computer.id}</strong>
+          <p>Only selected unknown cells are surveyed. Known-air travel to the region and home may go outside it. No digging or blind entry.</p>
+          <div role="toolbar" aria-label="Exploration tools" style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            <button onClick={addCube} disabled={busy || gestureOpen}>Add cube</button>
+            <button disabled={busy || gestureOpen} onClick={() => {
+              setSelectionSource('geometry'); setGap(null); setFillActive(false)
+            }}>Use cube region</button>
+            <button aria-pressed={chunkActive} disabled={busy || gestureOpen} onClick={() => {
+              setChunkActive(!chunkActive); setFillActive(false); setLoopCut(false); setGap(null)
+              setSelectionSource('geometry')
+            }}>Chunk Select</button>
+            <button aria-pressed={fillActive} disabled={busy || gestureOpen} onClick={() => {
+              setFillActive(!fillActive); setChunkActive(false); setLoopCut(false)
+              setSelectionSource('fill')
+            }}>Fill Mode</button>
+            <button onClick={() => setElementMode(elementMode === 'cube' ? 'face' : 'cube')}>
+              {elementMode === 'cube' ? 'Cube Select' : 'Face Select'}
+            </button>
+            <button disabled={!shape || busy || gestureOpen} onClick={() => transform('move')}>Move</button>
+            <button disabled={!shape || elementMode !== 'cube' || busy || gestureOpen}
+              onClick={() => transform('scale')}>Scale</button>
+            <button disabled={selectedFace === undefined || busy || gestureOpen}
+              onClick={() => transform('extrude')}>Extrude</button>
+            <button aria-pressed={loopCut} disabled={!shape || busy || (gestureOpen && !loopCut) ||
+              !MINE_AXES.some((axis) => loopCutLimit(shape.geometry, axis) > 0)} onClick={() => {
+                setLoopCut(!loopCut); setChunkActive(false); setFillActive(false); setGap(null)
+                setSelectionSource('geometry')
+              }}>Loop Cut</button>
+            <button disabled={!shape || busy || gestureOpen} onClick={() => {
+              if (shape) draft.duplicateShape(shape.id)
+              setGap(null)
+              setSelectionSource('geometry')
+            }}>Duplicate</button>
+            <button disabled={!shape || busy || gestureOpen} onClick={() => {
+              if (shape) draft.deleteShape(shape.id)
+              setGap(null)
+              setSelectionSource('geometry')
+            }}>Delete shape</button>
+            <button disabled={!draft.canUndoGeometry || gestureOpen} onClick={() => {
+              draft.undoGeometry(); setGap(null); setSelectionSource('geometry')
+            }}>Undo</button>
+            <button disabled={!draft.canRedoGeometry || gestureOpen} onClick={() => {
+              draft.redoGeometry(); setGap(null); setSelectionSource('geometry')
+            }}>Redo</button>
+          </div>
+          {chunkActive && <p>{chunks.length} chunks · Drag to toggle, Shift-drag to fill.
+            <button disabled={!chunks.length} onClick={addChunks}>Add chunks as shapes</button>
+            <button onClick={() => setChunks([])}>Clear chunks</button></p>}
+          {shape?.geometry.kind === 'box' && <fieldset disabled={busy || gestureOpen}>
+            <legend>Cube bounds (inclusive)</legend>
+            {(['lower', 'upper'] as const).map((corner) => <PointFields key={corner} label={corner}
+              point={shape.geometry.kind === 'box' ? shape.geometry[corner] : computer}
+              onChange={(point) => {
+                if (shape.geometry.kind === 'box') {
+                  draft.commitGeometry(shape.id, { ...shape.geometry, [corner]: point }); setGap(null)
+                  setSelectionSource('geometry')
+                }
+              }} />)}
+          </fieldset>}
+          <details open={fillActive}>
+            <summary>Fill Mode: bounded unknown gap</summary>
+            <p>Click a mapped face to pick the neighboring gap cell, or enter XYZ. Solid terrain may touch diagonally. Known air is excluded and cannot seal a leak. Open or oversized gaps are rejected.</p>
+            <fieldset disabled={busy}>
+              <PointFields label="Seed" point={fill.seed} onChange={(seed) => { setFill({ ...fill, seed }); setGap(null) }} />
+              <PointFields label="Fill lower" point={fill.lower} onChange={(lower) => { setFill({ ...fill, lower }); setGap(null) }} />
+              <PointFields label="Fill upper" point={fill.upper} onChange={(upper) => { setFill({ ...fill, upper }); setGap(null) }} />
+              <button onClick={() => previewGap()}>Select enclosed gap</button>
+            </fieldset>
+          </details>
+          <p role="status">{message || draft.error || draft.areaError}</p>
+          {region && <p>{miningRunVolume(region.runs).toLocaleString()} selected cells
+            {gap ? ' · Fill preview' : ' · Cube preview'}</p>}
+          <p>{!loaded ? 'Loading applied region…' : saved
+            ? `${miningRunVolume(saved.runs).toLocaleString()} cells applied to this turtle`
+            : 'No region applied: existing exploration remains unbounded'}</p>
+          <button disabled={!available || busy} onClick={() => void run(async () => {
+            await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action: 'pause' })
+            setMessage('Pause requested. Wait until the turtle is paused, then apply the region.')
+          })}>Pause exploration</button>
+          <button disabled={!loaded || !region || busy || gestureOpen || chunkActive || chunks.length > 0 ||
+            (!gap && (!!draft.areaError || draft.hasOpenBoundaries))} onClick={() => void run(async () => {
+              const result = await api<{ region: ExplorationRegion }>(path, 'PUT', { region })
+              if (!mounted.current) return
+              setSaved(result.region); setMessage('Region applied. Start/resume exploration when ready.')
+            })}>Apply region</button>
+          <button disabled={!loaded || busy || !saved} onClick={() => void run(async () => {
+            await api(path, 'PUT', { region: null })
+            if (!mounted.current) return
+            setSaved(null); setMessage('Region removed. Exploration will use the original unbounded planner.')
+          })}>Remove applied bounds</button>
+          <button disabled={!available || !loaded || busy || gestureOpen} onClick={() => void run(async () => {
+            await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action: 'start' })
+            setMessage(saved ? 'Bounded exploration start requested.' : 'Unbounded exploration start requested.')
+          })}>Start / resume</button>
+          <button onClick={onClose} disabled={gestureOpen}>Close</button>
+          <small>Apply requires paused exploration. Exact regions disable spherical Geo Scanner sweeps and require an updated controller. Up to 65,536 cells / 16,384 runs.</small>
+        </section>
+      </Html>
+    </>
+  )
+}
+
+function PointFields({ label, point, onChange }: {
+  label: string; point: MinePoint; onChange: (point: MinePoint) => void
+}): React.JSX.Element {
+  return <div>{label}{MINE_AXES.map((axis) => <label key={axis} style={{ marginLeft: 4 }}>
+    {axis.toUpperCase()} <input type="number" step={1} style={{ width: 68 }}
+      aria-label={`${label} ${axis.toUpperCase()}`} min={MINE_BOUNDS[axis].min} max={MINE_BOUNDS[axis].max}
+      value={Number.isFinite(point[axis]) ? point[axis] : ''}
+      onChange={(event) => onChange({ ...point, [axis]: event.currentTarget.valueAsNumber })} />
+  </label>)}</div>
+}
+
+function FillGapPicker({ enabled, onPick }: {
+  enabled: boolean; onPick: (point: MinePoint) => void
+}): null {
+  const get = useThree((state) => state.get)
+  const canvas = useThree((state) => state.gl.domElement)
+  const picker = useMemo(() => createBlockPicker(), [])
+  const latest = useRef(onPick)
+  latest.current = onPick
+  useEffect(() => {
+    if (!enabled) return
+    const down = (event: PointerEvent): void => {
+      if (event.button !== 0 || event.buttons & 6 || !event.isPrimary) return
+      event.preventDefault(); event.stopImmediatePropagation()
+      const rect = canvas.getBoundingClientRect()
+      const pointer = new Vector2((event.clientX - rect.left) / rect.width * 2 - 1,
+        1 - (event.clientY - rect.top) / rect.height * 2)
+      const normal = new Vector3()
+      const { scene, camera } = get()
+      const block = picker(scene, camera, pointer, normal)
+      if (block) {
+        const axis = MINE_AXES.reduce((a, b) => Math.abs(normal[a]) > Math.abs(normal[b]) ? a : b)
+        const seed = { x: block.x, y: block.y, z: block.z }
+        seed[axis] += Math.sign(normal[axis])
+        latest.current(seed)
+      }
+    }
+    canvas.addEventListener('pointerdown', down, true)
+    return () => canvas.removeEventListener('pointerdown', down, true)
+  }, [canvas, enabled, get, picker])
+  return null
+}

@@ -1,0 +1,139 @@
+// Starts only an isolated local fixture and a disposable browser. No API or live app.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { mkdirSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { createServer as createHTTPServer } from 'node:http'
+const frontend = resolve('frontend')
+const require = createRequire(resolve(frontend, 'package.json'))
+const { createServer } = await import(pathToFileURL(require.resolve('vite')))
+const react = (await import(pathToFileURL(require.resolve('@vitejs/plugin-react')))).default
+const { WebSocket } = require('ws')
+const output = resolve(frontend, 'out/exploration-probe')
+mkdirSync(output, { recursive: true })
+const server = await createServer({
+  configFile: false, root: resolve(frontend, 'src/renderer'),
+  cacheDir: resolve(output, 'vite'), plugins: [react()],
+  server: { middlewareMode: true, hmr: false }
+})
+const http = createHTTPServer(server.middlewares)
+let browser, socket
+try {
+  await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve))
+  const web = `http://127.0.0.1:${http.address().port}/`
+  browser = spawn('chromium', [
+    '--headless=new', '--no-sandbox', '--disable-gpu', '--enable-unsafe-swiftshader',
+    '--disable-background-networking',
+    '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
+    `--user-data-dir=${resolve(output, 'browser')}`, 'about:blank'
+  ], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const debuggerURL = await new Promise((resolve, reject) => {
+    let text = ''
+    const timer = setTimeout(() => reject(new Error('Browser startup timeout')), 20000)
+    browser.once('error', reject)
+    browser.stderr.on('data', (data) => {
+      text += data.toString()
+      const match = text.match(/DevTools listening on (ws:\/\/[^\s]+)/)
+      if (match) { clearTimeout(timer); resolve(match[1]) }
+    })
+  })
+  const origin = new URL(debuggerURL)
+  const tab = await (await fetch(`http://${origin.host}/json/new?about:blank`, { method: 'PUT' })).json()
+  socket = new WebSocket(tab.webSocketDebuggerUrl)
+  await new Promise((resolve) => socket.once('open', resolve))
+  let id = 0
+  const pending = new Map(), errors = []
+  socket.on('message', (raw) => {
+    const event = JSON.parse(raw)
+    if (event.method === 'Runtime.exceptionThrown') errors.push(event.params.exceptionDetails.text)
+    const entry = pending.get(event.id)
+    if (!entry) return
+    pending.delete(event.id); clearTimeout(entry.timer)
+    event.error ? entry.reject(new Error(JSON.stringify(event.error))) : entry.resolve(event.result)
+  })
+  const command = (method, params = {}) => new Promise((resolve, reject) => {
+    const current = ++id
+    const timer = setTimeout(() => reject(new Error(`Timeout: ${method} ${params.expression?.slice(0, 180) ?? ''}; errors: ${errors.join('; ')}`)), 20000)
+    pending.set(current, { resolve, reject, timer })
+    socket.send(JSON.stringify({ id: current, method, params }))
+  })
+  const evaluate = async (expression) => {
+    const result = await command('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    assert.ok(!result.exceptionDetails, JSON.stringify(result.exceptionDetails))
+    return result.result.value
+  }
+  const wait = (expression) => evaluate(`new Promise((resolve,reject)=>{
+    const until=performance.now()+12000;function check(){
+      if(${expression})return resolve(true);
+      if(performance.now()>until)return reject(new Error(document.body.innerText));
+      setTimeout(check,25)}check()})`)
+  const button = (label) => `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)})`
+  const click = async (label) => {
+    await wait(`!!${button(label)} && !${button(label)}.disabled`)
+    assert.equal(await evaluate(`!!${button(label)} && !${button(label)}.disabled`), true, label)
+    await evaluate(`${button(label)}.click();new Promise(resolve=>setTimeout(resolve,40))`)
+  }
+  await command('Runtime.enable')
+  await command('Page.enable')
+  await command('Page.bringToFront')
+  await command('Emulation.setDeviceMetricsOverride', { width: 1100, height: 850, deviceScaleFactor: 1, mobile: false })
+  await command('Page.navigate', { url: `${web}tests/exploration.html` })
+  await wait(`document.querySelector('[aria-label="Exploration region"]') && document.body.innerText.includes('No region applied')`)
+  const panelRect = await evaluate(`(()=>{const r=document.querySelector('[aria-label="Exploration region"]').getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:innerWidth,height:innerHeight}})()`)
+  assert.ok(panelRect.left >= 0 && panelRect.top >= 0 && panelRect.right <= panelRect.width && panelRect.bottom <= panelRect.height,
+    `The editor panel stays inside the viewport: ${JSON.stringify(panelRect)}`)
+  const addPoint = await evaluate(`(()=>{const r=${button('Add cube')}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...addPoint, button: 'left', clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...addPoint, button: 'left', clickCount: 1 })
+  await wait(`document.querySelector('[aria-label="lower X"]') && !${button('Apply region')}.disabled`)
+  assert.equal(await evaluate(`document.body.innerText.includes('selected cells')`), true)
+  assert.equal(await evaluate(`!${button('Scale')}.disabled && !${button('Loop Cut')}.disabled`), true)
+  await click('Scale')
+  await wait(`document.querySelector('canvas').getAttribute('data-mining-gesture')==='scale-shape'`)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await wait(`!document.querySelector('canvas').hasAttribute('data-mining-gesture')`)
+  await click('Loop Cut')
+  await wait(`document.querySelector('canvas').getAttribute('data-mining-gesture')==='cut'`)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await wait(`!document.querySelector('canvas').hasAttribute('data-mining-gesture')`)
+  assert.equal(await evaluate(`document.querySelector('canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,bubbles:true,cancelable:true}))`), true,
+    'Exploration leaves Ctrl+R available for the radial mode owner')
+  await click('Apply region')
+  await wait(`window.appliedRegion && document.body.innerText.includes('Region applied.')`)
+  assert.ok(await evaluate(`window.appliedRegion.runs.length > 0`))
+  await click('Chunk Select')
+  assert.equal(await evaluate(`${button('Chunk Select')}.getAttribute('aria-pressed')`), 'true')
+  await click('Chunk Select')
+  await click('Fill Mode')
+  await click('Select enclosed gap')
+  await wait(`document.body.innerText.includes('Fill preview')`)
+  await click('Apply region')
+  await wait(`window.appliedRegion.runs[0].min_x === 10`)
+  assert.deepEqual(await evaluate('window.appliedRegion'), { runs: [{ y: 63, z: 0, min_x: 10, max_x: 10 }] })
+  await evaluate('window.openGap=true')
+  await click('Select enclosed gap')
+  await wait(`document.body.innerText.includes('Gap is not enclosed')`)
+  assert.equal(await evaluate(`document.body.innerText.includes('Fill preview')`), false)
+  assert.equal(await evaluate(`${button('Apply region')}.disabled`), true)
+  await click('Pause exploration')
+  await wait(`window.requests.some(r=>r.body?.action==='pause')`)
+  await click('Remove applied bounds')
+  await wait(`window.appliedRegion===null && document.body.innerText.includes('Region removed.')`)
+  await click('Start / resume')
+  await wait(`window.requests.some(r=>r.body?.action==='start')`)
+  await click('Close')
+  await wait(`!document.querySelector('[aria-label="Exploration region"]')`)
+  await click('Toggle exploration')
+  await wait(`document.querySelector('[aria-label="Exploration region"]') && document.querySelector('[aria-label="lower X"]')`)
+  assert.deepEqual(errors, [])
+  console.log('Exploration browser fixture passed: cube/editor controls, Scale and Loop Cut gestures/cancel, Ctrl+R seam, chunk tool, exact Fill preview/apply, open-gap rejection, pause/start, removing bounds, draft restoration and StrictMode.')
+} finally {
+  socket?.close()
+  browser?.kill('SIGTERM')
+  await server.close()
+  await new Promise((resolve) => http.close(resolve))
+}

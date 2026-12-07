@@ -1,0 +1,62 @@
+"""Scoped region policy and bounded, server-authoritative gap selection."""
+
+from fastapi import HTTPException
+from app.models.exploration import ExplorationRegion
+from app.schemas.mining_region import MiningRunRegion
+from app.services.exploration_planner import adjacent
+
+SCOPE_KEYS = ("org_id", "owner_id", "world_id", "dimension")
+
+
+def load_region(session, computer):
+    stored = session.get(ExplorationRegion, computer.id)
+    if stored is None:
+        return None
+    if any(getattr(stored, key) != getattr(computer, key) for key in SCOPE_KEYS):
+        raise HTTPException(409, "Exploration region ownership/world changed")
+    return MiningRunRegion.model_validate_json(stored.region_json)
+
+
+def scan_targets(world, cell, region):
+    """Only selected unknown neighbors are scan targets, never transit terrain.
+
+    A known-air cell immediately outside a gap may be used as an entry vantage.
+    This is travel to the region, not permission to search outside it.
+    """
+    return [
+        other for other in adjacent(cell)
+        if region.contains(other) and world.get(other) is None
+    ]
+
+
+def fill_gap(world, data):
+    """6-connected void / 26-touching solid enclosure, with no blind entry.
+
+    Air is traversed for leak detection but never selected. Thus observed air
+    cannot falsely seal an open gap. Reaching the explicit box boundary rejects
+    the whole selection rather than silently clipping an unclosed component.
+    """
+    lower = tuple(getattr(data.lower, axis) for axis in ("x", "y", "z"))
+    upper = tuple(getattr(data.upper, axis) for axis in ("x", "y", "z"))
+    seed = tuple(getattr(data.seed, axis) for axis in ("x", "y", "z"))
+    if world.get(seed) is not None:
+        raise HTTPException(422, "Fill seed must be unknown, not mapped terrain or known air")
+    queue, seen, unknown = [seed], {seed}, []
+    for index, cell in enumerate(queue):
+        if index % 64 == 0:
+            world.budget()
+        if any(value in (low, high) for value, low, high in zip(cell, lower, upper)):
+            raise HTTPException(422, "Gap is not enclosed inside the fill bounds")
+        if world.get(cell) is None:
+            unknown.append(cell)
+        for other in adjacent(cell):
+            if other not in seen and world.get(other) in (None, "air", "computer"):
+                seen.add(other)
+                queue.append(other)
+    intervals = []
+    for x, y, z in sorted(unknown, key=lambda cell: (cell[1], cell[2], cell[0])):
+        if intervals and intervals[-1]["y"] == y and intervals[-1]["z"] == z and intervals[-1]["max_x"] == x - 1:
+            intervals[-1]["max_x"] = x
+        else:
+            intervals.append(dict(y=y, z=z, min_x=x, max_x=x))
+    return MiningRunRegion(runs=intervals)

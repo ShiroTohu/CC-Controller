@@ -87,6 +87,7 @@ export type MiningViewportDraft = {
   elementMode: MiningElementMode
   onElementModeChange: (mode: MiningElementMode) => void
   loopCutActive: boolean
+  /** A separate radial mode switch may own Ctrl+R. The toolbar still works. */
   onLoopCutChange: (active: boolean) => void
   cutLimit: (geometry: ViewportGeometry, axis: ViewportAxis) => number
   previewCut: (geometry: ViewportGeometry, axis: ViewportAxis, cuts: number) => Outline | undefined
@@ -187,7 +188,7 @@ export function useMiningViewportGestures(
     const pick = (
       point: Point,
       camera = projection()
-    ): (FacePick & { distance: number }) | undefined =>
+    ): ReturnType<typeof pickMiningShape<MiningViewportShape>> =>
       pickMiningShape(
         latest.current.draft.shapes,
         camera,

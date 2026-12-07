@@ -54,6 +54,7 @@ class ExplorationRequest(BaseModel):
     fuel: int | Literal["unlimited"]
     home: WorldPoint | None = None
     set_home: bool = Field(default=False, strict=True)
+    region_protocol: Literal[1] | None = None
     result: ExplorationResult | None = None
     visits: list[ImportedVisit] = Field(default_factory=list, max_length=128)
     final: bool = False

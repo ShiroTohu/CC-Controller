@@ -29,6 +29,7 @@ import { ViewportInteractionContext } from '../hooks/useInteractionMode'
 import type { InteractionMode } from '../lib/viewportMode'
 import { ViewportModeMenu } from './ViewportModeMenu'
 import { MiningViewport } from './MiningViewport'
+import { ExplorationWorkflow } from './ExplorationWorkflow'
 import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
 import { BlocksOverlay } from './MiningViewportOverlay'
 import { MiningChunkSelection } from './MiningChunkSelection'
@@ -567,9 +568,8 @@ function Map({
   const [flyCamera, setFlyCamera] = useState(false)
   const stopFlying = useCallback(() => setFlyCamera(false), [])
   const [tool, setTool] = useState<ViewportTool>('cursor')
-  // Build/Pathfinding workers can consume interactionMode via useInteractionMode().
-  // Existing Object/Mining state remains authoritative for their editor/Tab shortcuts.
   const [workflowMode, setWorkflowMode] = useState<'build' | 'pathfinding' | null>(null)
+  const [explorationOpen, setExplorationOpen] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
   const tickSpeed = worlds.find((world) => world.id === worldId)?.tick_speed ?? 20
   const renderedTurtles = useMemo(() => new globalThis.Map<number, Vector3>(), [worldId, dimension])
@@ -789,6 +789,8 @@ function Map({
   const inMiningMode = draft.mode === 'mining'
   const interactionMode: InteractionMode =
     workflowMode ?? (tool === 'route' ? 'pathfinding' : inMiningMode ? 'mining' : 'object')
+  const explorationActive =
+    explorationOpen && interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
   const activeDraft = draft.activeDraft
   const activeVisibility = activeDraft && hiddenDrafts?.get(activeDraft.id)
   const showActiveDraft = !!activeDraft && activeVisibility !== 'all'
@@ -1092,6 +1094,7 @@ function Map({
     if (mode === 'mining' && !canEnterMining) return false
     if (mode === 'object' && !canLeaveMining()) return false
     setWorkflowMode(null)
+    setExplorationOpen(false)
     setBrushActive(false)
     setLoopCutActive(false)
     setChunkActive(false)
@@ -1108,6 +1111,7 @@ function Map({
       setArea(null)
     }
     setWorkflowMode(null)
+    setExplorationOpen(false)
     setTool(next)
     return true
   }
@@ -1508,7 +1512,18 @@ function Map({
               onModeChange={changeInteractionMode}
               enabled={workspaceView === 'viewport' && !manualMode && !accountOpen && !flying}
               selectedTurtle={manualTurtle?.id}
-            />
+            >
+              {interactionMode === 'pathfinding' && (
+                <button
+                  type="button"
+                  aria-pressed={explorationActive}
+                  disabled={!manualTurtle || manualMode}
+                  onClick={() => setExplorationOpen((open) => !open)}
+                >
+                  Exploration region
+                </button>
+              )}
+            </ViewportModeMenu>
             <ViewportCanvas
               key={blockScope}
               useWebGPU={appearance.settings.useWebGPU}
@@ -1542,6 +1557,7 @@ function Map({
                       else routeHandles.current.delete(id)
                     }}
                     editing={
+                      !explorationActive &&
                       tool === 'route' &&
                       selectedId === id &&
                       workspaceView === 'viewport' &&
@@ -1578,6 +1594,25 @@ function Map({
                 shadows={shadows}
                 onShadowChange={invalidateShadows}
               />
+              {explorationActive && manualTurtle && (
+                <ExplorationWorkflow
+                  key={`exploration:${controlUserId}:${worldId}:${dimension}:${manualTurtle.id}`}
+                  computer={manualTurtle}
+                  available={
+                    world.status === 'live' &&
+                    manualTurtle.online &&
+                    !!manualTurtle.program_control &&
+                    (manualTurtle.owner_id === controlUserId || sharedControl)
+                  }
+                  scope={{
+                    controller: controllerOrigin(),
+                    accountId: controlUserId,
+                    worldId,
+                    dimension
+                  }}
+                  onClose={() => setExplorationOpen(false)}
+                />
+              )}
               <DeviceRectangleSelection
                 key={`${controlUserId}:${worldId}:${dimension}`}
                 enabled={objectCursor && workspaceView === 'viewport'}
@@ -1918,10 +1953,10 @@ function Map({
             accountOpen={accountOpen}
             compassXYZ={compassXYZ}
             onCompassXYZChange={onCompassXYZChange}
-            onFocusExplorer={() => document.getElementById('device-explorer')?.focus()}
-            workspaceView={workspaceView}
-            onWorkspaceViewChange={onWorkspaceViewChange}
-          />
+              onFocusExplorer={() => document.getElementById('device-explorer')?.focus()}
+              workspaceView={workspaceView}
+              onWorkspaceViewChange={onWorkspaceViewChange}
+           />
           <WorkspaceEditor
             active={workspaceView === 'code-editor'}
             code={codeDraft}

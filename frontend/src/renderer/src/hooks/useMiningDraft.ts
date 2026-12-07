@@ -430,9 +430,14 @@ type DraftUpdate = (state: ScopedDraftState, draft: MiningDraft) => ScopedDraftS
 
 export function useScopedMiningDraft(
   scope: MiningDraftScope | null,
-  enabled = true
+  enabled = true,
+  namespace = 'mining'
 ): ScopedMiningDraft {
-  const scopeKey = scope && miningDraftStorageKey(scope)
+  const scopeKey =
+    scope &&
+    (namespace === 'mining'
+      ? miningDraftStorageKey(scope)
+      : `${miningDraftStorageKey(scope)}:${namespace}`)
   const [rendered, setState] = useState(() => restoreScope(scopeKey, enabled))
   let state = rendered
   // React retries this render before committing. Neither storage writes nor

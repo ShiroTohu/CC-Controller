@@ -136,7 +136,7 @@ class WorldMap:
         return value in inspected or any(scan.covers(value, margin=1) for scan in scans)
 
 
-def search(world: WorldMap, start, goal=None, *, home=None, avoided=None):
+def search(world: WorldMap, start, goal=None, *, home=None, avoided=None, region=None):
     """A* to a fixed goal; best-first frontier selection otherwise. Never enter unknown space."""
     if goal is not None and world.get(goal) != "air":
         return None
@@ -161,8 +161,13 @@ def search(world: WorldMap, start, goal=None, *, home=None, avoided=None):
             best = cell
             break
         if goal is None and (
-            not world.scanned(cell)
-            or any(world.get(other) is None for other in adjacent(cell))
+            (
+                not world.scanned(cell)
+                or any(world.get(other) is None for other in adjacent(cell))
+            ) if region is None else any(
+                region.contains(other) and world.get(other) is None
+                for other in adjacent(cell)
+            )
         ):
             surface = any(
                 world.get(other) not in (None, "air") for other in adjacent(cell)

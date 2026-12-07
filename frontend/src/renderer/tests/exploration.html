@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="UTF-8" /><title>Isolated exploration workflow test</title></head>
+<body style="margin:0"><div id="root"></div>
+<script type="module">
+  import React, { useState } from 'react'
+  import { createRoot } from 'react-dom/client'
+  import { Canvas } from '@react-three/fiber'
+  import { OrbitControls } from '@react-three/drei'
+  import { ExplorationWorkflow } from '../src/components/ExplorationWorkflow'
+  import '../src/assets/app.css'
+  const h = React.createElement
+  window.requests = []
+  window.appliedRegion = null
+  window.fetch = async (input, options) => {
+    const url = new URL(input, location.href)
+    const body = options?.body && JSON.parse(options.body)
+    window.requests.push({ path: url.pathname, method: options?.method, body })
+    if (url.pathname.endsWith('/fill')) {
+      if (window.openGap) return Response.json({ detail: 'Gap is not enclosed inside the fill bounds' }, { status: 422 })
+      return Response.json({ region: { runs: [{ y: 63, z: 0, min_x: 10, max_x: 10 }] } })
+    }
+    if (url.pathname.endsWith('/program')) return Response.json({ status: 'accepted' })
+    if (options?.method === 'PUT') window.appliedRegion = body.region
+    return Response.json({ region: window.appliedRegion })
+  }
+  const computer = { id: 81, type: 'turtle', x: 0, y: 63, z: 0, online: true }
+  function App() {
+    const [open, setOpen] = useState(true)
+    return h('div', { style: { height: '100vh' } },
+      h('button', { style: { position: 'fixed', zIndex: 100 }, onClick: () => setOpen(!open) }, 'Toggle exploration'),
+      h(Canvas, { camera: { position: [16, 80, 16], near: 0.1, far: 2000 } },
+        h(OrbitControls, { target: [0, 63, 0], makeDefault: true }),
+        open && h(ExplorationWorkflow, {
+          computer, available: true,
+          scope: { controller: location.origin, accountId: 1, worldId: 1, dimension: 'minecraft:overworld' },
+          onClose: () => setOpen(false)
+        })))
+  }
+  createRoot(document.getElementById('root')).render(h(React.StrictMode, null, h(App)))
+</script></body></html>
