@@ -37,15 +37,17 @@
   position: absolute;
   inset: 0;
   z-index: 30;
-  display: grid;
-  place-items: center;
   container-type: size;
   background: #0b0e16a6;
 }
 .viewport-mode-radial {
-  position: relative;
-  width: min(344px, calc(100% - 20px), 70vh);
-  width: min(344px, calc(100cqw - 20px), calc(100cqh - 20px));
+  --mode-wheel-size: min(344px, calc(100cqw - 20px), calc(100cqh - 20px));
+  --mode-wheel-inset: calc(var(--mode-wheel-size) / 2 + 10px);
+  position: absolute;
+  left: clamp(var(--mode-wheel-inset), var(--mode-wheel-x), calc(100% - var(--mode-wheel-inset)));
+  top: clamp(var(--mode-wheel-inset), var(--mode-wheel-y), calc(100% - var(--mode-wheel-inset)));
+  translate: -50% -50%;
+  width: var(--mode-wheel-size);
   aspect-ratio: 1;
   container-type: inline-size;
   filter: drop-shadow(0 8px 18px #0008);

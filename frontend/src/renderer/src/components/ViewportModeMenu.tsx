@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ReactNode, RefObject } from 'react'
+import type { CSSProperties, ReactNode, RefObject } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
   IconCheck,
@@ -39,6 +39,8 @@ type ViewportModeProps = {
   onModeChange: (mode: InteractionMode) => boolean
   enabled: boolean
 }
+
+type Point = { x: number; y: number }
 
 export function ViewportModeDropdown({
   interactionMode,
@@ -107,23 +109,42 @@ export function ViewportModeMenu({
   selectedTurtle?: number
   children?: ReactNode
 }): React.JSX.Element {
-  const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState<Point | null>(null)
+  const open = position !== null
+  const pointer = useRef<Point | null>(null)
   const menu = useRef<HTMLDivElement>(null)
   const restore = useRef<HTMLElement | null>(null)
   const close = useCallback(() => {
-    setOpen(false)
+    setPosition(null)
     restore.current?.focus({ preventScroll: true })
   }, [])
-  const show = useCallback(() => {
-    restore.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : viewport.current
-    setOpen(true)
+  useEffect(() => {
+    const scene = viewport.current
+    if (!scene) return
+    const remember = (event: PointerEvent): void => {
+      if (event.pointerType !== 'touch') pointer.current = { x: event.clientX, y: event.clientY }
+    }
+    const clear = (): void => {
+      pointer.current = null
+    }
+    scene.addEventListener('pointerenter', remember)
+    scene.addEventListener('pointermove', remember, true)
+    scene.addEventListener('pointerdown', remember, true)
+    scene.addEventListener('pointerleave', clear)
+    return () => {
+      scene.removeEventListener('pointerenter', remember)
+      scene.removeEventListener('pointermove', remember, true)
+      scene.removeEventListener('pointerdown', remember, true)
+      scene.removeEventListener('pointerleave', clear)
+    }
   }, [viewport])
   useEffect(() => {
     if (!enabled) {
-      setOpen(false)
+      setPosition(null)
       return
     }
+    const scene = viewport.current
+    if (!scene) return
     const keydown = (event: KeyboardEvent): void => {
       const target = event.target instanceof Element ? event.target : null
       const editing =
@@ -134,7 +155,7 @@ export function ViewportModeMenu({
       if (
         !viewportModeShortcut(
           event,
-          !!target && !!viewport.current?.contains(target),
+          !!target && scene.contains(target),
           !!target?.closest(editing),
           blocked
         )
@@ -143,14 +164,31 @@ export function ViewportModeMenu({
       // Capture only this focused-viewport shortcut, never page/editor reload.
       event.preventDefault()
       event.stopImmediatePropagation()
-      if (!event.repeat) {
-        if (open) close()
-        else show()
+      if (event.repeat) return
+      if (open) {
+        close()
+        return
       }
+
+      restore.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : scene
+      const bounds = scene.getBoundingClientRect()
+      const point = pointer.current
+      const inside =
+        point &&
+        point.x >= bounds.left &&
+        point.x < bounds.right &&
+        point.y >= bounds.top &&
+        point.y < bounds.bottom
+      setPosition(
+        inside
+          ? { x: point.x - bounds.left, y: point.y - bounds.top }
+          : { x: bounds.width / 2, y: bounds.height / 2 }
+      )
     }
     window.addEventListener('keydown', keydown, true)
     return () => window.removeEventListener('keydown', keydown, true)
-  }, [enabled, viewport, open, show, close])
+  }, [enabled, viewport, open, close])
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus()
   }, [open])
@@ -175,7 +213,7 @@ export function ViewportModeMenu({
           {children}
         </div>
       )}
-      {open && enabled && (
+      {position && enabled && (
         <div
           className="viewport-mode-backdrop"
           onPointerDown={(event) => {
@@ -190,6 +228,12 @@ export function ViewportModeMenu({
             role="menu"
             aria-label="Viewport modes"
             data-viewport-mode-menu
+            style={
+              {
+                '--mode-wheel-x': `${position.x}px`,
+                '--mode-wheel-y': `${position.y}px`
+              } as CSSProperties
+            }
             onKeyDown={(event) => {
               event.stopPropagation()
               if (

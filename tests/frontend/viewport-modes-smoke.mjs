@@ -64,6 +64,10 @@ async function openMenu() {
   })()`), true, 'Only the focused viewport handles Ctrl+Tab')
   await wait(radialMenu)
 }
+async function closeMenu() {
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
+  await wait(`!${radialMenu}`)
+}
 async function choose(next) {
   await openMenu()
   await clickAtCenter(`${radialMenu}.querySelector('[data-interaction-mode="${next}"] .viewport-mode-sector-label')`)
@@ -80,13 +84,40 @@ try {
   await evaluate(`localStorage.clear()`)
   await reload()
   assert.equal(await mode(), 'object')
-  // Exercise Ctrl+Tab when Chromium delivers the key event to the page.
+  const viewportBounds = await evaluate(`document.querySelector('.viewport-scene').getBoundingClientRect().toJSON()`)
+  const pointer = {
+    x: Math.round(viewportBounds.left + 0.64 * viewportBounds.width),
+    y: Math.round(viewportBounds.top + 0.43 * viewportBounds.height)
+  }
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pointer })
   await evaluate(`document.querySelector('.viewport-scene').focus()`)
   await command('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Tab', key: 'Tab', modifiers: 2, windowsVirtualKeyCode: 9 })
   await command('Input.dispatchKeyEvent', { type: 'keyUp', code: 'Tab', key: 'Tab', modifiers: 2 })
   await wait(radialMenu)
-  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
-  await frame()
+  const wheelBounds = () => evaluate(`${radialMenu}.getBoundingClientRect().toJSON()`)
+  let wheel = await wheelBounds()
+  assert.ok(Math.abs(wheel.left + wheel.width / 2 - pointer.x) < 1)
+  assert.ok(Math.abs(wheel.top + wheel.height / 2 - pointer.y) < 1)
+  await closeMenu()
+
+  await command('Input.dispatchMouseEvent', {
+    type: 'mouseMoved', x: viewportBounds.right - 14, y: viewportBounds.bottom - 14
+  })
+  await openMenu()
+  wheel = await wheelBounds()
+  assert.ok(wheel.right <= viewportBounds.right && wheel.right >= viewportBounds.right - 20)
+  assert.ok(wheel.bottom <= viewportBounds.bottom && wheel.bottom >= viewportBounds.bottom - 20)
+  await closeMenu()
+
+  await command('Input.dispatchMouseEvent', {
+    type: 'mouseMoved', x: pointer.x, y: viewportBounds.bottom + 20
+  })
+  await openMenu()
+  wheel = await wheelBounds()
+  assert.ok(Math.abs(wheel.left + wheel.width / 2 - (viewportBounds.left + viewportBounds.width / 2)) < 1)
+  assert.ok(Math.abs(wheel.top + wheel.height / 2 - (viewportBounds.top + viewportBounds.height / 2)) < 1)
+  await closeMenu()
+
   const dropdownButton = `document.querySelector('.viewport-icon-menu-left .viewport-mode-trigger')`
   assert.equal(await evaluate(`${dropdownButton}.offsetHeight`), 24)
   assert.equal(await evaluate(`(() => {
@@ -261,7 +292,7 @@ try {
   ])
   assert.equal(await evaluate(`modeFixture.mine.computer_id`), 8)
   assert.deepEqual(errors, [])
-  console.log('PASS: Ctrl+Tab wheel and mode dropdown, bounded exploration entry, Build holograms and Explorer job, immediate Mine, and visibility persistence')
+  console.log('PASS: pointer-positioned Ctrl+Tab wheel and mode dropdown, bounded exploration entry, Build holograms and Explorer job, immediate Mine, and visibility persistence')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)
