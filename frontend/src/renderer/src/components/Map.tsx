@@ -814,10 +814,11 @@ function Map({
     [draft.drafts, explorerSearch, miningSelection]
   )
   const batchAssignmentOpen = miningActive && !area && !draft.previewOpen && batchDrafts.length > 1
+  const canProspect = miningActive && inMiningMode && !!manualTurtle && !draft.previewOpen && !area
   const mining = useMiningJobs(
     worldId > 0 ? scope : '',
     !miningPanelDismissed &&
-      ((miningActive && (visibleDraft || !!manualTurtle)) || batchAssignmentOpen),
+      ((miningActive && visibleDraft) || canProspect || batchAssignmentOpen),
     controlUserId,
     { showOverlays: draftViewportActive, removedJobs: hiddenMiningJobs }
   )
@@ -879,7 +880,7 @@ function Map({
   const miningOpen =
     miningTool &&
     (draft.previewOpen ||
-      (!miningPanelDismissed && (miningIcon || unpublishedDraft || !!manualTurtle)))
+      (!miningPanelDismissed && (miningIcon || unpublishedDraft || canProspect)))
   const selectedJobs = (mining.jobs ?? [])
     .filter(({ id }) => selectedMining.some((row) => row.kind === 'job' && row.id === id))
     .sort((a, b) => a.id - b.id)
@@ -2018,14 +2019,14 @@ function Map({
           miningPanel={
             miningOpen && (
               <>
-                {manualTurtle && (
+                {manualTurtle && canProspect && (
                   <MiningProspectingPanel
                     key={`prospecting:${viewportScope}:${manualTurtle.id}`}
                     turtle={manualTurtle}
                     service={mining}
                     scope={scope}
                     live={world.status === 'live'}
-                    enabled={miningActive && !draft.previewOpen && !area}
+                    enabled={canProspect}
                   />
                 )}
                 {area && visibleDraft ? (
