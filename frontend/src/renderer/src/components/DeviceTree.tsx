@@ -359,9 +359,12 @@ function nodeComputerIds(row: DeviceNode): number[] {
 }
 
 function VisibilityToggle({ node }: { node: DeviceNode }): React.JSX.Element {
-  const { hiddenIds, toggle } = useContext(ViewportVisibilityContext)
+  const { hiddenIds, toggle, hiddenFolderIds, toggleFolder } = useContext(ViewportVisibilityContext)
   const ids = nodeComputerIds(node)
-  const hidden = ids.length > 0 && ids.every((id) => hiddenIds.includes(id))
+  const hidden =
+    ids.length > 0
+      ? ids.every((id) => hiddenIds.includes(id))
+      : !!node.folder && !!hiddenFolderIds?.includes(node.folder.id)
   const mixed = !hidden && ids.some((id) => hiddenIds.includes(id))
   const label = `${hidden || mixed ? 'Show' : 'Hide'} ${node.name} in viewport`
   return (
@@ -371,7 +374,7 @@ function VisibilityToggle({ node }: { node: DeviceNode }): React.JSX.Element {
         className="device-visibility-toggle"
         aria-label={label}
         aria-pressed={mixed ? 'mixed' : !hidden}
-        disabled={!ids.length}
+        disabled={!ids.length && !(node.folder && toggleFolder)}
         onPointerDown={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
@@ -379,7 +382,8 @@ function VisibilityToggle({ node }: { node: DeviceNode }): React.JSX.Element {
         }}
         onClick={(event) => {
           event.stopPropagation()
-          toggle(ids)
+          if (node.folder && toggleFolder) toggleFolder(node.folder.id, ids)
+          else toggle(ids)
         }}
       >
         {hidden ? (
@@ -398,9 +402,12 @@ function DeviceNodeContent({
   dragHandle
 }: NodeRendererProps<DeviceNode>): React.JSX.Element {
   const { status, folderActions, updateScope, mining } = useContext(DeviceTreeContext)
-  const { hiddenIds } = useContext(ViewportVisibilityContext)
+  const { hiddenIds, hiddenFolderIds } = useContext(ViewportVisibilityContext)
   const computerIds = nodeComputerIds(node.data)
-  const hidden = computerIds.length > 0 && computerIds.every((id) => hiddenIds.includes(id))
+  const hidden =
+    computerIds.length > 0
+      ? computerIds.every((id) => hiddenIds.includes(id))
+      : !!node.data.folder && !!hiddenFolderIds?.includes(node.data.folder.id)
   const computer = node.data.computer
   const row = node.data.mining
   // Keep content aligned with the padded sidebar while row backgrounds run edge-to-edge.

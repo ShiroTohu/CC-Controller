@@ -215,9 +215,9 @@ export function MiningEditTools({
           <button
             type="button"
             aria-label="Loop Cut"
-            aria-keyshortcuts="Control+r"
+            aria-keyshortcuts="Control+Shift+r"
             aria-pressed={!!controls.loopCutActive}
-            title={controls.loopCutDisabledReason ?? 'Loop Cut (Ctrl+R)'}
+            title={controls.loopCutDisabledReason ?? 'Loop Cut (Ctrl+Shift+R)'}
             onClick={controls.onLoopCut}
             disabled={!controls.onLoopCut}
           >

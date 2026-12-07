@@ -1,0 +1,80 @@
+/* Kept separate from app.css to minimize overlap with workflow-specific tools. */
+[data-interaction-mode='object'] { --interaction-color: #b9c5d5; }
+[data-interaction-mode='mining'] { --interaction-color: #ef6666; }
+[data-interaction-mode='pathfinding'] { --interaction-color: #f2cf54; }
+[data-interaction-mode='build'] { --interaction-color: #65cb82; }
+
+.viewport-mode-toolbar {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 4px 8px;
+  border: 1px solid var(--interaction-color);
+  border-radius: 6px;
+  background: var(--panel-bg, #20242b);
+  color: var(--interaction-color);
+}
+.viewport-mode-toolbar button { color: inherit; white-space: nowrap; }
+.viewport-mode-toolbar small { font-size: 10px; opacity: 0.8; }
+.viewport-mode-toolbar span { font-size: 12px; }
+.viewport-mode-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  background: #0004;
+}
+.viewport-mode-radial {
+  position: relative;
+  width: min(300px, 100%);
+  height: min(280px, 100%);
+  border-radius: 50%;
+  background: var(--panel-bg, #20242b);
+  box-shadow: 0 4px 24px #0009;
+}
+.viewport-mode-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.viewport-mode-radial button {
+  position: absolute;
+  width: 106px;
+  height: 54px;
+  border: 2px solid var(--interaction-color);
+  border-radius: 24px;
+  color: var(--interaction-color);
+  background: var(--panel-bg, #20242b);
+}
+.viewport-mode-radial button[aria-checked='true'] {
+  background: color-mix(in srgb, var(--interaction-color) 22%, var(--panel-bg, #20242b));
+}
+.viewport-mode-radial button:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+.viewport-mode-radial [data-interaction-mode='object'] { top: 12px; left: calc(50% - 53px); }
+.viewport-mode-radial [data-interaction-mode='mining'] { right: 6px; top: calc(50% - 27px); }
+.viewport-mode-radial [data-interaction-mode='build'] { bottom: 12px; left: calc(50% - 53px); }
+.viewport-mode-radial [data-interaction-mode='pathfinding'] { left: 6px; top: calc(50% - 27px); }
+
+/* Tint the existing tools too; do not replace their controls or confirmations. */
+.viewport-scene[data-interaction-mode='mining'] .viewport-icon-menu-left {
+  border-color: var(--interaction-color);
+}
+.viewport-scene[data-interaction-mode='mining'] .viewport-mining-mode-trigger {
+  color: var(--interaction-color);
+}
+.viewport-scene[data-interaction-mode='pathfinding'] .manual-control-status[aria-label='Turtle route'] {
+  border-color: var(--interaction-color);
+  color: var(--interaction-color);
+}
+@media (max-width: 600px) {
+  .viewport-mode-toolbar span { display: none; }
+}

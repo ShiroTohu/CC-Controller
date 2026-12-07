@@ -184,7 +184,10 @@ export function useMiningViewportGestures(
       const bounds = canvas.getBoundingClientRect()
       return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
     }
-    const pick = (point: Point, camera = projection()) =>
+    const pick = (
+      point: Point,
+      camera = projection()
+    ): (FacePick & { distance: number }) | undefined =>
       pickMiningShape(
         latest.current.draft.shapes,
         camera,
@@ -521,7 +524,7 @@ export function useMiningViewportGestures(
         event.ctrlKey &&
         !event.metaKey &&
         !event.altKey &&
-        !event.shiftKey
+        event.shiftKey
       ) {
         if (otherTool || transform || !shapeId) return
         stop(event)

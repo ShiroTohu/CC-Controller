@@ -9,4 +9,6 @@ export function toggleViewportHidden(hidden: number[], ids: number[]): number[] 
 export const ViewportVisibilityContext = createContext<{
   hiddenIds: number[]
   toggle: (ids: number[]) => void
+  hiddenFolderIds?: readonly number[]
+  toggleFolder?: (folderId: number, ids: number[]) => void
 }>({ hiddenIds: [], toggle: () => {} })

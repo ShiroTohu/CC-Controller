@@ -887,7 +887,7 @@ try {
   await text("(-8, 62, -1) through (-6, 63, 1)");
   const cutEdge = [-7, 0.5, 1.5];
   await movePointer(cutEdge);
-  await key("r", "KeyR", 2);
+  await key("R", "KeyR", 10);
   await text("1 X cut");
   const edge = await screen(cutEdge);
   await send("Input.dispatchMouseEvent", {

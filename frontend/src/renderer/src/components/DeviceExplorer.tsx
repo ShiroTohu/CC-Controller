@@ -23,6 +23,7 @@ import { TurtlePositionEditor } from './TurtlePositionEditor'
 import { ExplorerViewMenu } from './ExplorerViewMenu'
 import { ExplorerAddMenu } from './ExplorerAddMenu'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
+import type { FolderControls } from '../hooks/useExplorerFolders'
 import { WorldPullupPanel } from './WorldPullupPanel'
 import type { Account } from '../lib/api'
 import { api } from '../lib/api'
@@ -237,7 +238,8 @@ export function DeviceExplorer({
   miningPanel,
   miningNotice,
   onMiningChange,
-  explorerSearch
+  explorerSearch,
+  folderControls
 }: {
   computers: ComputerData[]
   status: StreamStatus
@@ -274,6 +276,7 @@ export function DeviceExplorer({
   miningNotice?: ReactNode
   onMiningChange?: (open: boolean) => void
   explorerSearch?: { value: string; onChange: (value: string) => void }
+  folderControls?: FolderControls
 }): React.JSX.Element {
   const devices = useMemo(() => [...computers].sort((a, b) => a.id - b.id), [computers])
   const selection = selectedIds ?? (selectedId === null ? [] : [selectedId])
@@ -335,7 +338,8 @@ export function DeviceExplorer({
     else if (!turtleSelected)
       setDetailsView((current) => (current === 'inventory' ? 'device' : current))
   }, [selectionKey, gpsSelected, turtleSelected])
-  const folders = useExplorerFolders(worldId, dimension)
+  const localFolders = useExplorerFolders(worldId, dimension, !folderControls)
+  const folders = folderControls ?? localFolders
   const [editingFolder, setEditingFolder] = useState<{ id: number; name: string } | null>(null)
   const [folderError, setFolderError] = useState('')
   const [creatingFolder, setCreatingFolder] = useState(false)

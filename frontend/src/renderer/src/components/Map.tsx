@@ -14,7 +14,20 @@ import { RouteTool } from './RouteTool'
 import type { RouteToolHandle } from './RouteTool'
 import { ApplicationNotice, useApplicationNotices } from './ApplicationNotice'
 import { GpsHosts } from './GpsHosts'
-import { ViewportVisibilityContext, toggleViewportHidden } from '../lib/viewportVisibility'
+import { ViewportVisibilityContext } from '../lib/viewportVisibility'
+import {
+  hiddenComputerIds,
+  parseVisibilityPreferences,
+  serializeVisibilityPreferences,
+  setComputerVisibility,
+  setFolderVisibility,
+  visibilityStorageKey
+} from '../lib/visibilityPreferences'
+import { useStoredPreference } from '../hooks/useStoredPreference'
+import { useExplorerFolders } from '../hooks/useExplorerFolders'
+import { ViewportInteractionContext } from '../hooks/useInteractionMode'
+import type { InteractionMode } from '../lib/viewportMode'
+import { ViewportModeMenu } from './ViewportModeMenu'
 import { MiningViewport } from './MiningViewport'
 import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
 import { BlocksOverlay } from './MiningViewportOverlay'
@@ -141,8 +154,6 @@ type AreaDraft = { id: number; pin: PinnedMiningArea; reference: MiningDraftRefe
   | { kind: 'search' }
   | { kind: 'quarry'; policy: ExactQuarryPlan['block_policy'] }
 )
-
-type HiddenDraftGeometry = 'all' | ReadonlySet<string>
 
 type MiningViewportMenu = { x: number; y: number; canvas: HTMLCanvasElement } & (
   | { kind: 'add-job' }
@@ -556,6 +567,9 @@ function Map({
   const [flyCamera, setFlyCamera] = useState(false)
   const stopFlying = useCallback(() => setFlyCamera(false), [])
   const [tool, setTool] = useState<ViewportTool>('cursor')
+  // Build/Pathfinding workers can consume interactionMode via useInteractionMode().
+  // Existing Object/Mining state remains authoritative for their editor/Tab shortcuts.
+  const [workflowMode, setWorkflowMode] = useState<'build' | 'pathfinding' | null>(null)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
   const tickSpeed = worlds.find((world) => world.id === worldId)?.tick_speed ?? 20
   const renderedTurtles = useMemo(() => new globalThis.Map<number, Vector3>(), [worldId, dimension])
@@ -621,6 +635,7 @@ function Map({
   const nextAreaId = useRef(0)
   useEffect(() => {
     setTool('cursor')
+    setWorkflowMode(null)
     setSelectedBlockTypes([])
     setArea(null)
   }, [controlUserId, worldId, dimension])
@@ -671,20 +686,41 @@ function Map({
       direction: [sun[0] * side, Math.max(0.04, sun[1] * side), sun[2] * side]
     })
   }, [lightingTime, navigate])
-  const visibilityScope = blockScope
-  const [visibility, setVisibility] = useState<{ scope: string; ids: number[] }>({
-    scope: visibilityScope,
-    ids: []
-  })
-  const hiddenIds = visibility.scope === visibilityScope ? visibility.ids : []
+  // Deliberately exclude visibilityEpoch: stream reconnects must not forget user choices.
+  const folders = useExplorerFolders(worldId, dimension)
+  const [visibility, updateVisibility] = useStoredPreference(
+    visibilityStorageKey(controllerOrigin(), controlUserId, worldId, dimension),
+    parseVisibilityPreferences,
+    serializeVisibilityPreferences
+  )
+  const hiddenIds = hiddenComputerIds(visibility, folders.folders)
   const visibleComputers = world.computers.filter((computer) => !hiddenIds.includes(computer.id))
   const viewportVisibility = {
     hiddenIds,
+    hiddenFolderIds: visibility.hiddenFolders,
     toggle: (ids: number[]): void =>
-      setVisibility((current) => ({
-        scope: visibilityScope,
-        ids: toggleViewportHidden(current.scope === visibilityScope ? current.ids : [], ids)
-      }))
+      updateVisibility((current) =>
+        setComputerVisibility(
+          current,
+          ids,
+          ids.some((id) => hiddenComputerIds(current, folders.folders).includes(id))
+        )
+      ),
+    toggleFolder: (id: number, ids: number[]): void =>
+      updateVisibility((current) => {
+        // Search may filter the Explorer row's descendants; a folder toggle still
+        // applies to its complete membership.
+        const members = folders.folders.find((folder) => folder.id === id)?.computer_ids ?? ids
+        const hidden = new Set(hiddenComputerIds(current, folders.folders))
+        return setFolderVisibility(
+          current,
+          id,
+          members,
+          members.length
+            ? members.some((device) => hidden.has(device))
+            : current.hiddenFolders.includes(id)
+        )
+      })
   }
   const selection = useDeviceSelection(world.computers)
   const selectedId = selection.singleId
@@ -731,11 +767,7 @@ function Map({
   )
   const scope = new URLSearchParams({ world_id: String(worldId), dimension }).toString()
   const viewportScope = `${controllerOrigin()}:${controlUserId}:${scope}`
-  const [draftVisibility, setDraftVisibility] = useState<{
-    scope: string
-    hidden: ReadonlyMap<string, HiddenDraftGeometry>
-  }>()
-  const hiddenDrafts = draftVisibility?.scope === viewportScope ? draftVisibility.hidden : undefined
+  const hiddenDrafts = visibility.drafts
   const manual = useManualControl({
     contextKey: `${controlUserId}:${worldId}:${dimension}`,
     computer: manualTurtle,
@@ -744,16 +776,19 @@ function Map({
     scope
   })
   const manualMode = manual.phase !== 'off'
-  const miningTool = !manualMode && tool === 'mine'
+  const miningTool = !manualMode && !workflowMode && tool === 'mine'
   const miningActive = miningTool && workspaceView === 'viewport'
-  const draftViewportActive = !manualMode && workspaceView === 'viewport' && tool !== 'route'
+  const draftViewportActive =
+    !manualMode && !workflowMode && workspaceView === 'viewport' && tool !== 'route'
   const draft = useScopedMiningDraft(
     worldId
       ? { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
       : null,
-    draftViewportActive
+    !manualMode && workspaceView === 'viewport'
   )
   const inMiningMode = draft.mode === 'mining'
+  const interactionMode: InteractionMode =
+    workflowMode ?? (tool === 'route' ? 'pathfinding' : inMiningMode ? 'mining' : 'object')
   const activeDraft = draft.activeDraft
   const activeVisibility = activeDraft && hiddenDrafts?.get(activeDraft.id)
   const showActiveDraft = !!activeDraft && activeVisibility !== 'all'
@@ -916,7 +951,7 @@ function Map({
       : undefined)
   const selectedElement = draft.editorSelection.element
   const selectedFace = selectedElement?.kind === 'face' ? selectedElement.index : undefined
-  const canEnterMining = draftViewportActive && worldId > 0 && !area
+  const canEnterMining = !manualMode && workspaceView === 'viewport' && worldId > 0 && !area
   const canEditGeometry = miningActive && !area && inMiningMode && !!activeDraft
   const canTransformGeometry = draftViewportActive && !area && showActiveDraft && !!activeShape
   const faceTools = inMiningMode && elementMode === 'face'
@@ -938,10 +973,8 @@ function Map({
     )
       return false
     const shapes = draft.drafts.find((job) => job.id === id)?.shapes
-    setDraftVisibility((current) => {
-      const hidden = new globalThis.Map(
-        current?.scope === viewportScope ? current.hidden : undefined
-      )
+    updateVisibility((current) => {
+      const hidden = new globalThis.Map(current.drafts)
       const visibility = hidden.get(id)
       if (hide === 'all') hidden.set(id, 'all')
       else if (hide) {
@@ -949,7 +982,7 @@ function Map({
       } else if (visibility === 'all' || shapes?.some((shape) => visibility?.has(shape.id))) {
         hidden.delete(id)
       } else hidden.set(id, 'all')
-      return { scope: viewportScope, hidden }
+      return { ...current, drafts: hidden }
     })
     return true
   }
@@ -1057,6 +1090,7 @@ function Map({
   const changeMode = (mode: MiningViewportMode): boolean => {
     if (mode === 'mining' && !canEnterMining) return false
     if (mode === 'object' && !canLeaveMining()) return false
+    setWorkflowMode(null)
     setBrushActive(false)
     setLoopCutActive(false)
     setChunkActive(false)
@@ -1072,9 +1106,23 @@ function Map({
       if (!changeMode('object')) return false
       setArea(null)
     }
+    setWorkflowMode(null)
     setTool(next)
     return true
   }
+  const changeInteractionMode = (next: InteractionMode): boolean => {
+    if (manualMode || workspaceView !== 'viewport' || accountOpen) return false
+    if (next === 'mining') return changeMode('mining')
+    if (!changeTool(next === 'pathfinding' ? 'route' : 'cursor')) return false
+    if (next === 'build' || next === 'pathfinding') setWorkflowMode(next)
+    stopFlying()
+    return true
+  }
+  const routeTurtleId = manualTurtle?.id
+  useEffect(() => {
+    if (interactionMode === 'pathfinding' && routeTurtleId !== undefined)
+      setRouteIds((ids) => (ids.includes(routeTurtleId) ? ids : [...ids, routeTurtleId]))
+  }, [interactionMode, routeTurtleId])
   const selectBlock = (block: BlockData): void => {
     if (!changeTool('cursor')) return
     manual.exit()
@@ -1087,6 +1135,7 @@ function Map({
     draft.createDraft()
     setMiningSelection(null)
     setMiningPanelDismissed(false)
+    setWorkflowMode(null)
     setTool('mine')
   }
   const editableDraftId = (keys: string[]): string | null => {
@@ -1402,14 +1451,14 @@ function Map({
 
   const showFps = appearance.settings.showFps && workspaceView === 'viewport'
   const canFly =
-    workspaceView === 'viewport' && !manualMode && !inMiningMode && tool === 'cursor'
+    workspaceView === 'viewport' && !manualMode && interactionMode === 'object' && tool === 'cursor'
   const flying = canFly && flyCamera
   useEffect(() => {
     if (!canFly) stopFlying()
   }, [canFly, stopFlying])
   useEffect(stopFlying, [blockScope, stopFlying])
   const objectCursor =
-    !flying && !manualMode && !inMiningMode && (tool === 'cursor' || tool === 'mine')
+    !flying && !manualMode && interactionMode === 'object' && (tool === 'cursor' || tool === 'mine')
   const content = (
     <ViewportVisibilityContext.Provider value={viewportVisibility}>
       <ResizableWorldLayout
@@ -1438,7 +1487,27 @@ function Map({
               </button>
             </section>
           )}
-          <div ref={viewportScene} className="viewport-scene" hidden={workspaceView !== 'viewport'}>
+          <div
+            ref={viewportScene}
+            className="viewport-scene"
+            hidden={workspaceView !== 'viewport'}
+            data-interaction-mode={interactionMode}
+            tabIndex={0}
+            aria-label="World viewport"
+            onPointerDownCapture={(event) => {
+              if (event.target instanceof HTMLCanvasElement) {
+                event.target.tabIndex = 0
+                event.target.focus({ preventScroll: true })
+              }
+            }}
+          >
+            <ViewportModeMenu
+              viewport={viewportScene}
+              interactionMode={interactionMode}
+              onModeChange={changeInteractionMode}
+              enabled={workspaceView === 'viewport' && !manualMode && !accountOpen && !flying}
+              selectedTurtle={manualTurtle?.id}
+            />
             <ViewportCanvas
               key={blockScope}
               useWebGPU={appearance.settings.useWebGPU}
@@ -1490,7 +1559,7 @@ function Map({
                     contextKey={`${controlUserId}:${worldId}:${dimension}`}
                     blocks={world.blocks}
                     computers={world.computers}
-                    onClose={() => setTool('cursor')}
+                    onClose={() => changeTool('cursor')}
                     onConfirmed={() => notifications.notify(`Route confirmed · #${id}`)}
                   />
                 )
@@ -1889,6 +1958,7 @@ function Map({
           />
         </div>
         <DeviceExplorer
+          folderControls={folders}
           explorerSearch={{ value: explorerSearch, onChange: setExplorerSearch }}
           mining={{
             rows: miningRows,
@@ -1913,6 +1983,7 @@ function Map({
               if (keys.length) {
                 manual.exit()
                 setMiningPanelDismissed(false)
+                setWorkflowMode(null)
                 setTool('mine')
               } else if (!inMiningMode && miningTool) setTool('cursor')
               return true
@@ -1938,8 +2009,10 @@ function Map({
           }
           onMiningChange={(open) => {
             manual.exit()
-            if (open) setTool('mine')
-            else if (!inMiningMode) changeTool('cursor')
+            if (open) {
+              setWorkflowMode(null)
+              setTool('mine')
+            } else if (!inMiningMode) changeTool('cursor')
             setMiningPanelDismissed(!open)
           }}
           miningPanel={
@@ -2160,7 +2233,9 @@ function Map({
   )
   return (
     <ViewportAppearanceContext.Provider value={viewportAppearance}>
-      {content}
+      <ViewportInteractionContext.Provider value={{ interactionMode, changeInteractionMode }}>
+        {content}
+      </ViewportInteractionContext.Provider>
     </ViewportAppearanceContext.Provider>
   )
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api, APIError, getCsrfToken } from '../lib/api.ts'
 import { controllerOrigin } from '../lib/apiServer.ts'
 import type { MinePoint, MineSelection, MiningDraft } from '../lib/mineSelection'
@@ -13,6 +13,8 @@ import { canRemoveMiningJob, commonMiningActions } from '../lib/miningJobActions
 import type { MiningAction } from '../lib/miningJobActions.ts'
 import type { MiningRun } from '../lib/miningGeometry'
 import type { ProspectingConfirmation } from '../lib/miningProspecting'
+import { useStoredPreference } from './useStoredPreference.ts'
+import { parseHiddenIds } from '../lib/visibilityPreferences.ts'
 
 export interface MiningCandidate {
   computer_id: number
@@ -183,11 +185,11 @@ export function useMiningJobs(
   const [pending, setPending] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [regions, setRegions] = useState(() => new Map<number, JobRegion>())
-  const [regionView, setRegionView] = useState(() => ({
-    key: contextKey,
-    hidden: new Set<number>()
-  }))
-  const { hidden: hiddenRegions } = regionView
+  const [hiddenRegionIds, updateHiddenRegions] = useStoredPreference(
+    `cc-controller.hidden-mining-regions.v1:${JSON.stringify([controllerOrigin(), accountId, scope])}`,
+    parseHiddenIds
+  )
+  const hiddenRegions = useMemo(() => new Set(hiddenRegionIds), [hiddenRegionIds])
   const [reload, setReload] = useState(0)
   const context = useRef<{ key: string; csrf: string | undefined } | null>(null)
   const mutation = useRef<object | null>(null)
@@ -205,7 +207,6 @@ export function useMiningJobs(
     setPending(false)
     setRefreshing(false)
     setRegions(new Map())
-    setRegionView({ key: contextKey, hidden: new Set() })
     const invalidate = (): void => {
       context.current = null
       mutation.current = null
@@ -220,12 +221,9 @@ export function useMiningJobs(
   }, [contextKey])
 
   const toggleRegion = (id: number): void => {
-    setRegionView((current) => {
-      if (current.key !== contextKey) return current
-      const hidden = new Set(current.hidden)
-      if (!hidden.delete(id)) hidden.add(id)
-      return { ...current, hidden }
-    })
+    updateHiddenRegions((ids) =>
+      ids.includes(id) ? ids.filter((hidden) => hidden !== id) : [...ids, id]
+    )
     setRegions((previous) => {
       const region = previous.get(id)
       if (!region || !('error' in region)) return previous
@@ -237,13 +235,7 @@ export function useMiningJobs(
 
   useEffect(() => {
     const origin = context.current
-    if (
-      !showOverlays ||
-      !jobs ||
-      regionView.key !== contextKey ||
-      origin?.key !== contextKey ||
-      origin.csrf !== getCsrfToken()
-    )
+    if (!showOverlays || !jobs || origin?.key !== contextKey || origin.csrf !== getCsrfToken())
       return
     const loading = [...regions.values()].filter((region) => 'loading' in region).length
     const slots = maxRegionRequests - loading
@@ -286,7 +278,7 @@ export function useMiningJobs(
       })
     }
     for (const { id } of requested) void load(id)
-  }, [contextKey, hiddenRegions, jobs, regionView.key, regions, removedJobs, scope, showOverlays])
+  }, [contextKey, hiddenRegions, jobs, regions, removedJobs, scope, showOverlays])
 
   const previewQuarryEntry = useCallback(
     async (

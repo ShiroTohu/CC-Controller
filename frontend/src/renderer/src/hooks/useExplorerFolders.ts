@@ -4,7 +4,7 @@ import { api } from '../lib/api'
 export type ExplorerFolder = { id: number; name: string; computer_ids?: number[] }
 type FolderState = { scope: string; folders: ExplorerFolder[]; loading: boolean; error: string }
 
-type FolderControls = {
+export type FolderControls = {
   folders: ExplorerFolder[]
   loading: boolean
   error: string
@@ -19,7 +19,11 @@ function sortedFolders(folders: ExplorerFolder[]): ExplorerFolder[] {
   return [...folders].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id)
 }
 
-export function useExplorerFolders(worldId: number, dimension: string): FolderControls {
+export function useExplorerFolders(
+  worldId: number,
+  dimension: string,
+  enabled = true
+): FolderControls {
   const scope = `${worldId}:${dimension}`
   const currentScope = useRef(scope)
   currentScope.current = scope
@@ -33,7 +37,7 @@ export function useExplorerFolders(worldId: number, dimension: string): FolderCo
   })
   const path = `/explorer/folders?${new URLSearchParams({ world_id: String(worldId), dimension })}`
   const reload = useCallback((): void => {
-    if (worldId <= 0) return
+    if (worldId <= 0 || !enabled) return
     const request = ++sequence.current
     setState((previous) => ({
       scope,
@@ -54,7 +58,7 @@ export function useExplorerFolders(worldId: number, dimension: string): FolderCo
             error: error instanceof Error ? error.message : 'Could not load folders'
           }))
       })
-  }, [path, scope, worldId])
+  }, [path, scope, worldId, enabled])
   useEffect(() => {
     const requestSequence = sequence
     mounted.current = true
@@ -69,7 +73,7 @@ export function useExplorerFolders(worldId: number, dimension: string): FolderCo
     }
   }, [reload])
   const create = async (name: string): Promise<boolean> => {
-    if (worldId <= 0) return false
+    if (worldId <= 0 || !enabled) return false
     try {
       const folder = await api<ExplorerFolder>(path, 'POST', { name })
       if (!mounted.current || scope !== currentScope.current) return false
@@ -92,7 +96,7 @@ export function useExplorerFolders(worldId: number, dimension: string): FolderCo
     }
   }
   const mutate = async (id: number, name?: string): Promise<boolean> => {
-    if (worldId <= 0) return false
+    if (worldId <= 0 || !enabled) return false
     const target = `/explorer/folders/${id}?${new URLSearchParams({ world_id: String(worldId), dimension })}`
     try {
       const folder = await api<ExplorerFolder>(
@@ -127,7 +131,7 @@ export function useExplorerFolders(worldId: number, dimension: string): FolderCo
     rename: (id, name) => mutate(id, name),
     remove: (id) => mutate(id),
     move: async (computerIds, folderId) => {
-      if (worldId <= 0) return false
+      if (worldId <= 0 || !enabled) return false
       try {
         const folders = await api<ExplorerFolder[]>(`/explorer/folders/move?${new URLSearchParams({world_id:String(worldId),dimension})}`,
           'POST', {computer_ids:computerIds,folder_id:folderId})
