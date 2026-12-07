@@ -27,6 +27,7 @@ import type { MiningBoxEditor } from './MiningDraftPanel'
 import { MiningBatchAssignment } from './MiningBatchAssignment'
 import { MiningJobsPanel } from './MiningJobsPanel'
 import { MiningSearchPanel } from './MiningSearchPanel'
+import { MiningProspectingPanel } from './MiningProspectingPanel'
 import { MiningAreaTypes, MiningExactArea } from './MiningAreaFields'
 import { newMiningId, useScopedMiningDraft } from '../hooks/useMiningDraft'
 import type {
@@ -780,7 +781,8 @@ function Map({
   const batchAssignmentOpen = miningActive && !area && !draft.previewOpen && batchDrafts.length > 1
   const mining = useMiningJobs(
     worldId > 0 ? scope : '',
-    !miningPanelDismissed && ((miningActive && visibleDraft) || batchAssignmentOpen),
+    !miningPanelDismissed &&
+      ((miningActive && (visibleDraft || !!manualTurtle)) || batchAssignmentOpen),
     controlUserId,
     { showOverlays: draftViewportActive, removedJobs: hiddenMiningJobs }
   )
@@ -840,7 +842,9 @@ function Map({
   )
   const miningIcon = selectedMining.some(({ name }) => matchesExplorerName(name, explorerSearch))
   const miningOpen =
-    miningTool && (draft.previewOpen || (!miningPanelDismissed && (miningIcon || unpublishedDraft)))
+    miningTool &&
+    (draft.previewOpen ||
+      (!miningPanelDismissed && (miningIcon || unpublishedDraft || !!manualTurtle)))
   const selectedJobs = (mining.jobs ?? [])
     .filter(({ id }) => selectedMining.some((row) => row.kind === 'job' && row.id === id))
     .sort((a, b) => a.id - b.id)
@@ -1941,6 +1945,16 @@ function Map({
           miningPanel={
             miningOpen && (
               <>
+                {manualTurtle && (
+                  <MiningProspectingPanel
+                    key={`prospecting:${viewportScope}:${manualTurtle.id}`}
+                    turtle={manualTurtle}
+                    service={mining}
+                    scope={scope}
+                    live={world.status === 'live'}
+                    enabled={miningActive && !draft.previewOpen && !area}
+                  />
+                )}
                 {area && visibleDraft ? (
                   <section
                     key={`area-${area.id}`}

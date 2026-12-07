@@ -9,6 +9,7 @@ from app.models.computers import Computer
 from app.models.mining import MineJob
 from app.schemas.mining import CreateMine, MineControl, ResolveMineAction
 from app.schemas.mining_access import CreateMineWithAccess, MiningAccessPreview
+from app.schemas.mining_prospecting import CreateProspecting
 from app.schemas.mining_quarry import MAX_QUARRY_CELLS, CreateQuarry
 from app.schemas.mining_search import SearchPage, SearchSelection
 from app.services.access import RequestScope
@@ -119,6 +120,12 @@ async def confirm_quarry(data: CreateQuarry, scope: RequestScope):
     return await _confirm(data, scope)
 
 
+@router.post("/prospecting/jobs")
+async def confirm_prospecting(data: CreateProspecting, scope: RequestScope):
+    """Authorize a bounded live ore search, not preselected map targets."""
+    return await _confirm(data, scope)
+
+
 @router.post("/quarry/entry")
 async def quarry_entry(data: CreateQuarry, scope: RequestScope):
     rate_limits.consume(("quarry-entry-preview", scope.user.id), 30, burst=6)
@@ -127,7 +134,7 @@ async def quarry_entry(data: CreateQuarry, scope: RequestScope):
         return preview_quarry_entry(session, scope, data, tick)
 
 
-async def _confirm(data: CreateMine | CreateQuarry, scope: RequestScope):
+async def _confirm(data: CreateMine | CreateQuarry | CreateProspecting, scope: RequestScope):
     rate_limits.consume(("mine-confirm", scope.user.id), 20, burst=5)
     with Session(get_engine()) as session:
         tick = await _probe_assignment(session, scope, data.computer_id)

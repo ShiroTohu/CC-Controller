@@ -12,6 +12,7 @@ import type { AccessCorridor } from '../lib/miningAccess'
 import { canRemoveMiningJob, commonMiningActions } from '../lib/miningJobActions.ts'
 import type { MiningAction } from '../lib/miningJobActions.ts'
 import type { MiningRun } from '../lib/miningGeometry'
+import type { ProspectingConfirmation } from '../lib/miningProspecting'
 
 export interface MiningCandidate {
   computer_id: number
@@ -60,6 +61,8 @@ export type MiningConfirmation = {
   | { kind: 'quarry'; plan: QuarryPlan }
 )
 
+export type MiningStart = MiningConfirmation | ProspectingConfirmation
+
 export interface MiningConfirmed {
   job: MiningJob
   draft?: MiningDraftRevision
@@ -103,7 +106,7 @@ function messageOf(error: unknown): string {
 /** Only the two confirmation requests share the original, explicitly bound session token. */
 export async function submitMiningJob(
   scope: string,
-  { kind, ...confirmation }: MiningConfirmation,
+  { kind, ...confirmation }: MiningStart,
   isCurrent: () => boolean,
   csrfToken = getCsrfToken()
 ): Promise<{ job: MiningJob; started: boolean; error?: string } | undefined> {
@@ -111,7 +114,12 @@ export async function submitMiningJob(
   if (!csrfToken || csrfToken !== getCsrfToken())
     throw new Error('The authenticated browser session is unavailable. Sign in and review again.')
   const session = { csrfToken }
-  const path = kind === 'quarry' ? '/mining/quarry/jobs' : '/mining/jobs'
+  const path =
+    kind === 'prospecting'
+      ? '/mining/prospecting/jobs'
+      : kind === 'quarry'
+        ? '/mining/quarry/jobs'
+        : '/mining/jobs'
   const saved = await api<MiningJob>(`${path}?${scope}`, 'POST', confirmation, session)
   if (!saved || !Number.isInteger(saved.id) || saved.id <= 0)
     throw new Error('The server did not return a saved job ID.')
@@ -156,7 +164,7 @@ export function useMiningJobs(
     isCurrent: () => boolean
   ) => Promise<QuarryEntry | undefined>
   start: (
-    confirmation: MiningConfirmation,
+    confirmation: MiningStart,
     review?: MiningReviewOperation
   ) => Promise<MiningConfirmed | undefined>
   startBatch: (
@@ -404,7 +412,7 @@ export function useMiningJobs(
     setReload((value) => value + 1)
   }
   const start = async (
-    confirmation: MiningConfirmation,
+    confirmation: MiningStart,
     review?: MiningReviewOperation
   ): Promise<MiningConfirmed | undefined> => {
     if (confirmation.kind === 'quarry' && quarryProbes.current.has(confirmation.computer_id)) return

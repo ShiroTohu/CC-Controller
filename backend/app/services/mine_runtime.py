@@ -44,6 +44,7 @@ from app.schemas.mining_quarry import (
     QuarryPlan,
     QuarryProgress,
 )
+from app.schemas.mining_prospecting import CreateProspecting
 from app.schemas.mining_region import merge_intervals
 from app.services.access import Scope, get_scope
 from app.services.device_service import lock_terrain_writes
@@ -67,6 +68,11 @@ from app.services.mining_access import (
     next_access_step,
     observed_near_home,
     preview_access,
+)
+from app.services.mining_prospecting import (
+    choose_prospecting_step,
+    matches_prospecting_target,
+    prospecting_plan,
 )
 from app.services.mining_quarry import (
     MAX_APPROACH_INSPECTIONS,
@@ -275,6 +281,12 @@ def live_blocker(tick: MineTick | None) -> str | None:
 
 def summarize(job: MineJob) -> dict:
     reason = job.reason
+    plan = _plan(job.kind, job.plan_json)
+    if isinstance(plan, MinePlan) and plan.prospecting:
+        reason = (
+            f"Prospecting Y {plan.prospecting.y}, radius {plan.prospecting.radius}"
+            f" — {reason}"
+        )
     if job.kind == "quarry":
         progress = QuarryProgress.model_validate_json(job.progress_json)
         reason += (
@@ -396,14 +408,29 @@ def preview_quarry_entry(session, scope, data, tick):
 def create_mine(
     session: Session,
     scope: Scope,
-    data: CreateMine | CreateQuarry,
+    data: CreateMine | CreateQuarry | CreateProspecting,
     tick: MineTick | None,
 ):
     lock_mining(session, scope.user.org_id)
     scope = _refresh_scope(session, scope)
     device = _checked_assignment(session, scope, data, tick)
 
-    if isinstance(data, CreateQuarry):
+    if isinstance(data, CreateProspecting):
+        requested = prospecting_plan(data)
+        job = MineJob(
+            computer_id=device.id,
+            owner_id=device.owner_id,
+            confirmed_by_id=scope.user.id,
+            org_id=scope.user.org_id,
+            world_id=scope.world_id,
+            dimension=scope.dimension,
+            home_x=data.expected_home.x,
+            home_y=data.expected_home.y,
+            home_z=data.expected_home.z,
+            plan_json=requested.model_dump_json(),
+            target_total=len(requested.target_cells),
+        )
+    elif isinstance(data, CreateQuarry):
         unsupported = data.plan.block_policy.include - PERMITTED_TYPES
         if unsupported:
             raise HTTPException(
@@ -574,7 +601,10 @@ def control_mine(session, scope, job_id, action, tick):
             ):
                 progress.start_offset = None
             job.progress_json = progress.model_dump_json()
-        if job.kind == "quarry" or job.access_json:
+        plan = _plan(job.kind, job.plan_json)
+        if job.kind == "quarry" or job.access_json or (
+            isinstance(plan, MinePlan) and plan.prospecting
+        ):
             state.observations = {
                 cell: name for cell, name in state.observations.items() if name in AIR
             }
@@ -903,6 +933,11 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
     current = state.pose.cell()
     home = _home(job)
     quarry = isinstance(plan, QuarryPlan)
+    prospecting = isinstance(plan, MinePlan) and plan.prospecting is not None
+    if prospecting and plan.prospecting.contains(current) and all(
+        entry.cell() != current for entry in progress.resolved
+    ):
+        _skip(progress, state.pose, "Verified turtle position is clear")
     if quarry:
         sweep_target = progress.next_cell(plan)
         complete = sweep_target is None
@@ -968,7 +1003,27 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
         kind = "inspect" if return_check else "move"
         job.reason = "Returning home through inspected air"
     else:
-        if quarry:
+        if prospecting:
+            homeward = routes(home, state.observations, occupied)
+            resolved = {entry.cell() for entry in progress.resolved}
+            step = choose_prospecting_step(
+                plan,
+                current,
+                state.observations,
+                occupied,
+                resolved,
+                outward,
+                homeward,
+                fuel,
+            )
+            if step is None:
+                _pause(
+                    job,
+                    "No safe prospecting frontier within radius, live survey and fuel bounds; "
+                    "reach the chosen Y through air or inspect remaining obstructions",
+                )
+                return None
+        elif quarry:
             step = None
             seeking_entry = (
                 progress.start_offset is None
@@ -1135,6 +1190,15 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
             )
             return None
         kind, target, expected_type = step.kind, step.target, step.block_type
+        if (
+            kind == "dig"
+            and prospecting
+            and not matches_prospecting_target(
+                plan, target, expected_type, occupied, resolved
+            )
+        ):
+            _pause(job, "Prospecting dig is outside the approved exact-Y policy")
+            return None
         if (
             kind == "dig"
             and quarry

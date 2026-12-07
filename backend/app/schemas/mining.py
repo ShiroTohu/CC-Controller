@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.block import BlockState
 from app.schemas.exploration import WorldPoint
+from app.schemas.mining_prospecting import ProspectingPolicy
 from app.schemas.mining_region import (
     MAX_MINING_RUNS,
     Cell as Cell,
@@ -187,6 +188,10 @@ class MinePlan(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     selection: MineSelection
+    # A server-created live-search specialization, not a client Mine selection.
+    prospecting: ProspectingPolicy | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # Server-owned confirmation snapshot. The observed type preserves which
     # individual shape policies admitted a cell through overlapping shapes.
     admitted: tuple[MineBlock, ...] = Field(default=(), max_length=MAX_CUBOID_CELLS)
