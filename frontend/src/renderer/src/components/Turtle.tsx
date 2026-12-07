@@ -11,6 +11,7 @@ import { smoothTurtleAxis } from '../lib/turtleMotion'
 import modelUrl from '../assets/models/turtle.glb?url'
 
 type TurtleShadows = { shadows: boolean; onShadowChange?: () => void }
+export const TURTLE_LABEL_HEIGHT = 0.8
 
 function FallbackBody({ shadows, onShadowChange }: TurtleShadows): React.JSX.Element {
   useLayoutEffect(() => {
@@ -89,6 +90,7 @@ export function Turtle({
   onSelect,
   onFocus,
   interactive = true,
+  showLabel = true,
   tickSpeed = 20,
   renderedPositions,
   shadows = false,
@@ -100,6 +102,7 @@ export function Turtle({
   onSelect: (modifiers?: SelectionModifiers) => void
   onFocus: () => void
   interactive?: boolean
+  showLabel?: boolean
   tickSpeed?: number
   renderedPositions?: Map<number, Vector3>
   shadows?: boolean
@@ -171,31 +174,33 @@ export function Turtle({
       <group ref={heading} rotation={[0, initialYaw.current, 0]}>
         <TurtleModel shadows={shadows} onShadowChange={onShadowChange} />
       </group>
-      <Html position={[0, 0.8, 0]} center style={{ pointerEvents: 'none' }}>
-        <button
-          type="button"
-          className={`turtle-label ${selected ? 'selected' : ''}`}
-          data-turtle-id={computer.id}
-          aria-pressed={selected}
-          disabled={!interactive}
-          style={interactive ? undefined : { pointerEvents: 'none' }}
-          title="Click to select — Ctrl/Cmd-click to toggle selection — Double-click to focus"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            if (!interactive) return
-            event.stopPropagation()
-            onSelect({ ctrlKey: event.ctrlKey, metaKey: event.metaKey })
-          }}
-          onDoubleClick={(event) => {
-            if (!interactive) return
-            event.stopPropagation()
-            onFocus()
-          }}
-        >
-          {computer.label || `Turtle ${computer.id}`}
-          {online ? '' : ' (offline)'}
-        </button>
-      </Html>
+      {showLabel && (
+        <Html position={[0, TURTLE_LABEL_HEIGHT, 0]} center style={{ pointerEvents: 'none' }}>
+          <button
+            type="button"
+            className={`turtle-label ${selected ? 'selected' : ''}`}
+            data-turtle-id={computer.id}
+            aria-pressed={selected}
+            disabled={!interactive}
+            style={interactive ? undefined : { pointerEvents: 'none' }}
+            title="Click to select — Ctrl/Cmd-click to toggle selection — Double-click to focus"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              if (!interactive) return
+              event.stopPropagation()
+              onSelect({ ctrlKey: event.ctrlKey, metaKey: event.metaKey })
+            }}
+            onDoubleClick={(event) => {
+              if (!interactive) return
+              event.stopPropagation()
+              onFocus()
+            }}
+          >
+            {computer.label || `Turtle ${computer.id}`}
+            {online ? '' : ' (offline)'}
+          </button>
+        </Html>
+      )}
     </group>
   )
 }

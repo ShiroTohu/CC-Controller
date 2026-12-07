@@ -16,6 +16,14 @@
         online: true, owner_id: 1, fuel: 100, inventory: { 1: { name: 'minecraft:stone', count: 3 } },
         manual_control: true, program_control: true, build_control: true, direction: 'north'
       }
+      const clustered = new URLSearchParams(location.search).has('clusters')
+      const computers = clustered ? [
+        { ...turtle, label: 'West scout', x: -54 },
+        { ...turtle, id: 8, label: 'West miner', x: -46 },
+        { ...turtle, id: 9, label: 'West offline', x: -49, online: false },
+        { ...turtle, id: 10, label: 'East scout', x: 57 },
+        { ...turtle, id: 12, label: 'East miner', x: 63 }
+      ] : [turtle, { ...turtle, id: 8, label: 'Other turtle', x: 5 }]
       document.cookie = 'cc_csrf=viewport-modes-fixture; Path=/'
       const modeFixture = window.modeFixture = {
         requests: [],
@@ -84,10 +92,11 @@
             if (this.closed) return
             this.onopen?.()
             this.onmessage?.({ data: JSON.stringify({ message: 'snapshot', data: {
-              computers: [turtle, { ...turtle, id: 8, label: 'Other turtle', x: 5 }],
+              computers,
               blocks: [
                 { x: 0, y: 62, z: 0, name: 'minecraft:stone' },
-                { x: 3, y: 62, z: 2, name: 'minecraft:stone' }
+                { x: 3, y: 62, z: 2, name: 'minecraft:stone' },
+                ...(clustered ? [{ x: 1500, y: 62, z: 0, name: 'minecraft:stone' }] : [])
               ],
               logs: []
             } }) })

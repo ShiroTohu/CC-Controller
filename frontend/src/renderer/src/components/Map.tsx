@@ -105,7 +105,7 @@ import {
   viewportLightTime
 } from '../lib/viewportAppearance'
 import { controllerOrigin } from '../lib/apiServer'
-import { Turtle } from './Turtle'
+import { ViewportTurtles } from './ViewportTurtles'
 import { DeviceExplorer } from './DeviceExplorer'
 import { matchesExplorerName } from '../lib/devicePresentation'
 import type { MiningExplorerRow } from './DeviceTree'
@@ -1706,26 +1706,22 @@ function Map({
                 visibleJobRegions.map(({ key, name, runs }) => (
                   <BlocksOverlay key={key} runs={runs} name={name} />
                 ))}
-              {turtles
-                .filter((computer) => !hiddenIds.includes(computer.id))
-                .map((computer) => (
-                  <Turtle
-                    key={computer.id}
-                    computer={computer}
-                    tickSpeed={tickSpeed}
-                    renderedPositions={renderedTurtles}
-                    live={world.status === 'live'}
-                    selected={selection.ids.includes(computer.id)}
-                    interactive={objectCursor}
-                    shadows={shadows}
-                    onShadowChange={invalidateShadows}
-                    onSelect={(modifiers) => {
-                      setBlockSelection(null)
-                      selection.selectFromMap(computer.id, modifiers)
-                    }}
-                    onFocus={() => focusTurtle(computer)}
-                  />
-                ))}
+              <ViewportTurtles
+                turtles={visibleComputers.filter((computer) => computer.type === 'turtle')}
+                tickSpeed={tickSpeed}
+                renderedPositions={renderedTurtles}
+                live={world.status === 'live'}
+                selectedIds={selection.ids}
+                interactive={objectCursor}
+                shadows={shadows}
+                onShadowChange={invalidateShadows}
+                onSelect={(id, modifiers) => {
+                  setBlockSelection(null)
+                  selection.selectFromMap(id, modifiers)
+                }}
+                onFocus={focusTurtle}
+                onFrame={(bounds) => navigate({ type: 'frameBounds', bounds })}
+              />
               <WorldCamera
                 world={world}
                 focus={focus}

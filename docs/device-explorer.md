@@ -45,6 +45,11 @@ Cursor-mode left-drag selects a screen-space rectangle of turtles in the viewpor
 Shift-drag adds them to the existing selection. Explorer selection and group controls
 reflect the result immediately. Other computers remain selectable through the tree.
 
+At wide zoom, nearby turtle labels share a count badge. Groups that are far
+apart on screen stay separate, and selected turtles keep their own labels.
+Hover a badge for the online count, click to pick a turtle, or double-click
+to frame the group. Zooming in brings individual labels back.
+
 A fixed 38px vertical icon rail runs down the left of only the lower turtle
 preview/diagnostics pane, without
 a resize handle. **World** replaces the lower viewer with world settings, and **Filter**
