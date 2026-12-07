@@ -29,12 +29,11 @@ from app.schemas.mining_scan import (
 )
 from app.schemas.mining_search import SearchSelection
 from app.services.access import Scope, get_scope
-from app.services.device_service import lock_terrain_writes
+from app.services.device_service import lock_terrain_writes, observation_limits
 from app.services.exploration_planner import PlanningLimit, WorldMap, search
 from app.services.mine_runtime import unfinished_mine
 from app.services.mining import NEVER_DIG, require_mining_device
 from app.services.observations import store_observations
-from app.services.server_exploration import observation_limits
 from app.services.telemetry_service import serialize
 from app.services.terrain import chunk_versions
 from app.websockets.events import client_events

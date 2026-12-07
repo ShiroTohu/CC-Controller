@@ -21,10 +21,17 @@ window.fetch=async (url,options)=>{
     if(fixture.deferPause)await new Promise(resolve=>{fixture.resumePause=resolve})
     result={status:'pausing'}
   }
- else if(body.action==='begin')result={status:'ready',session_id:'a'.repeat(32)}
+  else if(body.action==='begin'){
+    if(fixture.rejectBegin)return Response.json({detail:'This turtle already has a manual controller'},{status:409})
+    result={status:'ready',session_id:'a'.repeat(32)}
+  }
  else if(body.action==='end')result={status:'released'}
  else if(body.action==='ping')result={status:'ok'}
- else if(body.action==='inspect'){
+  else if(body.action==='inspect'){
+    if(fixture.throttleInspect){
+      fixture.throttleInspect=false
+      return Response.json({detail:'Rate limit exceeded'},{status:429,headers:{'Retry-After':'1'}})
+    }
    result={status:'ok',position:{...computer},observations:[{x:0,y:computer.y,z:computer.z-1,name:fixture.inspectSolid?'minecraft:stone':'minecraft:air'},{x:0,y:computer.y+1,z:computer.z,name:'minecraft:air'},{x:0,y:computer.y-1,z:computer.z,name:'minecraft:air'}]};fixture.inspectSolid=false
  }
  else return new Promise(resolve=>fixture.moves.push({action:body.action,reply:()=>{if(!fixture.blocked){if(body.action==='up')computer.y++;else if(body.action==='down')computer.y--;else computer.z--;}resolve(new Response(JSON.stringify({status:fixture.blocked?'blocked':'ok',detail:'Movement obstructed',position:{...computer}}),{status:200,headers:{'Content-Type':'application/json'}}))}}))

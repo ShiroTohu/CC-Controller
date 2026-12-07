@@ -80,7 +80,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=list({*settings.cors_origins, f"{urlsplit(settings.public_base_url).scheme}://{urlsplit(settings.public_base_url).netloc}"}),
     allow_credentials=True,
-    expose_headers=['X-CSRF-Token'],
+    expose_headers=['X-CSRF-Token', 'Retry-After'],
     allow_methods=["*"],
     allow_headers=["*"],
 )

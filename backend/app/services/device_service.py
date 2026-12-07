@@ -135,23 +135,22 @@ def enroll(
     }
 
 
-def ingestion_limit(session: Session, computer: Computer, kind: str):
+def observation_limits(computer, limit, count):
+    return [
+        (("blocks-" + name, identifier), rate, block_upload_burst(rate, burst), count)
+        for name, identifier, rate, burst in (
+            ("device", computer.id, limit, 10),
+            ("user", computer.owner_id, limit * 5, 30),
+            ("org", computer.org_id, limit * 20, 60),
+        )
+    ]
+
+
+def ingestion_limit(session: Session, computer: Computer, kind: str, count=1):
     config = policy(session)
     if kind == "block":
-        rate_limits.consume(
-            ("blocks-device", computer.id),
-            config.blocks_per_minute,
-            burst=block_upload_burst(config.blocks_per_minute, 10),
-        )
-        rate_limits.consume(
-            ("blocks-user", computer.owner_id),
-            config.blocks_per_minute * 5,
-            burst=block_upload_burst(config.blocks_per_minute * 5, 30),
-        )
-        rate_limits.consume(
-            ("blocks-org", computer.org_id),
-            config.blocks_per_minute * 20,
-            burst=block_upload_burst(config.blocks_per_minute * 20, 60),
+        rate_limits.consume_many(
+            observation_limits(computer, config.blocks_per_minute, count)
         )
     elif kind == "log":
         for name, value, limit in [

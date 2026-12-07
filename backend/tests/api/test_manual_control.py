@@ -49,6 +49,40 @@ def test_route_inspection_persists_neighbours_before_returning_ack(client, sessi
         )
 
 
+def test_throttled_route_inspection_returns_retry_after_without_losing_lease(client):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as pool:
+        register(socket)
+        token = action(client, socket, pool, {"action": "begin"}, "ready").json()[
+            "session_id"
+        ]
+        rate_limits.consume(("blocks-device", 77), 300, burst=10, amount=10)
+        body = {"action": "inspect", "session_id": token}
+        pending = pool.submit(client.post, URL, json=body)
+        command = socket.receive_json()
+        assert command["data"]["action"] == "inspect"
+        socket.send_json(
+            {
+                "message": "manual_result",
+                "data": {
+                    "request_id": command["data"]["request_id"],
+                    "status": "ok",
+                    "position": POSE,
+                    "observations": [
+                        {"x": 77, "y": 63, "z": -1, "name": "minecraft:air"},
+                        {"x": 77, "y": 64, "z": 0, "name": "minecraft:air"},
+                        {"x": 77, "y": 62, "z": 0, "name": "minecraft:air"},
+                    ],
+                },
+            }
+        )
+        response = pending.result(timeout=3)
+        assert response.status_code == 429, response.text
+        assert int(response.headers["Retry-After"]) >= 1
+        assert action(
+            client, socket, pool, {"action": "end", "session_id": token}, "released"
+        ).status_code == 200
+
+
 def register(socket, status="idle", supported=True):
     socket.send_json(
         {

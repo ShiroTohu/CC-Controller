@@ -18,7 +18,7 @@ from app.core.security import policy
 from app.models.exploration import ExplorationJob, ExplorationScan, ExplorationVisit
 from app.schemas.exploration import ExplorationRequest, GeoScanBatch
 from app.services.access import get_scope
-from app.services.device_service import authenticate_device
+from app.services.device_service import authenticate_device, observation_limits
 from app.services.exploration_planner import (
     WorldMap,
     PlanningLimit,
@@ -80,17 +80,6 @@ def record_visit(session, job, cell, scanned=False, *, preserve=False):
     visit.scanned = visit.scanned or scanned if preserve else scanned
     session.add(visit)
     session.flush()
-
-
-def observation_limits(computer, limit, count):
-    return [
-        (("blocks-" + name, identifier), rate, block_upload_burst(rate, burst), count)
-        for name, identifier, rate, burst in (
-            ("device", computer.id, limit, 10),
-            ("user", computer.owner_id, limit * 5, 30),
-            ("org", computer.org_id, limit * 20, 60),
-        )
-    ]
 
 
 def acknowledge(session, job, computer, request):

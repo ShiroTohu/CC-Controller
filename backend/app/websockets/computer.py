@@ -371,9 +371,16 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                                 raise ValueError(
                                     "Route observations must be unique neighbours"
                                 )
-                            with Session(get_engine()) as session:
-                                for _ in result.observations:
-                                    ingestion_limit(session, device, "block")
+                            try:
+                                with Session(get_engine()) as session:
+                                    ingestion_limit(
+                                        session, device, "block", len(result.observations)
+                                    )
+                            except HTTPException as error:
+                                # The browser waiting for this inspection can retry
+                                # after the upload budget recovers; no move was sent.
+                                computer_manager.manual.reject(id, websocket, result, error)
+                                continue
                             blocks = await run_in_threadpool(
                                 save_observations,
                                 result.observations,

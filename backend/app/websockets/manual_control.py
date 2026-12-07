@@ -61,6 +61,11 @@ class ManualControl:
         if self.accepts(computer_id, websocket, result):
             pending[2].set_result(result)
 
+    def reject(self, computer_id, websocket, result, error):
+        pending = self._pending.get(computer_id)
+        if self.accepts(computer_id, websocket, result):
+            pending[2].set_exception(error)
+
     async def request(self, computer_id, user_id, request):
         websocket = self.manager.get_connection(computer_id)
         if websocket is None:

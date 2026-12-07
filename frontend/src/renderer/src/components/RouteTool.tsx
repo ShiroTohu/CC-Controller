@@ -6,7 +6,7 @@ import { Plane, Raycaster, Vector2, Vector3 } from 'three'
 import type { Mesh } from 'three'
 import type { ComputerData } from '../lib/worldState'
 import type { BlockSource } from '../lib/blockStore'
-import { api } from '../lib/api'
+import { api, APIError } from '../lib/api'
 import { createBlockPicker } from '../lib/blockPicking'
 import { blockIndex, indexedBlock } from '../lib/blockStore'
 import { useManualControl } from '../hooks/useManualControl'
@@ -116,6 +116,9 @@ export function RouteTool({
       setMessage(control.message || 'Route stopped; control unavailable.')
     }
   }, [available, control.phase, control.message, running])
+  useEffect(() => {
+    if (control.phase === 'off' && control.message) setMessage(control.message)
+  }, [control.phase, control.message])
   useEffect(() => {
     if (executing.current) return
     if (!computer || !waypoints.length) {
@@ -307,6 +310,22 @@ export function RouteTool({
           await new Promise((resolve) => setTimeout(resolve, 120))
           return result
         }
+        const inspect = async () => {
+          const deadline = Date.now() + 10000
+          for (;;) {
+            try {
+              return await act('inspect')
+            } catch (error) {
+              if (!(error instanceof APIError) || error.status !== 429 || !error.retryAfter)
+                throw error
+              const delay = Number(error.retryAfter) * 1000
+              if (!Number.isFinite(delay) || delay < 1000 || Date.now() + delay > deadline)
+                throw new Error('Terrain uploads are still throttled; try the route again shortly.')
+              setMessage('Terrain uploads are busy; waiting to inspect the next cell…')
+              await new Promise((resolve) => setTimeout(resolve, delay))
+            }
+          }
+        }
         let waypoint = 0
         while (queue.current.length) {
           const goal = queue.current[0]
@@ -336,7 +355,7 @@ export function RouteTool({
                   throw new Error('Cannot turn; route stopped.')
               }
               direction = step.direction
-              const survey = await act('inspect')
+              const survey = await inspect()
               if (!survey.position || !survey.observations)
                 throw new Error('Update the turtle controller for route scanning.')
               const observation = survey.observations.find((b) => routeKey(b) === routeKey(to))
