@@ -1833,7 +1833,8 @@ try {
     await evaluate(`[...${explorerTree}.querySelectorAll('[data-mining-draft-id]')].map(row => row.textContent.trim())`),
     ["Mining job 1", "Mining job 2", "Mining job 3"],
   );
-  const deviceSelection = `[...${explorerTree}.querySelectorAll('[data-device-id][aria-selected="true"]')].map(row => row.dataset.deviceId)`;
+  // The Explorer virtualizes rows; opening a menu can scroll the turtle row out of view.
+  const deviceSelection = `[...document.querySelectorAll('.turtle-label[aria-pressed="true"]')].map(label => label.dataset.turtleId)`;
   const selectedBefore = await evaluate(deviceSelection);
   const restoredDeviceSelection =
     `JSON.stringify(${deviceSelection}) === ${JSON.stringify(JSON.stringify(selectedBefore))}`;

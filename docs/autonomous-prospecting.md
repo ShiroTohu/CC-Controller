@@ -37,8 +37,8 @@ recovery, and ambiguous-action resolution are the existing Mine controls.
 - `choose_prospecting_step` is isolated in `services/mining_prospecting.py`;
   runtime changes only dispatch its planner and validate its dig permission.
 - `MiningProspectingPanel` takes the selected turtle and existing mining service.
-  `Map.tsx` mounts it in the Mining panel and enables readiness polling without a
-  draft; selected-turtle/deposit UI work can retain this panel independently.
+  `Map.tsx` mounts it in Mining Mode with the selected turtle's deposit settings
+  and enables readiness polling without a draft.
 - `MiningStart` broadens only the service's start/submit input, keeping the
-  existing draft-review `MiningConfirmation` union unchanged. Deposit service
-  behavior can extend the common runtime without special prospecting transport.
+  existing draft-review `MiningConfirmation` union unchanged. Prospecting uses
+  the same deposit runtime as other Mine jobs.
