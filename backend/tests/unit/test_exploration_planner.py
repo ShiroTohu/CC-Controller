@@ -66,6 +66,37 @@ def test_frontiers_prefer_surface_over_open_sky_and_search_is_bounded():
         search(long, (0, 63, 0), (199, 63, 0))
 
 
+@pytest.mark.parametrize("width", [7, 24])
+def test_frontiers_backfill_a_surveyed_loop_before_expanding_outward(width):
+    home = (0, 63, 0)
+    outward, exterior = (-1, 63, 0), (-2, 63, 0)
+    gap = {(x, 63, z) for x in range(2, width + 2) for z in range(2, width + 2)}
+    loop = range(width + 4)
+    unknown = gap | {exterior}
+    cells = {
+        (x, y, z): "stone"
+        for x in range(-3, loop.stop + 1)
+        for y in range(62, 65)
+        for z in range(-1, loop.stop + 1)
+        if (x, y, z) not in unknown
+    }
+    cells.update(((x, 63, z), "air") for x in loop for z in loop if (x, 63, z) not in gap)
+    cells[outward] = "air"
+    world = Voxels(cells)
+
+    for region in (None, SimpleNamespace(contains=unknown.__contains__)):
+        route = search(world, home, home=home, region=region)
+        assert route[-1] in {(1, 63, 2), (2, 63, 1)}
+        assert all(cells[cell] == "air" for cell in route)
+
+    # Bounds still decide where to survey; a gap outside them has no priority.
+    exterior_only = SimpleNamespace(contains=lambda cell: cell == exterior)
+    assert search(world, home, home=home, region=exterior_only) == [outward]
+    # Once the crater is observed as solid, the explorer resumes outward work.
+    cells.update(dict.fromkeys(gap, "stone"))
+    assert search(world, home, home=home) == [outward]
+
+
 def test_legacy_survey_flags_do_not_hide_missing_boundary_observations():
     world = Voxels({(0, 63, 0): "air"}, {(0, 63, 0)})
     assert search(world, (0, 63, 0), home=(0, 63, 0)) == [], (

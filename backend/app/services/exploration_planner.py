@@ -13,6 +13,9 @@ from app.services.access import Scope
 
 AIR = {"minecraft:air", "minecraft:cave_air", "minecraft:void_air"}
 DELTAS = ((1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1), (0, 1, 0), (0, -1, 0))
+MAX_BACKFILL_WIDTH = 24
+MAX_BACKFILL_APPROACH_STEPS = 8
+BACKFILL_PREFERENCE = 8
 
 
 def point(value):
@@ -136,6 +139,22 @@ class WorldMap:
         return value in inspected or any(scan.covers(value, margin=1) for scan in scans)
 
 
+def _crosses_gap(world, approach, target):
+    """A horizontal stretch of unknown cells between two known-air cells."""
+    x, y, z = approach
+    if target[1] != y:
+        return False
+    dx, dz = target[0] - x, target[2] - z
+    for step in range(2, MAX_BACKFILL_WIDTH + 2):
+        far_x, far_z = x + dx * step, z + dz * step
+        if abs(far_x) > 30000000 or abs(far_z) > 30000000:
+            break
+        observed = world.get((far_x, y, far_z))
+        if observed is not None:
+            return observed == "air"
+    return False
+
+
 def search(world: WorldMap, start, goal=None, *, home=None, avoided=None, region=None):
     """A* to a fixed goal; best-first frontier selection otherwise. Never enter unknown space."""
     if goal is not None and world.get(goal) != "air":
@@ -148,8 +167,12 @@ def search(world: WorldMap, start, goal=None, *, home=None, avoided=None, region
         priority, _, _, cost, cell = heapq.heappop(heap)
         if cell in closed:
             continue
-        if goal is None and priority >= best_score:
-            break
+        nearby = cost <= MAX_BACKFILL_APPROACH_STEPS
+        if goal is None:
+            # Beyond the local lookahead, every remaining frontier has this penalty.
+            lower_bound = priority if nearby else priority + BACKFILL_PREFERENCE
+            if lower_bound >= best_score:
+                break
         closed.add(cell)
         if len(closed) > world.settings.exploration_search_nodes:
             raise PlanningLimit(
@@ -160,25 +183,30 @@ def search(world: WorldMap, start, goal=None, *, home=None, avoided=None, region
         if goal is not None and cell == goal:
             best = cell
             break
-        if goal is None and (
-            (
-                not world.scanned(cell)
-                or any(world.get(other) is None for other in adjacent(cell))
-            ) if region is None else any(
-                region.contains(other) and world.get(other) is None
-                for other in adjacent(cell)
-            )
-        ):
-            surface = any(
-                world.get(other) not in (None, "air") for other in adjacent(cell)
-            )
-            score = cost + max(0, cell[1] - home[1]) * 8 + (0 if surface else 8)
-            if score < best_score:
-                best, best_score = cell, score
-        for other in adjacent(cell):
+        neighbors = tuple(adjacent(cell))
+        observed = None
+        if goal is None:
+            approach_score = cost + max(0, cell[1] - home[1]) * 8
+            if approach_score < best_score:
+                observed = {other: world.get(other) for other in neighbors}
+                targets = [
+                    other for other, kind in observed.items()
+                    if kind is None and (region is None or region.contains(other))
+                ]
+                if targets or (region is None and not world.scanned(cell)):
+                    surface = any(kind not in (None, "air") for kind in observed.values())
+                    score = approach_score + (0 if surface else 8)
+                    if score < best_score and (
+                        not nearby
+                        or not any(_crosses_gap(world, cell, target) for target in targets)
+                    ):
+                        score += BACKFILL_PREFERENCE
+                    if score < best_score:
+                        best, best_score = cell, score
+        for other in neighbors:
             if (
                 other in closed
-                or world.get(other) != "air"
+                or (observed[other] if observed is not None else world.get(other)) != "air"
                 or edge_key(cell, other) in (avoided or {})
             ):
                 continue

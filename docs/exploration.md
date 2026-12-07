@@ -53,6 +53,10 @@ it uses the same worker and persisted job as the local keys. See
 - The turtle re-inspects before movement, never digs/attacks/places blocks, and
   avoids inspected solids, leaves, water, and lava. Entity-like failures get at
   most three attempts; the server temporarily avoids that edge and replans.
+- When choosing where to survey next, the planner favors gaps it can approach
+  within eight moves: unmapped strips up to 24 blocks wide between known-air
+  cells at the same height. This helps fill holes left inside a surveyed loop
+  before expanding outward. Applied exploration bounds still limit the survey.
 - Fuel is reported to the server. It plans a known-air return route and returns
   before the reserve is exhausted. At home, refuel manually and press R to continue.
   No inventory is consumed automatically. Unlimited-fuel servers are supported.
