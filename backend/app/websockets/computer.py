@@ -39,6 +39,8 @@ from app.services.device_service import (
     lock_terrain_writes,
 )
 from app.services.mine_runtime import mine_tick, reset_mine_connection
+from app.schemas.building import BuildTick
+from app.services.build_runtime import build_tick, reset_build_connection
 
 router = APIRouter()
 logger = get_logger(__name__)
@@ -68,6 +70,7 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 "program_control",
                 "manual_control",
                 "mining_control",
+                "build_control",
                 "stationary_scan",
                 "stationary_scan_runs",
                 "filesystem",
@@ -186,6 +189,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
     deadline = monotonic() + get_settings().heartbeat_timeout
     try:
         reset_mine_connection(id, computer.org_id)
+        reset_build_connection(id, computer.org_id)
         if previous is not None:
             with Session(get_engine()) as session:
                 audit(session, "device_connection_replaced", owner, id)
@@ -227,6 +231,10 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     # 'name' was used by the old Lua client; tolerate it on upgrade.
                     data = {**data, "label": data.get("label", data.get("name", ""))}
                     registration = RegisterMessage.model_validate(data)
+                    reset_build_connection(id, device.org_id)
+                    computer_manager.building.register(
+                        id, websocket, registration.type == "turtle" and registration.build_control == 1
+                    )
                     if computer_manager.supports_mining(id):
                         reset_mine_connection(id, device.org_id)
                     computer_manager.set_mining_capability(
@@ -413,6 +421,14 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                     )
                     await websocket.send_json({"message": "mine_state", "data": response})
                     await client_events.publish_batch("block", observations)
+                elif kind == "build_tick":
+                    tick = BuildTick.model_validate(data)
+                    computer_manager.building.observe(id, websocket, tick)
+                    response, observations = build_tick(
+                        device, tick, executor_idle=computer_manager.mining_executor_idle(id)
+                    )
+                    await websocket.send_json({"message": "build_state", "data": response})
+                    await client_events.publish_batch("block", observations)
                 elif kind == "block":
                     block = await run_in_threadpool(save_block, data, device)
                     if block is not None:
@@ -560,6 +576,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
         removed = await computer_manager.disconnect(id, websocket)
         if removed:
             reset_mine_connection(id, owner.org_id)
+            reset_build_connection(id, owner.org_id)
             computer = update_computer(id, online=False)
             if computer:
                 await client_events.publish("computer", computer)

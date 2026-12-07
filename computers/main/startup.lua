@@ -11,11 +11,12 @@ local active_action, active_connection
 local active_equipment
 local active_stationary_scan
 local mine, active_mine
+local build, active_build
 local manual_sequence, active_manual = 0, nil
 local manual = require("controller/manual").new({
     now = function() return os.epoch("utc") end,
     connection = network.connection_token,
-    available = function() return not busy and not quitting and not mine.active() end,
+    available = function() return not busy and not quitting and not mine.active() and not build.active() end,
     pose = controller.position.get,
     inspect = function()
         local p = controller.position.get()
@@ -58,8 +59,9 @@ local manual = require("controller/manual").new({
 network.set_manual_handler(manual.handle)
 
 local function launch(action, connection, set_home)
-    if busy or quitting or manual.active() or mine.active() then return false end
+    if busy or quitting or manual.active() or mine.active() or build.active() then return false end
     if mine.reserved() and (action == "scan" or action == "equip" or action == "stationary_scan") then return false end
+    if build.reserved() and (action == "scan" or action == "equip" or action == "stationary_scan" or action == "update") then return false end
     busy, stopping, active_action = true, false, action
     active_connection = connection
     os.queueEvent("controller_action", action, set_home)
@@ -73,10 +75,10 @@ mine = require("controller/mining").new({
     refuel = controller.refuel,
     now = function() return os.epoch("utc") end,
     connected = network.connection_token,
-    available = function() return not busy and not quitting and not manual.active() end,
+    available = function() return not busy and not quitting and not manual.active() and not (build and build.reserved()) end,
     dispatch = function(command)
         if active_mine then return end
-        if busy or quitting or manual.active() then
+        if busy or quitting or manual.active() or (build and build.reserved()) then
             mine.execute(command, network.connection_token(), false)
             return
         end
@@ -86,6 +88,23 @@ mine = require("controller/mining").new({
     end,
 })
 network.set_mining_handlers(mine.tick, mine.on_state)
+build = require("controller/building").new({
+    bot = turtle, position = controller.position, equipment = equipment,
+    now = function() return os.epoch("utc") end,
+    connected = network.connection_token,
+    available = function() return not busy and not quitting and not manual.active() and not mine.reserved() end,
+    dispatch = function(command)
+        if active_build then return end
+        if busy or quitting or manual.active() or mine.reserved() then
+            build.execute(command, network.connection_token(), false)
+            return
+        end
+        busy, active_action, active_build = true, "build", command
+        active_connection = network.connection_token()
+        os.queueEvent("controller_action", "build")
+    end,
+})
+network.set_building_handlers(build.tick, build.on_state)
 
 local stationary_scan = require("controller/stationary_scan").new({
     now = function() return os.epoch("utc") end,
@@ -121,7 +140,7 @@ network.set_program_handler(function(action)
 end, function()
     if manual.active() then return "manual" end
     if not busy then return "idle" end
-    if active_action == "mine" or active_action == "stationary_scan" then return "idle" end
+    if active_action == "mine" or active_action == "build" or active_action == "stationary_scan" then return "idle" end
     if active_action == "scan" then return stopping and "pausing" or "exploring" end
     return "busy"
 end, function(command)
@@ -149,7 +168,7 @@ local function dashboard()
         if (event == "timer" and value == timer) or event == "turtle_inventory" then
             if event == "timer" then timer = os.startTimer(0.25) end
             local now = os.epoch("utc")
-            if not busy and not quitting and not manual.active() and not mine.active()
+            if not busy and not quitting and not manual.active() and not mine.active() and not build.active()
                 and now >= fuel_check_at then
                 fuel_check_at = now + 1000
                 if refuel.ready() then launch("refuel") end
@@ -160,9 +179,9 @@ local function dashboard()
             if value == keys.pageUp then logger.scroll(8)
             elseif value == keys.pageDown then logger.scroll(-8)
             elseif value == keys["end"] then logger.offset = 0
-            elseif value == keys.x then stopping = true; manual.clear(); mine.stop()
-            elseif value == keys.q then stopping, quitting = true, true; manual.clear(); mine.stop()
-            elseif value == keys.e and not busy and not held and not mine.reserved() then network.enroll()
+            elseif value == keys.x then stopping = true; manual.clear(); mine.stop(); build.stop()
+            elseif value == keys.q then stopping, quitting = true, true; manual.clear(); mine.stop(); build.stop()
+            elseif value == keys.e and not busy and not held and not mine.reserved() and not build.reserved() then network.enroll()
             elseif value == keys.h and not busy and not held and network.connected() then
                 local now = os.epoch("utc")
                 local connection = network.connection_token()
@@ -214,6 +233,9 @@ local function worker()
             elseif action == "mine" then
                 controller.set_mining(true)
                 mine.execute(active_mine, active_connection, not quitting)
+            elseif action == "build" then
+                controller.set_mining(true)
+                build.execute(active_build, active_connection, not quitting)
             elseif action == "refuel" then
                 controller.refuel()
             elseif action == "equip" then
@@ -236,6 +258,7 @@ local function worker()
             end
         end)
         if action == "mine" then controller.set_mining(false); active_mine = nil end
+        if action == "build" then controller.set_mining(false); active_build = nil end
         if not ok then logger.error(success) end
         local completed = active_manual
         local completed_equipment = active_equipment

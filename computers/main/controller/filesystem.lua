@@ -6,6 +6,8 @@ local controller_files = {
     [".controller-version.json"] = true, [".controller-installer.lua"] = true,
     [".controller-mine-reservation.json"] = true, [".controller-mine-action.json"] = true,
     [".controller-mine-result.json"] = true,
+    [".controller-build-reservation.json"] = true, [".controller-build-action.json"] = true,
+    [".controller-build-result.json"] = true,
     ["position.json"] = true, ["exploration.json"] = true,
     ["exploration.json.bak"] = true, ["exploration.json.tmp"] = true,
 }

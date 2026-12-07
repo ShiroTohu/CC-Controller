@@ -17,6 +17,7 @@ local server_exploration = false
 local program_handler, program_status, equip_handler
 local manual_handler
 local mine_tick, mine_state
+local build_tick, build_state
 local stationary_scan_handler
 local program_results, program_order = {}, {}
 local connection_generation = 0
@@ -27,6 +28,7 @@ function network.set_program_handler(handler, status, equip)
 end
 function network.set_manual_handler(handler) manual_handler = handler end
 function network.set_mining_handlers(tick, state) mine_tick, mine_state = tick, state end
+function network.set_building_handlers(tick, state) build_tick, build_state = tick, state end
 function network.set_stationary_scan_handler(handler) stationary_scan_handler = handler end
 
 function network.connected() return registered and not network.enrollment_required end
@@ -325,6 +327,7 @@ function network.run()
                 local blocked = {}
                 local equip_revision, equipping = 0, false
                 local mine_enabled, last_mine_tick, mine_active = false, 0, false
+                local last_build_tick, build_active = 0, false
                 local function report_items(data)
                     if equipping then return end
                     local revision = equip_revision
@@ -373,6 +376,7 @@ function network.run()
                     data.update_control = program_handler and 1 or nil
                     data.manual_control = manual_handler and 1 or nil
                     data.mining_control = mine_tick and 1 or nil
+                    data.build_control = build_tick and 1 or nil
                     data.stationary_scan = stationary_scan_handler and 1 or nil
                     data.stationary_scan_runs = stationary_scan_handler and 1 or nil
                     data.filesystem = 1
@@ -473,6 +477,19 @@ function network.run()
                                             send("mine_tick", snapshot)
                                         end
                                     end
+                                elseif message.message == "build_state" then
+                                    if registered and build_state and type(message.data) == "table" then
+                                        build_active = message.data.active == true
+                                        build_state(message.data)
+                                    end
+                                elseif message.message == "build_probe" then
+                                    if registered and build_tick and type(message.data) == "table" then
+                                        local snapshot = build_tick()
+                                        if snapshot then
+                                            snapshot.probe = message.data.id
+                                            send("build_tick", snapshot)
+                                        end
+                                    end
                                 elseif message.message == "program_control" then
                                     local command = message.data
                                     if type(command) == "table" and type(command.request_id) == "string"
@@ -560,6 +577,12 @@ function network.run()
                                     local mine = mine_tick()
                                     if mine then send("mine_tick", mine) end
                                     last_mine_tick = now
+                                end
+                                if build_tick and now >= math.max(blocked.build_tick or 0, blocked.frame or 0)
+                                    and now - last_build_tick >= (build_active and 500 or 1500) then
+                                    local snapshot = build_tick()
+                                    if snapshot then send("build_tick", snapshot) end
+                                    last_build_tick = now
                                 end
                                 for _ = 1, 5 do
                                     if log_tokens < 1 or not logger.pending[1] or now < math.max(blocked.log or 0, blocked.frame or 0) then break end

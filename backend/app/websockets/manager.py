@@ -10,6 +10,7 @@ from app.core.logging import get_logger
 from app.schemas.filesystem import NamedFileEdit, SaveFile
 from app.websockets.manual_control import ManualControl
 from app.websockets.stationary_scan import StationaryScan
+from app.websockets.building import BuildConnections
 
 logger = get_logger(__name__)
 PROGRAM_ACK_SECONDS = 5
@@ -26,6 +27,7 @@ class ComputerConnectionManager:
         self._program_pending = {}
         self.manual = ManualControl(self)
         self.stationary_scan = StationaryScan(self)
+        self.building = BuildConnections(self)
         self._game_times = {}
         self._turtle_items = {}
         self._filesystem = set()
@@ -93,8 +95,11 @@ class ComputerConnectionManager:
         from sqlmodel import Session
         from app.core.database import get_engine
         from app.services.mine_runtime import unfinished_mine
+        from app.services.build_runtime import unfinished_build
 
         with Session(get_engine()) as session:
+            if unfinished_build(session, computer_id):
+                raise HTTPException(409, "Finish or cancel Build before changing equipment or programs")
             if unfinished_mine(session, computer_id):
                 raise HTTPException(409, "Finish or cancel Mine before changing equipment or programs")
 
@@ -434,6 +439,7 @@ class ComputerConnectionManager:
         info = self._program_info.get(computer_id, {})
         return {
             "manual_control": self.manual.supported(computer_id),
+            "build_control": computer_id in self.building.snapshots,
             "program_control": info.get("supported", False),
             "program_status": info.get("status"),
             "update_control": info.get("update_supported", False),
@@ -671,6 +677,7 @@ class ComputerConnectionManager:
             self._game_times.pop(computer_id, None)
             self._turtle_items.pop(computer_id, None)
             self._mining.pop(computer_id, None)
+            self.building.disconnect(computer_id)
             self._active_connections[computer_id] = websocket
         logger.info(
             f"Computer {computer_id} connected. Total active: {len(self._active_connections)}"
@@ -695,6 +702,7 @@ class ComputerConnectionManager:
                 self._game_times.pop(computer_id, None)
                 self._turtle_items.pop(computer_id, None)
                 self._mining.pop(computer_id, None)
+                self.building.disconnect(computer_id)
                 self._cancel_program(computer_id)
                 self.manual.cancel(computer_id)
                 self.stationary_scan.disconnect(computer_id)

@@ -15,6 +15,7 @@ from app.services.computer_service import ComputerService
 from app.services.device_service import disconnect_device
 from app.services.telemetry_service import recent_logs
 from app.services.mine_runtime import pause_for_manual
+from app.services.build_runtime import pause_build_for_manual
 from app.schemas.program import (
     ProgramRequest,
     ProgramResponse,
@@ -264,6 +265,7 @@ async def manual_control(
         audit(session, "position_correction_requested", scope.user, row.id)
     if data.action == "begin":
         pause_for_manual(row.id, row.org_id)
+        pause_build_for_manual(row.id, row.org_id)
     return await computer_manager.manual.request(row.id, scope.user.id, data)
 
 

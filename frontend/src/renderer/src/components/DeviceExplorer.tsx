@@ -236,6 +236,7 @@ export function DeviceExplorer({
   miningIcon = false,
   miningPanel,
   miningNotice,
+  buildJobs,
   onMiningChange,
   explorerSearch
 }: {
@@ -272,6 +273,7 @@ export function DeviceExplorer({
   miningIcon?: boolean
   miningPanel?: ReactNode
   miningNotice?: ReactNode
+  buildJobs?: ReactNode
   onMiningChange?: (open: boolean) => void
   explorerSearch?: { value: string; onChange: (value: string) => void }
 }): React.JSX.Element {
@@ -621,6 +623,7 @@ export function DeviceExplorer({
                 }
               }}
             />
+            {buildJobs}
           </>
         }
         diagnostics={

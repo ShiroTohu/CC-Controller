@@ -75,8 +75,11 @@ class ComputerService:
         values = data.model_dump(exclude_unset=True)
         if any(key in values for key in ("x", "y", "z", "direction", "type")):
             from app.services.mine_runtime import lock_mining, unfinished_mine
+            from app.services.build_runtime import unfinished_build
 
             lock_mining(self.session, row.org_id)
+            if unfinished_build(self.session, row.id):
+                raise HTTPException(409, "Turtle pose is reserved for Build")
             if unfinished_mine(self.session, row.id):
                 raise HTTPException(409, "Turtle pose is reserved for Mine")
         if any(key in values for key in ("x", "y", "z")):
@@ -109,13 +112,20 @@ class ComputerService:
         can_manage_device(self.scope.user, row)
         from app.models.mining import MineAction, MineJob
         from app.services.mine_runtime import lock_mining, unfinished_mine
+        from app.models.building import BuildAction, BuildJob
+        from app.services.build_runtime import unfinished_build
 
         lock_mining(self.session, row.org_id)
+        if unfinished_build(self.session, row.id):
+            raise HTTPException(409, "Turtle is reserved for Build")
         if unfinished_mine(self.session, row.id):
             raise HTTPException(409, "Turtle is reserved for Mine")
         job_ids = select(MineJob.id).where(MineJob.computer_id == row.id)
         self.session.exec(delete(MineAction).where(MineAction.job_id.in_(job_ids)))
         self.session.exec(delete(MineJob).where(MineJob.computer_id == row.id))
+        build_ids = select(BuildJob.id).where(BuildJob.computer_id == row.id)
+        self.session.exec(delete(BuildAction).where(BuildAction.job_id.in_(build_ids)))
+        self.session.exec(delete(BuildJob).where(BuildJob.computer_id == row.id))
         from app.models.gps_host import GPSHost
         from app.models.exploration import (
             ExplorationJob,

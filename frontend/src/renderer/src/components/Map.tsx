@@ -16,6 +16,9 @@ import { ApplicationNotice, useApplicationNotices } from './ApplicationNotice'
 import { GpsHosts } from './GpsHosts'
 import { ViewportVisibilityContext, toggleViewportHidden } from '../lib/viewportVisibility'
 import { MiningViewport } from './MiningViewport'
+import { BuildViewport } from './BuildViewport'
+import { BuildPanel, BuildJobsExplorer } from './BuildPanel'
+import { useBuildWorkflow } from '../hooks/useBuildWorkflow'
 import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
 import { BlocksOverlay } from './MiningViewportOverlay'
 import { MiningChunkSelection } from './MiningChunkSelection'
@@ -555,6 +558,10 @@ function Map({
   const [flyCamera, setFlyCamera] = useState(false)
   const stopFlying = useCallback(() => setFlyCamera(false), [])
   const [tool, setTool] = useState<ViewportTool>('cursor')
+  // Integration seam: replace this toggle with interactionMode === 'build'.
+  const [buildMode, setBuildMode] = useState(false)
+  const [buildMaterial, setBuildMaterial] = useState('')
+  const [buildErase, setBuildErase] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
   const tickSpeed = worlds.find((world) => world.id === worldId)?.tick_speed ?? 20
   const renderedTurtles = useMemo(() => new globalThis.Map<number, Vector3>(), [worldId, dimension])
@@ -743,9 +750,19 @@ function Map({
     scope
   })
   const manualMode = manual.phase !== 'off'
+  const buildingActive = buildMode && !manualMode && workspaceView === 'viewport'
+  const building = useBuildWorkflow(viewportScope, worldId > 0 ? scope : '', manualTurtle)
+  const currentBuildMaterial = building.materials.includes(buildMaterial) &&
+    Object.values(manualTurtle?.inventory ?? {}).some((item) => item.name === buildMaterial)
+    ? buildMaterial : ''
+  useEffect(() => setBuildMaterial(''), [selectedId])
+  useEffect(() => {
+    setBuildMode(false)
+    setBuildMaterial('')
+  }, [blockScope])
   const miningTool = !manualMode && tool === 'mine'
   const miningActive = miningTool && workspaceView === 'viewport'
-  const draftViewportActive = !manualMode && workspaceView === 'viewport' && tool !== 'route'
+  const draftViewportActive = !manualMode && !buildingActive && workspaceView === 'viewport' && tool !== 'route'
   const draft = useScopedMiningDraft(
     worldId
       ? { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
@@ -753,6 +770,9 @@ function Map({
     draftViewportActive
   )
   const inMiningMode = draft.mode === 'mining'
+  useEffect(() => {
+    if (tool !== 'cursor' || inMiningMode) setBuildMode(false)
+  }, [tool, inMiningMode])
   const activeDraft = draft.activeDraft
   const activeVisibility = activeDraft && hiddenDrafts?.get(activeDraft.id)
   const showActiveDraft = !!activeDraft && activeVisibility !== 'all'
@@ -1064,6 +1084,7 @@ function Map({
     return true
   }
   const changeTool = (next: ViewportTool): boolean => {
+    setBuildMode(false)
     if (next !== 'mine') {
       if (!changeMode('object')) return false
       setArea(null)
@@ -1398,14 +1419,14 @@ function Map({
 
   const showFps = appearance.settings.showFps && workspaceView === 'viewport'
   const canFly =
-    workspaceView === 'viewport' && !manualMode && !inMiningMode && tool === 'cursor'
+    workspaceView === 'viewport' && !buildingActive && !manualMode && !inMiningMode && tool === 'cursor'
   const flying = canFly && flyCamera
   useEffect(() => {
     if (!canFly) stopFlying()
   }, [canFly, stopFlying])
   useEffect(stopFlying, [blockScope, stopFlying])
   const objectCursor =
-    !flying && !manualMode && !inMiningMode && (tool === 'cursor' || tool === 'mine')
+    !buildingActive && !flying && !manualMode && !inMiningMode && (tool === 'cursor' || tool === 'mine')
   const content = (
     <ViewportVisibilityContext.Provider value={viewportVisibility}>
       <ResizableWorldLayout
@@ -1546,6 +1567,13 @@ function Map({
                 onPick={pickMiningBlock}
                 anchor={cubeAnchor}
                 draft={miningViewport}
+              />
+              <BuildViewport
+                enabled={buildingActive && !building.pending && !!manualTurtle?.online && world.status === 'live'}
+                blocks={building.blocks}
+                material={currentBuildMaterial}
+                erase={buildErase}
+                onEdit={building.update}
               />
               {canEditGeometry && showActiveDraft && (
                 <MiningChunkSelection
@@ -1692,6 +1720,20 @@ function Map({
               </span>
             )}
             <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
+            <button type="button" aria-pressed={buildingActive}
+              style={{ position: 'absolute', top: 24, left: 72, zIndex: 24,
+                background: buildingActive ? '#176841' : undefined, borderColor: '#49cd91' }}
+              onClick={() => {
+                if (buildingActive) { setBuildMode(false); return }
+                if (!changeTool('cursor')) return
+                manual.exit()
+                stopFlying()
+                setBuildMode(true)
+              }}>Build Mode</button>
+            {buildingActive && <BuildPanel key={`${viewportScope}:${selectedId}`}
+              service={building} turtle={manualTurtle} live={world.status === 'live'}
+              material={buildMaterial} onMaterial={setBuildMaterial}
+              erase={buildErase} onErase={setBuildErase} />}
             <div
               ref={deviceRectangle}
               className="viewport-selection-rectangle"
@@ -1885,6 +1927,10 @@ function Map({
           />
         </div>
         <DeviceExplorer
+          buildJobs={<BuildJobsExplorer service={building} onFocus={(id) => {
+            const computer = turtles.find((row) => row.id === id)
+            if (computer) focusTurtle(computer)
+          }} />}
           explorerSearch={{ value: explorerSearch, onChange: setExplorerSearch }}
           mining={{
             rows: miningRows,
