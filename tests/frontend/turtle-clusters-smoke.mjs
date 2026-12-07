@@ -70,6 +70,12 @@ try {
   await zoom(225)
   await wait(`${badge(3)} && ${badge(2)} && !document.querySelector('.turtle-label')`)
   assert.match(await evaluate(`${badge(3)}.title`), /3 turtles · 2 online/)
+  assert.equal(
+    await evaluate(`${badge(3)}.querySelector('svg').innerHTML ===
+      document.querySelector('[data-device-id="7"] .device-icon').innerHTML`),
+    true,
+    'The cluster badge uses the same icon as a turtle in Explorer'
+  )
   assert.ok((await center(badge(3))).x + 120 < (await center(badge(2))).x, 'Groups stay local on screen')
 
   await click(await center(badge(3)))

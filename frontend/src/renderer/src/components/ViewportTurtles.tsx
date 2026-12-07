@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
+import { IconTerminal2 } from '@tabler/icons-react'
 import { Html } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import { Box3, Vector3, WebGPUCoordinateSystem } from 'three'
@@ -50,13 +51,7 @@ function ClusterBadge({
             frame()
           }}
         >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
-            <path
-              d="M2 9H1M4 6V4m5 2V4M4 12v2m5-2v2M11 8h2a1 1 0 0 1 0 2h-2"
-              strokeLinecap="round"
-            />
-            <rect x="2" y="6" width="9" height="6" rx="3" />
-          </svg>
+          <IconTerminal2 size={18} stroke={1.5} aria-hidden="true" />
           {members.length}
         </button>
       </Popover.Trigger>
