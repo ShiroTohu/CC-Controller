@@ -1,5 +1,5 @@
 /* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useThree } from '@react-three/fiber'
 import { Matrix3, Raycaster, Vector2, Vector3 } from 'three'
 import type { Mesh, Object3D } from 'three'
@@ -19,7 +19,6 @@ export function BuildViewport({ enabled, blocks, material, erase, onEdit }: {
 }): React.JSX.Element {
   const get = useThree((state) => state.get)
   const canvas = useThree((state) => state.gl.domElement)
-  const group = useRef<Object3D>(null)
   const pick = useMemo(() => createBlockPicker(), [])
   useEffect(() => {
     if (!enabled) return
@@ -92,7 +91,7 @@ export function BuildViewport({ enabled, blocks, material, erase, onEdit }: {
     }
   }, [canvas, enabled, erase, get, material, onEdit, pick])
   return (
-    <group ref={group} name="Build holograms — not terrain">
+    <group name="Build holograms — not terrain">
       {blocks.map((block) => (
         <mesh key={buildKey(block)} position={[block.x, block.y, block.z]}
           userData={{ buildBlock: block }}>

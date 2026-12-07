@@ -25,7 +25,6 @@ import {
 } from '../lib/visibilityPreferences'
 import { useStoredPreference } from '../hooks/useStoredPreference'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
-import { ViewportInteractionContext } from '../hooks/useInteractionMode'
 import type { InteractionMode } from '../lib/viewportMode'
 import { ViewportModeMenu } from './ViewportModeMenu'
 import { MiningViewport } from './MiningViewport'
@@ -1347,7 +1346,7 @@ function Map({
     onClearSelection: () => {
       if (draft.previewOpen || previewOpening.current || gesturePreview.current) return
       if (inMiningMode && !canLeaveMining()) return
-      if (selection.ids.length) selection.selectMany([])
+      if (!inMiningMode && selection.ids.length) selection.selectMany([])
       setBlockSelection(null)
       if (activeDraft || selectedMining.length) {
         selectMiningRows([])
@@ -1367,7 +1366,8 @@ function Map({
       }
     },
     onAddMenu: (point, canvas) => {
-      if (draft.previewOpen || previewOpening.current || gesturePreview.current) return
+      if (!manualTurtle || draft.previewOpen || previewOpening.current || gesturePreview.current)
+        return
       if (!inMiningMode || !activeDraft) setViewportMenu({ ...point, kind: 'add-job', canvas })
       else if (canEditGeometry && draft.selectedId)
         setViewportMenu({ ...point, kind: 'add-cube', draftId: draft.selectedId, canvas })
@@ -2065,11 +2065,18 @@ function Map({
             selectedRemovableRows: selectedMining.filter(
               ({ name, removable }) => removable && matchesExplorerName(name, explorerSearch)
             ),
-            onChange: (keys, deviceIds) => {
+            onChange: (pickedKeys, deviceIds) => {
+              const keys =
+                !pickedKeys.length && deviceIds.length === 1 && inMiningMode && activeDraftKey
+                  ? [activeDraftKey]
+                  : pickedKeys
               const nextDraft = editableDraftId(keys)
               const enterMining = !!nextDraft && keys.length === 1 && canEnterMining
+              const devicesChanged =
+                deviceIds.length !== selection.ids.length ||
+                deviceIds.some((id) => !selection.ids.includes(id))
               if (
-                nextDraft !== draft.selectedId &&
+                (nextDraft !== draft.selectedId || devicesChanged) &&
                 (draft.previewOpen ||
                   previewOpening.current ||
                   gesturePreview.current ||
@@ -2119,18 +2126,6 @@ function Map({
           miningPanel={
             miningOpen && (
               <>
-                {manualTurtle && canProspect && (
-                  <MiningProspectingPanel
-                    key={`prospecting:${viewportScope}:${manualTurtle.id}`}
-                    turtle={manualTurtle}
-                    service={mining}
-                    scope={scope}
-                    live={world.status === 'live'}
-                    enabled={canProspect}
-                    depositPoint={turtleMining.point}
-                    depositError={turtleMining.error}
-                  />
-                )}
                 {area && visibleDraft ? (
                   <section
                     key={`area-${area.id}`}
@@ -2226,6 +2221,18 @@ function Map({
                 {manualTurtle && (
                   <MiningDepositFields workflow={turtleMining} home={manualTurtle} />
                 )}
+                {manualTurtle && canProspect && (
+                  <MiningProspectingPanel
+                    key={`prospecting:${viewportScope}:${manualTurtle.id}`}
+                    turtle={manualTurtle}
+                    service={mining}
+                    scope={scope}
+                    live={world.status === 'live'}
+                    enabled={canProspect}
+                    depositPoint={turtleMining.point}
+                    depositError={turtleMining.error}
+                  />
+                )}
                 {selectedDraftCount > 1 && (
                   <p role="status">
                     Select one mining area for the selected turtle. Existing jobs are never replaced
@@ -2315,9 +2322,7 @@ function Map({
   )
   return (
     <ViewportAppearanceContext.Provider value={viewportAppearance}>
-      <ViewportInteractionContext.Provider value={{ interactionMode, changeInteractionMode }}>
-        {content}
-      </ViewportInteractionContext.Provider>
+      {content}
     </ViewportAppearanceContext.Provider>
   )
 }
