@@ -67,6 +67,14 @@ export function usesViewportShadows(mode: ViewportMode, effects: LightingEffects
   return hasTimeOfDayLighting(mode) && effects.sunMoonLighting && effects.softShadows
 }
 
+export function atmosphericHazeDensity(viewDistance: number, viewDepth: number): number {
+  // Keep local haze, then ease into a lighter (but still visible) overview.
+  // The outermost mapped landmark shouldn't change haze over the whole scene.
+  const overview = smoothstep(viewDistance * 0.55, viewDistance * 1.2, viewDepth)
+  const wideRange = Math.max(viewDistance, 3 * viewDepth)
+  return 1.85 / (viewDistance + (wideRange - viewDistance) * overview)
+}
+
 export function isFixedTime(value: unknown): value is string {
   return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
 }

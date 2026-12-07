@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  atmosphericHazeDensity,
   daylightAt,
   defaultLightingEffects,
   defaultSkyColors,
@@ -9,6 +10,17 @@ import {
   usesViewportShadows,
   viewportLightTime
 } from '../../frontend/src/renderer/src/lib/viewportAppearance.ts'
+
+test('atmospheric haze eases across the local zoom limit and stays visible in overview', () => {
+  const viewDistance = 768
+  const localLimit = viewDistance * 0.75
+  const density = (depth) => atmosphericHazeDensity(viewDistance, depth)
+  assert.equal(density(86), 1.85 / viewDistance)
+  assert.ok(Math.abs(density(localLimit + 1) / density(localLimit - 1) - 1) < 0.01)
+  const wideDepth = 4096
+  const opacity = 1 - Math.exp(-((density(wideDepth) * wideDepth) ** 2))
+  assert.ok(opacity > 0.25 && opacity < 0.5)
+})
 
 test('viewport appearance restores valid personal preferences and defaults malformed values', () => {
   const stored = { mode: 'skybox', timeSource: 'fixed', fixedTime: '23:59', showFps: true, useWebGPU: true, animateLeaves: true }

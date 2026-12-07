@@ -97,6 +97,7 @@ import { ViewportWaterTint } from './ViewportWaterTint'
 import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
 import { ViewportCanvas } from './ViewportCanvas'
 import {
+  atmosphericHazeDensity,
   daylightAt,
   hasTimeOfDayLighting,
   skyPreviewHours,
@@ -474,8 +475,11 @@ export function WorldCamera({
       const distance = current.position.distanceTo(orbit.target)
       const normalHeight =
         2 * localOrbitLimit * Math.tan(MathUtils.degToRad(perspective.current.getEffectiveFOV()) / 2)
-      const overview =
-        distance > localOrbitLimit || cameraViewHeight(current as NavigationCamera, orbit.target) > normalHeight
+      const viewDepth = Math.max(
+        distance,
+        cameraViewHeight(current as NavigationCamera, orbit.target) * (localOrbitLimit / normalHeight)
+      )
+      const overview = viewDepth > localOrbitLimit
       // Fit can put the orbit target in an empty part of the map. Keep the
       // last local watch responsive until the user returns to a local view.
       if (active && framed.current && onTerrainSection && (!overview || flying || !lastTerrainSection.current)) {
@@ -496,12 +500,12 @@ export function WorldCamera({
         current.near = near
         current.updateProjectionMatrix()
       }
-      const fogRange = overview ? Math.max(VIEW_DISTANCE, 3 * extentDepth) : VIEW_DISTANCE
       if (scene.fog instanceof Fog) {
+        const fogRange = overview ? Math.max(VIEW_DISTANCE, 3 * extentDepth) : VIEW_DISTANCE
         scene.fog.near = fogRange / 3
         scene.fog.far = fogRange
       } else if (scene.fog instanceof FogExp2) {
-        scene.fog.density = 1.85 / fogRange
+        scene.fog.density = atmosphericHazeDensity(VIEW_DISTANCE, viewDepth)
       }
     }
   })
