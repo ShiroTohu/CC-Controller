@@ -13,6 +13,7 @@ from app.schemas.mining_prospecting import CreateProspecting
 from app.schemas.mining_quarry import MAX_QUARRY_CELLS, CreateQuarry
 from app.schemas.mining_search import SearchPage, SearchSelection
 from app.services.access import RequestScope
+from app.services.build_runtime import unfinished_build
 from app.services.mine_runtime import (
     abandon_uncertain_action,
     control_mine,
@@ -63,6 +64,8 @@ async def turtles(scope: RequestScope):
                 reason = "Update the turtle controller to enable Mine"
             elif unfinished_mine(session, row.id):
                 reason = "Turtle already has an unfinished Mine"
+            elif unfinished_build(session, row.id):
+                reason = "Finish or cancel Build before mining"
             elif not computer_manager.mining_executor_idle(row.id):
                 reason = "Turtle is busy"
             else:

@@ -79,8 +79,7 @@ try {
   assert.equal(await mode(), 'build')
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.viewport-mode-toolbar')).color`), 'rgb(101, 203, 130)')
   await choose('mining')
-  assert.equal(await mode(), 'mining', 'Entering mining works directly from Build')
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.viewport-mode-toolbar')).color`), 'rgb(239, 102, 102)')
+  assert.equal(await mode(), 'build', 'Entering Mining requires selecting a turtle')
   await choose('object')
   assert.equal(await mode(), 'object')
   await choose('pathfinding')
@@ -91,8 +90,14 @@ try {
   await wait(`document.querySelector('[aria-label="Turtle route"]')`)
   assert.ok(await evaluate(`document.querySelector('[aria-label="Turtle route"]').textContent.includes('Enter confirm')`),
     'Existing route confirmation controls remain available')
+  await evaluate(`document.querySelector('.viewport-mode-toolbar [aria-pressed]').click()`)
+  await wait(`document.querySelector('[aria-label="Exploration region"]') &&
+    !document.querySelector('[aria-label="Turtle route"]')`)
+  await evaluate(`document.querySelector('.viewport-mode-toolbar [aria-pressed]').click()`)
+  await wait(`document.querySelector('[aria-label="Turtle route"]')`)
   await choose('mining')
   assert.equal(await mode(), 'mining', 'Entering mining works directly from Pathfinding')
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.viewport-mode-toolbar')).color`), 'rgb(239, 102, 102)')
   // Existing Mine button still creates a draft; geometry previews cannot be abandoned.
   await evaluate(`document.querySelector('.viewport-mine-button').click()`)
   await frame()
@@ -148,7 +153,9 @@ try {
   await evaluate(`${draftEye}.click()`)
   await reload()
   assert.match(await evaluate(`${draftEye}.getAttribute('aria-label')`), /^Hide/)
-  await choose('mining')
+  await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
+  await evaluate(`document.querySelector('[data-mining-draft-id]').click()`)
+  await wait(`document.querySelector('[aria-label="Cube Select"]')`)
   await evaluate(`document.querySelector('[aria-label="Cube Select"]').click();
     document.querySelector('[aria-label="Select shape 1"]').click()`)
   await frame()
@@ -191,8 +198,38 @@ try {
   await evaluate(`Storage.prototype.setItem=window.savedSetItem`)
   assert.ok(await evaluate(`modeFixture.requests.every(request=>request.method==='GET')`),
     'Mode changes never submit mining/build/route jobs')
+
+  // Place an actual hologram through the App canvas, then submit exactly once.
+  await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
+  await choose('build')
+  const material = `document.querySelector('[aria-label="Build inventory material"]')`
+  await wait(`${material}?.querySelector('option[value="minecraft:stone"]:not(:disabled)')`)
+  await evaluate(`${material}.value='minecraft:stone'; ${material}.dispatchEvent(new Event('change',{bubbles:true}))`)
+  await wait(`modeFixture.canvasState()?.scene.children.some(o=>o.userData.terrainChunk)`)
+  const point = await evaluate(`modeFixture.project(3,62.5,2)`)
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+  await wait(`document.querySelector('[aria-label="Build plan"]').textContent.includes('1/256 planned blocks')`)
+  assert.equal(await evaluate(`modeFixture.requests.some(r=>r.method==='POST')`), false)
+  await evaluate(`[...document.querySelectorAll('[aria-label="Build plan"] button')].find(b=>b.textContent==='Confirm Build').click()`)
+  await wait(`document.querySelector('[aria-label="Submitted build jobs"]')?.textContent.includes('Build #19')`)
+  const build = await evaluate(`modeFixture.requests.find(r=>r.path.endsWith('/building/jobs')&&r.method==='POST').body`)
+  assert.equal(build.computer_id, 8)
+  assert.deepEqual(build.blocks, [{ x: 3, y: 63, z: 2, block_type: 'minecraft:stone' }])
+
+  await choose('object')
+  const minePoint = await evaluate(`modeFixture.project(3,62.5,2)`)
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...minePoint, button: 'right', clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...minePoint, button: 'right', clickCount: 1 })
+  await wait(`[...document.querySelectorAll('[role="menuitem"]')].some(item=>item.textContent.trim()==='Mine')`)
+  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(item=>item.textContent.trim()==='Mine').click()`)
+  await wait(`document.querySelector('[data-mining-job-id="43"]')`)
+  assert.deepEqual(await evaluate(`modeFixture.requests.filter(r=>r.method==='POST').map(r=>r.path)`), [
+    '/api/v1/building/jobs', '/api/v1/mining/jobs', '/api/v1/mining/jobs/43/control'
+  ])
+  assert.equal(await evaluate(`modeFixture.mine.computer_id`), 8)
   assert.deepEqual(errors, [])
-  console.log('PASS: radial modes, direct transitions, route controls, shortcut isolation, focus, folder/device/job visibility reopen and scope isolation')
+  console.log('PASS: radial modes, bounded exploration entry, Build holograms and Explorer job, immediate Mine, and visibility persistence')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

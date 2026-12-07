@@ -391,11 +391,14 @@ def control(authorization: str | None, request: ExplorationRequest):
         # One step report carries up to six observations. Keep control capacity
         # above the configured upload throughput, including retries/imports.
         control_limit = max(600, (policy(session).blocks_per_minute + 5) // 6 * 2)
+        from app.services.build_runtime import unfinished_build
         from app.services.mine_runtime import lock_mining, unfinished_mine
 
         lock_mining(session, computer.org_id)
         if unfinished_mine(session, computer.id):
             raise HTTPException(409, "Turtle is reserved for Mine")
+        if unfinished_build(session, computer.id):
+            raise HTTPException(409, "Turtle is reserved for Build")
         rate_limits.consume(
             ("exploration-control", computer_id),
             control_limit,

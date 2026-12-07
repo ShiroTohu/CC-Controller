@@ -41,15 +41,18 @@ def fill_gap(world, data):
     seed = tuple(getattr(data.seed, axis) for axis in ("x", "y", "z"))
     if world.get(seed) is not None:
         raise HTTPException(422, "Fill seed must be unknown, not mapped terrain or known air")
+    boundary_axes = (0, 2) if data.layer_only else (0, 1, 2)
     queue, seen, unknown = [seed], {seed}, []
     for index, cell in enumerate(queue):
         if index % 64 == 0:
             world.budget()
-        if any(value in (low, high) for value, low, high in zip(cell, lower, upper)):
+        if any(cell[axis] in (lower[axis], upper[axis]) for axis in boundary_axes):
             raise HTTPException(422, "Gap is not enclosed inside the fill bounds")
         if world.get(cell) is None:
             unknown.append(cell)
         for other in adjacent(cell):
+            if data.layer_only and other[1] != seed[1]:
+                continue
             if other not in seen and world.get(other) in (None, "air", "computer"):
                 seen.add(other)
                 queue.append(other)

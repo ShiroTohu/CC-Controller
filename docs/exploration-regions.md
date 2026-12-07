@@ -59,6 +59,9 @@ Fill uses a six-connected void and a solid enclosure whose blocks may touch
 diagonally (26-neighbor contact). Known air is not selected and is traversed for
 leak detection, so air cannot falsely seal a gap. If the connected void reaches
 any bounding face, the operation fails instead of silently clipping an open gap.
+For gaps open above or below, enable **Search only at the seed’s Y level**.
+This checks the four horizontal neighbors and requires an enclosed perimeter at
+that height.
 Map permissions and existing visits/scan coverage determine what is known.
 The returned exact unknown runs are previewed before Apply. A rejected Fill
 does not fall back to a previous cube selection; **Use cube region** explicitly

@@ -146,12 +146,15 @@ def observation_limits(computer, limit, count):
     ]
 
 
-def ingestion_limit(session: Session, computer: Computer, kind: str, count=1):
+def ingestion_limit(session: Session, computer: Computer, kind: str, count=None):
     config = policy(session)
     if kind == "block":
-        rate_limits.consume_many(
-            observation_limits(computer, config.blocks_per_minute, count)
-        )
+        limits = observation_limits(computer, config.blocks_per_minute, count or 1)
+        if count is None:
+            for key, limit, burst, _ in limits:
+                rate_limits.consume(key, limit, burst=burst)
+        else:
+            rate_limits.consume_many(limits)
     elif kind == "log":
         for name, value, limit in [
             ("device", computer.id, 120),

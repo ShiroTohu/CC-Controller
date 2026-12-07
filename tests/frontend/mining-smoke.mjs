@@ -506,7 +506,7 @@ const screen = (position) =>
 const canvas = `document.querySelector('.viewport-scene canvas')`;
 async function mode(value) {
   try {
-    await wait(`${miningMode}?.dataset.mode === ${JSON.stringify(value)}`);
+    await wait(`document.querySelector('.viewport-scene')?.dataset.interactionMode === ${JSON.stringify(value)}`);
   } catch (cause) {
     throw new Error(`Could not enter ${value} mode`, { cause });
   }
@@ -673,6 +673,7 @@ try {
   await mode("object");
   const chunkButtons = `document.querySelectorAll('.viewport-icon-menu-left button[aria-label="chunk select" i]')`;
   assert.equal(await evaluate(`${chunkButtons}.length`), 0);
+  await clickExplorerRow(deviceRow(7));
   await toggleMiningMode();
   await mode("mining");
   await text("Select a mining area or press Shift+A to add one.");
@@ -687,7 +688,7 @@ try {
   assert.equal(await evaluate(`!!${railMining}`), false);
 
   // Confirmed jobs appear in the regular tree with the pane closed.
-  await evaluate(`sessionStorage.setItem('mining-jobs', JSON.stringify(
+  await evaluate(`sessionStorage.removeItem('mining-requests'); sessionStorage.setItem('mining-jobs', JSON.stringify(
     ['running', 'running', 'paused', 'completed'].map((status, index) => ({
       id: 201 + index, kind: index === 1 ? 'quarry' : 'mine', computer_id: 7,
       home: {x: 0, y: 63, z: 0}, status, reason: '', total: 5, mined: 0, skipped: 0,

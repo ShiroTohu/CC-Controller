@@ -44,3 +44,17 @@ def test_fill_traverses_known_air_for_leak_detection_but_never_selects_it():
     cells[(2, 63, 0)] = "air"
     with pytest.raises(HTTPException, match="not enclosed"):
         fill_gap(Voxels(cells), data)
+
+
+def test_layer_fill_selects_a_gap_open_above_but_rejects_a_side_leak():
+    data = FillExplorationGap(
+        seed=dict(x=0, y=63, z=0),
+        lower=dict(x=-2, y=63, z=-2),
+        upper=dict(x=2, y=63, z=2),
+        layer_only=True,
+    )
+    adjacent_walls = {(x, 63, z): "stone" for x, z in ((-1, 0), (0, -1), (1, 0), (0, 1))}
+    assert fill_gap(Voxels(adjacent_walls), data).volume == 1
+    del adjacent_walls[(1, 63, 0)]
+    with pytest.raises(HTTPException, match="not enclosed"):
+        fill_gap(Voxels(adjacent_walls), data)

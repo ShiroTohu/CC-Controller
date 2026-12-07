@@ -56,6 +56,9 @@ def create_db_and_tables():
     from app.services.mine_runtime import recover_mines
 
     recover_mines(target)
+    from app.services.build_runtime import recover_builds
+
+    recover_builds(target)
 
 
 def initialize_schema(target):
@@ -67,6 +70,7 @@ def initialize_schema(target):
     from app.models import gps_host  # noqa: F401 - register GPS constellation metadata
     from app.models import minecraft_profile  # noqa: F401 - register private skin cache
     from app.models import mining  # noqa: F401 - register new Mine tables before import
+    from app.models import building  # noqa: F401 - durable Build plans/actions
     from app.models import terrain  # noqa: F401 - register persisted section revisions
     from app.core.migrations import (
         migrate_block_state,

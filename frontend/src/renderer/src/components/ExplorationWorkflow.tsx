@@ -40,6 +40,7 @@ export function ExplorationWorkflow({
   const [chunkActive, setChunkActive] = useState(false)
   const [chunks, setChunks] = useState<ChunkCoordinate[]>([])
   const [fillActive, setFillActive] = useState(false)
+  const [fillLayer, setFillLayer] = useState(false)
   const [fill, setFill] = useState(() => fillBounds(computer))
   const [gap, setGap] = useState<ExplorationRegion | null>(null)
   const [selectionSource, setSelectionSource] = useState<'geometry' | 'fill'>('geometry')
@@ -165,8 +166,18 @@ export function ExplorationWorkflow({
   const previewGap = (data = fill): void => {
     setGap(null)
     setSelectionSource('fill')
+    const bounds = fillLayer
+      ? {
+          seed: data.seed,
+          lower: { ...data.lower, y: data.seed.y },
+          upper: { ...data.upper, y: data.seed.y },
+          layer_only: true
+        }
+      : data
     void run(async () => {
-      const { region } = await api<{ region: ExplorationRegion }>(`${endpoint}/fill?${query}`, 'POST', data)
+      const { region } = await api<{ region: ExplorationRegion }>(
+        `${endpoint}/fill?${query}`, 'POST', bounds
+      )
       if (!mounted.current) return
       setGap(region); setFillActive(false)
       setMessage('Enclosed unknown gap selected. Apply region to save it for this turtle.')
@@ -185,7 +196,7 @@ export function ExplorationWorkflow({
       {gap && <BlocksOverlay runs={gap.runs} name="Unknown exploration gap preview" />}
       {!gap && saved && <BlocksOverlay runs={saved.runs} name="Applied exploration region" />}
       <FillGapPicker enabled={fillActive && !busy} onPick={(seed) => {
-        setFill((current) => ({ ...current, seed }))
+        setFill(fillBounds(seed))
         setGap(null)
         setMessage('Gap seed picked. Check the explicit bounds, then select enclosed gap.')
       }} />
@@ -262,6 +273,13 @@ export function ExplorationWorkflow({
             <summary>Fill Mode: bounded unknown gap</summary>
             <p>Click a mapped face to pick the neighboring gap cell, or enter XYZ. Solid terrain may touch diagonally. Known air is excluded and cannot seal a leak. Open or oversized gaps are rejected.</p>
             <fieldset disabled={busy}>
+              <label>
+                <input type="checkbox" checked={fillLayer} onChange={(event) => {
+                  setFillLayer(event.target.checked)
+                  setGap(null)
+                }} />
+                Search only at the seed&apos;s Y level (for gaps open above or below)
+              </label>
               <PointFields label="Seed" point={fill.seed} onChange={(seed) => { setFill({ ...fill, seed }); setGap(null) }} />
               <PointFields label="Fill lower" point={fill.lower} onChange={(lower) => { setFill({ ...fill, lower }); setGap(null) }} />
               <PointFields label="Fill upper" point={fill.upper} onChange={(upper) => { setFill({ ...fill, upper }); setGap(null) }} />
@@ -273,7 +291,7 @@ export function ExplorationWorkflow({
             {gap ? ' · Fill preview' : ' · Cube preview'}</p>}
           <p>{!loaded ? 'Loading applied region…' : saved
             ? `${miningRunVolume(saved.runs).toLocaleString()} cells applied to this turtle`
-            : 'No region applied: existing exploration remains unbounded'}</p>
+            : 'Apply a region before starting exploration from this tool.'}</p>
           <button disabled={!available || busy} onClick={() => void run(async () => {
             await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action: 'pause' })
             setMessage('Pause requested. Wait until the turtle is paused, then apply the region.')
@@ -287,11 +305,11 @@ export function ExplorationWorkflow({
           <button disabled={!loaded || busy || !saved} onClick={() => void run(async () => {
             await api(path, 'PUT', { region: null })
             if (!mounted.current) return
-            setSaved(null); setMessage('Region removed. Exploration will use the original unbounded planner.')
+             setSaved(null); setMessage('Region removed. Apply new bounds before starting.')
           })}>Remove applied bounds</button>
-          <button disabled={!available || !loaded || busy || gestureOpen} onClick={() => void run(async () => {
-            await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action: 'start' })
-            setMessage(saved ? 'Bounded exploration start requested.' : 'Unbounded exploration start requested.')
+           <button disabled={!available || !loaded || !saved || busy || gestureOpen} onClick={() => void run(async () => {
+             await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action: 'start' })
+             setMessage('Bounded exploration start requested.')
           })}>Start / resume</button>
           <button onClick={onClose} disabled={gestureOpen}>Close</button>
           <small>Apply requires paused exploration. Exact regions disable spherical Geo Scanner sweeps and require an updated controller. Up to 65,536 cells / 16,384 runs.</small>

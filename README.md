@@ -57,21 +57,27 @@ the Compose configuration with
 Install or update the controller on the enrolled turtle. Equip a vanilla diamond
 pickaxe and a configured chunk loader on opposite sides, then lock the loader
 side in the turtle's equipment controls. Park the turtle at the intended home.
-Open **Mine** to create a mining area. With the viewport focused, **Tab**
-switches between Object Mode and Mining Mode. In Mining Mode you can add
-cubes, paint mapped blocks, or use **Chunk Select** to paint whole chunks.
+Select a turtle, focus the viewport, and use **Ctrl+R → Mining**. In Mining
+Mode you can add cubes, paint mapped blocks, or use **Chunk Select** to paint
+whole chunks. **Ctrl+Shift+R** starts Loop Cut.
 Press **Enter** to add painted chunks as editable shapes. Click any visible
 editable area to work on it; selecting a submitted job in the Explorer opens
 its status and controls.
 
 Use **Search** or **Quarry** in the Mining panel for the selected area. Search
-can transfer exact ore targets into that area. For a Mine job, choose a named
-turtle, review the targets, and choose **Confirm and start**. To start several
-Mine jobs, select multiple areas in the Explorer and assign a different
-turtle to each area you want to start. Unassigned areas remain editable.
-Optional access corridors require a separate approval in the individual Mine
-review. The turtle returns home for manual unloading and refuelling; choose
-**Resume** after servicing.
+can transfer exact ore targets into that area. Review the targets and choose
+**Confirm and start** to assign the job to the selected turtle. Each turtle
+can have one unfinished mining job. For one mapped block, right-click it and
+choose **Mine** instead. Optional access corridors still require approval.
+
+The blue **Set deposit point** tool picks an unloading container in the
+viewport. Enter **X, Y, Z** in the Mining panel if it isn't mapped. Without a
+deposit point, the turtle returns home for manual unloading and refuelling;
+choose **Resume** after servicing. For new ore discovery, see
+[autonomous ore prospecting](docs/autonomous-prospecting.md).
+
+**Ctrl+R → Pathfinding** includes [bounded exploration and Fill Mode](docs/exploration-regions.md).
+**Ctrl+R → Build** lets you plan [holograms from inventory and confirm a build](docs/build-workflow-integration.md).
 
 Mine, Search, Quarry, and access corridors are implemented; real in-game
 verification is still pending. Shulker packing and temporary tool swaps are

@@ -237,6 +237,7 @@ export function DeviceExplorer({
   miningIcon = false,
   miningPanel,
   miningNotice,
+  buildJobs,
   onMiningChange,
   explorerSearch,
   folderControls
@@ -274,6 +275,7 @@ export function DeviceExplorer({
   miningIcon?: boolean
   miningPanel?: ReactNode
   miningNotice?: ReactNode
+  buildJobs?: ReactNode
   onMiningChange?: (open: boolean) => void
   explorerSearch?: { value: string; onChange: (value: string) => void }
   folderControls?: FolderControls
@@ -625,6 +627,7 @@ export function DeviceExplorer({
                 }
               }}
             />
+            {buildJobs}
           </>
         }
         diagnostics={

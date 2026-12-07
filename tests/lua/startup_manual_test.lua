@@ -11,6 +11,7 @@ local network = {
     set_program_handler=function(handler,status) program_handler,program_state=handler,status end,
     set_manual_handler=function(handler) manual_handler=handler end,
     set_mining_handlers=function() end,
+    set_building_handlers=function() end,
     set_stationary_scan_handler=function(handler) scan_handler=handler end,
     run=function() while true do local _,command=os.pullEvent("remote_manual"); results[#results+1]=manual_handler(command) end end,
 }

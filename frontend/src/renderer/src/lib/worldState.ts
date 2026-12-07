@@ -28,6 +28,7 @@ export interface ComputerData {
   owner_id?: number
   program_control?: boolean
   manual_control?: boolean
+  build_control?: boolean
   update_control?: boolean
   update_available?: boolean
   gps_center?: { x: number; y: number; z: number }

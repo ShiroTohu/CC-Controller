@@ -30,6 +30,9 @@ import type { InteractionMode } from '../lib/viewportMode'
 import { ViewportModeMenu } from './ViewportModeMenu'
 import { MiningViewport } from './MiningViewport'
 import { ExplorationWorkflow } from './ExplorationWorkflow'
+import { BuildViewport } from './BuildViewport'
+import { BuildJobsExplorer, BuildPanel } from './BuildPanel'
+import { useBuildWorkflow } from '../hooks/useBuildWorkflow'
 import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
 import { BlocksOverlay } from './MiningViewportOverlay'
 import { MiningChunkSelection } from './MiningChunkSelection'
@@ -571,6 +574,8 @@ function Map({
   const [tool, setTool] = useState<ViewportTool>('cursor')
   const [workflowMode, setWorkflowMode] = useState<'build' | 'pathfinding' | null>(null)
   const [explorationOpen, setExplorationOpen] = useState(false)
+  const [buildMaterial, setBuildMaterial] = useState('')
+  const [buildErase, setBuildErase] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
   const tickSpeed = worlds.find((world) => world.id === worldId)?.tick_speed ?? 20
   const renderedTurtles = useMemo(() => new globalThis.Map<number, Vector3>(), [worldId, dimension])
@@ -781,6 +786,16 @@ function Map({
   const miningActive = miningTool && !!manualTurtle && workspaceView === 'viewport'
   const draftViewportActive =
     !manualMode && !workflowMode && workspaceView === 'viewport' && tool !== 'route'
+  const building = useBuildWorkflow(viewportScope, worldId > 0 ? scope : '', manualTurtle)
+  const currentBuildMaterial =
+    building.materials.includes(buildMaterial) &&
+    Object.values(manualTurtle?.inventory ?? {}).some((item) => item.name === buildMaterial)
+      ? buildMaterial
+      : ''
+  useEffect(() => {
+    setBuildMaterial('')
+    setBuildErase(false)
+  }, [blockScope, selectedId])
   const draft = useScopedMiningDraft(
     worldId
       ? { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
@@ -792,6 +807,7 @@ function Map({
     workflowMode ?? (tool === 'route' ? 'pathfinding' : inMiningMode ? 'mining' : 'object')
   const explorationActive =
     explorationOpen && interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
+  const buildingActive = interactionMode === 'build' && !manualMode && workspaceView === 'viewport'
   const activeDraft = draft.activeDraft
   const activeVisibility = activeDraft && hiddenDrafts?.get(activeDraft.id)
   const showActiveDraft = !!activeDraft && activeVisibility !== 'all'
@@ -1659,6 +1675,15 @@ function Map({
                 anchor={cubeAnchor}
                 draft={miningViewport}
               />
+              {buildingActive && (
+                <BuildViewport
+                  enabled={!building.pending && !!manualTurtle?.online && world.status === 'live'}
+                  blocks={building.blocks}
+                  material={currentBuildMaterial}
+                  erase={buildErase}
+                  onEdit={building.update}
+                />
+              )}
               {canEditGeometry && showActiveDraft && (
                 <MiningChunkSelection
                   key={`${controlUserId}:${scope}:${draft.selectedId}:${chunkAnchorRevision}`}
@@ -1813,6 +1838,18 @@ function Map({
               </span>
             )}
             <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
+            {buildingActive && (
+              <BuildPanel
+                key={`${viewportScope}:${selectedId}`}
+                service={building}
+                turtle={manualTurtle}
+                live={world.status === 'live'}
+                material={buildMaterial}
+                onMaterial={setBuildMaterial}
+                erase={buildErase}
+                onErase={setBuildErase}
+              />
+            )}
             <div
               ref={deviceRectangle}
               className="viewport-selection-rectangle"
@@ -2012,6 +2049,15 @@ function Map({
         </div>
         <DeviceExplorer
           folderControls={folders}
+          buildJobs={
+            <BuildJobsExplorer
+              service={building}
+              onFocus={(id) => {
+                const computer = turtles.find((row) => row.id === id)
+                if (computer) focusTurtle(computer)
+              }}
+            />
+          }
           explorerSearch={{ value: explorerSearch, onChange: setExplorerSearch }}
           mining={{
             rows: miningRows,
@@ -2030,7 +2076,9 @@ function Map({
                   (!nextDraft && inMiningMode && !canLeaveMining()))
               )
                 return false
-              selection.selectMany(deviceIds)
+              selection.selectMany(
+                nextDraft && manualTurtle && !deviceIds.length ? [manualTurtle.id] : deviceIds
+              )
               setBlockSelection(null)
               selectMiningRows(keys, enterMining)
               if (keys.length) {

@@ -345,8 +345,19 @@ def target_region(job: MineJob) -> dict:
     }
 
 
+def _require_exclusive_mining(session, computer_id):
+    from app.services.build_runtime import unfinished_build
+
+    if unfinished_build(session, computer_id):
+        raise HTTPException(409, "Finish or cancel Build before mining")
+    exploration = session.get(ExplorationJob, computer_id)
+    if exploration and exploration.status == "running":
+        raise HTTPException(409, "Pause exploration before mining")
+
+
 def _checked_assignment(session, scope, data, tick):
     device = require_mining_device(session, scope, data.computer_id)
+    _require_exclusive_mining(session, device.id)
     if unfinished_mine(session, device.id):
         raise HTTPException(409, "Turtle already has an unfinished Mine")
     blocker = live_blocker(tick)
@@ -367,9 +378,6 @@ def _checked_assignment(session, scope, data, tick):
         != (*tick.pose.cell(), tick.pose.direction)
     ):
         raise HTTPException(409, "Turtle pose changed; confirm its new home")
-    exploration = session.get(ExplorationJob, device.id)
-    if exploration and exploration.status == "running":
-        raise HTTPException(409, "Pause exploration before confirming Mine")
     return device
 
 
@@ -430,6 +438,8 @@ def create_mine(
     data: CreateMine | CreateQuarry | CreateProspecting,
     tick: MineTick | None,
 ):
+    from app.services.build_runtime import build_reservations
+
     lock_mining(session, scope.user.org_id)
     scope = _refresh_scope(session, scope)
     device = _checked_assignment(session, scope, data, tick)
@@ -495,6 +505,9 @@ def create_mine(
                 )
             job.access_json = approval.model_dump_json()
     corridor = _reserved_corridor(job)
+    for reserved in build_reservations(session, job.org_id, job.world_id, job.dimension):
+        if _home(job) in reserved or corridor & reserved or _corridor_intersects(reserved, requested):
+            raise HTTPException(409, "Mine overlaps an unfinished Build reservation")
     if data.deposit_point is not None and (
         _corridor_intersects(frozenset({data.deposit_point.cell()}), requested)
         or data.deposit_point.cell() in corridor
@@ -625,6 +638,7 @@ def control_mine(session, scope, job_id, action, tick):
     elif action == "pause":
         _pause(job, "Paused by operator")
     elif job.status != MineJobStatus.RUNNING:
+        _require_exclusive_mining(session, job.computer_id)
         blocker = live_blocker(tick)
         if blocker:
             raise HTTPException(409, blocker)

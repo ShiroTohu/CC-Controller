@@ -3,9 +3,6 @@ local mining = {}
 local observation = require("controller/block_observation")
 local inventory = require("controller/mining_inventory")
 local headings = { north = {0, 0, -1}, east = {1, 0, 0}, south = {0, 0, 1}, west = {-1, 0, 0} }
-local journal_path = "/.controller-mine-action.json"
-local result_path = "/.controller-mine-result.json"
-local reservation_path = "/.controller-mine-reservation.json"
 local AIR = { ["minecraft:air"] = true, ["minecraft:cave_air"] = true, ["minecraft:void_air"] = true }
 local fluids = { ["minecraft:water"] = true, ["minecraft:lava"] = true, ["minecraft:bubble_column"] = true }
 local permitted = {}
@@ -63,14 +60,6 @@ local function write(path, data)
     file.close()
 end
 
-local function save_journal(record)
-    -- A single replacement binds identity and receipt/history. An interrupted
-    -- replacement leaves a scratch file, which can never prove non-execution.
-    write(result_path, record)
-    if fs.exists(journal_path) then fs.delete(journal_path) end
-    fs.move(result_path, journal_path)
-end
-
 local function valid_journal(record)
     if type(record) ~= "table" or record.version ~= 2 or type(record.id) ~= "string" then return false end
     local marker = record.receipt
@@ -100,6 +89,15 @@ local function operations(pose, target)
 end
 
 function mining.new(options)
+    local prefix = options.build and "/.controller-build-" or "/.controller-mine-"
+    local journal_path, result_path = prefix .. "action.json", prefix .. "result.json"
+    local reservation_path = prefix .. "reservation.json"
+    local function save_journal(record)
+        -- A scratch file after interruption can never prove non-execution.
+        write(result_path, record)
+        if fs.exists(journal_path) then fs.delete(journal_path) end
+        fs.move(result_path, journal_path)
+    end
     local bot, position, equipment = options.bot, options.position, options.equipment
     local now, connected = options.now, options.connected
     local boot_id = string.format("%.0f:%d", now(), math.random(1, 2147483647))
@@ -140,6 +138,7 @@ function mining.new(options)
     end
 
     local function verify_gear()
+        if options.build then return true end
         local side = reservation and reservation.side
         local locks = equipment.locks()
         if not side or not locks or not locks[side] then return nil end
@@ -213,6 +212,37 @@ function mining.new(options)
             local moved, _, corrected = bot[translation]()
             return corrected and "uncertain" or moved and "ok" or "blocked", observed, hazard, state
         end
+        if options.build then
+            if command.kind ~= "place" or not AIR[observed] or hazard
+                or not options.build_types[command.block_type] then
+                return "blocked", observed, hazard, state
+            end
+            local slot
+            for index = 1, 16 do
+                local item = bot.getItemDetail(index)
+                if item and item.name == command.block_type and item.count > 0 then slot = index; break end
+            end
+            if not slot then return "blocked", observed, hazard, state end
+            local previous = bot.getSelectedSlot()
+            bot.select(slot)
+            local item = bot.getItemDetail(slot)
+            -- Inventory reads/selection yield too. Re-inspect immediately
+            -- before place; never dig, replace liquids, or use a different item.
+            observed, hazard, state = inspect(inspection)
+            item = bot.getItemDetail(slot)
+            if not alive() or not same(pose(), current) then
+                bot.select(previous); return "stopped", observed, hazard, state
+            end
+            if not item or item.name ~= command.block_type or bot.getSelectedSlot() ~= slot
+                or not AIR[observed] or hazard then
+                bot.select(previous); return "blocked", observed, hazard, state
+            end
+            local placing = translation == "up" and "placeUp" or translation == "down" and "placeDown" or "place"
+            local success = bot[placing]()
+            bot.select(previous)
+            local after, exposed_hazard, exposed_state = inspect(inspection)
+            return success and "ok" or "blocked", after, exposed_hazard, exposed_state
+        end
         if command.kind ~= "dig" or not observed or not permitted[observed] or hazard
             or command.block_type ~= observed then
             return "blocked", observed, hazard, state
@@ -285,7 +315,7 @@ function mining.new(options)
         if state.job_id == nil then
             if fs.exists(reservation_path) and not pcall(fs.delete, reservation_path) then return end
             reservation = nil
-            equipment.reserve_mining(nil)
+            if not options.build then equipment.reserve_mining(nil) end
             return
         end
         if not positive(state.job_id) or type(state.job_token) ~= "string"
@@ -295,7 +325,7 @@ function mining.new(options)
             or reservation.item ~= state.loader_item or reservation.job_token ~= state.job_token then
             local next_reservation = { job_id = state.job_id, side = state.loader_side,
                 item = state.loader_item, job_token = state.job_token }
-            equipment.reserve_mining(next_reservation.side)
+            if not options.build then equipment.reserve_mining(next_reservation.side) end
             if not pcall(write, reservation_path, next_reservation) then journal_ok = false; return end
             reservation = next_reservation
         end
@@ -361,7 +391,7 @@ function mining.new(options)
         end
         local fence = record.fence
         local quiescent = available and options.available()
-        return {
+        local snapshot = {
             pose = pose(), available = quiescent, fuel = bot.getFuelLevel(),
             left = left, right = right, left_locked = locks.left or false, right_locked = locks.right or false,
             free_slots = free, bound_job = reservation and reservation.job_id,
@@ -375,6 +405,14 @@ function mining.new(options)
             quiescent_for = journal_ok and quiescent and fence
                 and (fence.job_token .. ":" .. fence.sequence) or nil,
         }
+        if options.build then
+            snapshot.build_protocol, snapshot.inventory = 1, {}
+            for index = 1, 16 do
+                local item = bot.getItemDetail(index)
+                if item then snapshot.inventory[tostring(index)] = { name = item.name, count = item.count } end
+            end
+        end
+        return snapshot
     end
 
     return {

@@ -6,31 +6,74 @@
     <script type="module">
       import React, { useState } from 'react'
       import { createRoot } from 'react-dom/client'
+      import { _roots } from '@react-three/fiber'
       import Map from '../src/components/Map'
       import '../src/assets/app.css'
 
       // Browser-only fixture: every controller request/socket is replaced. No real API.
       const turtle = {
         id: 7, type: 'turtle', label: 'Fixture turtle', x: 0, y: 63, z: 0,
-        online: true, owner_id: 1, fuel: 100, inventory: {},
-        manual_control: true, program_control: true, direction: 'north'
+        online: true, owner_id: 1, fuel: 100, inventory: { 1: { name: 'minecraft:stone', count: 3 } },
+        manual_control: true, program_control: true, build_control: true, direction: 'north'
       }
-      window.modeFixture = { requests: [] }
+      document.cookie = 'cc_csrf=viewport-modes-fixture; Path=/'
+      const modeFixture = window.modeFixture = {
+        requests: [],
+        builds: [],
+        canvasState() {
+          return _roots.get(document.querySelector('.viewport-scene canvas'))?.store.getState()
+        },
+        project(x, y, z) {
+          const { camera, gl } = this.canvasState()
+          const rectangle = gl.domElement.getBoundingClientRect()
+          const point = camera.position.clone().set(x, y, z).project(camera)
+          return {
+            x: rectangle.left + (point.x + 1) * rectangle.width / 2,
+            y: rectangle.top + (1 - point.y) * rectangle.height / 2
+          }
+        }
+      }
       const fetchAsset = window.fetch.bind(window)
       window.fetch = async (input, init) => {
         const url = new URL(input, location.href)
         if (url.origin !== location.origin) throw new Error('Fixture forbids external requests')
         if (!url.pathname.startsWith('/api/v1/')) return fetchAsset(input, init)
-        window.modeFixture.requests.push({ path: url.pathname, method: init?.method ?? 'GET' })
+        const request = {
+          path: url.pathname,
+          method: init?.method ?? 'GET',
+          body: init?.body ? JSON.parse(init.body) : undefined
+        }
+        modeFixture.requests.push(request)
         let body = []
         if (url.pathname === '/api/v1/explorer/folders')
           body = [{ id: 10, name: 'Fixture folder', computer_ids: [7, 8] },
             { id: 11, name: 'Empty folder', computer_ids: [] }]
-        if (url.pathname === '/api/v1/mining/jobs')
-          body = [{ id: 42, computer_id: 7, kind: 'mine', status: 'running',
-            reason: '', home: { x: 0, y: 63, z: 0 }, total: 2, mined: 0, skipped: 0 }]
+        if (url.pathname === '/api/v1/mining/jobs') {
+          if (request.method === 'POST') {
+            modeFixture.mine = {
+              id: 43, computer_id: request.body.computer_id, kind: 'mine', status: 'paused',
+              reason: '', home: request.body.expected_home, total: 1, mined: 0, skipped: 0
+            }
+            body = modeFixture.mine
+          } else body = [{ id: 42, computer_id: 7, kind: 'mine', status: 'running',
+              reason: '', home: { x: 0, y: 63, z: 0 }, total: 2, mined: 0, skipped: 0 },
+            ...(modeFixture.mine ? [modeFixture.mine] : [])]
+        }
         if (url.pathname === '/api/v1/mining/jobs/42/region')
           body = { runs: [{ y: 63, z: 0, min_x: 3, max_x: 4 }] }
+        if (url.pathname === '/api/v1/mining/jobs/43/region')
+          body = { runs: [{ y: 62, z: 2, min_x: 3, max_x: 3 }] }
+        if (url.pathname === '/api/v1/mining/jobs/43/control')
+          body = Object.assign(modeFixture.mine, { status: 'running' })
+        if (url.pathname === '/api/v1/building/materials') body = ['minecraft:stone']
+        if (url.pathname === '/api/v1/building/jobs') {
+          if (request.method === 'POST') {
+            body = { id: 19, computer_id: request.body.computer_id, status: 'running',
+              reason: '', placed: 0, total: request.body.blocks.length }
+            modeFixture.builds.push(body)
+          } else body = modeFixture.builds
+        }
+        if (url.pathname.endsWith('/exploration/region')) body = { region: null }
         return Response.json(body)
       }
       window.WebSocket = class {
@@ -42,7 +85,11 @@
             this.onopen?.()
             this.onmessage?.({ data: JSON.stringify({ message: 'snapshot', data: {
               computers: [turtle, { ...turtle, id: 8, label: 'Other turtle', x: 5 }],
-              blocks: [{ x: 0, y: 62, z: 0, name: 'minecraft:stone' }], logs: []
+              blocks: [
+                { x: 0, y: 62, z: 0, name: 'minecraft:stone' },
+                { x: 3, y: 62, z: 2, name: 'minecraft:stone' }
+              ],
+              logs: []
             } }) })
           }, 0)
         }
