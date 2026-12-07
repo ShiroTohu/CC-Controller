@@ -1,6 +1,7 @@
 import { useContext } from 'react'
 import * as ToggleGroup from '@radix-ui/react-toggle-group'
 import {
+  IconArchive,
   IconArrowsMove,
   IconBoxMultiple,
   IconBrush,
@@ -156,7 +157,7 @@ export function MiningEditTools({
               aria-pressed={!!controls.depositPicking}
               onClick={controls.onSetDepositPoint}
             >
-              Set deposit point
+              <IconArchive aria-hidden="true" />
             </button>
           )}
           <button

@@ -194,6 +194,13 @@ try {
   assert.equal(await mode(), 'mining', 'Entering mining works directly from Pathfinding')
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(239, 102, 102)')
   assert.equal(await evaluate(`${dropdownButton}.nextElementSibling?.getAttribute('aria-label')`), 'Mining element selection')
+  const depositButton = `document.querySelector('.viewport-mining-tools [aria-label="Set deposit point"]')`
+  assert.equal(await evaluate(`!!${depositButton}.querySelector('svg.tabler-icon-archive')`), true)
+  assert.equal(await evaluate(`${depositButton}.title`), 'Set deposit point')
+  await clickAtCenter(depositButton)
+  await wait(`${depositButton}.getAttribute('aria-pressed') === 'true'`)
+  await clickAtCenter(depositButton)
+  await wait(`${depositButton}.getAttribute('aria-pressed') === 'false'`)
   // Existing Mine button still creates a draft; geometry previews cannot be abandoned.
   await evaluate(`document.querySelector('.viewport-mine-button').click()`)
   await frame()
