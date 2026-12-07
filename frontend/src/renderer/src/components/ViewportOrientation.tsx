@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import type { CompassDirection } from '../lib/compass'
 import { ViewportCompass } from './ViewportCompass'
 import { ViewportIconMenu } from './ViewportIconMenu'
+import type { ExplorationToolbarRefs } from './ViewportIconMenu'
 import { ViewportClock } from './ViewportClock'
 import { ViewportAppearanceMenu } from './ViewportAppearanceMenu'
 import type { ComputerData } from '../lib/worldState'
@@ -35,6 +36,7 @@ export function ViewportOrientation({
   onAddCube,
   mining,
   modeDropdown,
+  explorationToolbar,
   onManualControl,
   manualActive,
   manualDisabled
@@ -57,6 +59,7 @@ export function ViewportOrientation({
   onAddCube?: () => void
   mining?: MiningViewportControls
   modeDropdown?: ReactNode
+  explorationToolbar?: ExplorationToolbarRefs
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -163,6 +166,7 @@ export function ViewportOrientation({
         onAddCube={onAddCube}
         mining={miningControls}
         modeDropdown={modeDropdown}
+        explorationToolbar={explorationToolbar}
         onManualControl={onManualControl}
         manualActive={manualActive}
         manualDisabled={manualDisabled}

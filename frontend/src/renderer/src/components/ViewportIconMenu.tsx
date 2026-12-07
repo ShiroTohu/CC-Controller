@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import {
   IconPointer2,
   IconPick,
@@ -18,6 +18,11 @@ import { useKeybinds } from '../hooks/useKeybinds'
 import { MiningChunkActions, MiningEditTools, MiningElementControl } from './MiningViewportControls'
 import type { MiningViewportControls } from './MiningViewportControls'
 
+export type ExplorationToolbarRefs = {
+  elements: Ref<HTMLDivElement>
+  tools: Ref<HTMLDivElement>
+}
+
 /** Camera navigation on the right; reserved editing tools on the left. */
 export function ViewportIconMenu({
   placement = 'gizmo',
@@ -30,6 +35,7 @@ export function ViewportIconMenu({
   onAddCube,
   mining,
   modeDropdown,
+  explorationToolbar,
   onManualControl,
   manualActive = false,
   manualDisabled = false
@@ -44,6 +50,7 @@ export function ViewportIconMenu({
   onAddCube?: () => void
   mining?: MiningViewportControls
   modeDropdown?: ReactNode
+  explorationToolbar?: ExplorationToolbarRefs
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -149,6 +156,9 @@ export function ViewportIconMenu({
         <div className="viewport-mode-row" role="group" aria-label="Viewport mode and selection">
           {modeDropdown}
           {miningControls?.mode === 'mining' && <MiningElementControl {...miningControls} />}
+          {explorationToolbar && (
+            <div className="viewport-exploration-elements" ref={explorationToolbar.elements} />
+          )}
         </div>
       )}
       {tools.map(({ label, icon: Icon }, index) => (
@@ -268,6 +278,9 @@ export function ViewportIconMenu({
       {placement === 'left' &&
         (tool === 'mine' || miningControls?.hasSelection) &&
         !manualActive && <MiningEditTools controls={miningControls} legacyAddCube={onAddCube} />}
+      {placement === 'left' && explorationToolbar && (
+        <div className="viewport-exploration-tools" ref={explorationToolbar.tools} />
+      )}
       {placement === 'left' && onManualControl && (
         <div className="viewport-turtle-tools" role="group" aria-label="Turtle tools">
           <button

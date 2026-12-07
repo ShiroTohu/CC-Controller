@@ -1859,6 +1859,9 @@ button.turtle-file-row {
 .viewport-mining-tools button:disabled {
   opacity: 0.45;
 }
+.viewport-exploration-elements {
+  display: contents;
+}
 .viewport-chunk-actions {
   display: flex;
   flex-direction: column;

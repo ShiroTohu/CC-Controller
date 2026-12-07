@@ -577,6 +577,8 @@ function Map({
   const [tool, setTool] = useState<ViewportTool>('cursor')
   const [workflowMode, setWorkflowMode] = useState<'build' | 'pathfinding' | null>(null)
   const [explorationOpen, setExplorationOpen] = useState(false)
+  const [explorationElements, setExplorationElements] = useState<HTMLDivElement | null>(null)
+  const [explorationTools, setExplorationTools] = useState<HTMLDivElement | null>(null)
   const [buildMaterial, setBuildMaterial] = useState('')
   const [buildErase, setBuildErase] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
@@ -1623,6 +1625,7 @@ function Map({
                 <ExplorationWorkflow
                   key={`exploration:${controlUserId}:${worldId}:${dimension}:${manualTurtle.id}`}
                   computer={manualTurtle}
+                  toolbar={{ elements: explorationElements, tools: explorationTools }}
                   available={
                     world.status === 'live' &&
                     manualTurtle.online &&
@@ -1861,6 +1864,11 @@ function Map({
             <ViewportOrientation
               onNavigate={navigate}
               frameHovered={frameHovered}
+              explorationToolbar={
+                explorationActive && manualTurtle
+                  ? { elements: setExplorationElements, tools: setExplorationTools }
+                  : undefined
+              }
               modeDropdown={
                 <ViewportModeDropdown
                   interactionMode={interactionMode}

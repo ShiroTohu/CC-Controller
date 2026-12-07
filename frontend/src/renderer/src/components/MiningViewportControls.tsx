@@ -1,4 +1,5 @@
 import { useContext } from 'react'
+import type { ReactNode } from 'react'
 import * as ToggleGroup from '@radix-ui/react-toggle-group'
 import {
   IconArchive,
@@ -24,12 +25,9 @@ export type MiningViewportDisplay = 'shape' | 'blocks'
 export type MiningElementMode = 'cube' | 'face'
 export type MiningTool = 'extrude' | 'move' | 'scale'
 
-export type MiningViewportControls = {
+export type ViewportEditControls = {
   mode: MiningViewportMode
-  display: MiningViewportDisplay
-  onDisplayChange: (display: MiningViewportDisplay) => void
   elementMode: MiningElementMode
-  onElementModeChange: (mode: MiningElementMode) => void
   onAddCube?: () => void
   hasSelection: boolean
   onMove?: () => void
@@ -52,14 +50,26 @@ export type MiningViewportControls = {
   depositPicking?: boolean
 }
 
+export type MiningViewportControls = ViewportEditControls & {
+  display: MiningViewportDisplay
+  onDisplayChange: (display: MiningViewportDisplay) => void
+  onElementModeChange: (mode: MiningElementMode) => void
+}
+
 export function MiningElementControl({
   elementMode,
-  onElementModeChange
-}: Pick<MiningViewportControls, 'elementMode' | 'onElementModeChange'>): React.JSX.Element {
+  onElementModeChange,
+  label = 'Mining element selection',
+  disabled
+}: Pick<MiningViewportControls, 'elementMode' | 'onElementModeChange'> & {
+  label?: string
+  disabled?: boolean
+}): React.JSX.Element {
   return (
     <ToggleGroup.Root
       className="viewport-appearance-menu"
-      aria-label="Mining element selection"
+      aria-label={label}
+      disabled={disabled}
       type="single"
       value={elementMode}
       onValueChange={(next) => {
@@ -88,16 +98,20 @@ export function MiningElementControl({
 
 export function MiningEditTools({
   controls,
-  legacyAddCube
+  legacyAddCube,
+  label = 'Mining edit tools',
+  children
 }: {
-  controls?: MiningViewportControls
+  controls?: ViewportEditControls
   legacyAddCube?: () => void
+  label?: string
+  children?: ReactNode
 }): React.JSX.Element | null {
   const editing = controls?.mode === 'mining'
   if (!editing && !controls?.hasSelection && !legacyAddCube) return null
   const addCube = controls ? controls.onAddCube : legacyAddCube
   return (
-    <div className="viewport-mining-tools" role="group" aria-label="Mining edit tools">
+    <div className="viewport-mining-tools" role="group" aria-label={label}>
       {(editing || !controls) && (
         <button
           type="button"
@@ -210,6 +224,7 @@ export function MiningEditTools({
           {controls.status}
         </small>
       )}
+      {children}
     </div>
   )
 }
@@ -221,7 +236,7 @@ export function MiningChunkActions({
   chunkError,
   onAddChunks,
   onClearChunks
-}: MiningViewportControls): React.JSX.Element | null {
+}: ViewportEditControls): React.JSX.Element | null {
   if (mode !== 'mining' || (!chunkActive && !chunkCount)) return null
   return (
     <div className="viewport-chunk-actions" role="group" aria-label="Chunk preview actions">

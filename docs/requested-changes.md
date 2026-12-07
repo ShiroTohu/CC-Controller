@@ -52,11 +52,12 @@ green for the **Build** toolbar.
 
 ## Define an area for autonomous exploration
 
-In **Pathfinding Mode**, use **Chunk Select** or the cube-editing tools from
-Mining Mode to define where the turtle should explore. Exploration cubes support
-the same editing controls, including **Loop Cut** and **Scale**. The turtle
-explores only within the defined area. It can cross outside that area to reach
-it or return home.
+Open **Exploration region** in **Pathfinding Mode** to define where the turtle
+should explore. Put the cube-editing tools, **Chunk Select**, and **Fill Mode**
+in the yellow viewport toolbar. Use the same **Cube Select** and **Face Select**
+buttons as Mining Mode, beside the mode dropdown. Keep exact coordinates and
+Apply, Start, and Pause in the region panel. The turtle explores only within the
+defined area. It can cross outside that area to reach it or return home.
 
 ### Fill Mode
 

@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Html } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
+import { IconArrowBackUp, IconArrowForwardUp, IconCube, IconLasso, IconTrash } from '@tabler/icons-react'
 import { Vector2, Vector3 } from 'three'
 import { api } from '../lib/api'
 import type { ComputerData } from '../lib/worldState'
 import type { MiningDraftScope, MinePoint } from '../lib/mineSelection'
-import { MINE_AXES, MINE_BOUNDS } from '../lib/mineSelection'
+import { MINE_AXES, MINE_BOUNDS, MINE_LIMITS } from '../lib/mineSelection'
 import { newMiningId, useScopedMiningDraft } from '../hooks/useMiningDraft'
 import { MiningViewport } from './MiningViewport'
 import type { MiningViewportDraft } from './MiningViewport'
-import type { MiningElementMode, MiningTool } from './MiningViewportControls'
+import { MiningChunkActions, MiningEditTools, MiningElementControl } from './MiningViewportControls'
+import type { MiningElementMode, MiningTool, ViewportEditControls } from './MiningViewportControls'
 import { MiningChunkSelection } from './MiningChunkSelection'
 import { BlocksOverlay } from './MiningViewportOverlay'
 import { applyChunkBrush } from '../lib/chunkSelection'
@@ -25,12 +28,13 @@ import type { ExplorationRegion } from '../lib/explorationRegion'
  * exploration tool is selected. Ctrl+Tab is reserved for the mode wheel.
  */
 export function ExplorationWorkflow({
-  computer, available, scope, onClose
+  computer, available, scope, onClose, toolbar
 }: {
   computer: ComputerData
   available: boolean
   scope: MiningDraftScope
   onClose: () => void
+  toolbar: { elements: HTMLDivElement | null; tools: HTMLDivElement | null }
 }): React.JSX.Element {
   const draft = useScopedMiningDraft(scope, true, `exploration:${computer.id}`)
   const anchor = useRef<(() => MinePoint) | null>(null)
@@ -53,6 +57,8 @@ export function ExplorationWorkflow({
   const shape = active?.shapes.find(({ id }) => id === draft.editorSelection.shapeId)
   const selectedFace = draft.editorSelection.element?.kind === 'face'
     ? draft.editorSelection.element.index : undefined
+  const editingLocked = busy || gestureOpen
+  const canAddShape = !!active && active.shapes.length < MINE_LIMITS.cubes
   const query = new URLSearchParams({ world_id: String(scope.worldId), dimension: scope.dimension })
   const endpoint = `/exploration/${computer.id}`
   const path = `${endpoint}/region?${query}`
@@ -83,21 +89,46 @@ export function ExplorationWorkflow({
   const paintChunks = useCallback((cells: ChunkCoordinate[], mode: ChunkBrushMode) => {
     setChunks((current) => applyChunkBrush(current, cells, mode))
   }, [])
+  const selectCubeRegion = (): void => {
+    setGap(null)
+    setFillActive(false)
+    setSelectionSource('geometry')
+  }
   const addChunks = (): void => {
-    if (!active) return
-    const result = geometryFromChunks(chunks, scope.dimension, 32 - active.shapes.length)
+    if (!active || editingLocked || !chunks.length) return
+    const result = geometryFromChunks(chunks, scope.dimension, MINE_LIMITS.cubes - active.shapes.length)
     if (!result.ok) { setMessage(result.error); return }
     draft.addShapes(result.geometries.map((geometry) => ({
       id: newMiningId(), geometry, block_types: null
     })))
-    setChunks([]); setChunkActive(false); setGap(null)
-    setSelectionSource('geometry')
+    setChunks([])
+    setChunkActive(false)
+    selectCubeRegion()
     setMessage('Chunks added. Scale tall chunks down to at most 65,536 cells before applying.')
   }
   const addCube = (): void => {
+    if (!canAddShape || editingLocked) return
     draft.addBox(anchor.current?.() ?? computer)
-    setGap(null); setFillActive(false); setChunkActive(false)
-    setSelectionSource('geometry')
+    setChunkActive(false)
+    selectCubeRegion()
+  }
+  const changeElementMode = (next: MiningElementMode): void => {
+    if (editingLocked || next === elementMode) return
+    setChunkActive(false)
+    setFillActive(false)
+    if (next === 'cube') draft.setEditorSelection({ shapeId: shape?.id ?? null })
+    setElementMode(next)
+  }
+  const changeHistory = (direction: 'undo' | 'redo'): void => {
+    if (editingLocked) return
+    selectCubeRegion()
+    if (direction === 'undo') draft.undoGeometry()
+    else draft.redoGeometry()
+  }
+  const deleteShape = (): void => {
+    if (!shape || editingLocked) return
+    draft.deleteShape(shape.id)
+    selectCubeRegion()
   }
   const viewport: MiningViewportDraft = {
     scopeKey: draft.reference?.scopeKey ?? path,
@@ -116,20 +147,15 @@ export function ExplorationWorkflow({
     }),
     onClearSelection: () => draft.setEditorSelection({ shapeId: null }),
     onClearFace: () => draft.setEditorSelection({ shapeId: shape?.id ?? null }),
-    onHideSelection: () => { if (shape) draft.deleteShape(shape.id) },
+    onHideSelection: deleteShape,
     onAddMenu: addCube,
     onShapeMenu: (_point, picked) => draft.setEditorSelection({ shapeId: picked.id }),
-    onHistory: (direction) => {
-      setGap(null)
-      setSelectionSource('geometry')
-      if (direction === 'undo') draft.undoGeometry()
-      else draft.redoGeometry()
-    },
-    brushActive: false,
-    chunkActive: chunkActive || fillActive || busy,
+    onHistory: changeHistory,
+    brushActive: fillActive || busy,
+    chunkActive,
     onAddChunks: addChunks,
     elementMode,
-    onElementModeChange: setElementMode,
+    onElementModeChange: changeElementMode,
     loopCutActive: loopCut,
     onLoopCutChange: setLoopCut,
     cutLimit: loopCutLimit,
@@ -184,15 +210,54 @@ export function ExplorationWorkflow({
     })
   }
   const transform = (tool: MiningTool): void => {
-    setChunkActive(false); setFillActive(false); setLoopCut(false); setGap(null)
-    setSelectionSource('geometry')
+    setChunkActive(false)
+    setLoopCut(false)
+    selectCubeRegion()
     setRequestedTool({ tool })
+  }
+  const faceSelect = elementMode === 'face'
+  const canTransform = !!shape && !editingLocked && !chunkActive && !fillActive &&
+    (!faceSelect || selectedFace !== undefined)
+  const canLoopCut = !!shape && !busy && (!gestureOpen || loopCut) &&
+    MINE_AXES.some((axis) => loopCutLimit(shape.geometry, axis) > 0)
+  const editTools: ViewportEditControls = {
+    mode: 'mining',
+    elementMode,
+    hasSelection: !!shape,
+    onAddCube: canAddShape && !editingLocked ? addCube : undefined,
+    onMove: canTransform ? () => transform('move') : undefined,
+    onScale: canTransform && !faceSelect ? () => transform('scale') : undefined,
+    onExtrude: canTransform && faceSelect ? () => transform('extrude') : undefined,
+    onDuplicate: shape && canAddShape && !editingLocked
+      ? () => {
+          draft.duplicateShape(shape.id)
+          selectCubeRegion()
+        }
+      : undefined,
+    onLoopCut: canLoopCut ? () => {
+      setLoopCut(!loopCut)
+      setChunkActive(false)
+      selectCubeRegion()
+    } : undefined,
+    loopCutActive: loopCut,
+    onChunkSelect: editingLocked ? undefined : () => {
+      setChunkActive(!chunkActive)
+      setLoopCut(false)
+      selectCubeRegion()
+    },
+    chunkActive,
+    chunkCount: chunks.length,
+    onAddChunks: !editingLocked && chunks.length ? addChunks : undefined,
+    onClearChunks: !editingLocked && chunks.length ? () => setChunks([]) : undefined
   }
   return (
     <>
       <MiningViewport enabled selection={{ painted: [], keep: [] }} brush="paint"
         onPick={() => {}} anchor={anchor} draft={viewport} />
-      {chunkActive && <MiningChunkSelection enabled selected={chunks} onPaint={paintChunks} dimension={scope.dimension} />}
+      {(chunkActive || chunks.length > 0) && (
+        <MiningChunkSelection enabled={chunkActive && !editingLocked} selected={chunks}
+          onPaint={paintChunks} dimension={scope.dimension} />
+      )}
       {gap && <BlocksOverlay runs={gap.runs} name="Unknown exploration gap preview" />}
       {!gap && saved && <BlocksOverlay runs={saved.runs} name="Applied exploration region" />}
       <FillGapPicker enabled={fillActive && !busy} onPick={(seed) => {
@@ -202,62 +267,55 @@ export function ExplorationWorkflow({
       }} />
       <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]}
         style={{ pointerEvents: 'none' }}>
-        <section aria-label="Exploration region" style={{
-          pointerEvents: 'auto', position: 'absolute', right: 16, top: 80,
-          width: 350, maxWidth: 'calc(100% - 32px)', boxSizing: 'border-box',
-          maxHeight: 'calc(100% - 96px)', overflow: 'auto', padding: 12,
-          background: 'var(--color-panel-solid, #202020)', border: '2px solid #eabf39',
-          borderRadius: 8, color: 'var(--gray-12, white)'
-        }} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}
+        {toolbar.elements && createPortal(
+          <MiningElementControl
+            elementMode={elementMode}
+            onElementModeChange={changeElementMode}
+            label="Exploration element selection"
+            disabled={editingLocked}
+          />,
+          toolbar.elements
+        )}
+        {toolbar.tools && createPortal(
+          <>
+            <MiningEditTools controls={editTools} label="Exploration edit tools">
+              <button type="button" aria-label="Delete shape" title="Delete shape"
+                disabled={!shape || editingLocked} onClick={deleteShape}>
+                <IconTrash aria-hidden="true" />
+              </button>
+              <button type="button" aria-label="Undo" title="Undo geometry edit (Ctrl+Z)"
+                disabled={!draft.canUndoGeometry || editingLocked} onClick={() => changeHistory('undo')}>
+                <IconArrowBackUp aria-hidden="true" />
+              </button>
+              <button type="button" aria-label="Redo" title="Redo geometry edit (Ctrl+Shift+Z)"
+                disabled={!draft.canRedoGeometry || editingLocked} onClick={() => changeHistory('redo')}>
+                <IconArrowForwardUp aria-hidden="true" />
+              </button>
+              <button type="button" aria-label="Fill Mode" title="Fill Mode — select an enclosed gap"
+                aria-pressed={fillActive} disabled={editingLocked} onClick={() => {
+                  setFillActive(!fillActive)
+                  setChunkActive(false)
+                  setLoopCut(false)
+                  setSelectionSource('fill')
+                }}>
+                <IconLasso aria-hidden="true" />
+              </button>
+              {selectionSource === 'fill' && (
+                <button type="button" aria-label="Use cube region" title="Use cube region"
+                  disabled={editingLocked} onClick={selectCubeRegion}>
+                  <IconCube aria-hidden="true" />
+                </button>
+              )}
+            </MiningEditTools>
+            <MiningChunkActions {...editTools} />
+          </>,
+          toolbar.tools
+        )}
+        <section className="exploration-region-panel" aria-label="Exploration region"
+          onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}>
           <strong>Pathfinding · Exploration region · #{computer.id}</strong>
           <p>Only selected unknown cells are surveyed. Known-air travel to the region and home may go outside it. No digging or blind entry.</p>
-          <div role="toolbar" aria-label="Exploration tools" style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            <button onClick={addCube} disabled={busy || gestureOpen}>Add cube</button>
-            <button disabled={busy || gestureOpen} onClick={() => {
-              setSelectionSource('geometry'); setGap(null); setFillActive(false)
-            }}>Use cube region</button>
-            <button aria-pressed={chunkActive} disabled={busy || gestureOpen} onClick={() => {
-              setChunkActive(!chunkActive); setFillActive(false); setLoopCut(false); setGap(null)
-              setSelectionSource('geometry')
-            }}>Chunk Select</button>
-            <button aria-pressed={fillActive} disabled={busy || gestureOpen} onClick={() => {
-              setFillActive(!fillActive); setChunkActive(false); setLoopCut(false)
-              setSelectionSource('fill')
-            }}>Fill Mode</button>
-            <button onClick={() => setElementMode(elementMode === 'cube' ? 'face' : 'cube')}>
-              {elementMode === 'cube' ? 'Cube Select' : 'Face Select'}
-            </button>
-            <button disabled={!shape || busy || gestureOpen} onClick={() => transform('move')}>Move</button>
-            <button disabled={!shape || elementMode !== 'cube' || busy || gestureOpen}
-              onClick={() => transform('scale')}>Scale</button>
-            <button disabled={selectedFace === undefined || busy || gestureOpen}
-              onClick={() => transform('extrude')}>Extrude</button>
-            <button aria-pressed={loopCut} disabled={!shape || busy || (gestureOpen && !loopCut) ||
-              !MINE_AXES.some((axis) => loopCutLimit(shape.geometry, axis) > 0)} onClick={() => {
-                setLoopCut(!loopCut); setChunkActive(false); setFillActive(false); setGap(null)
-                setSelectionSource('geometry')
-              }}>Loop Cut</button>
-            <button disabled={!shape || busy || gestureOpen} onClick={() => {
-              if (shape) draft.duplicateShape(shape.id)
-              setGap(null)
-              setSelectionSource('geometry')
-            }}>Duplicate</button>
-            <button disabled={!shape || busy || gestureOpen} onClick={() => {
-              if (shape) draft.deleteShape(shape.id)
-              setGap(null)
-              setSelectionSource('geometry')
-            }}>Delete shape</button>
-            <button disabled={!draft.canUndoGeometry || gestureOpen} onClick={() => {
-              draft.undoGeometry(); setGap(null); setSelectionSource('geometry')
-            }}>Undo</button>
-            <button disabled={!draft.canRedoGeometry || gestureOpen} onClick={() => {
-              draft.redoGeometry(); setGap(null); setSelectionSource('geometry')
-            }}>Redo</button>
-          </div>
-          {chunkActive && <p>{chunks.length} chunks · Drag to toggle, Shift-drag to fill.
-            <button disabled={!chunks.length} onClick={addChunks}>Add chunks as shapes</button>
-            <button onClick={() => setChunks([])}>Clear chunks</button></p>}
           {shape?.geometry.kind === 'box' && <fieldset disabled={busy || gestureOpen}>
             <legend>Cube bounds (inclusive)</legend>
             {(['lower', 'upper'] as const).map((corner) => <PointFields key={corner} label={corner}

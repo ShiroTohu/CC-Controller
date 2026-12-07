@@ -187,9 +187,13 @@ try {
     'Existing route confirmation controls remain available')
   await evaluate(`document.querySelector('.viewport-mode-toolbar [aria-pressed]').click()`)
   await wait(`document.querySelector('[aria-label="Exploration region"]') &&
-    !document.querySelector('[aria-label="Turtle route"]')`)
+    !document.querySelector('[aria-label="Turtle route"]') &&
+    document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]') &&
+    document.querySelector('.viewport-icon-menu-left [aria-label="Exploration edit tools"] [aria-label="Add cube"]')`)
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Exploration region"] [aria-label="Add cube"]')`), false)
   await evaluate(`document.querySelector('.viewport-mode-toolbar [aria-pressed]').click()`)
-  await wait(`document.querySelector('[aria-label="Turtle route"]')`)
+  await wait(`document.querySelector('[aria-label="Turtle route"]') &&
+    !document.querySelector('[aria-label="Exploration element selection"]')`)
   await choose('mining')
   assert.equal(await mode(), 'mining', 'Entering mining works directly from Pathfinding')
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(239, 102, 102)')
