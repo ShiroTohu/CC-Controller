@@ -1,6 +1,7 @@
 -- Execute exactly one checked instruction; the server owns all Mine planning.
 local mining = {}
 local observation = require("controller/block_observation")
+local inventory = require("controller/mining_inventory")
 local headings = { north = {0, 0, -1}, east = {1, 0, 0}, south = {0, 0, 1}, west = {-1, 0, 0} }
 local journal_path = "/.controller-mine-action.json"
 local result_path = "/.controller-mine-result.json"
@@ -118,7 +119,7 @@ function mining.new(options)
 
     local function save(marker, outcome, fence)
         local next_record = { version = 2, id = record.id, receipt = marker,
-            result = outcome, fence = fence or record.fence }
+            result = outcome, fence = fence or record.fence, cargo = record.cargo }
         if not pcall(save_journal, next_record) then journal_ok = false; return false end
         record, receipt, result = next_record, marker, outcome
         journal_ok = true
@@ -191,6 +192,18 @@ function mining.new(options)
         local observed, hazard, state = inspect(inspection)
         if command.kind == "inspect" then return observed and "ok" or "blocked", observed, hazard, state end
         if not alive() or not same(pose(), current) then return "stopped", observed, hazard, state end
+        if command.kind == "unload" then
+            if not observed or AIR[observed] or hazard then
+                return "blocked", observed, hazard, state, false, "Deposit container missing or hazardous"
+            end
+            local side = translation == "up" and "top" or translation == "down" and "bottom" or "front"
+            local cargo = record.cargo
+            if cargo and cargo.job_token ~= command.job_token then cargo = nil end
+            local status, done, reason = inventory.unload(bot, cargo, side,
+                function() return alive() and same(pose(), current) end,
+                function() return save(receipt, nil) end)
+            return status, observed, hazard, state, done, reason
+        end
         if command.kind == "move" then
             local fuel = bot.getFuelLevel()
             if not observed or not AIR[observed] or hazard
@@ -204,7 +217,9 @@ function mining.new(options)
             or command.block_type ~= observed then
             return "blocked", observed, hazard, state
         end
+        local before = inventory.snapshot(bot)
         local success = bot[digging](tool)
+        inventory.credit(record.cargo, before, inventory.snapshot(bot))
         local inspected, after, exposed_hazard, exposed_state = pcall(inspect, inspection)
         if not inspected then after, exposed_hazard, exposed_state = nil, nil, nil end
         return success and "ok" or "blocked", after, exposed_hazard, exposed_state
@@ -236,12 +251,13 @@ function mining.new(options)
         return save(marker, nil)
     end
 
-    local function save_result(marker, status, observed, hazard, state, stopped_proof)
+    local function save_result(marker, status, observed, hazard, state, stopped_proof, done, reason)
         return save(marker, {
             job_id = marker.job_id, sequence = marker.sequence, job_token = marker.job_token,
             action_token = marker.action_token, journal_id = marker.journal_id,
             pose = pose(), status = status,
             observed = observed, hazard = hazard or false, observed_state = state,
+            deposit_done = done or false, reason = reason,
             -- "stopped" is only returned before the requested native call.
             unexecuted = status == "stopped" and (stopped_proof or "before_native") or nil,
         })
@@ -253,9 +269,9 @@ function mining.new(options)
         -- Store the start fence before touching any native operation.
         receipt.started = true
         if not save(receipt, nil) then return end
-        local ok, status, observed, hazard, state = true, "stopped"
-        if available then ok, status, observed, hazard, state = pcall(run, command, connection) end
-        save_result(receipt, ok and status or "uncertain", observed, hazard, state)
+        local ok, status, observed, hazard, state, done, reason = true, "stopped"
+        if available then ok, status, observed, hazard, state, done, reason = pcall(run, command, connection) end
+        save_result(receipt, ok and status or "uncertain", observed, hazard, state, nil, done, reason)
     end
 
     local function on_state(state)
@@ -282,6 +298,10 @@ function mining.new(options)
             equipment.reserve_mining(next_reservation.side)
             if not pcall(write, reservation_path, next_reservation) then journal_ok = false; return end
             reservation = next_reservation
+        end
+        if not record.cargo or record.cargo.job_token ~= state.job_token then
+            record.cargo = { job_token = state.job_token, baseline = inventory.snapshot(bot) or {}, mined = {} }
+            if not save(receipt, result or record.result) then return end
         end
         local fence = state.quiesce
         if type(fence) == "table" and fence.job_token == state.job_token and positive(fence.sequence)
@@ -347,6 +367,7 @@ function mining.new(options)
             free_slots = free, bound_job = reservation and reservation.job_id,
             stop_job = stopped_run and reservation and reservation.job_id, stop_run = stopped_run,
             journal_ok = journal_ok, journal_protocol = 2, journal_id = record.id,
+            deposit_protocol = 1,
             receipt = receipt and { job_id = receipt.job_id, sequence = receipt.sequence,
                 job_token = receipt.job_token, action_token = receipt.action_token,
                 journal_id = receipt.journal_id },

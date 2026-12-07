@@ -32,9 +32,14 @@ export interface MiningJob {
   total: number
   mined: number
   skipped: number
+  deposit_point?: MinePoint | null
 }
 
-type JobRegion = { loading: true } | { runs: MiningRun[] } | { error: string }
+type JobRegion = ({ loading: true } | { runs: MiningRun[] } | { error: string }) & {
+  version: string
+}
+
+const regionVersion = (job: MiningJob): string => `${job.status}:${job.mined}:${job.skipped}`
 
 export interface MiningRecoveryAction {
   job_token: string
@@ -58,6 +63,7 @@ export type MiningDraftForReview = {
 export type MiningConfirmation = {
   computer_id: number
   expected_home: MinePoint
+  deposit_point?: MinePoint
 } & (
   | { kind: 'mine'; selection: MineSelection; confirmed_access?: AccessCorridor }
   | { kind: 'quarry'; plan: QuarryPlan }
@@ -175,6 +181,7 @@ export function useMiningJobs(
   ) => Promise<BatchMineSaved[] | undefined>
   control: (jobs: readonly MiningJob[], action: MiningAction) => Promise<void>
   abandon: (job: MiningJob, recovery: MiningRecoveryAction) => Promise<void>
+  setDeposit: (job: MiningJob, point?: MinePoint) => Promise<void>
 } {
   const contextKey = `${controllerOrigin()}:${accountId}:${scope}`
   const [jobs, setJobs] = useState<MiningJob[] | null>(null)
@@ -241,22 +248,25 @@ export function useMiningJobs(
     const slots = maxRegionRequests - loading
     if (slots <= 0) return
     const requested = jobs
-      .filter(
-        ({ id, status }) =>
-          !regions.has(id) &&
-          !hiddenRegions.has(id) &&
-          !(canRemoveMiningJob(status) && removedJobs.has(id))
-      )
+      .filter((job) => {
+        const region = regions.get(job.id)
+        return (
+          region?.version !== regionVersion(job) &&
+          !(region && 'loading' in region) &&
+          !hiddenRegions.has(job.id) &&
+          !(canRemoveMiningJob(job.status) && removedJobs.has(job.id))
+        )
+      })
       .slice(0, slots)
     if (!requested.length) return
 
     // Loading starts in batches so opening a world with history doesn't flood the API.
     setRegions((previous) => {
       const next = new Map(previous)
-      for (const { id } of requested) next.set(id, { loading: true })
+      for (const job of requested) next.set(job.id, { loading: true, version: regionVersion(job) })
       return next
     })
-    const load = async (id: number): Promise<void> => {
+    const load = async (id: number, version: string): Promise<void> => {
       let region: JobRegion
       try {
         const { runs } = await api<{ runs: MiningRun[] }>(
@@ -266,18 +276,18 @@ export function useMiningJobs(
           { csrfToken: origin.csrf }
         )
         if (!Array.isArray(runs)) throw new Error('The server did not return a job region.')
-        region = { runs }
+        region = { runs, version }
       } catch (error) {
-        region = { error: messageOf(error) }
+        region = { error: messageOf(error), version }
       }
       if (context.current !== origin || origin.csrf !== getCsrfToken()) return
       setRegions((previous) => {
         const next = new Map(previous)
-        next.set(id, region)
+        if (previous.get(id)?.version === version) next.set(id, region)
         return next
       })
     }
-    for (const { id } of requested) void load(id)
+    for (const job of requested) void load(job.id, regionVersion(job))
   }, [contextKey, hiddenRegions, jobs, regions, removedJobs, scope, showOverlays])
 
   const previewQuarryEntry = useCallback(
@@ -582,6 +592,27 @@ export function useMiningJobs(
       endMutation(ticket)
     }
   }
+  const setDeposit = async (job: MiningJob, point?: MinePoint): Promise<void> => {
+    const ticket = beginMutation()
+    if (!ticket) return
+    const csrfToken = getCsrfToken()
+    const current = (): boolean => mutation.current === ticket && csrfToken === getCsrfToken()
+    try {
+      if (!csrfToken) throw new Error('The authenticated browser session is unavailable.')
+      const updated = await api<MiningJob>(
+        `/mining/jobs/${job.id}/deposit?${scope}`,
+        'POST',
+        { deposit_point: point ?? null },
+        { csrfToken }
+      )
+      if (updated?.id !== job.id) throw new Error('The server did not return this job.')
+      if (current()) putJob(updated)
+    } catch (error) {
+      if (current()) setActionError(`Could not update deposit: ${messageOf(error)}`)
+    } finally {
+      endMutation(ticket)
+    }
+  }
   return {
     jobs,
     candidates,
@@ -598,6 +629,7 @@ export function useMiningJobs(
     start,
     startBatch,
     control,
-    abandon
+    abandon,
+    setDeposit
   }
 }

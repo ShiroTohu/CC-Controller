@@ -21,10 +21,11 @@ native executor, with the existing ownership, gear/loader locks, fuel,
 inventory, one-job-per-turtle, scope, and reservation rules.
 
 Progress is a normal Mine job: total is the bounded single-Y area, mined includes
-host rock, and skipped includes verified air and excluded blocks. It returns
-through verified air when finished, low on fuel, or nearly full. Service at home,
-then Resume. Inaccessible remaining cells or survey/fuel limits pause for review;
-they are not silently declared surveyed. Pause, Cancel, reconnect/restart
+host rock, and skipped includes verified air and excluded blocks. It uses the
+selected turtle's deposit point when configured, and returns through verified
+air for fuel or for manual service without a deposit point. Inaccessible
+remaining cells or survey/fuel limits pause for review; they are not silently
+declared surveyed. Pause, Cancel, reconnect/restart
 recovery, and ambiguous-action resolution are the existing Mine controls.
 
 ## Integration seams

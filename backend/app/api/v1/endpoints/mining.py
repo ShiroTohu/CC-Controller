@@ -7,7 +7,7 @@ from app.core.database import get_engine
 from app.core.rate_limits import rate_limits
 from app.models.computers import Computer
 from app.models.mining import MineJob
-from app.schemas.mining import CreateMine, MineControl, ResolveMineAction
+from app.schemas.mining import CreateMine, MineControl, ResolveMineAction, SetMineDeposit
 from app.schemas.mining_access import CreateMineWithAccess, MiningAccessPreview
 from app.schemas.mining_prospecting import CreateProspecting
 from app.schemas.mining_quarry import MAX_QUARRY_CELLS, CreateQuarry
@@ -23,6 +23,7 @@ from app.services.mine_runtime import (
     preview_quarry_entry,
     require_mine_job,
     summarize,
+    set_mine_deposit,
     target_region,
     unfinished_mine,
 )
@@ -181,6 +182,17 @@ async def control(job_id: int, data: MineControl, scope: RequestScope):
 def recovery(job_id: int, scope: RequestScope):
     with Session(get_engine()) as session:
         return mine_recovery(session, scope, job_id)
+
+
+@router.post("/jobs/{job_id}/deposit")
+async def deposit(job_id: int, data: SetMineDeposit, scope: RequestScope):
+    rate_limits.consume(("mine-deposit", scope.user.id), 20, burst=4)
+    with Session(get_engine()) as session:
+        job = require_mine_job(session, scope, job_id)
+        if job.status not in ("paused", "servicing"):
+            raise HTTPException(409, "Pause Mine before editing the deposit")
+        tick = await _probe_assignment(session, scope, job.computer_id)
+        return set_mine_deposit(session, scope, job_id, data.deposit_point, tick)
 
 
 @router.post("/jobs/{job_id}/reconcile")

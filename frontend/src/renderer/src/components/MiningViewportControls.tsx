@@ -53,6 +53,8 @@ export type MiningViewportControls = {
   onEyedropper?: () => void
   eyedropperActive?: boolean
   status?: string
+  onSetDepositPoint?: () => void
+  depositPicking?: boolean
 }
 
 export function MiningModeControl({
@@ -202,6 +204,18 @@ export function MiningEditTools({
       )}
       {controls && editing && (
         <>
+          {controls.onSetDepositPoint && (
+            <button
+              type="button"
+              aria-label="Set deposit point"
+              title="Set deposit point"
+              style={{ background: '#1767c2', color: 'white' }}
+              aria-pressed={!!controls.depositPicking}
+              onClick={controls.onSetDepositPoint}
+            >
+              Set deposit point
+            </button>
+          )}
           <button
             type="button"
             aria-label="Extrude face"

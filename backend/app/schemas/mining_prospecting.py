@@ -60,6 +60,7 @@ class ProspectingPolicy(ProspectingSettings):
 class CreateProspecting(ProspectingSettings):
     computer_id: int = Field(strict=True, gt=0)
     expected_home: ProspectingPoint
+    deposit_point: ProspectingPoint | None = None
 
     @model_validator(mode="after")
     def validate_policy(self):

@@ -38,7 +38,8 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { IconCopy, IconCubePlus, IconPlus, IconTrash } from '@tabler/icons-react'
 import { MiningDraftPanel } from './MiningDraftPanel'
 import type { MiningBoxEditor } from './MiningDraftPanel'
-import { MiningBatchAssignment } from './MiningBatchAssignment'
+import { MiningBlockMenu, MiningBlockPicker, MiningDepositFields } from './TurtleMiningWorkflow'
+import { useTurtleMiningWorkflow } from '../hooks/useTurtleMiningWorkflow'
 import { MiningJobsPanel } from './MiningJobsPanel'
 import { MiningSearchPanel } from './MiningSearchPanel'
 import { MiningProspectingPanel } from './MiningProspectingPanel'
@@ -777,7 +778,7 @@ function Map({
   })
   const manualMode = manual.phase !== 'off'
   const miningTool = !manualMode && !workflowMode && tool === 'mine'
-  const miningActive = miningTool && workspaceView === 'viewport'
+  const miningActive = miningTool && !!manualTurtle && workspaceView === 'viewport'
   const draftViewportActive =
     !manualMode && !workflowMode && workspaceView === 'viewport' && tool !== 'route'
   const draft = useScopedMiningDraft(
@@ -804,26 +805,16 @@ function Map({
     controlUserId,
     scope
   )
-  const batchDrafts = useMemo(
-    () =>
-      miningSelection && miningSelection.length > 1
-        ? draft.drafts.filter(
-            ({ id, name }) =>
-              miningSelection.includes(`mining-draft:${id}`) &&
-              matchesExplorerName(name, explorerSearch)
-          )
-        : [],
-    [draft.drafts, explorerSearch, miningSelection]
-  )
-  const batchAssignmentOpen = miningActive && !area && !draft.previewOpen && batchDrafts.length > 1
   const canProspect = miningActive && inMiningMode && !!manualTurtle && !draft.previewOpen && !area
   const mining = useMiningJobs(
     worldId > 0 ? scope : '',
-    !miningPanelDismissed &&
-      ((miningActive && visibleDraft) || canProspect || batchAssignmentOpen),
+    !miningPanelDismissed && ((miningActive && visibleDraft) || canProspect),
     controlUserId,
     { showOverlays: draftViewportActive, removedJobs: hiddenMiningJobs }
   )
+  const turtleMining = useTurtleMiningWorkflow(viewportScope, manualTurtle, mining, (id) => {
+    setMiningSelection([`mining-job:${id}`])
+  })
   const draftRowsEditable = draftViewportActive && !draft.previewOpen && !area
   const draftRows = useMemo<Extract<MiningExplorerRow, { kind: 'draft' }>[]>(
     () =>
@@ -954,7 +945,8 @@ function Map({
       : undefined)
   const selectedElement = draft.editorSelection.element
   const selectedFace = selectedElement?.kind === 'face' ? selectedElement.index : undefined
-  const canEnterMining = !manualMode && workspaceView === 'viewport' && worldId > 0 && !area
+  const canEnterMining =
+    !manualMode && !!manualTurtle && workspaceView === 'viewport' && worldId > 0 && !area
   const canEditGeometry = miningActive && !area && inMiningMode && !!activeDraft
   const canTransformGeometry = draftViewportActive && !area && showActiveDraft && !!activeShape
   const faceTools = inMiningMode && elementMode === 'face'
@@ -1134,7 +1126,8 @@ function Map({
     setBlockSelection({ scope: blockScope, block, request: performance.now() })
   }
   const startMiningDraft = (): void => {
-    if (draft.previewOpen || gesturePreview.current || previewOpening.current) return
+    if (!manualTurtle || draft.previewOpen || gesturePreview.current || previewOpening.current)
+      return
     setArea(null)
     setElementMode('face')
     draft.createDraft()
@@ -1537,6 +1530,16 @@ function Map({
               }}
             >
               <WorldGrid />
+              <MiningBlockPicker
+                enabled={
+                  !!manualTurtle &&
+                  !manualMode &&
+                  !flying &&
+                  draftViewportActive &&
+                  !draft.previewOpen
+                }
+                workflow={turtleMining}
+              />
               <GpsHosts
                 computers={visibleComputers}
                 selectedIds={selection.ids}
@@ -1727,6 +1730,15 @@ function Map({
               <ViewportStatisticsSampler onChange={setStatistics} />
               {showFps && <ViewportFpsSampler label={fpsLabel} />}
             </ViewportCanvas>
+            <MiningBlockMenu
+              workflow={turtleMining}
+              disabled={mining.pending || world.status !== 'live'}
+            />
+            {turtleMining.message && (
+              <p role="status" className="manual-control-status">
+                {turtleMining.message}
+              </p>
+            )}
             {viewportMenu && (
               <DropdownMenu.Root
                 open
@@ -1824,11 +1836,16 @@ function Map({
                   )
               }}
               mining={
-                draftViewportActive
+                draftViewportActive && !!manualTurtle
                   ? {
                       mode: draft.mode,
                       canEnterMining,
                       onModeChange: changeMode,
+                      onSetDepositPoint: () => {
+                        turtleMining.setPicking(!turtleMining.picking)
+                        setMiningPanelDismissed(false)
+                      },
+                      depositPicking: turtleMining.picking,
                       display,
                       onDisplayChange: setDisplay,
                       elementMode,
@@ -2062,6 +2079,8 @@ function Map({
                     scope={scope}
                     live={world.status === 'live'}
                     enabled={canProspect}
+                    depositPoint={turtleMining.point}
+                    depositError={turtleMining.error}
                   />
                 )}
                 {area && visibleDraft ? (
@@ -2156,37 +2175,14 @@ function Map({
                     />
                   )
                 )}
-                {batchAssignmentOpen ? (
-                  <MiningBatchAssignment
-                    key={viewportScope}
-                    drafts={batchDrafts}
-                    service={mining}
-                    blocks={world.blocks}
-                    turtles={turtles}
-                    live={world.status === 'live'}
-                    selectedId={selectedId}
-                    world={worldName}
-                    dimension={dimension}
-                    scope={scope}
-                    onSaved={(saved) => {
-                      draft.retireDrafts(saved.map(({ draft }) => draft))
-                      const jobsByDraft = new globalThis.Map(
-                        saved.map(({ draft, job }) => [
-                          `mining-draft:${draft.id}`,
-                          `mining-job:${job.id}`
-                        ])
-                      )
-                      setMiningSelection(
-                        (keys) => keys?.map((key) => jobsByDraft.get(key) ?? key) ?? keys
-                      )
-                    }}
-                  />
-                ) : (
-                  selectedDraftCount > 1 && (
-                    <p role="status">
-                      Select multiple visible mining areas to assign turtles together.
-                    </p>
-                  )
+                {manualTurtle && (
+                  <MiningDepositFields workflow={turtleMining} home={manualTurtle} />
+                )}
+                {selectedDraftCount > 1 && (
+                  <p role="status">
+                    Select one mining area for the selected turtle. Existing jobs are never replaced
+                    or appended.
+                  </p>
                 )}
                 {!visibleDraft && selectedDraftCount === 0 && miningActive && (
                   <button type="button" onClick={startMiningDraft}>
@@ -2202,6 +2198,8 @@ function Map({
                   turtles={turtles}
                   live={world.status === 'live'}
                   selectedId={selectedId}
+                  depositPoint={turtleMining.point}
+                  depositError={turtleMining.error}
                   world={worldName}
                   dimension={dimension}
                   scope={scope}

@@ -84,6 +84,7 @@ from app.services.mining_quarry import (
     trim_quarry_survey,
 )
 from app.services.observations import store_observations
+from app.services.mining_deposit import deposit_step
 from app.services.telemetry_service import serialize
 from app.services.terrain import AIR
 
@@ -113,6 +114,9 @@ class MineRuntime(BaseModel):
     access_air_checks: int | None = Field(
         default=None, ge=0, le=ACCESS_LIVE_SURVEY_LIMIT
     )
+    # Defaults preserve persisted jobs written before deposits existed.
+    deposit_point: MinePoint | None = None
+    deposit_done: bool = False
 
 
 def lock_mining(session: Session, org_id: int):
@@ -307,13 +311,20 @@ def summarize(job: MineJob) -> dict:
         "total": job.target_total,
         "mined": job.mined,
         "skipped": job.skipped,
+        "deposit_point": loads(job.runtime_json).get("deposit_point"),
     }
 
 
 def target_region(job: MineJob) -> dict:
     plan = _plan(job.kind, job.plan_json)
     if isinstance(plan, MinePlan):
-        cells = sorted((y, z, x, x) for x, y, z in plan.target_cells)
+        if job.status == MineJobStatus.CANCELLED:
+            return {"runs": []}
+        resolved = {
+            cell.cell()
+            for cell in MineProgress.model_validate_json(job.progress_json).resolved
+        }
+        cells = sorted((y, z, x, x) for x, y, z in plan.target_cells - resolved)
         intervals = merge_intervals((cells,))
     elif plan.runs is not None:
         return {"runs": plan.runs}
@@ -336,11 +347,21 @@ def target_region(job: MineJob) -> dict:
 
 def _checked_assignment(session, scope, data, tick):
     device = require_mining_device(session, scope, data.computer_id)
+    if unfinished_mine(session, device.id):
+        raise HTTPException(409, "Turtle already has an unfinished Mine")
     blocker = live_blocker(tick)
     if blocker:
         raise HTTPException(409, blocker)
     if tick.free_slots < 2 or (type(tick.fuel) is int and tick.fuel < 3):
         raise HTTPException(409, "Unload and refuel the turtle before confirming Mine")
+    if data.deposit_point is not None and tick.deposit_protocol != 1:
+        raise HTTPException(
+            409, "Update the turtle controller to enable mining deposits"
+        )
+    if data.deposit_point is not None and data.deposit_point == data.expected_home:
+        raise HTTPException(
+            422, "Deposit point must identify a container, not the turtle home"
+        )
     if tick.pose.cell() != data.expected_home.cell() or (
         (device.x, device.y, device.z, device.direction)
         != (*tick.pose.cell(), tick.pose.direction)
@@ -349,8 +370,6 @@ def _checked_assignment(session, scope, data, tick):
     exploration = session.get(ExplorationJob, device.id)
     if exploration and exploration.status == "running":
         raise HTTPException(409, "Pause exploration before confirming Mine")
-    if unfinished_mine(session, device.id):
-        raise HTTPException(409, "Turtle already has an unfinished Mine")
     return device
 
 
@@ -476,6 +495,13 @@ def create_mine(
                 )
             job.access_json = approval.model_dump_json()
     corridor = _reserved_corridor(job)
+    if data.deposit_point is not None and (
+        _corridor_intersects(frozenset({data.deposit_point.cell()}), requested)
+        or data.deposit_point.cell() in corridor
+    ):
+        raise HTTPException(
+            422, "Deposit container overlaps the mining selection or access"
+        )
     existing_jobs = session.exec(
         _open_jobs().filter_by(
             org_id=job.org_id, world_id=job.world_id, dimension=job.dimension
@@ -506,7 +532,13 @@ def create_mine(
             )
     side, item = _loader(tick)
     job.runtime_json = MineRuntime(
-        pose=tick.pose, loader_side=side, loader_item=item
+        pose=tick.pose,
+        loader_side=side,
+        loader_item=item,
+        deposit_point=(
+            MinePoint.model_validate(data.deposit_point.model_dump())
+            if data.deposit_point is not None else None
+        ),
     ).model_dump_json()
     job.reason = "Confirmed; press Resume to start"
     session.add(job)
@@ -535,6 +567,42 @@ def require_mine_job(session: Session, scope: Scope, job_id: int) -> MineJob:
     if job.owner_id != device.owner_id:
         raise HTTPException(409, "Mine turtle ownership changed")
     return job
+
+
+def set_mine_deposit(session, scope, job_id, point, tick):
+    lock_mining(session, scope.user.org_id)
+    scope = _refresh_scope(session, scope)
+    job = require_mine_job(session, scope, job_id)
+    latest = _latest_action(session, job)
+    if job.status not in (MineJobStatus.PAUSED, MineJobStatus.SERVICING) or (
+        latest is not None and latest.status in OPEN_ACTION
+    ):
+        raise HTTPException(
+            409, "Pause Mine and settle its outstanding action before editing the deposit"
+        )
+    blocker = live_blocker(tick)
+    if blocker:
+        raise HTTPException(409, blocker)
+    if point is not None:
+        if tick.deposit_protocol != 1:
+            raise HTTPException(
+                409, "Update the turtle controller to enable mining deposits"
+            )
+        plan = _plan(job.kind, job.plan_json)
+        if (
+            point.cell() == _home(job)
+            or _corridor_intersects(frozenset({point.cell()}), plan)
+            or point.cell() in _reserved_corridor(job)
+        ):
+            raise HTTPException(
+                422, "Deposit container overlaps the home, mining selection or access"
+            )
+    state = MineRuntime.model_validate_json(job.runtime_json)
+    state.deposit_point, state.deposit_done = point, False
+    job.runtime_json = state.model_dump_json()
+    job.reason = "Deposit updated; confirm Resume"
+    session.commit()
+    return summarize(job)
 
 
 def control_mine(session, scope, job_id, action, tick):
@@ -581,7 +649,15 @@ def control_mine(session, scope, job_id, action, tick):
             tick.pose.cell(), state, occupied
         ):
             raise HTTPException(409, "No surveyed return route home from this pose")
-        if tick.free_slots < 2 and tick.pose.cell() == home:
+        if state.deposit_point is not None and tick.deposit_protocol != 1:
+            raise HTTPException(
+                409, "Update the turtle controller to enable mining deposits"
+            )
+        if (
+            tick.free_slots < 2
+            and tick.pose.cell() == home
+            and state.deposit_point is None
+        ):
             raise HTTPException(409, "Unload inventory before resuming")
         if type(tick.fuel) is int and tick.fuel < 3 and tick.pose.cell() == home:
             raise HTTPException(409, "Refuel before resuming")
@@ -589,8 +665,14 @@ def control_mine(session, scope, job_id, action, tick):
         # Recheck a real return route before resuming remote digs from a
         # previously paused position. This passage never digs or uses a shortcut
         # through blocks that have not already been observed as air.
-        state.returning = "resume" if tick.pose.cell() != home else None
-        state.recheck_return = state.returning == "resume"
+        state.returning = (
+            state.returning
+            if state.deposit_point and state.returning in ("service", "complete")
+            else "resume"
+            if tick.pose.cell() != home
+            else None
+        )
+        state.recheck_return = tick.pose.cell() != home
         state.run_id = uuid4().hex
         if job.kind == "quarry":
             progress = QuarryProgress.model_validate_json(job.progress_json)
@@ -845,6 +927,16 @@ def _settle(session, device, job, journal, state, plan, progress, result):
             ):
                 state.charged_access.remove(named_target.cell())
             _pause(job, "Turtle stopped before executing the action")
+        elif instruction.kind == "unload":
+            if result.status != "ok":
+                _pause(
+                    job,
+                    result.reason
+                    or "Deposit container unavailable, full, or unverifiable",
+                )
+            else:
+                state.deposit_done = result.deposit_done
+                job.reason = "Depositing mined resources"
         elif instruction.return_check:
             if result.status != "ok" or result.observed not in AIR or result.hazard:
                 _pause(
@@ -862,6 +954,7 @@ def _settle(session, device, job, journal, state, plan, progress, result):
         elif isinstance(plan, QuarryPlan) and instruction.kind in ("inspect", "dig"):
             _settle_quarry_target(job, plan, progress, instruction, result)
         elif instruction.kind == "dig" and result.status == "ok":
+            state.deposit_done = False
             progress.resolved.append(
                 MineCellProgress(
                     **named_target.model_dump(),
@@ -930,6 +1023,9 @@ def _settle(session, device, job, journal, state, plan, progress, result):
 
 
 def _next_instruction(session, job, state, plan, progress, tick, last):
+    if state.deposit_point is not None and tick.deposit_protocol != 1:
+        _pause(job, "Update the turtle controller to enable mining deposits")
+        return None
     current = state.pose.cell()
     home = _home(job)
     quarry = isinstance(plan, QuarryPlan)
@@ -981,7 +1077,30 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
     access_dig = False
     access_survey = False
     return_check = False
-    if state.returning:
+    depositing = (
+        state.returning in ("complete", "service")
+        and state.deposit_point is not None
+        and not state.deposit_done
+    )
+    if depositing:
+        step = deposit_step(
+            current,
+            state.deposit_point.cell(),
+            state.observations,
+            occupied,
+            outward,
+            routes(home, state.observations, occupied),
+            fuel,
+        )
+        if step is None:
+            _pause(
+                job,
+                "Deposit container inaccessible within inspected-air survey/fuel bounds; no digging",
+            )
+            return None
+        kind, target = step.kind, step.target
+        job.reason = "Approaching deposit container through inspected air"
+    elif state.returning:
         if current == home:
             state.recheck_return = False
             if state.returning == "complete":
@@ -989,13 +1108,24 @@ def _next_instruction(session, job, state, plan, progress, tick, last):
                     MineJobStatus.COMPLETED,
                     f"{job.kind.capitalize()} complete at home",
                 )
-            elif state.returning == "resume" and tick.free_slots >= 2 and fuel >= 3:
+            elif (
+                (
+                    state.returning == "resume"
+                    or state.deposit_point
+                    and state.deposit_done
+                )
+                and tick.free_slots >= 2
+                and fuel >= 3
+            ):
                 state.returning = None
+                state.deposit_done = False
                 job.reason = "Return route verified at home; resuming Mine"
             else:
                 job.status, job.reason = (
                     MineJobStatus.SERVICING,
-                    "Unload and refuel at home, then Resume",
+                    "Deposit finished; retained supplies/fuel still need space or refuelling at home, then Resume"
+                    if state.deposit_point
+                    else "Unload and refuel at home, then Resume",
                 )
             return None
         target = first

@@ -15,6 +15,7 @@ export interface ProspectingConfirmation {
   kind: 'prospecting'
   computer_id: number
   expected_home: MinePoint
+  deposit_point?: MinePoint
   y: number
   radius: number
   ore_types: string[]

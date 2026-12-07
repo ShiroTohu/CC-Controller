@@ -252,12 +252,19 @@ class CreateMine(BaseModel):
     computer_id: int = Field(strict=True, gt=0)
     expected_home: MinePoint
     selection: MineSelection
+    deposit_point: MinePoint | None = None
 
 
 class MineControl(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["pause", "resume", "cancel"]
+
+
+class SetMineDeposit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    deposit_point: MinePoint | None
 
 
 ProtocolJob = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
@@ -300,6 +307,8 @@ class MineResult(MineReceipt):
     hazard: bool = Field(default=False, strict=True)
     unexecuted: Literal["before_native", "fenced_before_start"] | None = None
     rechecked: bool = Field(default=False, strict=True)
+    deposit_done: bool = Field(default=False, strict=True)
+    reason: str | None = Field(default=None, max_length=256)
 
 
 class MineTick(BaseModel):
@@ -333,10 +342,11 @@ class MineTick(BaseModel):
     quiescent_for: str | None = Field(
         default=None, pattern=r"^[0-9a-f]{32}:[0-9]{1,10}$"
     )
+    deposit_protocol: Literal[1] | None = None
 
 
 class MineInstruction(MineReceipt):
-    kind: Literal["turn_left", "turn_right", "inspect", "move", "dig"]
+    kind: Literal["turn_left", "turn_right", "inspect", "move", "dig", "unload"]
     expected: MinePose
     target: MinePoint | None = None
     block_type: BlockType | None = None

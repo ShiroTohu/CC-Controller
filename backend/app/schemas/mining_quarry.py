@@ -230,6 +230,7 @@ class CreateQuarry(BaseModel):
 
     computer_id: int = Field(strict=True, gt=0)
     expected_home: MinePoint
+    deposit_point: MinePoint | None = None
     plan: QuarryPlan
 
 

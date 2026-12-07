@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import type { useMiningJobs } from '../hooks/useMiningJobs'
 import { deviceName } from '../lib/devicePresentation'
 import { formatMinePoint } from '../lib/mineSelection'
+import type { MinePoint } from '../lib/mineSelection'
 import {
   DEFAULT_PROSPECTING_RADIUS,
   MAX_PROSPECTING_RADIUS,
@@ -15,13 +16,17 @@ export function MiningProspectingPanel({
   service,
   scope,
   live,
-  enabled
+  enabled,
+  depositPoint,
+  depositError
 }: {
   turtle: ComputerData
   service: ReturnType<typeof useMiningJobs>
   scope: string
   live: boolean
   enabled: boolean
+  depositPoint?: MinePoint
+  depositError?: string
 }): React.JSX.Element {
   const [y, setY] = useState(turtle.y)
   const [radius, setRadius] = useState(DEFAULT_PROSPECTING_RADIUS)
@@ -44,13 +49,15 @@ export function MiningProspectingPanel({
     live,
     y,
     radius,
-    oreTypes
+    oreTypes,
+    depositPoint,
+    depositError
   ])
   const candidate = service.candidates?.find((row) => row.computer_id === turtle.id)
   const existing = service.jobs?.find(
     (job) => job.computer_id === turtle.id && !['cancelled', 'completed'].includes(job.status)
   )
-  const error = prospectingError(y, radius, oreTypes, turtle)
+  const error = depositError || prospectingError(y, radius, oreTypes, turtle)
   const ready =
     enabled &&
     live &&
@@ -145,8 +152,10 @@ export function MiningProspectingPanel({
       )}
       {!enabled && <p>Finish the open mining preview before starting prospecting.</p>}
       <p>
-        Returns home through verified air when full or low on fuel; unload/refuel and Resume.
-        Protected blocks and unreachable areas can pause the job for review.
+        {depositPoint
+          ? `Unloads at ${formatMinePoint(depositPoint)} and returns home when it needs fuel.`
+          : 'Returns home through verified air when full or low on fuel; unload/refuel and Resume.'}
+        {' '}Protected blocks and unreachable areas can pause the job for review.
       </p>
       <button
         type="button"
@@ -160,6 +169,7 @@ export function MiningProspectingPanel({
                 kind: 'prospecting',
                 computer_id: turtle.id,
                 expected_home: { x: turtle.x, y: turtle.y, z: turtle.z },
+                deposit_point: depositPoint,
                 y,
                 radius,
                 ore_types: [...oreTypes]

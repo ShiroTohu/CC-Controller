@@ -66,6 +66,8 @@ export function MiningJobsPanel({
   turtles,
   live,
   selectedId,
+  depositPoint,
+  depositError,
   world,
   dimension,
   scope,
@@ -79,13 +81,14 @@ export function MiningJobsPanel({
   turtles: ComputerData[]
   live: boolean
   selectedId: number | null
+  depositPoint?: MinePoint
+  depositError?: string
   world: string
   dimension: string
   scope: string
   isDraftCurrent?: () => boolean
   onConfirmed?: (result: MiningConfirmed) => void
 }): React.JSX.Element {
-  const [chosenId, setChosenId] = useState<number | null | undefined>(undefined)
   const [reviewSnapshot, setReview] = useState<{
     request: MiningConfirmation
     scope: string
@@ -111,6 +114,7 @@ export function MiningJobsPanel({
       (types) => types.length > MINE_LIMITS.points || types.some((type) => !validBlockId(type))
     )
   const draftError =
+    depositError ||
     draft?.geometryError ||
     (quarry
       ? areaVolumeError(quarry) ||
@@ -132,8 +136,7 @@ export function MiningJobsPanel({
     control,
     abandon
   } = service
-  const preferred = candidates?.find((row) => row.computer_id === selectedId && row.ready)
-  const assignedId = chosenId === undefined ? preferred?.computer_id : chosenId
+  const assignedId = selectedId
   const candidate = candidates?.find((row) => row.computer_id === assignedId)
   const turtle = turtles.find((row) => row.id === assignedId)
   const home = turtle ? { x: turtle.x, y: turtle.y, z: turtle.z } : null
@@ -146,6 +149,7 @@ export function MiningJobsPanel({
       reviewSnapshot.scope !== scope ||
       reviewSnapshot.request.kind !== draft?.kind ||
       reviewSnapshot.request.computer_id !== assignedId ||
+      JSON.stringify(reviewSnapshot.request.deposit_point) !== JSON.stringify(depositPoint) ||
       reviewSnapshot.draft?.id !== draft?.draft?.id ||
       reviewSnapshot.draft?.revision !== draft?.draft?.revision ||
       (reviewSnapshot.request.kind === 'mine'
@@ -197,39 +201,14 @@ export function MiningJobsPanel({
       {draft && (
         <>
           <header>
-            <strong>Assign a turtle</strong>
+            <strong>Selected turtle</strong>
           </header>
           {candidateError && (
             <p role="alert">Could not check turtle eligibility: {candidateError}</p>
           )}
           {!candidates && !candidateError && <p>Checking turtle eligibility…</p>}
           {candidates?.length === 0 && <p>No mining candidates in this world and dimension.</p>}
-          {!!candidates?.length && (
-            <label>
-              Named turtle
-              <select
-                value={assignedId ?? ''}
-                disabled={pending}
-                onChange={(event) => {
-                  const value = event.currentTarget.value
-                  setChosenId(value ? Number(value) : null)
-                  setReview(null)
-                }}
-              >
-                <option value="">Choose a turtle</option>
-                {candidates.map((row) => (
-                  <option key={row.computer_id} value={row.computer_id}>
-                    {turtleName(
-                      turtles.find((item) => item.id === row.computer_id),
-                      row.computer_id
-                    )}
-                    {' · '}
-                    {row.ready ? 'Ready' : 'Blocked'}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          <p>{assignedId ? turtleName(turtle, assignedId) : 'Select a turtle to mine.'}</p>
           {candidate && (
             <>
               <p>
@@ -250,7 +229,11 @@ export function MiningJobsPanel({
             disabled={!available || !!draftError || previewOpen || pending}
             onClick={() => {
               if (available && candidate && home && (isDraftCurrent?.() ?? true)) {
-                const assigned = { computer_id: candidate.computer_id, expected_home: home }
+                const assigned = {
+                  computer_id: candidate.computer_id,
+                  expected_home: home,
+                  ...(depositPoint ? { deposit_point: { ...depositPoint } } : {})
+                }
                 setReview({
                   request:
                     draft.kind === 'quarry'
@@ -290,6 +273,12 @@ export function MiningJobsPanel({
               </p>
               <p>Fluids, turtles, other devices, containers and protected blocks may not be dug.</p>
               <p>The server rechecks live blocks and gear before work.</p>
+              {review.deposit_point && (
+                <p>
+                  Deposit container: {formatMinePoint(review.deposit_point)}. Unload mined resources
+                  on completion and when inventory space is needed.
+                </p>
+              )}
               <p>
                 Minecraft cannot make inspection and digging atomic. A change between inspection and
                 the native dig can cause a different block type to be dug. Avoid concurrent world
@@ -384,6 +373,18 @@ export function MiningJobsPanel({
               Home {formatMinePoint(job.home)} · {job.mined} mined · {job.skipped} skipped ·{' '}
               {Math.max(0, job.total - job.mined - job.skipped)} unresolved of {job.total}
             </p>
+            <p>
+              Deposit: {job.deposit_point ? formatMinePoint(job.deposit_point) : 'Not configured'}
+            </p>
+            {job.computer_id === selectedId && (state === 'paused' || state === 'servicing') && (
+              <button
+                type="button"
+                disabled={pending || !!depositError}
+                onClick={() => void service.setDeposit(job, depositPoint)}
+              >
+                Apply deposit coordinates above to this paused job
+              </button>
+            )}
             {device && live && device.online && <p>Current position: {formatMinePoint(device)}</p>}
             <details>
               <summary>Fuel, inventory and gear</summary>
