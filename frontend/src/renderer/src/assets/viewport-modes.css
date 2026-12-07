@@ -38,96 +38,73 @@
   inset: 0;
   z-index: 30;
   container-type: size;
-  background: #0b0e16a6;
 }
 .viewport-mode-radial {
-  --mode-wheel-size: min(344px, calc(100cqw - 20px), calc(100cqh - 20px));
-  --mode-wheel-inset: calc(var(--mode-wheel-size) / 2 + 10px);
+  --mode-wheel-width: min(292px, calc(100cqw - 16px));
+  --mode-wheel-height: min(124px, calc(100cqh - 16px));
+  --mode-wheel-inset-x: calc(var(--mode-wheel-width) / 2 + 8px);
+  --mode-wheel-inset-y: calc(var(--mode-wheel-height) / 2 + 8px);
+  --mode-wheel-blue: #62adff;
   position: absolute;
-  left: clamp(var(--mode-wheel-inset), var(--mode-wheel-x), calc(100% - var(--mode-wheel-inset)));
-  top: clamp(var(--mode-wheel-inset), var(--mode-wheel-y), calc(100% - var(--mode-wheel-inset)));
+  left: clamp(var(--mode-wheel-inset-x), var(--mode-wheel-x), calc(100% - var(--mode-wheel-inset-x)));
+  top: clamp(var(--mode-wheel-inset-y), var(--mode-wheel-y), calc(100% - var(--mode-wheel-inset-y)));
   translate: -50% -50%;
-  width: var(--mode-wheel-size);
-  aspect-ratio: 1;
-  container-type: inline-size;
-  filter: drop-shadow(0 8px 18px #0008);
+  width: var(--mode-wheel-width);
+  height: var(--mode-wheel-height);
+  pointer-events: none;
   animation: viewport-mode-wheel-in 130ms ease-out;
 }
+.viewport-mode-radial[data-viewport-mode-menu]:focus { outline: none; }
 @keyframes viewport-mode-wheel-in {
-  from { opacity: 0; transform: scale(0.96); }
-  to { opacity: 1; transform: scale(1); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
-.viewport-mode-center {
+.viewport-mode-donut {
   position: absolute;
-  inset: 31.8%;
+  top: 50%;
+  left: 50%;
+  width: min(56px, 20cqw, 42cqh);
+  height: auto;
+  translate: -50% -50%;
+  fill: none;
+  filter: drop-shadow(0 2px 4px #0005);
+}
+.viewport-mode-donut-border { stroke: var(--overlay-border); stroke-width: 12; }
+.viewport-mode-donut-track { stroke: var(--overlay-bg); stroke-width: 10; }
+.viewport-mode-donut-arc { stroke: var(--mode-wheel-blue); stroke-width: 9; stroke-linecap: round; }
+.viewport-mode-choice {
+  position: absolute;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 3px;
+  gap: 6px;
   box-sizing: border-box;
-  padding: 6px;
-  text-align: center;
+  max-width: 37%;
+  height: 24px;
+  padding: 3px 6px;
+  border: 1px solid var(--overlay-border);
+  border-radius: 6px;
+  background: var(--overlay-bg);
   color: var(--fg);
-  background: var(--panel-bg);
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  pointer-events: none;
-}
-.viewport-mode-center strong { font-size: clamp(9px, 4cqi, 13px); }
-.viewport-mode-center small { color: var(--muted); font-size: clamp(8px, 3.4cqi, 11px); }
-.viewport-mode-sector {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  outline: none;
-  border: 0;
-  background: transparent;
-  color: var(--fg);
-  pointer-events: none;
-}
-.viewport-mode-sector > svg { display: block; width: 100%; height: 100%; }
-.viewport-mode-sector path {
-  fill: color-mix(in srgb, var(--interaction-color) 10%, var(--panel-bg));
-  stroke: color-mix(in srgb, var(--interaction-color) 65%, var(--border-strong));
-  stroke-width: 1.25;
-  stroke-linejoin: round;
-  pointer-events: visiblePainted;
+  font: 13px/1 system-ui, sans-serif;
+  pointer-events: auto;
   cursor: pointer;
-  transition: fill 100ms ease-out;
 }
-.viewport-mode-sector[aria-checked='true'] path {
-  fill: color-mix(in srgb, var(--interaction-color) 28%, var(--panel-bg));
-  stroke: var(--interaction-color);
-  stroke-width: 2;
-}
-.viewport-mode-sector:is(:hover, :focus-visible) path {
-  fill: color-mix(in srgb, var(--interaction-color) 37%, var(--panel-bg));
-}
-.viewport-mode-sector:focus-visible path {
-  stroke: var(--fg);
-  stroke-width: 2.5;
-}
-.viewport-mode-sector-label {
-  position: absolute;
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  transform: translate(-50%, -50%);
-  font: 650 clamp(9px, 4cqi, 13px)/1.1 system-ui, sans-serif;
+.viewport-mode-choice > svg { flex: none; }
+.viewport-mode-choice > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.viewport-mode-sector-label > svg {
-  width: clamp(15px, 7cqi, 24px);
-  height: clamp(15px, 7cqi, 24px);
+.viewport-mode-choice[data-pointed] {
+  border-color: var(--mode-wheel-blue);
+  background: color-mix(in srgb, var(--mode-wheel-blue) 17%, var(--overlay-bg));
 }
-[data-interaction-mode='object'] > .viewport-mode-sector-label { left: 50%; top: 17%; }
-[data-interaction-mode='mining'] > .viewport-mode-sector-label { left: 83%; top: 50%; }
-[data-interaction-mode='build'] > .viewport-mode-sector-label { left: 50%; top: 83%; }
-[data-interaction-mode='pathfinding'] > .viewport-mode-sector-label { left: 17%; top: 50%; }
+.viewport-mode-choice:focus-visible { outline: 1px solid var(--mode-wheel-blue); outline-offset: -2px; }
+.viewport-mode-choice[data-interaction-mode='object'] { top: 0; left: 50%; translate: -50% 0; }
+.viewport-mode-choice[data-interaction-mode='mining'] { left: 63%; top: 50%; translate: 0 -50%; }
+.viewport-mode-choice[data-interaction-mode='build'] { bottom: 0; left: 50%; translate: -50% 0; }
+.viewport-mode-choice[data-interaction-mode='pathfinding'] { right: 63%; top: 50%; translate: 0 -50%; }
 
 /* Tint the existing tools too; do not replace their controls or confirmations. */
 .viewport-scene[data-interaction-mode='mining'] .viewport-icon-menu-left {
@@ -143,5 +120,4 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .viewport-mode-radial { animation: none; }
-  .viewport-mode-sector path { transition: none; }
 }

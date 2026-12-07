@@ -31,9 +31,6 @@ const wheelKeys: Record<string, InteractionMode | undefined> = {
   Home: 'object',
   End: 'pathfinding'
 }
-// The north segment of a 320 × 320 ring, rotated for the other three modes.
-const wheelSegment = 'M55 47.4 A154 154 0 0 1 265 47.4 L202.3 114.65 A62 62 0 0 0 117.7 114.65 Z'
-
 type ViewportModeProps = {
   interactionMode: InteractionMode
   onModeChange: (mode: InteractionMode) => boolean
@@ -41,6 +38,17 @@ type ViewportModeProps = {
 }
 
 type Point = { x: number; y: number }
+type WheelAim = { mode: InteractionMode; angle: number }
+
+function aimAt(wheel: HTMLDivElement, x: number, y: number): WheelAim | null {
+  const bounds = wheel.getBoundingClientRect()
+  const dx = x - (bounds.left + bounds.width / 2)
+  const dy = y - (bounds.top + bounds.height / 2)
+  if (Math.hypot(dx, dy) < 8) return null
+  const angle = Math.atan2(dy, dx) * (180 / Math.PI)
+  const sector = Math.round((angle + 90) / 90)
+  return { mode: VIEWPORT_MODES[(sector + VIEWPORT_MODES.length) % VIEWPORT_MODES.length], angle }
+}
 
 export function ViewportModeDropdown({
   interactionMode,
@@ -110,6 +118,7 @@ export function ViewportModeMenu({
   children?: ReactNode
 }): React.JSX.Element {
   const [position, setPosition] = useState<Point | null>(null)
+  const [aim, setAim] = useState<WheelAim | null>(null)
   const open = position !== null
   const pointer = useRef<Point | null>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -118,6 +127,10 @@ export function ViewportModeMenu({
     setPosition(null)
     restore.current?.focus({ preventScroll: true })
   }, [])
+  const selectMode = (mode: InteractionMode): void => {
+    onModeChange(mode)
+    close()
+  }
   useEffect(() => {
     const scene = viewport.current
     if (!scene) return
@@ -180,6 +193,7 @@ export function ViewportModeMenu({
         point.x < bounds.right &&
         point.y >= bounds.top &&
         point.y < bounds.bottom
+      setAim(null)
       setPosition(
         inside
           ? { x: point.x - bounds.left, y: point.y - bounds.top }
@@ -190,7 +204,7 @@ export function ViewportModeMenu({
     return () => window.removeEventListener('keydown', keydown, true)
   }, [enabled, viewport, open, close])
   useEffect(() => {
-    if (open) menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus()
+    if (open) menu.current?.focus({ preventScroll: true })
   }, [open])
   return (
     <>
@@ -218,7 +232,21 @@ export function ViewportModeMenu({
           className="viewport-mode-backdrop"
           onPointerDown={(event) => {
             event.stopPropagation()
-            if (event.target === event.currentTarget) close()
+            if (event.target === event.currentTarget) event.preventDefault()
+          }}
+          onPointerMove={(event) => {
+            if (!menu.current) return
+            const next = aimAt(menu.current, event.clientX, event.clientY)
+            const choice =
+              event.target instanceof Element
+                ? event.target.closest<HTMLElement>('.viewport-mode-choice')
+                : null
+            const mode = VIEWPORT_MODES.find((mode) => mode === choice?.dataset.interactionMode)
+            setAim(next && mode ? { ...next, mode } : next)
+          }}
+          onClick={(event) => {
+            event.stopPropagation()
+            if (aim) selectMode(aim.mode)
           }}
           onContextMenu={(event) => event.preventDefault()}
         >
@@ -227,6 +255,7 @@ export function ViewportModeMenu({
             ref={menu}
             role="menu"
             aria-label="Viewport modes"
+            tabIndex={-1}
             data-viewport-mode-menu
             style={
               {
@@ -247,40 +276,47 @@ export function ViewportModeMenu({
               const next = wheelKeys[event.key]
               if (next) {
                 event.preventDefault()
+                setAim({ mode: next, angle: VIEWPORT_MODES.indexOf(next) * 90 - 90 })
                 event.currentTarget
                   .querySelector<HTMLButtonElement>(`[data-interaction-mode="${next}"]`)
                   ?.focus()
               }
             }}
           >
-            <div className="viewport-mode-center" aria-hidden="true">
-              <strong>Viewport mode</strong>
-              <small>Esc to close</small>
-            </div>
-            {VIEWPORT_MODES.map((mode, index) => {
+            <svg className="viewport-mode-donut" viewBox="0 0 56 56" aria-hidden="true">
+              <circle className="viewport-mode-donut-border" cx="28" cy="28" r="22" />
+              <circle className="viewport-mode-donut-track" cx="28" cy="28" r="22" />
+              {aim && (
+                <circle
+                  className="viewport-mode-donut-arc"
+                  cx="28"
+                  cy="28"
+                  r="22"
+                  pathLength="360"
+                  strokeDasharray="52 308"
+                  transform={`rotate(${aim.angle - 26} 28 28)`}
+                />
+              )}
+            </svg>
+            {VIEWPORT_MODES.map((mode) => {
               const Icon = modeIcons[mode]
               return (
                 <button
-                  className="viewport-mode-sector"
+                  className="viewport-mode-choice"
                   key={mode}
                   type="button"
                   role="menuitemradio"
                   aria-checked={interactionMode === mode}
                   data-interaction-mode={mode}
+                  data-pointed={aim?.mode === mode || undefined}
                   tabIndex={interactionMode === mode ? 0 : -1}
-                  onClick={() => {
-                    // On rejection restore the canvas so existing validation hints remain usable.
-                    onModeChange(mode)
-                    close()
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    selectMode(mode)
                   }}
                 >
-                  <svg viewBox="0 0 320 320" aria-hidden="true">
-                    <path d={wheelSegment} transform={`rotate(${index * 90} 160 160)`} />
-                  </svg>
-                  <span className="viewport-mode-sector-label">
-                    <Icon className="viewport-mode-icon" aria-hidden="true" />
-                    {MODE_LABELS[mode]}
-                  </span>
+                  <Icon className="viewport-mode-icon" size={16} stroke={1.5} aria-hidden="true" />
+                  <span>{MODE_LABELS[mode]}</span>
                 </button>
               )
             })}

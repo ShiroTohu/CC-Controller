@@ -47,14 +47,17 @@ async function reload() {
 const mode = () => evaluate(`document.querySelector('.viewport-scene').dataset.interactionMode`)
 const radialMenu = `document.querySelector('[data-viewport-mode-menu]')`
 const dropdown = `document.querySelector('[aria-label="Viewport mode choices"]')`
+async function clickAt(point) {
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+}
 async function clickAtCenter(selector) {
   const point = await evaluate(`(() => {
     const {left, top, width, height} = ${selector}.getBoundingClientRect();
     return {x:left+width/2,y:top+height/2};
   })()`)
-  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
-  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+  await clickAt(point)
 }
 async function openMenu() {
   await evaluate(`document.querySelector('.viewport-scene').focus()`)
@@ -70,7 +73,7 @@ async function closeMenu() {
 }
 async function choose(next) {
   await openMenu()
-  await clickAtCenter(`${radialMenu}.querySelector('[data-interaction-mode="${next}"] .viewport-mode-sector-label')`)
+  await clickAtCenter(`${radialMenu}.querySelector('button[data-interaction-mode="${next}"]')`)
   await wait(`!${radialMenu}`)
   await frame()
 }
@@ -98,7 +101,32 @@ try {
   let wheel = await wheelBounds()
   assert.ok(Math.abs(wheel.left + wheel.width / 2 - pointer.x) < 1)
   assert.ok(Math.abs(wheel.top + wheel.height / 2 - pointer.y) < 1)
-  await closeMenu()
+  assert.equal(await evaluate(`${radialMenu}.querySelector('.viewport-mode-donut').getBoundingClientRect().width`), 56)
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.viewport-mode-backdrop')).backgroundColor`), 'rgba(0, 0, 0, 0)')
+  assert.equal(await evaluate(`getComputedStyle(${radialMenu}).outlineStyle`), 'none', 'The focused wheel has no rectangular outline')
+  assert.equal(await evaluate(`(() => {
+    const label = ${radialMenu}.querySelector('button[data-interaction-mode="object"]');
+    const icon = label.querySelector('svg').getBoundingClientRect();
+    const text = label.querySelector('span').getBoundingClientRect();
+    return icon.right < text.left && getComputedStyle(label).backgroundColor ===
+      getComputedStyle(document.querySelector('.viewport-clock')).backgroundColor;
+  })()`), true, 'The mode label uses the clock styling with its icon on the left')
+  const arc = `${radialMenu}.querySelector('.viewport-mode-donut-arc')`
+  await clickAt(pointer)
+  assert.equal(await evaluate(`!!${radialMenu} && !${arc}`), true, 'The donut center does not pick a mode')
+  assert.equal(await evaluate(`document.activeElement === ${radialMenu}`), true, 'A center click keeps the menu focused')
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pointer.x + 32, y: pointer.y })
+  await wait(`${radialMenu}.querySelector('[data-pointed][data-interaction-mode="mining"]')`)
+  const east = await evaluate(`${arc}.getAttribute('transform')`)
+  const towardBuild = { x: pointer.x + 16, y: pointer.y + 33 }
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...towardBuild })
+  await wait(`${radialMenu}.querySelector('[data-pointed][data-interaction-mode="build"]')`)
+  assert.notEqual(await evaluate(`${arc}.getAttribute('transform')`), east)
+  assert.equal(await mode(), 'object', 'Pointing at a different mode does not switch')
+  await clickAt(towardBuild)
+  await wait(`!${radialMenu}`)
+  assert.equal(await mode(), 'build', 'Clicking along the blue arc commits its mode')
+  await choose('object')
 
   await command('Input.dispatchMouseEvent', {
     type: 'mouseMoved', x: viewportBounds.right - 14, y: viewportBounds.bottom - 14
@@ -292,7 +320,7 @@ try {
   ])
   assert.equal(await evaluate(`modeFixture.mine.computer_id`), 8)
   assert.deepEqual(errors, [])
-  console.log('PASS: pointer-positioned Ctrl+Tab wheel and mode dropdown, bounded exploration entry, Build holograms and Explorer job, immediate Mine, and visibility persistence')
+  console.log('PASS: pointer-positioned Ctrl+Tab donut and click selection, mode dropdown, bounded exploration, Build, immediate Mine, and visibility persistence')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)
