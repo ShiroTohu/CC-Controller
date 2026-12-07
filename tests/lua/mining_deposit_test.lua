@@ -24,7 +24,6 @@ local bot = {
     getItemCount = function(slot) return slots[slot] and slots[slot].count or 0 end,
     getSelectedSlot = function() return selected end,
     select = function(slot) selected = slot end,
-    refuel = function(count) assert(count == 0); return slots[selected].name == "minecraft:coal" end,
     drop = function(count)
         drops = drops + 1
         local item = slots[selected]
@@ -54,9 +53,12 @@ assert(status == "ok" and not done and slots[1].count == 10 and selected == 7)
 full = true
 local reason
 status, done, reason = unload()
-assert(status == "blocked" and reason:find("full") and cargo.mined["minecraft:raw_iron:"] == 4)
-assert(slots[6].count == 4 and selected == 7)
-full, capacity = false, 2
+assert(status == "blocked" and reason:find("full") and cargo.mined["minecraft:coal:"] == 3)
+assert(slots[2].count == 11 and selected == 7)
+full = false
+status, done = unload()
+assert(status == "ok" and not done and slots[2].count == 8, "Only newly mined coal is unloaded")
+capacity = 2
 status, done, reason = unload()
 assert(status == "blocked" and slots[6].count == 2 and cargo.mined["minecraft:raw_iron:"] == 2)
 capacity = nil
@@ -64,8 +66,8 @@ status, done = unload()
 assert(status == "ok" and not done and not slots[6])
 status, done = unload()
 assert(status == "ok" and done)
-assert(slots[2].count == 11 and slots[3].count == 1 and slots[4].count == 1 and slots[5].count == 2,
-    "Fuel, gear and pre-existing/NBT-distinct resources cannot be dropped")
+assert(slots[2].count == 8 and slots[3].count == 1 and slots[4].count == 1 and slots[5].count == 2,
+    "Original fuel, gear and NBT-distinct resources cannot be dropped")
 
 -- Manual additions do not acquire an entitlement.
 slots[8] = { name = "minecraft:diamond", count = 20 }

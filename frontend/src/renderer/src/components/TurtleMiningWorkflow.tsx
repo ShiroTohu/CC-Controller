@@ -123,8 +123,8 @@ export function MiningDepositFields({
       {error && <p role="alert">{error}</p>}
       <small>
         Coordinates may be unmapped. Unload on completion and for inventory space. Used for new
-        jobs; apply explicitly below to change a paused job. Original supplies, gear and fuel are
-        retained. Inaccessible or full containers pause the job.
+        jobs; apply explicitly below to change a paused job. Original supplies, including fuel and
+        gear, stay on board. Inaccessible or full containers pause the job.
       </small>
     </fieldset>
   )
