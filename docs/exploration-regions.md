@@ -14,8 +14,8 @@
   preserves existing Mining storage keys unchanged. Exploration passes
   `exploration:{computer_id}` in addition to controller/account/world/dimension
   scope, so it cannot edit an existing Mining draft.
-- **Ctrl+Shift+R** or the **Loop Cut** toolbar button starts a cut. **Ctrl+R**
-  opens the radial mode menu.
+- **Ctrl+Shift+R** or the **Loop Cut** toolbar button starts a cut. **Ctrl+Tab**
+  or the wheel button opens the radial mode menu.
 
 ## Exact policy
 

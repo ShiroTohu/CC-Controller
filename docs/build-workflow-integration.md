@@ -1,6 +1,7 @@
 # Build Mode
 
-Select an enrolled turtle, focus the viewport, and choose **Ctrl+R → Build**.
+Select an enrolled turtle and choose **Build** from the viewport’s mode dropdown
+or radial menu.
 Pick a material from that turtle's inventory. Click a terrain or hologram face
 to add a planned block next to it. Shift-click a hologram to erase it, or use
 the exact **X, Y, Z** fields in the green Build panel.

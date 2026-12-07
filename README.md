@@ -57,9 +57,10 @@ the Compose configuration with
 Install or update the controller on the enrolled turtle. Equip a vanilla diamond
 pickaxe and a configured chunk loader on opposite sides, then lock the loader
 side in the turtle's equipment controls. Park the turtle at the intended home.
-Select a turtle, focus the viewport, and use **Ctrl+R → Mining**. In Mining
-Mode you can add cubes, paint mapped blocks, or use **Chunk Select** to paint
-whole chunks. **Ctrl+Shift+R** starts Loop Cut.
+Select a turtle and choose **Mining** from the viewport’s mode dropdown. You can
+also use the wheel button beside it or press **Ctrl+Tab** where the app receives
+that shortcut. In Mining Mode you can add cubes, paint mapped blocks, or use
+**Chunk Select** to paint whole chunks. **Ctrl+Shift+R** starts Loop Cut.
 Press **Enter** to add painted chunks as editable shapes. Click any visible
 editable area to work on it; selecting a submitted job in the Explorer opens
 its status and controls.
@@ -76,8 +77,8 @@ deposit point, the turtle returns home for manual unloading and refuelling;
 choose **Resume** after servicing. For new ore discovery, see
 [autonomous ore prospecting](docs/autonomous-prospecting.md).
 
-**Ctrl+R → Pathfinding** includes [bounded exploration and Fill Mode](docs/exploration-regions.md).
-**Ctrl+R → Build** lets you plan [holograms from inventory and confirm a build](docs/build-workflow-integration.md).
+**Pathfinding** includes [bounded exploration and Fill Mode](docs/exploration-regions.md).
+**Build** lets you plan [holograms from inventory and confirm a build](docs/build-workflow-integration.md).
 
 Mine, Search, Quarry, and access corridors are implemented; real in-game
 verification is still pending. Shulker packing and temporary tool swaps are

@@ -45,17 +45,29 @@ async function reload() {
   await wait(`document.querySelector('[data-device-id="7"]') && document.querySelector('[data-mining-job-id="42"]')`)
 }
 const mode = () => evaluate(`document.querySelector('.viewport-scene').dataset.interactionMode`)
+const radialMenu = `document.querySelector('[data-viewport-mode-menu]')`
+const dropdown = `document.querySelector('[aria-label="Viewport mode choices"]')`
+async function clickAtCenter(selector) {
+  const point = await evaluate(`(() => {
+    const {left, top, width, height} = ${selector}.getBoundingClientRect();
+    return {x:left+width/2,y:top+height/2};
+  })()`)
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+}
 async function openMenu() {
   await evaluate(`document.querySelector('.viewport-scene').focus()`)
   assert.equal(await evaluate(`(() => {
-    const event=new KeyboardEvent('keydown',{code:'KeyR',key:'r',ctrlKey:true,bubbles:true,cancelable:true});
+    const event=new KeyboardEvent('keydown',{code:'Tab',key:'Tab',ctrlKey:true,bubbles:true,cancelable:true});
     document.activeElement.dispatchEvent(event);return event.defaultPrevented;
-  })()`), true, 'Only the viewport Ctrl+R prevents reload')
-  await wait(`document.querySelector('[data-viewport-mode-menu]')`)
+  })()`), true, 'Only the focused viewport handles Ctrl+Tab')
+  await wait(radialMenu)
 }
 async function choose(next) {
   await openMenu()
-  await evaluate(`document.querySelector('[role="menuitemradio"][data-interaction-mode="${next}"]').click()`)
+  await clickAtCenter(`${radialMenu}.querySelector('[data-interaction-mode="${next}"] .viewport-mode-sector-label')`)
+  await wait(`!${radialMenu}`)
   await frame()
 }
 const eye = selector => `[...document.querySelectorAll('${selector} button')].find(b=>b.classList.contains('device-visibility-toggle'))`
@@ -68,15 +80,21 @@ try {
   await evaluate(`localStorage.clear()`)
   await reload()
   assert.equal(await mode(), 'object')
-  // Exercise the actual browser chord as well as cancelable synthetic events.
+  // Exercise Ctrl+Tab when Chromium delivers the key event to the page.
   await evaluate(`document.querySelector('.viewport-scene').focus()`)
-  await command('Input.dispatchKeyEvent', { type: 'keyDown', code: 'KeyR', key: 'r', modifiers: 2, windowsVirtualKeyCode: 82 })
-  await command('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyR', key: 'r', modifiers: 2 })
-  await wait(`document.querySelector('[data-viewport-mode-menu]')`)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', code: 'Tab', key: 'Tab', modifiers: 2, windowsVirtualKeyCode: 9 })
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', code: 'Tab', key: 'Tab', modifiers: 2 })
+  await wait(radialMenu)
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
   await frame()
-  await choose('build')
+  const dropdownButton = `document.querySelector('button[aria-label^="Viewport mode: "]')`
+  await clickAtCenter(dropdownButton)
+  await wait(dropdown)
+  assert.equal(await evaluate(`${dropdown}.querySelector('[aria-checked="true"]').textContent`), 'Object')
+  await clickAtCenter(`${dropdown}.querySelector('[data-interaction-mode="build"]')`)
+  await wait(`!${dropdown}`)
   assert.equal(await mode(), 'build')
+  assert.match(await evaluate(`${dropdownButton}.textContent`), /Build Mode/)
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.viewport-mode-toolbar')).color`), 'rgb(101, 203, 130)')
   await choose('mining')
   assert.equal(await mode(), 'build', 'Entering Mining requires selecting a turtle')
@@ -114,11 +132,11 @@ try {
   await frame()
   await choose('object')
   assert.equal(await mode(), 'object')
-  // Outside the viewport and in a viewport text field, Ctrl+R retains browser behavior.
+  // Outside the viewport and in text fields, the app leaves Ctrl+Tab alone.
   for (const target of [`document.querySelector('input[aria-label="Search devices"]')`, `document.body`]) {
     assert.equal(await evaluate(`(() => {
       const target=${target}; const e=new KeyboardEvent('keydown',{
-        code:'KeyR',key:'r',ctrlKey:true,bubbles:true,cancelable:true});
+        code:'Tab',key:'Tab',ctrlKey:true,bubbles:true,cancelable:true});
       target.dispatchEvent(e);return e.defaultPrevented;
     })()`), false)
   }
@@ -129,6 +147,16 @@ try {
   await frame()
   assert.equal(await evaluate(`!!document.querySelector('[data-viewport-mode-menu]')`), false)
   assert.equal(await evaluate(`document.activeElement.className`), 'viewport-scene')
+  const wheelButton = `document.querySelector('[aria-label="Open radial mode menu"]')`
+  await clickAtCenter(wheelButton)
+  await wait(radialMenu)
+  assert.equal(await evaluate(`(() => {
+    const r = document.querySelector('.turtle-label').getBoundingClientRect();
+    return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+      ?.closest('.viewport-mode-backdrop');
+  })()`), true, 'The wheel overlays interactive world labels')
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
+  await wait(`!${radialMenu} && document.activeElement === ${wheelButton}`)
   // Batch hide/show of a folder, then an individual explicit Show.
   await evaluate(`${eye('[data-explorer-folder-id="10"]')}.click()`)
   await frame()
@@ -229,7 +257,7 @@ try {
   ])
   assert.equal(await evaluate(`modeFixture.mine.computer_id`), 8)
   assert.deepEqual(errors, [])
-  console.log('PASS: radial modes, bounded exploration entry, Build holograms and Explorer job, immediate Mine, and visibility persistence')
+  console.log('PASS: Ctrl+Tab wheel and mode dropdown, bounded exploration entry, Build holograms and Explorer job, immediate Mine, and visibility persistence')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

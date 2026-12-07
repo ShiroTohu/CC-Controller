@@ -22,7 +22,7 @@ import type { ExplorationRegion } from '../lib/explorationRegion'
 
 /** Canvas child, isolated per account/world/dimension/turtle by its Map key.
  * Integration seam: mount while interactionMode === 'pathfinding' and the
- * exploration tool is selected. Ctrl+R is deliberately not claimed here.
+ * exploration tool is selected. Ctrl+Tab is reserved for the mode wheel.
  */
 export function ExplorationWorkflow({
   computer, available, scope, onClose

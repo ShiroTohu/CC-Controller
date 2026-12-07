@@ -100,8 +100,8 @@ try {
   await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
   await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
   await wait(`!document.querySelector('canvas').hasAttribute('data-mining-gesture')`)
-  assert.equal(await evaluate(`document.querySelector('canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'r',ctrlKey:true,bubbles:true,cancelable:true}))`), true,
-    'Exploration leaves Ctrl+R available for the radial mode owner')
+  assert.equal(await evaluate(`document.querySelector('canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',code:'Tab',ctrlKey:true,bubbles:true,cancelable:true}))`), true,
+    'Exploration leaves Ctrl+Tab available for the radial mode owner')
   await click('Apply region')
   await wait(`window.appliedRegion && document.body.innerText.includes('Region applied.')`)
   assert.ok(await evaluate(`window.appliedRegion.runs.length > 0`))
@@ -131,7 +131,7 @@ try {
   await click('Toggle exploration')
   await wait(`document.querySelector('[aria-label="Exploration region"]') && document.querySelector('[aria-label="lower X"]')`)
   assert.deepEqual(errors, [])
-  console.log('Exploration browser fixture passed: cube/editor controls, Scale and Loop Cut gestures/cancel, Ctrl+R seam, chunk tool, exact Fill preview/apply, open-gap rejection, pause/start, removing bounds, draft restoration and StrictMode.')
+  console.log('Exploration browser fixture passed: cube/editor controls, Scale and Loop Cut gestures/cancel, Ctrl+Tab seam, chunk tool, exact Fill preview/apply, open-gap rejection, pause/start, removing bounds, draft restoration and StrictMode.')
 } finally {
   socket?.close()
   browser?.kill('SIGTERM')

@@ -1,8 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import {
+  IconChartDonut,
+  IconCheck,
+  IconChevronDown,
+  IconCube,
+  IconPick,
+  IconPointer2,
+  IconRouteSquare2
+} from '@tabler/icons-react'
+import { DropdownSurface } from './DropdownSurface'
 import { MODE_LABELS, VIEWPORT_MODES, viewportModeShortcut } from '../lib/viewportMode'
 import type { InteractionMode } from '../lib/viewportMode'
 import '../assets/viewport-modes.css'
+
+const modeIcons = {
+  object: IconPointer2,
+  mining: IconPick,
+  build: IconCube,
+  pathfinding: IconRouteSquare2
+}
+const wheelKeys: Record<string, InteractionMode | undefined> = {
+  ArrowUp: 'object',
+  ArrowRight: 'mining',
+  ArrowDown: 'build',
+  ArrowLeft: 'pathfinding',
+  Home: 'object',
+  End: 'pathfinding'
+}
+// The north segment of a 320 × 320 ring, rotated for the other three modes.
+const wheelSegment = 'M55 47.4 A154 154 0 0 1 265 47.4 L202.3 114.65 A62 62 0 0 0 117.7 114.65 Z'
 
 export function ViewportModeMenu({
   viewport,
@@ -66,6 +94,7 @@ export function ViewportModeMenu({
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus()
   }, [open])
+  const ActiveIcon = modeIcons[interactionMode]
   return (
     <>
       <div
@@ -74,24 +103,72 @@ export function ViewportModeMenu({
         role="toolbar"
         aria-label={`${MODE_LABELS[interactionMode]} mode tools`}
       >
-        <button
-          type="button"
-          onClick={show}
-          disabled={!enabled}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-keyshortcuts="Control+r"
-        >
-          {MODE_LABELS[interactionMode]} Mode <small>Ctrl+R</small>
-        </button>
+        <div className="viewport-mode-switch">
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                disabled={!enabled}
+                aria-label={`Viewport mode: ${MODE_LABELS[interactionMode]}`}
+              >
+                <ActiveIcon className="viewport-mode-icon" size={16} aria-hidden="true" />
+                {MODE_LABELS[interactionMode]} Mode
+                <IconChevronDown size={13} aria-hidden="true" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownSurface
+                className="explorer-view-menu"
+                align="start"
+                collisionPadding={8}
+                aria-label="Viewport mode choices"
+              >
+                <DropdownMenu.RadioGroup value={interactionMode}>
+                  {VIEWPORT_MODES.map((mode) => {
+                    const Icon = modeIcons[mode]
+                    return (
+                      <DropdownMenu.RadioItem
+                        className="explorer-view-option"
+                        key={mode}
+                        value={mode}
+                        data-interaction-mode={mode}
+                        onSelect={() => onModeChange(mode)}
+                      >
+                        <Icon className="viewport-mode-icon" size={16} aria-hidden="true" />
+                        <span>{MODE_LABELS[mode]}</span>
+                        <DropdownMenu.ItemIndicator className="dropdown-item-indicator">
+                          <IconCheck size={16} aria-hidden="true" />
+                        </DropdownMenu.ItemIndicator>
+                      </DropdownMenu.RadioItem>
+                    )
+                  })}
+                </DropdownMenu.RadioGroup>
+              </DropdownSurface>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+          <button
+            type="button"
+            onClick={show}
+            disabled={!enabled}
+            aria-label="Open radial mode menu"
+            title="Open radial mode menu (Ctrl+Tab where available)"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-keyshortcuts="Control+Tab"
+          >
+            <IconChartDonut size={18} aria-hidden="true" />
+          </button>
+        </div>
         {interactionMode === 'pathfinding' && (
-          <span>
+          <span className="viewport-mode-note">
             {selectedTurtle
               ? `Route · #${selectedTurtle} · Place checkpoints; Enter to confirm.`
               : 'Select a turtle to plan a route.'}
           </span>
         )}
-        {interactionMode === 'build' && <span>Build planning tools</span>}
+        {interactionMode === 'build' && (
+          <span className="viewport-mode-note">Build planning tools</span>
+        )}
         {children}
       </div>
       {open && enabled && (
@@ -111,46 +188,54 @@ export function ViewportModeMenu({
             data-viewport-mode-menu
             onKeyDown={(event) => {
               event.stopPropagation()
-              if (event.key === 'Escape' || event.key === 'Tab') {
+              if (
+                event.key === 'Escape' ||
+                (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey)
+              ) {
                 event.preventDefault()
                 close()
                 return
               }
-              const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')]
-              const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-              let next: number | undefined
-              if (['ArrowRight', 'ArrowDown'].includes(event.key))
-                next = (index + 1) % buttons.length
-              if (['ArrowLeft', 'ArrowUp'].includes(event.key))
-                next = (index + buttons.length - 1) % buttons.length
-              if (event.key === 'Home') next = 0
-              if (event.key === 'End') next = buttons.length - 1
-              if (next !== undefined) {
+              const next = wheelKeys[event.key]
+              if (next) {
                 event.preventDefault()
-                buttons[next]?.focus()
+                event.currentTarget
+                  .querySelector<HTMLButtonElement>(`[data-interaction-mode="${next}"]`)
+                  ?.focus()
               }
             }}
           >
-            <span className="viewport-mode-center" aria-hidden="true">
-              Mode
-            </span>
-            {VIEWPORT_MODES.map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                role="menuitemradio"
-                aria-checked={interactionMode === mode}
-                data-interaction-mode={mode}
-                tabIndex={interactionMode === mode ? 0 : -1}
-                onClick={() => {
-                  // On rejection restore the canvas so existing validation hints remain usable.
-                  onModeChange(mode)
-                  close()
-                }}
-              >
-                {MODE_LABELS[mode]}
-              </button>
-            ))}
+            <div className="viewport-mode-center" aria-hidden="true">
+              <strong>Viewport mode</strong>
+              <small>Esc to close</small>
+            </div>
+            {VIEWPORT_MODES.map((mode, index) => {
+              const Icon = modeIcons[mode]
+              return (
+                <button
+                  className="viewport-mode-sector"
+                  key={mode}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={interactionMode === mode}
+                  data-interaction-mode={mode}
+                  tabIndex={interactionMode === mode ? 0 : -1}
+                  onClick={() => {
+                    // On rejection restore the canvas so existing validation hints remain usable.
+                    onModeChange(mode)
+                    close()
+                  }}
+                >
+                  <svg viewBox="0 0 320 320" aria-hidden="true">
+                    <path d={wheelSegment} transform={`rotate(${index * 90} 160 160)`} />
+                  </svg>
+                  <span className="viewport-mode-sector-label">
+                    <Icon className="viewport-mode-icon" aria-hidden="true" />
+                    {MODE_LABELS[mode]}
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </div>
       )}

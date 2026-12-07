@@ -23,7 +23,7 @@ contracts, and implementation defaults.
 - **Block-type eyedropper:** Show an eyedropper icon instead of the visible
   **Eyedropper** label. Keep a tooltip and accessible name. The button still
   samples a block type for the active cube's filter.
-- **Loop Cut:** Activate it from the tool group or with **Ctrl+R** while
+- **Loop Cut:** Activate it from the tool group or with **Ctrl+Shift+R** while
   editing a mining cube. Use a crosshair cursor. Target an edge when the pointer
   is near it in the viewport; the operator doesn't have to hit the outline
   exactly. Hovering previews the cut without changing the draft. A vertical

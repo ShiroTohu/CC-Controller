@@ -26,6 +26,6 @@ export function viewportModeShortcut(
     !event.shiftKey &&
     !event.altKey &&
     !event.metaKey &&
-    event.code === 'KeyR'
+    event.code === 'Tab'
   )
 }

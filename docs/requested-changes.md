@@ -39,8 +39,10 @@ route to that level; host-rock digging is limited to the chosen Y.
 
 ## Switch viewport modes with a radial menu
 
-Pressing **Ctrl+R** in the viewport opens a radial menu for switching between
-**Object**, **Mining**, **Build**, and **Pathfinding** modes.
+Pressing **Ctrl+Tab** in the viewport opens a radial menu for switching between
+**Object**, **Mining**, **Build**, and **Pathfinding** modes. The toolbar also has
+a mode dropdown and a separate button to open the wheel when the browser
+reserves **Ctrl+Tab** for switching tabs.
 
 Keep the **Pathfinding** toolbar yellow and the **Mining** toolbar red. Use
 green for the **Build** toolbar.

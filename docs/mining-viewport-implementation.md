@@ -95,7 +95,7 @@ translation when editing. Never apply that offset to API cell coordinates.
 Use translated local coordinates for geometry predicates and buffer vertices
 to avoid losing precision near world borders.
 
-**Loop Cut.** `Ctrl+R` or the contextual button enters the tool and shows a
+**Loop Cut.** `Ctrl+Shift+R` or the contextual button enters the tool and shows a
 crosshair. Test visible active cuboid edges against the pointer in screen
 space (start with 8 CSS pixels; choose nearest, break ties by depth then stable
 edge order). Preview without mutation. An edge along Y cuts perpendicular to
