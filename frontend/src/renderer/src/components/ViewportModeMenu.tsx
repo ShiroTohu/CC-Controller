@@ -248,7 +248,11 @@ export function ViewportModeMenu({
             event.stopPropagation()
             if (aim) selectMode(aim.mode)
           }}
-          onContextMenu={(event) => event.preventDefault()}
+          onContextMenu={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            close()
+          }}
         >
           <div
             className="viewport-mode-radial"

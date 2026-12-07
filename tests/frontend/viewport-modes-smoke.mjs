@@ -47,10 +47,10 @@ async function reload() {
 const mode = () => evaluate(`document.querySelector('.viewport-scene').dataset.interactionMode`)
 const radialMenu = `document.querySelector('[data-viewport-mode-menu]')`
 const dropdown = `document.querySelector('[aria-label="Viewport mode choices"]')`
-async function clickAt(point) {
+async function clickAt(point, button = 'left') {
   await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
-  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
-  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button, clickCount: 1 })
+  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button, clickCount: 1 })
 }
 async function clickAtCenter(selector) {
   const point = await evaluate(`(() => {
@@ -123,6 +123,14 @@ try {
   await wait(`${radialMenu}.querySelector('[data-pointed][data-interaction-mode="build"]')`)
   assert.notEqual(await evaluate(`${arc}.getAttribute('transform')`), east)
   assert.equal(await mode(), 'object', 'Pointing at a different mode does not switch')
+  await clickAt(towardBuild, 'right')
+  await wait(`!${radialMenu} && document.activeElement.className === 'viewport-scene'`)
+  assert.equal(await mode(), 'object', 'Right-clicking cancels the pointed mode')
+
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pointer })
+  await openMenu()
+  await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...towardBuild })
+  await wait(`${radialMenu}.querySelector('[data-pointed][data-interaction-mode="build"]')`)
   await clickAt(towardBuild)
   await wait(`!${radialMenu}`)
   assert.equal(await mode(), 'build', 'Clicking along the blue arc commits its mode')
@@ -310,8 +318,11 @@ try {
 
   await choose('object')
   const minePoint = await evaluate(`modeFixture.project(3,62.5,2)`)
-  await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...minePoint, button: 'right', clickCount: 1 })
-  await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...minePoint, button: 'right', clickCount: 1 })
+  await openMenu()
+  await clickAt(minePoint, 'right')
+  await wait(`!${radialMenu}`)
+  assert.equal(await evaluate(`!!document.querySelector('[role="menu"]')`), false, 'Cancelling does not open the block menu underneath')
+  await clickAt(minePoint, 'right')
   await wait(`[...document.querySelectorAll('[role="menuitem"]')].some(item=>item.textContent.trim()==='Mine')`)
   await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(item=>item.textContent.trim()==='Mine').click()`)
   await wait(`document.querySelector('[data-mining-job-id="43"]')`)
