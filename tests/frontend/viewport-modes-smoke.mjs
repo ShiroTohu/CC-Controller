@@ -87,22 +87,32 @@ try {
   await wait(radialMenu)
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
   await frame()
-  const dropdownButton = `document.querySelector('button[aria-label^="Viewport mode: "]')`
+  const dropdownButton = `document.querySelector('.viewport-icon-menu-left .viewport-mode-trigger')`
+  assert.equal(await evaluate(`${dropdownButton}.offsetHeight`), 24)
+  assert.equal(await evaluate(`(() => {
+    const mode = ${dropdownButton}.getBoundingClientRect();
+    const mine = document.querySelector('.viewport-mine-button').getBoundingClientRect();
+    return mode.left === mine.left && mode.bottom <= mine.top;
+  })()`), true, 'The compact dropdown sits above the top-left tool rail')
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Open radial mode menu"]')`), false)
   await clickAtCenter(dropdownButton)
   await wait(dropdown)
-  assert.equal(await evaluate(`${dropdown}.querySelector('[aria-checked="true"]').textContent`), 'Object')
+  assert.deepEqual(await evaluate(`[...${dropdown}.querySelectorAll('[role="menuitemradio"]')]
+    .map(item => item.textContent.trim())`), ['Object Mode', 'Mining Mode', 'Build Mode', 'Pathfinding Mode'])
+  assert.equal(await evaluate(`${dropdown}.querySelector('[aria-checked="true"]').textContent`), 'Object Mode')
+  assert.equal(await evaluate(`${dropdown}.querySelector('[data-interaction-mode="mining"]').getAttribute('aria-disabled')`), 'true')
   await clickAtCenter(`${dropdown}.querySelector('[data-interaction-mode="build"]')`)
   await wait(`!${dropdown}`)
   assert.equal(await mode(), 'build')
   assert.match(await evaluate(`${dropdownButton}.textContent`), /Build Mode/)
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.viewport-mode-toolbar')).color`), 'rgb(101, 203, 130)')
+  assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(101, 203, 130)')
   await choose('mining')
   assert.equal(await mode(), 'build', 'Entering Mining requires selecting a turtle')
   await choose('object')
   assert.equal(await mode(), 'object')
   await choose('pathfinding')
   assert.equal(await mode(), 'pathfinding')
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.viewport-mode-toolbar')).color`), 'rgb(242, 207, 84)')
+  assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(242, 207, 84)')
   assert.match(await evaluate(`document.querySelector('.viewport-mode-toolbar').innerText`), /Select a turtle/)
   await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   await wait(`document.querySelector('[aria-label="Turtle route"]')`)
@@ -115,7 +125,8 @@ try {
   await wait(`document.querySelector('[aria-label="Turtle route"]')`)
   await choose('mining')
   assert.equal(await mode(), 'mining', 'Entering mining works directly from Pathfinding')
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.viewport-mode-toolbar')).color`), 'rgb(239, 102, 102)')
+  assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(239, 102, 102)')
+  assert.equal(await evaluate(`${dropdownButton}.nextElementSibling?.getAttribute('aria-label')`), 'Mining element selection')
   // Existing Mine button still creates a draft; geometry previews cannot be abandoned.
   await evaluate(`document.querySelector('.viewport-mine-button').click()`)
   await frame()
@@ -143,20 +154,13 @@ try {
   await openMenu()
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))`)
   assert.equal(await evaluate(`document.activeElement.dataset.interactionMode`), 'mining')
-  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
-  await frame()
-  assert.equal(await evaluate(`!!document.querySelector('[data-viewport-mode-menu]')`), false)
-  assert.equal(await evaluate(`document.activeElement.className`), 'viewport-scene')
-  const wheelButton = `document.querySelector('[aria-label="Open radial mode menu"]')`
-  await clickAtCenter(wheelButton)
-  await wait(radialMenu)
   assert.equal(await evaluate(`(() => {
     const r = document.querySelector('.turtle-label').getBoundingClientRect();
     return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
       ?.closest('.viewport-mode-backdrop');
   })()`), true, 'The wheel overlays interactive world labels')
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
-  await wait(`!${radialMenu} && document.activeElement === ${wheelButton}`)
+  await wait(`!${radialMenu} && document.activeElement.className === 'viewport-scene'`)
   // Batch hide/show of a folder, then an individual explicit Show.
   await evaluate(`${eye('[data-explorer-folder-id="10"]')}.click()`)
   await frame()

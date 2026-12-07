@@ -22,30 +22,6 @@
   color: var(--interaction-color);
 }
 .viewport-mode-toolbar button { white-space: nowrap; }
-.viewport-mode-switch {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-.viewport-mode-switch > button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 3px 6px;
-  border: 0;
-  border-radius: 5px;
-  color: var(--fg);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-}
-.viewport-mode-switch > button:not(:disabled):is(:hover, [aria-expanded='true']) {
-  background: var(--selection);
-}
-.viewport-mode-switch > button:disabled { opacity: 0.55; }
-.viewport-mode-switch > button + button { border-left: 1px solid var(--border); }
 .viewport-mode-icon { color: color-mix(in srgb, var(--interaction-color) 75%, var(--fg)); }
 .viewport-mode-note {
   min-width: 0;
@@ -155,15 +131,13 @@
 .viewport-scene[data-interaction-mode='mining'] .viewport-icon-menu-left {
   border-color: var(--interaction-color);
 }
-.viewport-scene[data-interaction-mode='mining'] .viewport-mining-mode-trigger {
-  color: var(--interaction-color);
-}
 .viewport-scene[data-interaction-mode='pathfinding'] .manual-control-status[aria-label='Turtle route'] {
   border-color: var(--interaction-color);
   color: var(--interaction-color);
 }
 @media (max-width: 600px) {
-  .viewport-mode-note { display: none; }
+  .viewport-mode-note,
+  .viewport-mode-toolbar[data-interaction-mode='build'] { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .viewport-mode-radial { animation: none; }

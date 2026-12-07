@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import type { CompassDirection } from '../lib/compass'
 import { ViewportCompass } from './ViewportCompass'
 import { ViewportIconMenu } from './ViewportIconMenu'
@@ -34,6 +34,7 @@ export function ViewportOrientation({
   onToolChange,
   onAddCube,
   mining,
+  modeDropdown,
   onManualControl,
   manualActive,
   manualDisabled
@@ -55,6 +56,7 @@ export function ViewportOrientation({
   onToolChange?: (tool: ViewportTool) => void
   onAddCube?: () => void
   mining?: MiningViewportControls
+  modeDropdown?: ReactNode
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -160,6 +162,7 @@ export function ViewportOrientation({
         placement="left"
         onAddCube={onAddCube}
         mining={miningControls}
+        modeDropdown={modeDropdown}
         onManualControl={onManualControl}
         manualActive={manualActive}
         manualDisabled={manualDisabled}

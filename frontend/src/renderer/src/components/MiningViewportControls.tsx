@@ -1,6 +1,5 @@
 import { useContext } from 'react'
 import * as ToggleGroup from '@radix-ui/react-toggle-group'
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
   IconArrowsMove,
   IconBoxMultiple,
@@ -11,15 +10,12 @@ import {
   IconColorPicker,
   IconGridDots,
   IconCheck,
-  IconChevronDown,
   IconCopy,
   IconCube,
-  IconEdit,
   IconSquare,
   IconTexture
 } from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
-import { DropdownSurface } from './DropdownSurface'
 import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
 import type { MiningViewportMode } from '../hooks/useMiningDraft'
 
@@ -29,8 +25,6 @@ export type MiningTool = 'extrude' | 'move' | 'scale'
 
 export type MiningViewportControls = {
   mode: MiningViewportMode
-  canEnterMining: boolean
-  onModeChange: (mode: MiningViewportMode) => void
   display: MiningViewportDisplay
   onDisplayChange: (display: MiningViewportDisplay) => void
   elementMode: MiningElementMode
@@ -57,88 +51,37 @@ export type MiningViewportControls = {
   depositPicking?: boolean
 }
 
-export function MiningModeControl({
-  mode,
-  canEnterMining,
-  onModeChange,
+export function MiningElementControl({
   elementMode,
   onElementModeChange
-}: MiningViewportControls): React.JSX.Element {
-  const ModeIcon = mode === 'mining' ? IconEdit : IconCube
+}: Pick<MiningViewportControls, 'elementMode' | 'onElementModeChange'>): React.JSX.Element {
   return (
-    <div className="viewport-mining-mode-row" role="group" aria-label="Mining selection modes">
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            type="button"
-            className="viewport-mining-mode-trigger"
-            aria-label="Mining mode"
-            data-mode={mode}
-          >
-            <ModeIcon aria-hidden="true" />
-            {mode === 'mining' ? 'Mining Mode' : 'Object Mode'}
-            <IconChevronDown aria-hidden="true" />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownSurface
-            className="explorer-view-menu viewport-menu-content"
-            align="start"
-            aria-label="Mining modes"
-          >
-            <DropdownMenu.RadioGroup
-              value={mode}
-              onValueChange={(value) => onModeChange(value === 'mining' ? 'mining' : 'object')}
-            >
-              <DropdownMenu.RadioItem className="explorer-view-option" value="object">
-                <IconCube size={18} aria-hidden="true" /> Object Mode
-                <DropdownMenu.ItemIndicator>
-                  <IconCheck size={16} aria-hidden="true" />
-                </DropdownMenu.ItemIndicator>
-              </DropdownMenu.RadioItem>
-              <DropdownMenu.RadioItem
-                className="explorer-view-option"
-                value="mining"
-                disabled={!canEnterMining}
-              >
-                <IconEdit size={18} aria-hidden="true" /> Mining Mode
-                <DropdownMenu.ItemIndicator>
-                  <IconCheck size={16} aria-hidden="true" />
-                </DropdownMenu.ItemIndicator>
-              </DropdownMenu.RadioItem>
-            </DropdownMenu.RadioGroup>
-          </DropdownSurface>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
-      {mode === 'mining' && (
-        <ToggleGroup.Root
-          className="viewport-appearance-menu"
-          aria-label="Mining element selection"
-          type="single"
-          value={elementMode}
-          onValueChange={(next) => {
-            if (next === 'cube' || next === 'face') onElementModeChange(next)
-          }}
-        >
-          <ToggleGroup.Item
-            value="cube"
-            aria-label="Cube Select"
-            aria-keyshortcuts="1"
-            title="Cube Select (1)"
-          >
-            <IconCube aria-hidden="true" />
-          </ToggleGroup.Item>
-          <ToggleGroup.Item
-            value="face"
-            aria-label="Face Select"
-            aria-keyshortcuts="2"
-            title="Face Select (2)"
-          >
-            <IconSquare aria-hidden="true" />
-          </ToggleGroup.Item>
-        </ToggleGroup.Root>
-      )}
-    </div>
+    <ToggleGroup.Root
+      className="viewport-appearance-menu"
+      aria-label="Mining element selection"
+      type="single"
+      value={elementMode}
+      onValueChange={(next) => {
+        if (next === 'cube' || next === 'face') onElementModeChange(next)
+      }}
+    >
+      <ToggleGroup.Item
+        value="cube"
+        aria-label="Cube Select"
+        aria-keyshortcuts="1"
+        title="Cube Select (1)"
+      >
+        <IconCube aria-hidden="true" />
+      </ToggleGroup.Item>
+      <ToggleGroup.Item
+        value="face"
+        aria-label="Face Select"
+        aria-keyshortcuts="2"
+        title="Face Select (2)"
+      >
+        <IconSquare aria-hidden="true" />
+      </ToggleGroup.Item>
+    </ToggleGroup.Root>
   )
 }
 

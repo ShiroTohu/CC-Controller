@@ -26,7 +26,7 @@ import {
 import { useStoredPreference } from '../hooks/useStoredPreference'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
 import type { InteractionMode } from '../lib/viewportMode'
-import { ViewportModeMenu } from './ViewportModeMenu'
+import { ViewportModeDropdown, ViewportModeMenu } from './ViewportModeMenu'
 import { MiningViewport } from './MiningViewport'
 import { ExplorationWorkflow } from './ExplorationWorkflow'
 import { BuildViewport } from './BuildViewport'
@@ -1473,6 +1473,7 @@ function Map({
   useEffect(stopFlying, [blockScope, stopFlying])
   const objectCursor =
     !flying && !manualMode && interactionMode === 'object' && (tool === 'cursor' || tool === 'mine')
+  const modeSwitchEnabled = workspaceView === 'viewport' && !manualMode && !accountOpen && !flying
   const content = (
     <ViewportVisibilityContext.Provider value={viewportVisibility}>
       <ResizableWorldLayout
@@ -1508,6 +1509,7 @@ function Map({
             data-interaction-mode={interactionMode}
             tabIndex={0}
             aria-label="World viewport"
+            aria-keyshortcuts="Control+Tab"
             onPointerDownCapture={(event) => {
               if (event.target instanceof HTMLCanvasElement) {
                 event.target.tabIndex = 0
@@ -1519,7 +1521,7 @@ function Map({
               viewport={viewportScene}
               interactionMode={interactionMode}
               onModeChange={changeInteractionMode}
-              enabled={workspaceView === 'viewport' && !manualMode && !accountOpen && !flying}
+              enabled={modeSwitchEnabled}
               selectedTurtle={manualTurtle?.id}
             >
               {interactionMode === 'pathfinding' && (
@@ -1859,6 +1861,14 @@ function Map({
             <ViewportOrientation
               onNavigate={navigate}
               frameHovered={frameHovered}
+              modeDropdown={
+                <ViewportModeDropdown
+                  interactionMode={interactionMode}
+                  onModeChange={changeInteractionMode}
+                  enabled={modeSwitchEnabled}
+                  canEnterMining={canEnterMining}
+                />
+              }
               tool={inMiningMode ? 'mine' : tool === 'mine' ? 'cursor' : tool}
               onToolChange={(next) => {
                 if (next === 'mine') {
@@ -1876,8 +1886,6 @@ function Map({
                 draftViewportActive && !!manualTurtle
                   ? {
                       mode: draft.mode,
-                      canEnterMining,
-                      onModeChange: changeMode,
                       onSetDepositPoint: () => {
                         turtleMining.setPicking(!turtleMining.picking)
                         setMiningPanelDismissed(false)

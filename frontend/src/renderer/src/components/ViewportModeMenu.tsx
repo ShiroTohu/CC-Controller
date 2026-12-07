@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
-  IconChartDonut,
   IconCheck,
   IconChevronDown,
   IconCube,
+  IconCubePlus,
+  IconEdit,
   IconPick,
   IconPointer2,
   IconRouteSquare2
@@ -21,6 +22,7 @@ const modeIcons = {
   build: IconCube,
   pathfinding: IconRouteSquare2
 }
+const dropdownIcons = { ...modeIcons, object: IconCube, mining: IconEdit, build: IconCubePlus }
 const wheelKeys: Record<string, InteractionMode | undefined> = {
   ArrowUp: 'object',
   ArrowRight: 'mining',
@@ -32,6 +34,67 @@ const wheelKeys: Record<string, InteractionMode | undefined> = {
 // The north segment of a 320 × 320 ring, rotated for the other three modes.
 const wheelSegment = 'M55 47.4 A154 154 0 0 1 265 47.4 L202.3 114.65 A62 62 0 0 0 117.7 114.65 Z'
 
+type ViewportModeProps = {
+  interactionMode: InteractionMode
+  onModeChange: (mode: InteractionMode) => boolean
+  enabled: boolean
+}
+
+export function ViewportModeDropdown({
+  interactionMode,
+  onModeChange,
+  enabled,
+  canEnterMining
+}: ViewportModeProps & { canEnterMining: boolean }): React.JSX.Element {
+  const ActiveIcon = dropdownIcons[interactionMode]
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          className="viewport-mode-trigger"
+          disabled={!enabled}
+          aria-label={`Viewport mode: ${MODE_LABELS[interactionMode]}`}
+        >
+          <ActiveIcon aria-hidden="true" />
+          {MODE_LABELS[interactionMode]} Mode
+          <IconChevronDown aria-hidden="true" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownSurface
+          className="explorer-view-menu viewport-menu-content"
+          align="start"
+          collisionPadding={8}
+          aria-label="Viewport mode choices"
+        >
+          <DropdownMenu.RadioGroup value={interactionMode}>
+            {VIEWPORT_MODES.map((mode) => {
+              const Icon = dropdownIcons[mode]
+              return (
+                <DropdownMenu.RadioItem
+                  className="explorer-view-option"
+                  key={mode}
+                  value={mode}
+                  data-interaction-mode={mode}
+                  disabled={mode === 'mining' && !canEnterMining}
+                  onSelect={() => onModeChange(mode)}
+                >
+                  <Icon className="viewport-mode-icon" size={18} aria-hidden="true" />
+                  <span>{MODE_LABELS[mode]} Mode</span>
+                  <DropdownMenu.ItemIndicator className="dropdown-item-indicator">
+                    <IconCheck size={16} aria-hidden="true" />
+                  </DropdownMenu.ItemIndicator>
+                </DropdownMenu.RadioItem>
+              )
+            })}
+          </DropdownMenu.RadioGroup>
+        </DropdownSurface>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}
+
 export function ViewportModeMenu({
   viewport,
   interactionMode,
@@ -39,11 +102,8 @@ export function ViewportModeMenu({
   enabled,
   selectedTurtle,
   children
-}: {
+}: ViewportModeProps & {
   viewport: RefObject<HTMLDivElement | null>
-  interactionMode: InteractionMode
-  onModeChange: (mode: InteractionMode) => boolean
-  enabled: boolean
   selectedTurtle?: number
   children?: ReactNode
 }): React.JSX.Element {
@@ -94,83 +154,27 @@ export function ViewportModeMenu({
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus()
   }, [open])
-  const ActiveIcon = modeIcons[interactionMode]
   return (
     <>
-      <div
-        className="viewport-mode-toolbar"
-        data-interaction-mode={interactionMode}
-        role="toolbar"
-        aria-label={`${MODE_LABELS[interactionMode]} mode tools`}
-      >
-        <div className="viewport-mode-switch">
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                disabled={!enabled}
-                aria-label={`Viewport mode: ${MODE_LABELS[interactionMode]}`}
-              >
-                <ActiveIcon className="viewport-mode-icon" size={16} aria-hidden="true" />
-                {MODE_LABELS[interactionMode]} Mode
-                <IconChevronDown size={13} aria-hidden="true" />
-              </button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Portal>
-              <DropdownSurface
-                className="explorer-view-menu"
-                align="start"
-                collisionPadding={8}
-                aria-label="Viewport mode choices"
-              >
-                <DropdownMenu.RadioGroup value={interactionMode}>
-                  {VIEWPORT_MODES.map((mode) => {
-                    const Icon = modeIcons[mode]
-                    return (
-                      <DropdownMenu.RadioItem
-                        className="explorer-view-option"
-                        key={mode}
-                        value={mode}
-                        data-interaction-mode={mode}
-                        onSelect={() => onModeChange(mode)}
-                      >
-                        <Icon className="viewport-mode-icon" size={16} aria-hidden="true" />
-                        <span>{MODE_LABELS[mode]}</span>
-                        <DropdownMenu.ItemIndicator className="dropdown-item-indicator">
-                          <IconCheck size={16} aria-hidden="true" />
-                        </DropdownMenu.ItemIndicator>
-                      </DropdownMenu.RadioItem>
-                    )
-                  })}
-                </DropdownMenu.RadioGroup>
-              </DropdownSurface>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Root>
-          <button
-            type="button"
-            onClick={show}
-            disabled={!enabled}
-            aria-label="Open radial mode menu"
-            title="Open radial mode menu (Ctrl+Tab where available)"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            aria-keyshortcuts="Control+Tab"
-          >
-            <IconChartDonut size={18} aria-hidden="true" />
-          </button>
+      {(interactionMode === 'pathfinding' || interactionMode === 'build') && (
+        <div
+          className="viewport-mode-toolbar"
+          data-interaction-mode={interactionMode}
+          role="toolbar"
+          aria-label={`${MODE_LABELS[interactionMode]} mode tools`}
+        >
+          {interactionMode === 'pathfinding' ? (
+            <span className="viewport-mode-note">
+              {selectedTurtle
+                ? `Route · #${selectedTurtle} · Place checkpoints; Enter to confirm.`
+                : 'Select a turtle to plan a route.'}
+            </span>
+          ) : (
+            <span className="viewport-mode-note">Build planning tools</span>
+          )}
+          {children}
         </div>
-        {interactionMode === 'pathfinding' && (
-          <span className="viewport-mode-note">
-            {selectedTurtle
-              ? `Route · #${selectedTurtle} · Place checkpoints; Enter to confirm.`
-              : 'Select a turtle to plan a route.'}
-          </span>
-        )}
-        {interactionMode === 'build' && (
-          <span className="viewport-mode-note">Build planning tools</span>
-        )}
-        {children}
-      </div>
+      )}
       {open && enabled && (
         <div
           className="viewport-mode-backdrop"

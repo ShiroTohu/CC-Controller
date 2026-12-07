@@ -57,9 +57,9 @@ the Compose configuration with
 Install or update the controller on the enrolled turtle. Equip a vanilla diamond
 pickaxe and a configured chunk loader on opposite sides, then lock the loader
 side in the turtle's equipment controls. Park the turtle at the intended home.
-Select a turtle and choose **Mining** from the viewport’s mode dropdown. You can
-also use the wheel button beside it or press **Ctrl+Tab** where the app receives
-that shortcut. In Mining Mode you can add cubes, paint mapped blocks, or use
+Select a turtle and choose **Mining** from the mode dropdown at the top-left of
+the viewport. **Ctrl+Tab** opens the radial menu where the app receives that
+shortcut. In Mining Mode you can add cubes, paint mapped blocks, or use
 **Chunk Select** to paint whole chunks. **Ctrl+Shift+R** starts Loop Cut.
 Press **Enter** to add painted chunks as editable shapes. Click any visible
 editable area to work on it; selecting a submitted job in the Explorer opens

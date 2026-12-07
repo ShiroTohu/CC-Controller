@@ -1790,15 +1790,15 @@ button.turtle-file-row {
   box-shadow: 0 4px 18px #0004;
   cursor: pointer;
 }
-.viewport-icon-menu-left:has(.viewport-mining-mode-row) {
+.viewport-icon-menu-left:has(.viewport-mode-row) {
   width: max-content;
   align-items: flex-start;
 }
-.viewport-mining-mode-row {
+.viewport-mode-row {
   display: flex;
   gap: 6px;
 }
-.viewport-icon-menu .viewport-mining-mode-trigger {
+.viewport-icon-menu .viewport-mode-trigger {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1808,26 +1808,28 @@ button.turtle-file-row {
   background: var(--overlay-bg);
   border-color: var(--overlay-border);
   border-radius: 6px;
+  color: var(--interaction-color, var(--fg));
   font-family: inherit;
   font-size: 13px;
   line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
-.viewport-icon-menu .viewport-mining-mode-trigger:hover,
-.viewport-icon-menu .viewport-mining-mode-trigger[data-state='open'] {
+.viewport-icon-menu .viewport-mode-trigger:hover,
+.viewport-icon-menu .viewport-mode-trigger[data-state='open'] {
   background: var(--hover-bg);
 }
-.viewport-icon-menu .viewport-mining-mode-row svg {
+.viewport-icon-menu .viewport-mode-row svg {
   width: 16px;
   height: 16px;
 }
-.viewport-icon-menu .viewport-mining-mode-row .viewport-appearance-menu button {
+.viewport-icon-menu .viewport-mode-row .viewport-appearance-menu button {
   width: 28px;
   height: 100%;
   border: 0;
   border-radius: 0;
 }
-.viewport-icon-menu .viewport-mining-mode-row .viewport-appearance-menu button[data-state='off'] {
+.viewport-icon-menu .viewport-mode-row .viewport-appearance-menu button[data-state='off'] {
   background: transparent;
 }
 .viewport-mining-display-row {

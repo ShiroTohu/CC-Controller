@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import {
   IconPointer2,
   IconPick,
@@ -14,7 +15,7 @@ import type { CameraNavigationRequest } from '../lib/cameraNavigation'
 import type { ViewportTool } from '../lib/chunkSelection'
 import { bindingLabel, getBinding } from '../lib/keybinds'
 import { useKeybinds } from '../hooks/useKeybinds'
-import { MiningChunkActions, MiningEditTools, MiningModeControl } from './MiningViewportControls'
+import { MiningChunkActions, MiningEditTools, MiningElementControl } from './MiningViewportControls'
 import type { MiningViewportControls } from './MiningViewportControls'
 
 /** Camera navigation on the right; reserved editing tools on the left. */
@@ -28,6 +29,7 @@ export function ViewportIconMenu({
   onToolChange,
   onAddCube,
   mining,
+  modeDropdown,
   onManualControl,
   manualActive = false,
   manualDisabled = false
@@ -41,6 +43,7 @@ export function ViewportIconMenu({
   onToolChange?: (tool: ViewportTool) => void
   onAddCube?: () => void
   mining?: MiningViewportControls
+  modeDropdown?: ReactNode
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -142,7 +145,12 @@ export function ViewportIconMenu({
         buttons[next].focus()
       }}
     >
-      {miningControls && <MiningModeControl {...miningControls} />}
+      {placement === 'left' && modeDropdown && (
+        <div className="viewport-mode-row" role="group" aria-label="Viewport mode and selection">
+          {modeDropdown}
+          {miningControls?.mode === 'mining' && <MiningElementControl {...miningControls} />}
+        </div>
+      )}
       {tools.map(({ label, icon: Icon }, index) => (
         <button
           key={index}

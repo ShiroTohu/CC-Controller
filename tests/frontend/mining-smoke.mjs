@@ -501,7 +501,7 @@ async function mode(value) {
     throw new Error(`Could not enter ${value} mode`, { cause });
   }
 }
-const miningMode = `document.querySelector('[aria-label="Mining mode"]')`;
+const miningMode = `document.querySelector('.viewport-icon-menu-left .viewport-mode-trigger')`;
 const elementMode = `document.querySelector('[aria-label="Mining element selection"]')`;
 const selectedElementMode = `${elementMode}?.querySelector('[data-state="on"]')?.getAttribute('aria-label')`;
 const explorerTree = `document.querySelector('#device-explorer [role="tree"]')`;

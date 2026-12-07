@@ -15,7 +15,7 @@
   `exploration:{computer_id}` in addition to controller/account/world/dimension
   scope, so it cannot edit an existing Mining draft.
 - **Ctrl+Shift+R** or the **Loop Cut** toolbar button starts a cut. **Ctrl+Tab**
-  or the wheel button opens the radial mode menu.
+  opens the radial mode menu where the browser lets the app handle it.
 
 ## Exact policy
 
