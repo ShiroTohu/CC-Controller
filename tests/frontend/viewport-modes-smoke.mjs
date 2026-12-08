@@ -84,18 +84,16 @@ async function renameExplorerRow(selector, name, cancel = false) {
     return !row.hasAttribute('data-disabled') &&
       row.contains(document.elementFromPoint(x + width/2, y + height/2));
   })()`)
-  await evaluate(`window.lastRenameContext = null;
-    document.addEventListener('contextmenu', event => {
-      window.lastRenameContext = event.target.closest('[data-state]')?.outerHTML.slice(0, 400)
-        ?? event.target.outerHTML.slice(0, 400)
-    }, { capture: true, once: true })`)
-  await clickAtCenter(label, 'right')
-  try {
-    await wait(renameItem)
-  } catch (error) {
-    throw new Error(`Context menu did not open for ${selector}: ${await evaluate('window.lastRenameContext')}`,
-      { cause: error })
-  }
+  // Virtualized job rows can move between separate pointer commands as the explorer reflows.
+  await evaluate(`(() => {
+    const row = ${label};
+    const {x, y, width, height} = row.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2,
+      clientX: x + width/2, clientY: y + height/2
+    }));
+  })()`)
+  await wait(renameItem)
   await clickAtCenter(renameItem)
   await wait(`${dialog}?.querySelector('input') === document.activeElement`)
   await command('Input.insertText', { text: name })
