@@ -2939,10 +2939,11 @@ canvas[data-mining-gesture] {
 .device-visibility-toggle + .device-count { margin-left: 0; }
 .device-row-trailing {
   display: inline-grid;
-  grid-template-columns: 24px 24px;
+  grid-auto-flow: column;
+  grid-auto-columns: 24px;
   align-items: center;
   gap: 6px;
-  flex: 0 0 54px;
+  flex: none;
 }
 .device-row-trailing .device-count,
 .device-row-trailing .device-connection { width: 24px; margin: 0; }
@@ -2981,12 +2982,15 @@ canvas[data-mining-gesture] {
   display: inline-flex;
   flex-shrink: 0;
 }
+.device-running-job,
 .device-connection {
   display: inline-grid;
   place-items: center;
   width: 24px;
   height: 24px;
   flex-shrink: 0;
+}
+.device-connection {
   margin-right: -4px;
 }
 .device-connection::before {
@@ -3003,6 +3007,7 @@ canvas[data-mining-gesture] {
 .device-connection.offline::before {
   background: var(--muted);
 }
+.device-running-job:focus-visible,
 .device-connection:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;

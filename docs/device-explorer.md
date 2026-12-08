@@ -37,6 +37,12 @@ Switching views preserves selection and search without changing folder membershi
 Drag-and-drop folder moves are only available in Tree view. Creating a folder
 returns to Tree view automatically.
 
+An online turtle running a Mining, Build, or Pathfinding job shows the job’s
+icon just left of the eye control. Hover or focus the icon for the job name.
+To delete a saved job, right-click it and choose **Delete job**. Pause Pathfinding
+first; Mine and Build must be finished or cancelled. Build and Mining drafts
+also have a delete action in their right-click menus.
+
 In the viewport, **C** selects the chunk selector and **B** selects the regular
 cursor. These shortcuts do not run while typing, opening menus/dialogs, manually
 controlling a turtle, or viewing the editor/log manager.

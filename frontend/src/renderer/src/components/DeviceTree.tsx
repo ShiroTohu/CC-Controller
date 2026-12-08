@@ -14,6 +14,7 @@ import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import type { ExplorerFolder } from '../hooks/useExplorerFolders'
 import {
+  IconCube,
   IconFolder,
   IconSatellite,
   IconTerminal2,
@@ -27,6 +28,8 @@ import { ExplorerTooltip } from './ExplorerTooltip'
 import { ExplorerVisibilityButton } from './ExplorerVisibilityButton'
 import { matchesKeybind } from '../lib/keybinds'
 import { ViewportVisibilityContext } from '../lib/viewportVisibility'
+import { MODE_LABELS } from '../lib/viewportMode'
+import type { JobMode } from '../lib/viewportMode'
 import { gpsExplorerReady } from '../lib/gpsHealth'
 import { TurtleUpdateButton } from './TurtleUpdateButton'
 import { controllerUpdateBlocker, hasControllerUpdate, useControllerUpdates } from '../hooks/useControllerUpdates'
@@ -101,6 +104,10 @@ export type PathfindingExplorerSelection = {
   onToggleVisibility: (row: PathfindingExplorerRow) => void
 }
 
+export type ExplorerRunningJob = { mode: JobMode; name: string }
+
+const runningJobIcons = { mining: IconPick, pathfinding: IconRouteSquare2, build: IconCube }
+
 type DeviceTreeContextValue = {
   updateScope?: { worldId: number; dimension: string; ownerId?: number }
   gpsReady?: boolean
@@ -114,6 +121,7 @@ type DeviceTreeContextValue = {
   pathfinding?: PathfindingExplorerSelection
   renamePathfinding?: PathfindingExplorerSelection['onRename']
   activePathfindingKey?: string
+  runningJobs?: ReadonlyMap<number, ExplorerRunningJob>
   updateAction: (computer: ComputerData) => {
     label: string
     unavailable?: string
@@ -475,7 +483,7 @@ function DeviceNodeContent({
   style,
   dragHandle
 }: NodeRendererProps<DeviceNode>): React.JSX.Element {
-  const { status, folderActions, updateScope, mining, pathfinding: pathfindingActions } =
+  const { status, folderActions, updateScope, mining, pathfinding: pathfindingActions, runningJobs } =
     useContext(DeviceTreeContext)
   const { hiddenIds, hiddenFolderIds } = useContext(ViewportVisibilityContext)
   const computerIds = nodeComputerIds(node.data)
@@ -569,6 +577,9 @@ function DeviceNodeContent({
         </span>
       </div>
     )
+  const runningJob = status === 'live' && computer.type === 'turtle' && computer.online
+    ? runningJobs?.get(computer.id) : undefined
+  const JobIcon = runningJob && runningJobIcons[runningJob.mode]
   return (
     <div
       className="device-tree-item"
@@ -607,6 +618,19 @@ function DeviceNodeContent({
         )
       )}
       <span className="device-row-trailing">
+        {runningJob && JobIcon && (
+          <ExplorerTooltip label={runningJob.name}>
+            <span
+              className="device-running-job viewport-mode-icon"
+              data-interaction-mode={runningJob.mode}
+              role="img"
+              aria-label={`Running ${MODE_LABELS[runningJob.mode]} job: ${runningJob.name}`}
+              tabIndex={0}
+            >
+              <JobIcon size={18} aria-hidden="true" />
+            </span>
+          </ExplorerTooltip>
+        )}
         <VisibilityToggle node={node.data} />
         <ExplorerTooltip label={connectionDescription(computer, status)}>
           <span
@@ -639,7 +663,8 @@ export function DeviceTree({
   onDeleteComputer,
   canDeleteComputer,
   renameTurtle,
-  updateScope
+  updateScope,
+  runningJobs
 }: {
   computers: ComputerData[]
   status: StreamStatus
@@ -659,6 +684,7 @@ export function DeviceTree({
   canDeleteComputer?: (computer: ComputerData) => boolean
   renameTurtle?: DeviceTreeContextValue['renameTurtle']
   updateScope?: { worldId: number; dimension: string; ownerId?: number }
+  runningJobs?: ReadonlyMap<number, ExplorerRunningJob>
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const tree = useRef<TreeApi<DeviceNode>>(null)
@@ -822,6 +848,7 @@ export function DeviceTree({
       mining,
       pathfinding,
       activePathfindingKey,
+      runningJobs,
       updateAction,
       gpsReady: gpsExplorerReady(computers, status === 'live')
     }),
@@ -838,6 +865,7 @@ export function DeviceTree({
       mining,
       pathfinding,
       activePathfindingKey,
+      runningJobs,
       updateAction
     ]
   )

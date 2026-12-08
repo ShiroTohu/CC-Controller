@@ -156,6 +156,33 @@ const executions = `modeFixture.requests.filter(r => r.method === 'POST' &&
   /\\/(building\\/jobs|program|routes|mine|mining\\/jobs(?:\\/\\d+\\/control)?)$/.test(r.path))`
 const eye = selector => `[...document.querySelectorAll('${selector} button')].find(b=>b.classList.contains('device-visibility-toggle'))`
 const jobEye = `document.querySelector('[data-mining-job-id="42"] [aria-label$="in viewport"]')`
+const runningJobIcon = (id, mode) => `document.querySelector('[data-device-id="${id}"] .device-running-job${
+  mode ? `[data-interaction-mode="${mode}"]` : ''
+}')`
+async function expectRunningJob(id, mode, name, { hover = false } = {}) {
+  const icon = runningJobIcon(id, mode)
+  await wait(`${icon}?.getAttribute('aria-label').endsWith(${JSON.stringify(name)})`)
+  await evaluate(`${icon}.scrollIntoView({ block: 'center' })`)
+  await frame()
+  const position = await evaluate(`(() => {
+    const icon = ${icon}, toggle = icon.nextElementSibling
+    const bounds = icon.getBoundingClientRect(), eye = toggle.getBoundingClientRect()
+    return {
+      leftOfEye: toggle.matches('.device-visibility-toggle') && bounds.right <= eye.left && bounds.y === eye.y,
+      center: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+    }
+  })()`)
+  assert.ok(position.leftOfEye, 'The job icon is immediately left of the turtle visibility control')
+  if (hover) await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position.center })
+  else await evaluate(`${icon}.focus({ preventScroll: true })`)
+  const jobTooltip = `[...document.querySelectorAll('[role="tooltip"]')]
+    .some(element => element.textContent === ${JSON.stringify(name)})`
+  await wait(jobTooltip)
+  if (!hover) {
+    await evaluate(`${icon}.blur()`)
+    await wait(`!(${jobTooltip})`)
+  }
+}
 try {
   await command('Runtime.enable')
   await command('Page.bringToFront')
@@ -168,6 +195,11 @@ try {
   assert.equal(await mode(), 'object')
   assert.equal(await evaluate(`document.querySelectorAll('[data-pathfinding-job-id]').length`), 0,
     'Exploration status and old local turtle drafts do not create Pathfinding jobs')
+  await expectRunningJob(7, 'mining', 'Mine job #42', { hover: true })
+  assert.equal(await evaluate(`!!${runningJobIcon(8)}`), false, 'Idle turtles have no job icon')
+  await evaluate(`modeFixture.updateComputer(7, { online: false })`)
+  await wait(`!${runningJobIcon(7)}`)
+  await evaluate(`modeFixture.updateComputer(7, { online: true })`)
   assert.equal(await evaluate(`document.querySelectorAll('.viewport-quick-block-tool').length`), 0)
   const viewportBounds = await evaluate(`document.querySelector('.viewport-scene').getBoundingClientRect().toJSON()`)
   const pointer = {
@@ -350,13 +382,15 @@ try {
     sessionStorage.setItem(key, JSON.stringify(jobs));
   })()`)
   await clickAtCenter(deviceTab('Pathfinding'))
+  await evaluate(`modeFixture.seedMine.status = 'paused'`)
   await markPathfindingActive(true)
   const editBlocked = 'Pause the active turtle to edit this job.'
   await wait(`${explorationCube}?.disabled && ${explorationCube}.title === ${JSON.stringify(editBlocked)}`)
   assert.equal(await evaluate(`${geoScanner}.disabled`), true)
   assert.equal(await evaluate(`${pathfindingPanel}.querySelector('header + [role="status"]').textContent`), editBlocked)
+  await expectRunningJob(7, 'pathfinding', 'Pathfinding job #101')
   await markPathfindingActive(false)
-  await wait(`${explorationCube} && !${explorationCube}.disabled`)
+  await wait(`${explorationCube} && !${explorationCube}.disabled && !${runningJobIcon(7)}`)
   await clickAtCenter(deviceTab('Turtle details'))
   await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
   await wait(`document.querySelector('[data-device-id="8"][aria-selected="true"]')`)
@@ -592,6 +626,7 @@ try {
   assert.equal(build.computer_id, 8)
   assert.deepEqual(build.blocks, [{ x: 3, y: 63, z: 2, block_type: 'minecraft:stone' }])
   await renameExplorerRow(`document.querySelector('[data-build-job-id="19"]')`, 'Harbor wall')
+  await expectRunningJob(8, 'build', 'Harbor wall')
   const submittedBuildEye = `document.querySelector('[data-build-job-id="19"]')
     .closest('.build-explorer-row').querySelector('.device-visibility-toggle')`
   const submittedBuildOverlay = `modeFixture.canvasState().scene.getObjectByName('Harbor wall')`
@@ -606,6 +641,8 @@ try {
   await wait(`${deleteJobItem()}?.hasAttribute('data-disabled')`)
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
   await wait(`!document.querySelector('[role="menu"]')`)
+  await evaluate(`modeFixture.builds[0] = { ...modeFixture.builds[0], status: 'completed' }`)
+  await wait(`${submittedBuild}.textContent.includes('completed') && !${runningJobIcon(8)}`)
 
   await choose('object')
   const minePoint = await evaluate(`modeFixture.project(3,62.5,2)`)
@@ -655,7 +692,8 @@ try {
   await wait(`!${pickTool} && !${mineTool}.disabled`)
   await clickAtCenter(mineTool)
   await wait(`${pickTool} === 'mine'`)
-  await clickAt(minePoint, 'right')
+  await frame()
+  await clickAt(await evaluate(`modeFixture.project(3,62.5,2)`), 'right')
   await wait(`!${pickTool} && !document.querySelector('[role="menu"]')`)
   await clickAtCenter(mineTool)
   await wait(`${pickTool} === 'mine'`)
@@ -668,6 +706,7 @@ try {
   ])
   assert.equal(await evaluate(`modeFixture.mine.computer_id`), 8)
   await renameExplorerRow(`document.querySelector('[data-mining-job-id="43"]')`, 'Stone supply')
+  await expectRunningJob(8, 'mining', 'Stone supply')
   assert.deepEqual(await evaluate(`${executions}.find(r => r.path.endsWith('/mining/jobs')).body.selection.painted`),
     [{ x: 3, y: 62, z: 2, block_type: 'minecraft:stone' }])
   assert.equal(await mode(), 'object')
@@ -691,8 +730,6 @@ try {
   assert.equal(quickRequest.computer_id, 7)
   assert.deepEqual(quickRequest.blocks, [{ x: 3, y: 62, z: 3, block_type: 'minecraft:stone' }])
   assert.equal(await mode(), 'object')
-  await evaluate(`modeFixture.builds[0] = { ...modeFixture.builds[0], status: 'completed' }`)
-  await wait(`${submittedBuild}.textContent.includes('completed')`)
   await deleteExplorerJob(submittedBuild, 'Harbor wall')
 
   const clouds = `modeFixture.canvasState()?.scene.getObjectByName('Viewport clouds')`

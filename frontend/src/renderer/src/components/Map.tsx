@@ -120,7 +120,7 @@ import { ExplorerJobDeleteDialog } from './ExplorerJobDeleteDialog'
 import type { ExplorerJobDeleteTarget } from './ExplorerJobDeleteDialog'
 import type { TurtleAssignmentJob } from './TurtleJobAssignment'
 import { deviceName, matchesExplorerName } from '../lib/devicePresentation'
-import type { MiningExplorerRow } from './DeviceTree'
+import type { ExplorerRunningJob, MiningExplorerRow } from './DeviceTree'
 import { TurtleLogPanel } from './TurtleLogPanel'
 import { LogManager } from './LogManager'
 import { ResizableWorldLayout } from './ResizableWorldLayout'
@@ -885,6 +885,22 @@ function Map({
     controlUserId,
     { showOverlays: draftViewportActive, removedJobs: hiddenMiningJobs }
   )
+  const runningJobs = useMemo(() => {
+    const jobs = new globalThis.Map<number, ExplorerRunningJob>()
+    for (const job of building.jobs) {
+      if (job.status === 'running')
+        jobs.set(job.computer_id, { mode: 'build', name: buildJobName(job) })
+    }
+    for (const job of mining.jobs ?? []) {
+      if (job.status === 'running')
+        jobs.set(job.computer_id, { mode: 'mining', name: miningJobName(job) })
+    }
+    for (const job of pathfinding.jobs) {
+      if (job.active && job.active_computer_id != null)
+        jobs.set(job.active_computer_id, { mode: 'pathfinding', name: pathfindingJobName(job) })
+    }
+    return jobs
+  }, [building.jobs, mining.jobs, pathfinding.jobs])
   const turtleMining = useTurtleMiningWorkflow(viewportScope, manualTurtle, mining, (id) => {
     setMiningSelection([`mining-job:${id}`])
   })
@@ -2325,6 +2341,7 @@ function Map({
         </div>
         <DeviceExplorer
           folderControls={folders}
+          runningJobs={runningJobs}
           renameTurtle={(computer) => canManageDevice(computer.id) ? () => setRenaming({
             kind: 'turtle',
             name: deviceName(computer),

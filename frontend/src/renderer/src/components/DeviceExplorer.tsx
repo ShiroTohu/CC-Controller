@@ -244,6 +244,7 @@ export function DeviceExplorer({
   pathfindingPanelRef,
   pathfindingPanelRequest,
   pathfindingJobs,
+  runningJobs,
   renameTurtle,
   miningNotice,
   buildJobs,
@@ -288,6 +289,7 @@ export function DeviceExplorer({
   pathfindingPanelRef?: Ref<HTMLDivElement>
   pathfindingPanelRequest?: number
   pathfindingJobs?: PathfindingExplorerSelection
+  runningJobs?: ComponentProps<typeof DeviceTree>['runningJobs']
   renameTurtle?: ComponentProps<typeof DeviceTree>['renameTurtle']
   miningNotice?: ReactNode
   buildJobs?: ReactNode
@@ -644,6 +646,7 @@ export function DeviceExplorer({
               search={search}
               mining={mining}
               pathfinding={pathfindingJobs}
+              runningJobs={runningJobs}
               folders={[
                 ...folders.folders,
                 ...(editingFolder?.id === -1 ? [{ id: -1, name: editingFolder.name }] : [])
