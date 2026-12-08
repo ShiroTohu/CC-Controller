@@ -386,11 +386,15 @@ try {
   const clouds = `modeFixture.canvasState()?.scene.getObjectByName('Viewport clouds')`
   const cloudToggle = `[...document.querySelectorAll('.world-settings label')]
     .find(label => label.textContent.trim() === 'Show clouds')?.querySelector('input')`
-  await evaluate(`document.querySelector('.device-selector-rail [aria-label="World settings"]').click()`)
-  await wait(`${cloudToggle}?.checked === false && !${clouds}`)
-  await evaluate(`${cloudToggle}.click()`)
   const appearance = (label) =>
     `document.querySelector('[aria-label="Viewport appearance"] [aria-label="${label}"]')`
+  await evaluate(`document.querySelector('.device-selector-rail [aria-label="World settings"]').click()`)
+  await wait(`${cloudToggle}?.checked === false && !${clouds}`)
+  await wait(appearance('Textures'))
+  await evaluate(`${appearance('Textures')}.click()`)
+  await wait(`${appearance('Textures')}.dataset.state === 'on'`)
+  await evaluate(`${cloudToggle}.click()`)
+  await wait(`${cloudToggle}?.checked === true`)
   await frame()
   assert.equal(await evaluate(`!!${clouds}`), false, 'Textures cannot show clouds')
   await evaluate(`${appearance('Time-of-day lighting')}.click()`)
