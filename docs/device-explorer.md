@@ -340,17 +340,16 @@ command; it runs with the turtle owner's normal ComputerCraft permissions.
 
 ## Remote explorer controls
 
-Select a turtle, choose **World explorer** under **Run program**, and click **Run**
-to start/resume the existing server-led explorer. **Pause** requests safe cancellation
-between actions; it is not an immediate interrupt of an in-flight native movement
-or HTTP request. Local **R/X/Q** still work. Boot remains idle and reconnecting does
-not automatically start exploration. No maps or exploration checkpoints are reset.
+Create a **Pathfinding** job, apply its bounds, and assign one or more turtles
+through **Assign to** in Turtle details. Open the job from Explorer, choose an
+assigned turtle in the Pathfinding sidebar, and use the left toolbar to start
+or pause it. Only one assigned turtle runs the job at a time. Assignment itself
+never starts exploration.
 
-The dropdown is an allowlist, currently containing only World explorer. It is not
-a filesystem browser or a way to run arbitrary Lua/shell commands. The turtle's
-existing worker handles both local and remote starts, preventing concurrent movement;
-starting again while already exploring does not restart the job. Busy/manual movement
-and an explorer that is still stopping cannot be replaced by another start.
+**Pause** requests safe cancellation between actions; an in-flight movement or
+HTTP request can finish. Local **R/X/Q** still work. Boot remains idle and
+reconnecting does not automatically start exploration. The turtle's worker
+handles both local and remote starts to prevent concurrent movement.
 
 Update the turtle with **Q → `update.lua` → `reboot`** first. The dashboard advertises
 protocol support and current `idle`/`exploring`/`pausing`/`busy` state in live telemetry.
@@ -378,8 +377,9 @@ the outcome is **unknown**, not proof that nothing started: check the turtle/liv
 status before retrying. There are no automatic frontend retries.
 
 The typed API is `POST /api/v1/computers/{id}/program?world_id=…&dimension=…`, with
-`{"program":"explorer","action":"start"}` or `"pause"`. Additional fields/programs
-are rejected. The older arbitrary `/execute` endpoint still returns HTTP 501.
+`{"program":"explorer","action":"start"}` or `"pause"`. Shared Pathfinding
+controls include `pathfinding_job_id` to check that the turtle is still assigned
+to the chosen job. The older arbitrary `/execute` endpoint still returns HTTP 501.
 Like live event fan-out, command delivery currently requires a single API worker.
 
 Group controls use `POST /api/v1/computers/program-batch?world_id=…&dimension=…`

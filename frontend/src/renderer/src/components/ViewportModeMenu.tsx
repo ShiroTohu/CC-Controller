@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, RefObject } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
@@ -125,10 +125,13 @@ export function ViewportModeMenu({
   const pointer = useRef<Point | null>(null)
   const menu = useRef<HTMLDivElement>(null)
   const restore = useRef<HTMLElement | null>(null)
-  const close = useCallback(() => {
-    setPosition(null)
-    restore.current?.focus({ preventScroll: true })
-  }, [])
+  const close = useCallback(() => setPosition(null), [])
+  useLayoutEffect(() => {
+    if (open || !restore.current) return
+    const target = restore.current.isConnected ? restore.current : viewport.current
+    restore.current = null
+    target?.focus({ preventScroll: true })
+  }, [open, viewport])
   const selectMode = (mode: InteractionMode): void => {
     if (mode === 'object') onModeChange(mode)
     else if (canAddJob(mode)) onAddJob(mode)

@@ -468,9 +468,9 @@ try {
   await clickAt(await evaluate(`modeFixture.project(3,62,2.5)`), 'right')
   const quickBuild = `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Build')`
   await wait(quickBuild)
-  await evaluate(`${quickBuild}.focus()`)
-  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
-  const quickMaterial = `document.querySelector('[role="menu"][aria-label="Build inventory material"] [role="menuitem"]')`
+  await clickAtCenter(quickBuild)
+  const quickMaterial = `[...document.querySelectorAll('[role="menuitem"]')]
+    .find(item => item.textContent.trim() === 'minecraft:stone ×3')`
   await wait(quickMaterial)
   await clickAtCenter(quickMaterial)
   await wait(`modeFixture.builds.length === 2`)
