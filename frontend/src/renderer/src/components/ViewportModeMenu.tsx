@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { CSSProperties, ReactNode, RefObject } from 'react'
+import type { CSSProperties, RefObject } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
   IconCheck,
@@ -110,12 +110,10 @@ export function ViewportModeMenu({
   interactionMode,
   onModeChange,
   enabled,
-  selectedTurtle,
-  children
+  selectedTurtle
 }: ViewportModeProps & {
   viewport: RefObject<HTMLDivElement | null>
   selectedTurtle?: number
-  children?: ReactNode
 }): React.JSX.Element {
   const [position, setPosition] = useState<Point | null>(null)
   const [aim, setAim] = useState<WheelAim | null>(null)
@@ -208,7 +206,7 @@ export function ViewportModeMenu({
   }, [open])
   return (
     <>
-      {(interactionMode === 'pathfinding' || interactionMode === 'build') && (
+      {(interactionMode === 'build' || (interactionMode === 'pathfinding' && selectedTurtle === undefined)) && (
         <div
           className="viewport-mode-toolbar"
           data-interaction-mode={interactionMode}
@@ -217,14 +215,11 @@ export function ViewportModeMenu({
         >
           {interactionMode === 'pathfinding' ? (
             <span className="viewport-mode-note">
-              {selectedTurtle
-                ? `Route · #${selectedTurtle} · Place checkpoints; Enter to confirm.`
-                : 'Select a turtle to plan a route.'}
+              Select one turtle to edit an exploration region or plan a route.
             </span>
           ) : (
             <span className="viewport-mode-note">Build planning tools</span>
           )}
-          {children}
         </div>
       )}
       {position && enabled && (

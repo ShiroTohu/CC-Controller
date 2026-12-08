@@ -2,7 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Html } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
-import { IconArrowBackUp, IconArrowForwardUp, IconCube, IconLasso, IconTrash } from '@tabler/icons-react'
+import {
+  IconBoxOff,
+  IconCube,
+  IconDeviceFloppy,
+  IconLasso,
+  IconPlayerPause,
+  IconPlayerPlay,
+  IconScan
+} from '@tabler/icons-react'
 import { Vector2, Vector3 } from 'three'
 import { api } from '../lib/api'
 import type { ComputerData } from '../lib/worldState'
@@ -23,18 +31,17 @@ import { createBlockPicker } from '../lib/blockPicking'
 import { editExplorationGeometry, explorationSurface, fillBounds } from '../lib/explorationRegion'
 import type { ExplorationRegion } from '../lib/explorationRegion'
 
-/** Canvas child, isolated per account/world/dimension/turtle by its Map key.
- * Integration seam: mount while interactionMode === 'pathfinding' and the
- * exploration tool is selected. Ctrl+Tab is reserved for the mode wheel.
- */
+/** The draft, viewport tools, and Pathfinding side panel share one turtle-scoped editor. */
 export function ExplorationWorkflow({
-  computer, available, scope, onClose, toolbar
+  computer, available, scope, editing, onActivate, toolbar, panel
 }: {
   computer: ComputerData
   available: boolean
   scope: MiningDraftScope
-  onClose: () => void
+  editing: boolean
+  onActivate: () => void
   toolbar: { elements: HTMLDivElement | null; tools: HTMLDivElement | null }
+  panel: HTMLDivElement | null
 }): React.JSX.Element {
   const draft = useScopedMiningDraft(scope, true, `exploration:${computer.id}`)
   const anchor = useRef<(() => MinePoint) | null>(null)
@@ -55,6 +62,7 @@ export function ExplorationWorkflow({
   const [message, setMessage] = useState('')
   const active = draft.activeDraft
   const shape = active?.shapes.find(({ id }) => id === draft.editorSelection.shapeId)
+  const box = shape?.geometry.kind === 'box' ? shape.geometry : undefined
   const selectedFace = draft.editorSelection.element?.kind === 'face'
     ? draft.editorSelection.element.index : undefined
   const editingLocked = busy || gestureOpen
@@ -82,6 +90,13 @@ export function ExplorationWorkflow({
       .catch((error) => { if (!abort.signal.aborted) setMessage(error.message) })
     return () => abort.abort()
   }, [path])
+  useEffect(() => {
+    if (editing) return
+    setRequestedTool(null)
+    setLoopCut(false)
+    setChunkActive(false)
+    setFillActive(false)
+  }, [editing])
 
   const shapes = useMemo(() => (active?.shapes ?? []).map(({ id, geometry }) => ({
     id, draftId: active!.id, geometry, surface: explorationSurface(geometry)
@@ -178,7 +193,8 @@ export function ExplorationWorkflow({
     onStatusChange: setMessage,
     onPreviewOpenChange: setGestureOpen
   }
-  const region = selectionSource === 'fill' ? gap : (draft.areaRuns ? { runs: draft.areaRuns } : null)
+  const usingFill = selectionSource === 'fill'
+  const region = usingFill ? gap : (draft.areaRuns ? { runs: draft.areaRuns } : null)
   const run = async (action: () => Promise<void>): Promise<void> => {
     if (busy) return
     setBusy(true); setMessage('')
@@ -189,17 +205,16 @@ export function ExplorationWorkflow({
       if (mounted.current) setBusy(false)
     }
   }
-  const previewGap = (data = fill): void => {
+  const previewGap = (): void => {
     setGap(null)
-    setSelectionSource('fill')
     const bounds = fillLayer
       ? {
-          seed: data.seed,
-          lower: { ...data.lower, y: data.seed.y },
-          upper: { ...data.upper, y: data.seed.y },
+          seed: fill.seed,
+          lower: { ...fill.lower, y: fill.seed.y },
+          upper: { ...fill.upper, y: fill.seed.y },
           layer_only: true
         }
-      : data
+      : fill
     void run(async () => {
       const { region } = await api<{ region: ExplorationRegion }>(
         `${endpoint}/fill?${query}`, 'POST', bounds
@@ -220,6 +235,8 @@ export function ExplorationWorkflow({
     (!faceSelect || selectedFace !== undefined)
   const canLoopCut = !!shape && !busy && (!gestureOpen || loopCut) &&
     MINE_AXES.some((axis) => loopCutLimit(shape.geometry, axis) > 0)
+  const canApply = loaded && !!region && !editingLocked && !chunkActive && chunks.length === 0 &&
+    (usingFill || (!draft.areaError && !draft.hasOpenBoundaries))
   const editTools: ViewportEditControls = {
     mode: 'mining',
     elementMode,
@@ -252,15 +269,15 @@ export function ExplorationWorkflow({
   }
   return (
     <>
-      <MiningViewport enabled selection={{ painted: [], keep: [] }} brush="paint"
-        onPick={() => {}} anchor={anchor} draft={viewport} />
+      <MiningViewport enabled={editing} selection={{ painted: [], keep: [] }} brush="paint"
+        anchor={anchor} draft={viewport} />
       {(chunkActive || chunks.length > 0) && (
-        <MiningChunkSelection enabled={chunkActive && !editingLocked} selected={chunks}
+        <MiningChunkSelection enabled={editing && chunkActive && !editingLocked} selected={chunks}
           onPaint={paintChunks} dimension={scope.dimension} />
       )}
       {gap && <BlocksOverlay runs={gap.runs} name="Unknown exploration gap preview" />}
       {!gap && saved && <BlocksOverlay runs={saved.runs} name="Applied exploration region" />}
-      <FillGapPicker enabled={fillActive && !busy} onPick={(seed) => {
+      <FillGapPicker enabled={editing && fillActive && !busy} onPick={(seed) => {
         setFill(fillBounds(seed))
         setGap(null)
         setMessage('Gap seed picked. Check the explicit bounds, then select enclosed gap.')
@@ -268,110 +285,144 @@ export function ExplorationWorkflow({
       <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]}
         style={{ pointerEvents: 'none' }}>
         {toolbar.elements && createPortal(
-          <MiningElementControl
-            elementMode={elementMode}
-            onElementModeChange={changeElementMode}
-            label="Exploration element selection"
-            disabled={editingLocked}
-          />,
+          <div onClick={editing ? undefined : onActivate}>
+            <MiningElementControl
+              elementMode={elementMode}
+              onElementModeChange={changeElementMode}
+              label="Exploration element selection"
+              disabled={editingLocked}
+            />
+          </div>,
           toolbar.elements
         )}
         {toolbar.tools && createPortal(
           <>
-            <MiningEditTools controls={editTools} label="Exploration edit tools">
-              <button type="button" aria-label="Delete shape" title="Delete shape"
-                disabled={!shape || editingLocked} onClick={deleteShape}>
-                <IconTrash aria-hidden="true" />
-              </button>
-              <button type="button" aria-label="Undo" title="Undo geometry edit (Ctrl+Z)"
-                disabled={!draft.canUndoGeometry || editingLocked} onClick={() => changeHistory('undo')}>
-                <IconArrowBackUp aria-hidden="true" />
-              </button>
-              <button type="button" aria-label="Redo" title="Redo geometry edit (Ctrl+Shift+Z)"
-                disabled={!draft.canRedoGeometry || editingLocked} onClick={() => changeHistory('redo')}>
-                <IconArrowForwardUp aria-hidden="true" />
-              </button>
-              <button type="button" aria-label="Fill Mode" title="Fill Mode — select an enclosed gap"
-                aria-pressed={fillActive} disabled={editingLocked} onClick={() => {
-                  setFillActive(!fillActive)
-                  setChunkActive(false)
-                  setLoopCut(false)
-                  setSelectionSource('fill')
-                }}>
-                <IconLasso aria-hidden="true" />
-              </button>
-              {selectionSource === 'fill' && (
-                <button type="button" aria-label="Use cube region" title="Use cube region"
-                  disabled={editingLocked} onClick={selectCubeRegion}>
-                  <IconCube aria-hidden="true" />
+            <div onClick={editing ? undefined : onActivate}>
+              <MiningEditTools controls={editTools} label="Exploration edit tools">
+                <button type="button" aria-label="Fill Mode" title="Fill Mode — select an enclosed gap"
+                  aria-pressed={fillActive} disabled={editingLocked} onClick={() => {
+                    setFillActive(!fillActive)
+                    setChunkActive(false)
+                    setLoopCut(false)
+                    setSelectionSource('fill')
+                  }}>
+                  <IconLasso aria-hidden="true" />
                 </button>
-              )}
-            </MiningEditTools>
-            <MiningChunkActions {...editTools} />
+                {usingFill && (
+                  <>
+                    <button type="button" aria-label="Select enclosed gap" title="Select enclosed gap"
+                      disabled={editingLocked} onClick={previewGap}>
+                      <IconScan aria-hidden="true" />
+                    </button>
+                    <button type="button" aria-label="Use cube region" title="Use cube region"
+                      disabled={editingLocked} onClick={selectCubeRegion}>
+                      <IconCube aria-hidden="true" />
+                    </button>
+                  </>
+                )}
+              </MiningEditTools>
+              <MiningChunkActions {...editTools} />
+            </div>
+            <div className="viewport-mining-tools" role="group" aria-label="Exploration actions">
+              <button type="button" aria-label="Pause exploration" title="Pause exploration"
+                disabled={!available || busy} onClick={() => void run(async () => {
+                  await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action: 'pause' })
+                  setMessage('Pause requested. Wait until the turtle is paused, then apply the region.')
+                })}>
+                <IconPlayerPause aria-hidden="true" />
+              </button>
+              <button type="button" aria-label="Apply region" title="Apply region"
+                disabled={!canApply} onClick={() => void run(async () => {
+                  const result = await api<{ region: ExplorationRegion }>(path, 'PUT', { region })
+                  if (!mounted.current) return
+                  setSaved(result.region)
+                  setMessage('Region applied. Start/resume exploration when ready.')
+                })}>
+                <IconDeviceFloppy aria-hidden="true" />
+              </button>
+              <button type="button" aria-label="Start / resume" title="Start / resume exploration"
+                disabled={!available || !loaded || !saved || editingLocked} onClick={() => void run(async () => {
+                  await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action: 'start' })
+                  setMessage('Bounded exploration start requested.')
+                })}>
+                <IconPlayerPlay aria-hidden="true" />
+              </button>
+              <button type="button" aria-label="Remove applied bounds" title="Remove applied bounds"
+                disabled={!loaded || busy || !saved} onClick={() => void run(async () => {
+                  await api(path, 'PUT', { region: null })
+                  if (!mounted.current) return
+                  setSaved(null)
+                  setMessage('Region removed. Apply new bounds before starting.')
+                })}>
+                <IconBoxOff aria-hidden="true" />
+              </button>
+            </div>
           </>,
           toolbar.tools
         )}
-        <section className="exploration-region-panel" aria-label="Exploration region"
-          onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}>
-          <strong>Pathfinding · Exploration region · #{computer.id}</strong>
-          <p>Only selected unknown cells are surveyed. Known-air travel to the region and home may go outside it. No digging or blind entry.</p>
-          {shape?.geometry.kind === 'box' && <fieldset disabled={busy || gestureOpen}>
-            <legend>Cube bounds (inclusive)</legend>
-            {(['lower', 'upper'] as const).map((corner) => <PointFields key={corner} label={corner}
-              point={shape.geometry.kind === 'box' ? shape.geometry[corner] : computer}
-              onChange={(point) => {
-                if (shape.geometry.kind === 'box') {
-                  draft.commitGeometry(shape.id, { ...shape.geometry, [corner]: point }); setGap(null)
-                  setSelectionSource('geometry')
-                }
-              }} />)}
-          </fieldset>}
-          <details open={fillActive}>
-            <summary>Fill Mode: bounded unknown gap</summary>
-            <p>Click a mapped face to pick the neighboring gap cell, or enter XYZ. Solid terrain may touch diagonally. Known air is excluded and cannot seal a leak. Open or oversized gaps are rejected.</p>
-            <fieldset disabled={busy}>
-              <label>
-                <input type="checkbox" checked={fillLayer} onChange={(event) => {
-                  setFillLayer(event.target.checked)
-                  setGap(null)
-                }} />
-                Search only at the seed&apos;s Y level (for gaps open above or below)
-              </label>
-              <PointFields label="Seed" point={fill.seed} onChange={(seed) => { setFill({ ...fill, seed }); setGap(null) }} />
-              <PointFields label="Fill lower" point={fill.lower} onChange={(lower) => { setFill({ ...fill, lower }); setGap(null) }} />
-              <PointFields label="Fill upper" point={fill.upper} onChange={(upper) => { setFill({ ...fill, upper }); setGap(null) }} />
-              <button onClick={() => previewGap()}>Select enclosed gap</button>
-            </fieldset>
-          </details>
-          <p role="status">{message || draft.error || draft.areaError}</p>
-          {region && <p>{miningRunVolume(region.runs).toLocaleString()} selected cells
-            {gap ? ' · Fill preview' : ' · Cube preview'}</p>}
-          <p>{!loaded ? 'Loading applied region…' : saved
-            ? `${miningRunVolume(saved.runs).toLocaleString()} cells applied to this turtle`
-            : 'Apply a region before starting exploration from this tool.'}</p>
-          <button disabled={!available || busy} onClick={() => void run(async () => {
-            await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action: 'pause' })
-            setMessage('Pause requested. Wait until the turtle is paused, then apply the region.')
-          })}>Pause exploration</button>
-          <button disabled={!loaded || !region || busy || gestureOpen || chunkActive || chunks.length > 0 ||
-            (!gap && (!!draft.areaError || draft.hasOpenBoundaries))} onClick={() => void run(async () => {
-              const result = await api<{ region: ExplorationRegion }>(path, 'PUT', { region })
-              if (!mounted.current) return
-              setSaved(result.region); setMessage('Region applied. Start/resume exploration when ready.')
-            })}>Apply region</button>
-          <button disabled={!loaded || busy || !saved} onClick={() => void run(async () => {
-            await api(path, 'PUT', { region: null })
-            if (!mounted.current) return
-             setSaved(null); setMessage('Region removed. Apply new bounds before starting.')
-          })}>Remove applied bounds</button>
-           <button disabled={!available || !loaded || !saved || busy || gestureOpen} onClick={() => void run(async () => {
-             await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action: 'start' })
-             setMessage('Bounded exploration start requested.')
-          })}>Start / resume</button>
-          <button onClick={onClose} disabled={gestureOpen}>Close</button>
-          <small>Apply requires paused exploration. Exact regions disable spherical Geo Scanner sweeps and require an updated controller. Up to 65,536 cells / 16,384 runs.</small>
-        </section>
+        {panel && createPortal(
+          <section className="exploration-region-panel" aria-label="Exploration region">
+            <header><strong>Pathfinding · #{computer.id}</strong></header>
+            <p>
+              Only selected unknown cells are surveyed. Known-air travel to the region and home
+              may go outside it. No digging or blind entry.
+            </p>
+            {shape && box && (
+              <fieldset disabled={editingLocked}>
+                <legend>Cube bounds (inclusive)</legend>
+                {(['lower', 'upper'] as const).map((corner) => (
+                  <PointFields
+                    key={corner}
+                    label={corner}
+                    point={box[corner]}
+                    onChange={(point) => {
+                      draft.commitGeometry(shape.id, { ...box, [corner]: point })
+                      selectCubeRegion()
+                    }}
+                  />
+                ))}
+              </fieldset>
+            )}
+            {!shape && <p>Add or select a cube in the viewport to edit its exact bounds.</p>}
+            {usingFill && (
+              <fieldset disabled={editingLocked}>
+                <legend>Fill bounds (inclusive)</legend>
+                <p>
+                  Click a mapped face to pick the neighboring gap cell, or enter XYZ. Solid terrain
+                  may touch diagonally. Known air is excluded and cannot seal a leak. Open or
+                  oversized gaps are rejected.
+                </p>
+                <label>
+                  <input type="checkbox" checked={fillLayer} onChange={(event) => {
+                    setFillLayer(event.target.checked)
+                    setGap(null)
+                  }} />
+                  Search only at the seed&apos;s Y level (for gaps open above or below)
+                </label>
+                <PointFields label="Seed" point={fill.seed} onChange={(seed) => { setFill({ ...fill, seed }); setGap(null) }} />
+                <PointFields label="Fill lower" point={fill.lower} onChange={(lower) => { setFill({ ...fill, lower }); setGap(null) }} />
+                <PointFields label="Fill upper" point={fill.upper} onChange={(upper) => { setFill({ ...fill, upper }); setGap(null) }} />
+              </fieldset>
+            )}
+            <p role="status">{message || draft.error || draft.areaError}</p>
+            {region && (
+              <p>
+                {miningRunVolume(region.runs).toLocaleString()} selected cells
+                {gap ? ' · Fill preview' : ' · Cube preview'}
+              </p>
+            )}
+            <p>
+              {!loaded ? 'Loading applied region…' : saved
+                ? `${miningRunVolume(saved.runs).toLocaleString()} cells applied to this turtle`
+                : 'Apply a region before starting exploration from this tool.'}
+            </p>
+            <small>
+              Apply requires paused exploration. Exact regions disable spherical Geo Scanner
+              sweeps and require an updated controller. Up to 65,536 cells / 16,384 runs.
+            </small>
+          </section>,
+          panel
+        )}
       </Html>
     </>
   )
@@ -380,12 +431,20 @@ export function ExplorationWorkflow({
 function PointFields({ label, point, onChange }: {
   label: string; point: MinePoint; onChange: (point: MinePoint) => void
 }): React.JSX.Element {
-  return <div>{label}{MINE_AXES.map((axis) => <label key={axis} style={{ marginLeft: 4 }}>
-    {axis.toUpperCase()} <input type="number" step={1} style={{ width: 68 }}
-      aria-label={`${label} ${axis.toUpperCase()}`} min={MINE_BOUNDS[axis].min} max={MINE_BOUNDS[axis].max}
-      value={Number.isFinite(point[axis]) ? point[axis] : ''}
-      onChange={(event) => onChange({ ...point, [axis]: event.currentTarget.valueAsNumber })} />
-  </label>)}</div>
+  return (
+    <div className="exploration-point">
+      <span>{label}</span>
+      {MINE_AXES.map((axis) => (
+        <label key={axis}>
+          {axis.toUpperCase()}
+          <input type="number" step={1} aria-label={`${label} ${axis.toUpperCase()}`}
+            min={MINE_BOUNDS[axis].min} max={MINE_BOUNDS[axis].max}
+            value={Number.isFinite(point[axis]) ? point[axis] : ''}
+            onChange={(event) => onChange({ ...point, [axis]: event.currentTarget.valueAsNumber })} />
+        </label>
+      ))}
+    </div>
+  )
 }
 
 function FillGapPicker({ enabled, onPick }: {

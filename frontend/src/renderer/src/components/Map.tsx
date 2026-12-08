@@ -576,9 +576,9 @@ function Map({
   const stopFlying = useCallback(() => setFlyCamera(false), [])
   const [tool, setTool] = useState<ViewportTool>('cursor')
   const [workflowMode, setWorkflowMode] = useState<'build' | 'pathfinding' | null>(null)
-  const [explorationOpen, setExplorationOpen] = useState(false)
   const [explorationElements, setExplorationElements] = useState<HTMLDivElement | null>(null)
   const [explorationTools, setExplorationTools] = useState<HTMLDivElement | null>(null)
+  const [pathfindingPanel, setPathfindingPanel] = useState<HTMLDivElement | null>(null)
   const [buildMaterial, setBuildMaterial] = useState('')
   const [buildErase, setBuildErase] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
@@ -810,8 +810,10 @@ function Map({
   const inMiningMode = draft.mode === 'mining'
   const interactionMode: InteractionMode =
     workflowMode ?? (tool === 'route' ? 'pathfinding' : inMiningMode ? 'mining' : 'object')
-  const explorationActive =
-    explorationOpen && interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
+  const explorationTurtle =
+    interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
+      ? manualTurtle
+      : undefined
   const buildingActive = interactionMode === 'build' && !manualMode && workspaceView === 'viewport'
   const activeDraft = draft.activeDraft
   const activeVisibility = activeDraft && hiddenDrafts?.get(activeDraft.id)
@@ -1107,7 +1109,6 @@ function Map({
     if (mode === 'mining' && !canEnterMining) return false
     if (mode === 'object' && !canLeaveMining()) return false
     setWorkflowMode(null)
-    setExplorationOpen(false)
     setBrushActive(false)
     setLoopCutActive(false)
     setChunkActive(false)
@@ -1124,23 +1125,26 @@ function Map({
       setArea(null)
     }
     setWorkflowMode(null)
-    setExplorationOpen(false)
     setTool(next)
     return true
   }
   const changeInteractionMode = (next: InteractionMode): boolean => {
     if (manualMode || workspaceView !== 'viewport' || accountOpen) return false
     if (next === 'mining') return changeMode('mining')
-    if (!changeTool(next === 'pathfinding' ? 'route' : 'cursor')) return false
+    if (!changeTool('cursor')) return false
     if (next === 'build' || next === 'pathfinding') setWorkflowMode(next)
     stopFlying()
     return true
   }
-  const routeTurtleId = manualTurtle?.id
+  const activateExploration = (): void => {
+    setWorkflowMode('pathfinding')
+    setTool('cursor')
+  }
+  const routeTurtleId = tool === 'route' ? manualTurtle?.id : undefined
   useEffect(() => {
-    if (interactionMode === 'pathfinding' && routeTurtleId !== undefined)
+    if (routeTurtleId !== undefined)
       setRouteIds((ids) => (ids.includes(routeTurtleId) ? ids : [...ids, routeTurtleId]))
-  }, [interactionMode, routeTurtleId])
+  }, [routeTurtleId])
   const selectBlock = (block: BlockData): void => {
     if (!changeTool('cursor')) return
     manual.exit()
@@ -1529,18 +1533,7 @@ function Map({
               onModeChange={changeInteractionMode}
               enabled={modeSwitchEnabled}
               selectedTurtle={manualTurtle?.id}
-            >
-              {interactionMode === 'pathfinding' && (
-                <button
-                  type="button"
-                  aria-pressed={explorationActive}
-                  disabled={!manualTurtle || manualMode}
-                  onClick={() => setExplorationOpen((open) => !open)}
-                >
-                  Exploration region
-                </button>
-              )}
-            </ViewportModeMenu>
+            />
             <ViewportCanvas
               key={blockScope}
               useWebGPU={appearance.settings.useWebGPU}
@@ -1584,7 +1577,6 @@ function Map({
                       else routeHandles.current.delete(id)
                     }}
                     editing={
-                      !explorationActive &&
                       tool === 'route' &&
                       selectedId === id &&
                       workspaceView === 'viewport' &&
@@ -1603,7 +1595,7 @@ function Map({
                     contextKey={`${controlUserId}:${worldId}:${dimension}`}
                     blocks={world.blocks}
                     computers={world.computers}
-                    onClose={() => changeTool('cursor')}
+                    onClose={activateExploration}
                     onConfirmed={() => notifications.notify(`Route confirmed · #${id}`)}
                   />
                 )
@@ -1621,16 +1613,19 @@ function Map({
                 shadows={shadows}
                 onShadowChange={invalidateShadows}
               />
-              {explorationActive && manualTurtle && (
+              {explorationTurtle && (
                 <ExplorationWorkflow
-                  key={`exploration:${controlUserId}:${worldId}:${dimension}:${manualTurtle.id}`}
-                  computer={manualTurtle}
+                  key={`exploration:${viewportScope}:${explorationTurtle.id}`}
+                  computer={explorationTurtle}
                   toolbar={{ elements: explorationElements, tools: explorationTools }}
+                  panel={pathfindingPanel}
+                  editing={tool !== 'route'}
+                  onActivate={activateExploration}
                   available={
                     world.status === 'live' &&
-                    manualTurtle.online &&
-                    !!manualTurtle.program_control &&
-                    (manualTurtle.owner_id === controlUserId || sharedControl)
+                    explorationTurtle.online &&
+                    !!explorationTurtle.program_control &&
+                    (explorationTurtle.owner_id === controlUserId || sharedControl)
                   }
                   scope={{
                     controller: controllerOrigin(),
@@ -1638,7 +1633,6 @@ function Map({
                     worldId,
                     dimension
                   }}
-                  onClose={() => setExplorationOpen(false)}
                 />
               )}
               <DeviceRectangleSelection
@@ -1865,7 +1859,7 @@ function Map({
               onNavigate={navigate}
               frameHovered={frameHovered}
               explorationToolbar={
-                explorationActive && manualTurtle
+                explorationTurtle
                   ? { elements: setExplorationElements, tools: setExplorationTools }
                   : undefined
               }
@@ -1885,10 +1879,6 @@ function Map({
                 }
                 if (!changeTool(next)) return
                 manual.exit()
-                if (next === 'route' && manualTurtle)
-                  setRouteIds((ids) =>
-                    ids.includes(manualTurtle.id) ? ids : [...ids, manualTurtle.id]
-                  )
               }}
               mining={
                 draftViewportActive && !!manualTurtle
@@ -2065,6 +2055,7 @@ function Map({
         </div>
         <DeviceExplorer
           folderControls={folders}
+          pathfindingPanelRef={explorationTurtle ? setPathfindingPanel : undefined}
           buildJobs={
             <BuildJobsExplorer
               service={building}

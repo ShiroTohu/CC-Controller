@@ -117,16 +117,8 @@
 .viewport-scene {
   container: world-viewport / inline-size;
 }
-.viewport-mode-toolbar[data-interaction-mode='pathfinding']:has(> button[aria-pressed='true']) .viewport-mode-note {
-  display: none;
-}
 .viewport-exploration-elements .viewport-appearance-menu button[data-state='on'] {
   color: var(--interaction-color);
-}
-.viewport-exploration-tools .viewport-mining-tools,
-.viewport-exploration-tools .viewport-chunk-actions {
-  display: grid;
-  grid-template-columns: repeat(2, max-content);
 }
 .viewport-exploration-tools .viewport-mining-tools button:not(:disabled),
 .viewport-exploration-tools .viewport-mining-tools button[aria-pressed='true'] {
@@ -137,32 +129,42 @@
   background: color-mix(in srgb, var(--interaction-color) 20%, var(--panel-bg));
 }
 .exploration-region-panel {
-  --exploration-panel-top: 80px;
-  pointer-events: auto;
-  position: absolute;
-  right: 16px;
-  top: var(--exploration-panel-top);
-  width: 350px;
-  max-width: calc(100% - 116px);
-  max-height: calc(100% - var(--exploration-panel-top) - 16px);
+  display: grid;
+  gap: 8px;
+}
+.device-selector-rail [aria-label='Pathfinding'] > svg {
+  color: var(--warning);
+}
+.exploration-region-panel p {
+  margin: 0;
+}
+.exploration-region-panel fieldset {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  border: 1px solid var(--border);
+}
+.exploration-point {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.exploration-point > span {
+  grid-column: 1 / -1;
+}
+.exploration-point > label {
+  display: grid;
+  min-width: 0;
+}
+.exploration-point input {
   box-sizing: border-box;
-  overflow: auto;
-  padding: 12px;
-  background: var(--color-panel-solid, #202020);
-  border: 2px solid var(--interaction-color);
-  border-radius: 8px;
-  color: var(--gray-12, white);
+  width: 100%;
+  min-width: 0;
 }
 @container world-viewport (max-width: 560px) {
-  .viewport-mode-toolbar[data-interaction-mode='pathfinding']:has(> button[aria-pressed='true']) {
-    top: calc(var(--world-footer-height, 26px) + 40px);
-  }
-  .exploration-region-panel {
-    --exploration-panel-top: calc(var(--world-footer-height, 26px) + 80px);
-  }
   .viewport-exploration-tools .viewport-chunk-status {
     position: static;
-    grid-column: 1 / -1;
     width: auto;
   }
 }

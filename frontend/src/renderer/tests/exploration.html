@@ -3,15 +3,15 @@
 <head><meta charset="UTF-8" /><title>Isolated exploration workflow test</title></head>
 <body style="margin:0"><div id="root"></div>
 <script type="module">
-  import React, { useRef, useState } from 'react'
+  import React, { useState } from 'react'
   import { createRoot } from 'react-dom/client'
   import { Canvas } from '@react-three/fiber'
   import { OrbitControls } from '@react-three/drei'
   import { ExplorationWorkflow } from '../src/components/ExplorationWorkflow'
   import { ViewportIconMenu } from '../src/components/ViewportIconMenu'
-  import { ViewportModeMenu } from '../src/components/ViewportModeMenu'
   import '../src/assets/app.css'
   import '../src/assets/viewport-appearance.css'
+  import '../src/assets/viewport-modes.css'
   const h = React.createElement
   window.requests = []
   window.appliedRegion = null
@@ -28,28 +28,36 @@
     return Response.json({ region: window.appliedRegion })
   }
   const computer = { id: 81, type: 'turtle', x: 0, y: 63, z: 0, online: true }
+  const terrain = {
+    viewportKind: 'blocks',
+    terrainChunk: true,
+    blockLookup: new Map([['0,0,0', { x: 0, y: 63, z: 0, name: 'minecraft:stone' }]])
+  }
   function App() {
-    const [open, setOpen] = useState(true)
+    const [pathfinding, setPathfinding] = useState(true)
     const [elements, setElements] = useState(null)
     const [tools, setTools] = useState(null)
-    const viewport = useRef(null)
-    return h('div', { ref: viewport, className: 'viewport-scene', 'data-interaction-mode': 'pathfinding' },
-      h(ViewportModeMenu, {
-        viewport, selectedTurtle: computer.id, interactionMode: 'pathfinding', enabled: false
-      }, h('button', { type: 'button', 'aria-pressed': open, onClick: () => setOpen(!open) }, 'Exploration region')),
-      h(Canvas, { camera: { position: [16, 80, 16], near: 0.1, far: 2000 } },
-        h(OrbitControls, { target: [0, 63, 0], makeDefault: true }),
-        open && h(ExplorationWorkflow, {
-          computer, available: true,
-          toolbar: { elements, tools },
-          scope: { controller: location.origin, accountId: 1, worldId: 1, dimension: 'minecraft:overworld' },
-          onClose: () => setOpen(false)
-        })),
-      h(ViewportIconMenu, {
-        placement: 'left',
-        modeDropdown: h('button', { type: 'button', className: 'viewport-mode-trigger' }, 'Pathfinding Mode'),
-        explorationToolbar: open ? { elements: setElements, tools: setTools } : undefined
-      }))
+    const [panel, setPanel] = useState(null)
+    return h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 260px', height: '100vh' } },
+      h('div', { style: { position: 'relative' } },
+        h('div', { className: 'viewport-scene', 'data-interaction-mode': pathfinding ? 'pathfinding' : 'object' },
+          h(Canvas, { camera: { position: [16, 80, 16], near: 0.1, far: 2000 } },
+            h(OrbitControls, { target: [0, 63, 0], makeDefault: true }),
+            h('mesh', { position: [0, 63, 0], userData: terrain },
+              h('boxGeometry'), h('meshBasicMaterial')),
+            pathfinding && h(ExplorationWorkflow, {
+              computer, available: true, editing: true, onActivate: () => {},
+              toolbar: { elements, tools }, panel,
+              scope: { controller: location.origin, accountId: 1, worldId: 1, dimension: 'minecraft:overworld' }
+            })),
+          h(ViewportIconMenu, {
+            placement: 'left',
+            modeDropdown: h('button', {
+              type: 'button', className: 'viewport-mode-trigger', onClick: () => setPathfinding(!pathfinding)
+            }, pathfinding ? 'Pathfinding Mode' : 'Object Mode'),
+            explorationToolbar: pathfinding ? { elements: setElements, tools: setTools } : undefined
+          }))),
+      h('aside', { className: 'selected-device-diagnostics' }, h('div', { ref: setPanel })))
   }
   createRoot(document.getElementById('root')).render(h(React.StrictMode, null, h(App)))
 </script></body></html>

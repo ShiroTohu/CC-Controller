@@ -96,16 +96,19 @@ try {
   await wait(`document.querySelector('[aria-label="Exploration region"]') && document.body.innerText.includes('Apply a region before starting')`)
   await wait(`${button('Add cube')} && ${button('Cube Select')} && ${button('Face Select')}`)
   const rail = `document.querySelector('.viewport-icon-menu-left')`
+  const panel = `document.querySelector('.selected-device-diagnostics [aria-label="Exploration region"]')`
   for (const label of ['Add cube', 'Move', 'Scale', 'Extrude face', 'Loop Cut', 'Duplicate',
-    'Delete shape', 'Undo', 'Redo', 'Chunk Select', 'Fill Mode']) {
-    assert.equal(await evaluate(`${rail}.contains(${button(label)})`), true, label)
+    'Chunk Select', 'Fill Mode', 'Pause exploration', 'Apply region', 'Start / resume', 'Remove applied bounds']) {
+    assert.equal(await evaluate(`${rail}.contains(${button(label)}) &&
+      ${button(label)}.getBoundingClientRect().left === ${button('Add cube')}.getBoundingClientRect().left`), true, label)
+  }
+  for (const label of ['Undo', 'Redo', 'Delete shape']) {
+    assert.equal(await evaluate(`!!${button(label)}`), false, label)
   }
   assert.equal(await evaluate(`${button('Cube Select')}.parentElement === ${button('Face Select')}.parentElement &&
     ${button('Cube Select')}.closest('.viewport-mode-row')?.contains(${button('Pathfinding Mode')})`), true)
   assert.equal(await evaluate(`${button('Cube Select')}.dataset.state`), 'on')
-  const panelRect = await evaluate(`(()=>{const r=document.querySelector('[aria-label="Exploration region"]').getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:innerWidth,height:innerHeight}})()`)
-  assert.ok(panelRect.left >= 0 && panelRect.top >= 0 && panelRect.right <= panelRect.width && panelRect.bottom <= panelRect.height,
-    `The editor panel stays inside the viewport: ${JSON.stringify(panelRect)}`)
+  assert.equal(await evaluate(`!!${panel} && !${panel}.closest('.viewport-scene') && !${panel}.querySelector('button')`), true)
   const addPoint = await evaluate(`(()=>{const r=${button('Add cube')}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   await clickAt(addPoint)
   await wait(`document.querySelector('[aria-label="lower X"]') && !${button('Apply region')}.disabled`)
@@ -143,9 +146,16 @@ try {
   await wait(`!document.querySelector('canvas').hasAttribute('data-mining-gesture')`)
   assert.equal(await evaluate(`document.querySelector('canvas').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',code:'Tab',ctrlKey:true,bubbles:true,cancelable:true}))`), true,
     'Exploration leaves Ctrl+Tab available for the radial mode owner')
+  const upperX = `${panel}.querySelector('[aria-label="upper X"]')`
+  const newUpperX = await evaluate(`${upperX}.valueAsNumber + 1`)
+  await evaluate(`(() => {
+    const input = ${upperX};
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '${newUpperX}');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`)
   await click('Apply region')
   await wait(`window.appliedRegion && document.body.innerText.includes('Region applied.')`)
-  assert.ok(await evaluate(`window.appliedRegion.runs.length > 0`))
+  assert.equal(await evaluate(`Math.max(...window.appliedRegion.runs.map(r => r.max_x))`), newUpperX)
   await click('Chunk Select')
   assert.equal(await evaluate(`${button('Chunk Select')}.getAttribute('aria-pressed')`), 'true')
   const addChunks = button('Add Chunks as Shapes')
@@ -158,9 +168,12 @@ try {
   await clickAt(face)
   await click('Add Chunks as Shapes')
   await wait(`!${addChunks} && ${button('Chunk Select')}.getAttribute('aria-pressed') === 'false'`)
-  await click('Undo')
+  assert.equal(await pressShortcut('z', 'KeyZ', 2), true)
   await wait(`!${button('Apply region')}.disabled`)
   await click('Fill Mode')
+  assert.equal(await evaluate(`${rail}.contains(${button('Select enclosed gap')})`), true)
+  await clickAt(face)
+  await wait(`${panel}.querySelector('[aria-label="Seed Y"]').valueAsNumber === 64`)
   await click('Select enclosed gap')
   await wait(`document.body.innerText.includes('Fill preview')`)
   assert.equal(await evaluate(`${rail}.contains(${button('Use cube region')})`), true)
@@ -179,14 +192,13 @@ try {
   await click('Remove applied bounds')
   await wait(`window.appliedRegion===null && document.body.innerText.includes('Region removed.')`)
   assert.equal(await evaluate(`${button('Start / resume')}.disabled`), true)
-  await click('Close')
+  await click('Pathfinding Mode')
   await wait(`!document.querySelector('[aria-label="Exploration region"]') && !${button('Face Select')} && !${button('Add cube')}`)
-  await click('Exploration region')
+  await click('Object Mode')
   await wait(`document.querySelector('[aria-label="Exploration region"]') && document.querySelector('[aria-label="lower X"]')`)
-  await command('Emulation.setDeviceMetricsOverride', { width: 400, height: 620, deviceScaleFactor: 1, mobile: false })
-  await wait(`document.querySelector('[aria-label="Exploration region"]').getBoundingClientRect().left >
-    ${button('Add cube')}.getBoundingClientRect().right`)
-  for (const label of ['Cube Select', 'Face Select', 'Exploration region']) {
+  await command('Emulation.setDeviceMetricsOverride', { width: 660, height: 620, deviceScaleFactor: 1, mobile: false })
+  await wait(`${panel}.getBoundingClientRect().left >= document.querySelector('canvas').getBoundingClientRect().right`)
+  for (const label of ['Cube Select', 'Face Select']) {
     assert.equal(await evaluate(`(() => {
       const b = ${button(label)}, r = b.getBoundingClientRect();
       return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));

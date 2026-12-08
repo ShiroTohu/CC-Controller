@@ -2,14 +2,16 @@
 
 ## Define an exploration region
 
-- Select one turtle and open **Exploration region** in the **Pathfinding**
-  toolbar. Cube edits, Chunk Select, and Fill Mode are in the yellow viewport
-  tool rail. Use **Cube Select** and **Face Select** beside the mode dropdown,
-  just as in Mining Mode. Exact bounds and Apply/Start/Pause stay in the region
-  panel. It uses the existing `/computers/{id}/program` controls; authoring
-  does not start movement.
-- Opening the region editor suspends route editing. It does not stop a
-  confirmed route; stop it before starting autonomous exploration.
+- Select one turtle and switch to **Pathfinding Mode**. Cube edits, Chunk
+  Select, and Fill Mode appear in the yellow viewport tool rail. Use **Cube
+  Select** and **Face Select** beside the mode dropdown, just as in Mining Mode.
+  Exact bounds are in the **Pathfinding** side panel alongside Turtle details
+  and Turtle inventory. Apply, Start, and Pause are in the left tool rail and
+  use the existing exploration and program controls. Authoring does not start
+  movement.
+- Use the **Route** toolbar button for waypoints. An exploration tool returns
+  the viewport to region editing. This does not stop a confirmed route; stop
+  it before starting autonomous exploration.
 - `ExplorationWorkflow` owns its domain UI and invokes the actual Mining
   viewport/gesture/geometry implementations for Move, Scale, Extrude, Loop Cut,
   duplicate, history, and chunk authoring. It does not publish mining jobs.

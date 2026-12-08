@@ -180,22 +180,34 @@ try {
   await choose('pathfinding')
   assert.equal(await mode(), 'pathfinding')
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(242, 207, 84)')
-  assert.match(await evaluate(`document.querySelector('.viewport-mode-toolbar').innerText`), /Select a turtle/)
+  assert.match(await evaluate(`document.querySelector('.viewport-mode-toolbar').innerText`), /Select one turtle/)
   await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
-  await wait(`document.querySelector('[aria-label="Turtle route"]')`)
+  const pathfindingPanel = `document.querySelector('#device-explorer [aria-label="Exploration region"]')`
+  const explorationCube = `document.querySelector('.viewport-icon-menu-left [aria-label="Exploration edit tools"] [aria-label="Add cube"]')`
+  const deviceTab = (label) => `document.querySelector('.device-selector-rail [aria-label="${label}"]')`
+  await wait(`${pathfindingPanel}?.getClientRects().length && ${explorationCube} &&
+    document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]')`)
+  assert.equal(await evaluate(`!!document.querySelector('.viewport-mode-toolbar button')`), false)
+  assert.equal(await evaluate(`!!document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]') &&
+    !${pathfindingPanel}.querySelector('button')`), true)
+  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Turtle route"]')`), false)
+  await clickAtCenter(deviceTab('Turtle inventory'))
+  await wait(`document.querySelector('.selected-device-diagnostics .turtle-inventory') &&
+    !${pathfindingPanel}.getClientRects().length && ${explorationCube}.getClientRects().length`)
+  await clickAtCenter(deviceTab('Turtle details'))
+  await wait(`${deviceTab('Turtle details')}.getAttribute('aria-pressed') === 'true'`)
+  await clickAtCenter(deviceTab('Pathfinding'))
+  await wait(`${pathfindingPanel}.getClientRects().length`)
+  await clickAtCenter(`document.querySelector('.viewport-icon-menu-left [aria-label="Route"]')`)
+  await wait(`document.querySelector('[aria-label="Turtle route"]') && ${explorationCube}`)
   assert.ok(await evaluate(`document.querySelector('[aria-label="Turtle route"]').textContent.includes('Enter confirm')`),
     'Existing route confirmation controls remain available')
-  await evaluate(`document.querySelector('.viewport-mode-toolbar [aria-pressed]').click()`)
-  await wait(`document.querySelector('[aria-label="Exploration region"]') &&
-    !document.querySelector('[aria-label="Turtle route"]') &&
-    document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]') &&
-    document.querySelector('.viewport-icon-menu-left [aria-label="Exploration edit tools"] [aria-label="Add cube"]')`)
-  assert.equal(await evaluate(`!!document.querySelector('[aria-label="Exploration region"] [aria-label="Add cube"]')`), false)
-  await evaluate(`document.querySelector('.viewport-mode-toolbar [aria-pressed]').click()`)
-  await wait(`document.querySelector('[aria-label="Turtle route"]') &&
-    !document.querySelector('[aria-label="Exploration element selection"]')`)
+  await clickAtCenter(explorationCube)
+  await wait(`!document.querySelector('[aria-label="Turtle route"]') &&
+    ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
   await choose('mining')
   assert.equal(await mode(), 'mining', 'Entering mining works directly from Pathfinding')
+  await wait(`!${pathfindingPanel} && !${explorationCube} && !${deviceTab('Pathfinding')}`)
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(239, 102, 102)')
   assert.equal(await evaluate(`${dropdownButton}.nextElementSibling?.getAttribute('aria-label')`), 'Mining element selection')
   const depositButton = `document.querySelector('.viewport-mining-tools [aria-label="Set deposit point"]')`

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import {
   IconWorld,
   IconFilter,
   IconCube,
   IconBackpack,
   IconPick,
+  IconRouteSquare2,
   IconSatellite,
   IconTrash
 } from '@tabler/icons-react'
@@ -236,6 +237,7 @@ export function DeviceExplorer({
   mining,
   miningIcon = false,
   miningPanel,
+  pathfindingPanelRef,
   miningNotice,
   buildJobs,
   onMiningChange,
@@ -274,6 +276,7 @@ export function DeviceExplorer({
   mining?: MiningExplorerSelection
   miningIcon?: boolean
   miningPanel?: ReactNode
+  pathfindingPanelRef?: Ref<HTMLDivElement>
   miningNotice?: ReactNode
   buildJobs?: ReactNode
   onMiningChange?: (open: boolean) => void
@@ -294,7 +297,8 @@ export function DeviceExplorer({
   const search = explorerSearch?.value ?? localSearch
   const setSearch = explorerSearch?.onChange ?? setLocalSearch
   const [explorerView, setExplorerView] = useState<'tree' | 'type'>('tree')
-  const [detailsView, setDetailsView] = useState<'device' | 'inventory' | 'world' | 'filter'>(
+  const pathfindingAvailable = turtleSelected && !!pathfindingPanelRef
+  const [detailsView, setDetailsView] = useState<'device' | 'inventory' | 'pathfinding' | 'world' | 'filter'>(
     'device'
   )
   const [localBlockTypes, setLocalBlockTypes] = useState<string[]>([])
@@ -308,7 +312,7 @@ export function DeviceExplorer({
     setDetailsView(view)
     if (miningOpen) onMiningChange?.(false)
   }
-  const openDevicePanel = (view: 'device' | 'inventory'): void => {
+  const openDevicePanel = (view: 'device' | 'inventory' | 'pathfinding'): void => {
     showDetails(view)
     explorer.current?.querySelector<HTMLElement>('.selected-device-diagnostics')?.focus()
   }
@@ -340,6 +344,13 @@ export function DeviceExplorer({
     else if (!turtleSelected)
       setDetailsView((current) => (current === 'inventory' ? 'device' : current))
   }, [selectionKey, gpsSelected, turtleSelected])
+  useEffect(() => {
+    setDetailsView((current) => {
+      if (pathfindingAvailable) return 'pathfinding'
+      return current === 'pathfinding' ? 'device' : current
+    })
+  }, [worldId, dimension, pathfindingAvailable])
+  const pathfindingOpen = !miningOpen && pathfindingAvailable && detailsView === 'pathfinding'
   const localFolders = useExplorerFolders(worldId, dimension, !folderControls)
   const folders = folderControls ?? localFolders
   const [editingFolder, setEditingFolder] = useState<{ id: number; name: string } | null>(null)
@@ -426,7 +437,11 @@ export function DeviceExplorer({
       <DevicePanelSplit
         inert={worldPanelOpen}
         diagnosticsLabel={
-          !miningOpen && detailsView === 'device' && gpsSelected ? deviceDetailsLabel : undefined
+          pathfindingOpen
+            ? 'Pathfinding'
+            : !miningOpen && detailsView === 'device' && gpsSelected
+              ? deviceDetailsLabel
+              : undefined
         }
         diagnosticsNavigation={
           <nav
@@ -480,6 +495,17 @@ export function DeviceExplorer({
                     onClick={() => openDevicePanel('inventory')}
                   >
                     <IconBackpack size={18} aria-hidden="true" />
+                  </button>
+                )}
+                {pathfindingAvailable && (
+                  <button
+                    type="button"
+                    aria-label="Pathfinding"
+                    title="Pathfinding"
+                    aria-pressed={pathfindingOpen}
+                    onClick={() => openDevicePanel('pathfinding')}
+                  >
+                    <IconRouteSquare2 size={18} aria-hidden="true" />
                   </button>
                 )}
                 {miningIcon && onMiningChange && (
@@ -631,7 +657,7 @@ export function DeviceExplorer({
           </>
         }
         diagnostics={
-          miningOpen ? null : detailsView === 'filter' ? (
+          miningOpen || pathfindingOpen ? null : detailsView === 'filter' ? (
             <>
               {selectedBlock && onCloseBlock && (
                 <BlockPropertyEditor
@@ -802,6 +828,7 @@ export function DeviceExplorer({
         }
       >
         {miningPanel && <div hidden={!miningOpen}>{miningPanel}</div>}
+        {pathfindingAvailable && <div ref={pathfindingPanelRef} hidden={!pathfindingOpen} />}
       </DevicePanelSplit>
       <WorldPullupPanel
         onCreateWorld={onCreateWorld}

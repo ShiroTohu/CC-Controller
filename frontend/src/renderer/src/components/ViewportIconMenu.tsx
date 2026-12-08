@@ -178,7 +178,7 @@ export function ViewportIconMenu({
           aria-pressed={
             placement === 'left'
               ? label === 'Cursor'
-                ? !manualActive && tool === 'cursor'
+                ? !explorationToolbar && !manualActive && tool === 'cursor'
                 : undefined
               : index === 2
                 ? orthographic

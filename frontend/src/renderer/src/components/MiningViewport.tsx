@@ -42,7 +42,7 @@ export function MiningViewport({
     Partial<Pick<MineSelection, 'cuboids' | 'include_unmapped'>>
   editor?: { cube: MineCuboid; index: number | null }
   brush: MineBrush
-  onPick: (block: BlockData) => void
+  onPick?: (block: BlockData) => void
   area?: MiningAreaVolume
   anchor: RefObject<(() => MinePoint) | null>
   draft?: MiningViewportDraft
@@ -51,6 +51,7 @@ export function MiningViewport({
   const canvas = useThree((state) => state.gl.domElement)
   const pick = useMemo(() => createBlockPicker(), [])
   const picking =
+    !!onPick &&
     enabled &&
     !area &&
     (!draft ||

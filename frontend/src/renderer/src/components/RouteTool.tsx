@@ -253,7 +253,7 @@ export function RouteTool({
         event.altKey ||
         document.querySelector('[role="dialog"], [role="menu"]') ||
         (event.target instanceof Element &&
-          event.target.closest('input,textarea,select,[contenteditable="true"]'))
+          event.target.closest('button,input,textarea,select,[contenteditable="true"]'))
       )
         return
       const k = event.key.toLowerCase()
