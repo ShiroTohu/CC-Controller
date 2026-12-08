@@ -1,0 +1,14 @@
+:5173 {
+	@backend path /api /api/* /client/ws /computer/ws /install.lua /manifest /computers/* /gps-setup.lua /gps-agent.lua
+	handle @backend {
+		reverse_proxy {$API_PROXY_TARGET:http://backend:8000}
+	}
+
+	handle {
+		root * /srv
+		@entry path / /index.html
+		header @entry Cache-Control "no-cache"
+		encode zstd gzip
+		file_server
+	}
+}

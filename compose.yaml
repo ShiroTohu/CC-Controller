@@ -68,9 +68,6 @@ services:
       - "127.0.0.1:5173:5173"
     environment:
       API_PROXY_TARGET: http://backend:8000
-    volumes:
-      - ./frontend/src/renderer:/app/frontend/src/renderer:ro
-      - ./frontend/vite.web.config.ts:/app/frontend/vite.web.config.ts:ro
     depends_on:
       backend:
         condition: service_healthy

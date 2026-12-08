@@ -10,4 +10,5 @@
 **/.env.*
 frontend/out
 frontend/dist
+frontend/src/renderer/dist
 frontend/.cache

@@ -1,0 +1,8 @@
+services:
+  frontend:
+    image: ${COMPOSE_PROJECT_NAME}-frontend:dev
+    build:
+      target: development
+    volumes:
+      - ./frontend/src/renderer:/app/frontend/src/renderer:ro
+      - ./frontend/vite.web.config.ts:/app/frontend/vite.web.config.ts:ro

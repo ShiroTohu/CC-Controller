@@ -247,8 +247,8 @@ smoke test captures intermediate/final model frames and checks heartbeat stabili
 
 ```sh
 docker compose exec backend python -m pytest
-docker compose exec frontend yarn typecheck
-docker compose exec frontend yarn test:state
+docker compose -f compose.yaml -f compose.dev.yaml run --build --rm --no-deps frontend yarn typecheck
+docker compose -f compose.yaml -f compose.dev.yaml run --rm --no-deps frontend yarn test:state
 lua tests/lua/controller_test.lua
 ```
 
