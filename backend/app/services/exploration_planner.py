@@ -56,7 +56,7 @@ class WorldMap:
         self.deadline = monotonic() + settings.exploration_search_seconds
         self.chunks = OrderedDict()
         self.computer_id = computer_id
-        self.has_scans = (
+        self.has_scans = computer_id is not None and (
             session.exec(
                 select(ExplorationScan.sequence)
                 .where(ExplorationScan.computer_id == computer_id)

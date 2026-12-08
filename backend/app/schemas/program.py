@@ -20,10 +20,14 @@ ProgramResult = Literal[
 ]
 
 
-class ProgramRequest(BaseModel):
+class ExplorerControl(BaseModel):
     model_config = ConfigDict(extra="forbid")
     program: Literal["explorer"]
     action: Literal["start", "pause"]
+
+
+class ProgramRequest(ExplorerControl):
+    pathfinding_job_id: Annotated[int, Field(strict=True, gt=0)] | None = None
 
 
 class ProgramResultMessage(BaseModel):
@@ -32,13 +36,13 @@ class ProgramResultMessage(BaseModel):
     status: ProgramResult
 
 
-class ProgramResponse(ProgramRequest):
+class ProgramResponse(ExplorerControl):
     request_id: str
     computer_id: int
     status: Literal["accepted", "already_running", "pausing", "idle"]
 
 
-class BatchProgramRequest(ProgramRequest):
+class BatchProgramRequest(ExplorerControl):
     computer_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(
         min_length=1, max_length=50
     )

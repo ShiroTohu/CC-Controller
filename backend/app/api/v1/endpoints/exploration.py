@@ -3,22 +3,48 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session
+from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 from app.core.database import get_engine
 from app.models.computers import Computer
-from app.models.exploration import ExplorationJob, ExplorationRegion
+from app.models.exploration import (
+    ExplorationJob,
+    ExplorationRegion,
+    PathfindingAssignment,
+    PathfindingJob,
+)
 from app.schemas.exploration import ExplorationRequest, GeoScanBatch
+from app.schemas.exploration_region import (
+    CreatePathfindingJob,
+    FillExplorationGap,
+    PathfindingJobResponse,
+    SetExplorationRegion,
+    SetPathfindingAssignment,
+    UpdatePathfindingJob,
+)
 from app.services.access import RequestScope
+from app.services.build_runtime import unfinished_build
+from app.services.mine_runtime import lock_mining, unfinished_mine
+from app.services.pathfinding_jobs import (
+    STOPPED,
+    assigned_job,
+    can_edit,
+    delete_job,
+    exact_region,
+    legacy_job,
+    require_inactive,
+    require_job,
+    responses,
+)
 from app.services.server_exploration import control, upload_geoscan, device_lock
 from app.services.telemetry_service import append_log
 from app.websockets.computer import update_computer
 from app.websockets.events import client_events
-from app.schemas.exploration_region import SetExplorationRegion, FillExplorationGap
-from app.services.exploration_region import SCOPE_KEYS, load_region, fill_gap
+from app.services.exploration_region import load_region, fill_gap
 from app.services.exploration_planner import WorldMap, PlanningLimit
 from app.core.config import get_settings
 from app.core.rate_limits import rate_limits
+from app.websockets.manager import computer_manager
 
 router = APIRouter(tags=["exploration"])
 
@@ -34,35 +60,143 @@ def region_turtle(session, scope, computer_id, *, edit=False):
     return computer
 
 
+@router.get("/exploration/jobs", response_model=list[PathfindingJobResponse])
+def list_pathfinding_jobs(scope: RequestScope):
+    with Session(get_engine()) as session:
+        jobs = session.exec(scope.query(PathfindingJob).order_by(PathfindingJob.id)).all()
+        return responses(session, scope, jobs)
+
+
+@router.post("/exploration/jobs", response_model=PathfindingJobResponse, status_code=201)
+def create_pathfinding_job(data: CreatePathfindingJob, scope: RequestScope):
+    rate_limits.consume(("pathfinding-job", scope.user.id), 60, burst=10)
+    with Session(get_engine()) as session:
+        job = PathfindingJob(
+            name=data.name,
+            region_json=data.region.model_dump_json() if data.region else None,
+            **scope.owned(),
+        )
+        session.add(job)
+        session.flush()
+        result = responses(session, scope, [job])[0]
+        session.commit()
+        return result
+
+
+@router.patch("/exploration/jobs/{job_id}", response_model=PathfindingJobResponse)
+def update_pathfinding_job(job_id: int, data: UpdatePathfindingJob, scope: RequestScope):
+    rate_limits.consume(("pathfinding-job", scope.user.id), 60, burst=10)
+    with Session(get_engine()) as session:
+        lock_mining(session, scope.org.id)
+        job = require_job(session, scope, job_id, edit=True)
+        if "region" in data.model_fields_set:
+            require_inactive(session, job.id)
+            job.region_json = data.region.model_dump_json() if data.region else None
+        if "name" in data.model_fields_set:
+            job.name = data.name
+        session.add(job)
+        result = responses(session, scope, [job])[0]
+        session.commit()
+        return result
+
+
+@router.delete("/exploration/jobs/{job_id}", status_code=204)
+def remove_pathfinding_job(job_id: int, scope: RequestScope):
+    rate_limits.consume(("pathfinding-job", scope.user.id), 60, burst=10)
+    with Session(get_engine()) as session:
+        lock_mining(session, scope.org.id)
+        delete_job(session, require_job(session, scope, job_id, edit=True))
+        session.commit()
+
+
+@router.put("/exploration/assignment/{computer_id}", response_model=SetPathfindingAssignment)
+def set_assignment(computer_id: int, data: SetPathfindingAssignment, scope: RequestScope):
+    rate_limits.consume(("pathfinding-assignment", scope.user.id), 30, burst=8)
+    with device_lock(computer_id), Session(get_engine()) as session:
+        lock_mining(session, scope.org.id)
+        computer = region_turtle(session, scope, computer_id, edit=True)
+        assignment = session.get(PathfindingAssignment, computer.id)
+        if data.job_id is not None:
+            job = require_job(session, scope, data.job_id)
+            if not can_edit(scope, job) and not scope.org.share_control:
+                raise HTTPException(403, "Pathfinding job assignment is not shared")
+        previous = assignment.job_id if assignment else None
+        if data.job_id == previous:
+            return data
+        run = session.get(ExplorationJob, computer.id)
+        connected_and_busy = (
+            computer_manager.get_connection(computer.id) is not None
+            and not computer_manager.mining_executor_idle(computer.id)
+        )
+        if (
+            (run is not None and run.status not in STOPPED)
+            or connected_and_busy
+            or unfinished_mine(session, computer.id)
+            or unfinished_build(session, computer.id)
+        ):
+            raise HTTPException(409, "Turtle must be idle before changing its assignment")
+        if data.job_id is None:
+            session.delete(assignment)
+        elif assignment is None:
+            session.add(PathfindingAssignment(computer_id=computer.id, job_id=data.job_id))
+        else:
+            assignment.job_id = data.job_id
+        session.commit()
+        return data
+
+
+@router.post("/exploration/jobs/{job_id}/fill")
+def select_job_gap(job_id: int, data: FillExplorationGap, scope: RequestScope):
+    rate_limits.consume(("exploration-fill", scope.user.id), 30, burst=3)
+    with Session(get_engine()) as session:
+        require_job(session, scope, job_id, edit=True)
+        return select_world_gap(session, scope, data)
+
+
 @router.get("/exploration/{computer_id}/region")
 def get_region(computer_id: int, scope: RequestScope):
     with Session(get_engine()) as session:
         computer = region_turtle(session, scope, computer_id)
-        return {"region": load_region(session, computer)}
+        job = assigned_job(session, computer)
+        return {"region": exact_region(job) if job else load_region(session, computer)}
 
 
 @router.put("/exploration/{computer_id}/region")
 def set_region(computer_id: int, data: SetExplorationRegion, scope: RequestScope):
     with device_lock(computer_id), Session(get_engine()) as session:
+        lock_mining(session, scope.org.id)
         computer = region_turtle(session, scope, computer_id, edit=True)
         rate_limits.consume(("exploration-region", scope.user.id), 30, burst=5)
-        job = session.get(ExplorationJob, computer_id)
-        if job and job.status not in ("paused", "completed"):
+        run = session.get(ExplorationJob, computer_id)
+        if run and run.status not in STOPPED:
             raise HTTPException(409, "Pause exploration before changing its region")
-        # A prior owner's/world's region must never silently become this one's.
-        load_region(session, computer)
-        stored = session.get(ExplorationRegion, computer_id)
-        if data.region is None:
+        job = assigned_job(session, computer)
+        region_json = data.region.model_dump_json() if data.region else None
+        if job:
+            other = session.exec(
+                select(PathfindingAssignment.computer_id).where(
+                    PathfindingAssignment.job_id == job.id,
+                    PathfindingAssignment.computer_id != computer_id,
+                )
+            ).first()
+            if not job.legacy or job.owner_id != computer.owner_id or other is not None:
+                raise HTTPException(409, "Edit the shared region from its Pathfinding job")
+            if region_json is None:
+                delete_job(session, job)
+            else:
+                require_inactive(session, job.id)
+                job.region_json = region_json
+        else:
+            # Reject old rows whose scope no longer matches the turtle.
+            load_region(session, computer)
+            stored = session.get(ExplorationRegion, computer_id)
             if stored:
                 session.delete(stored)
-        else:
-            stored = stored or ExplorationRegion(
-                computer_id=computer_id,
-                **{key: getattr(computer, key) for key in SCOPE_KEYS},
-                region_json="",
-            )
-            stored.region_json = data.region.model_dump_json()
-            session.add(stored)
+            if region_json is not None:
+                job = legacy_job(computer, region_json)
+                session.add(job)
+                session.flush()
+                session.add(PathfindingAssignment(computer_id=computer_id, job_id=job.id))
         session.commit()
         return {"region": data.region}
 
@@ -72,15 +206,23 @@ def select_gap(computer_id: int, data: FillExplorationGap, scope: RequestScope):
     with Session(get_engine()) as session:
         computer = region_turtle(session, scope, computer_id, edit=True)
         rate_limits.consume(("exploration-fill", scope.user.id), 30, burst=3)
-        world = WorldMap(
-            session, scope, computer_id, (computer.x, computer.y, computer.z), get_settings()
-        )
-        try:
-            return {"region": fill_gap(world, data)}
-        except PlanningLimit as error:
-            raise HTTPException(422, str(error))
-        except ValidationError:
-            raise HTTPException(422, "Gap exceeds the exact region run limit")
+        return select_world_gap(session, scope, data, computer)
+
+
+def select_world_gap(session, scope, data, computer=None):
+    world = WorldMap(
+        session,
+        scope,
+        computer.id if computer else None,
+        (computer.x, computer.y, computer.z) if computer else None,
+        get_settings(),
+    )
+    try:
+        return {"region": fill_gap(world, data)}
+    except PlanningLimit as error:
+        raise HTTPException(422, str(error))
+    except ValidationError:
+        raise HTTPException(422, "Gap exceeds the exact region run limit")
 
 
 @router.post("/device/exploration")

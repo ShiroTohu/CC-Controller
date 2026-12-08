@@ -76,6 +76,7 @@ def initialize_schema(target):
         migrate_block_state,
         migrate_manual_block_state,
         migrate_computer_fuel,
+        migrate_exploration_jobs,
         migrate_gps_layout,
         migrate_mine_job_access,
         migrate_mine_job_kind,
@@ -96,6 +97,7 @@ def initialize_schema(target):
     migrate_mine_job_kind(target)
     migrate_mine_job_access(target)
     migrate_mine_protocol_identity(target)
+    migrate_exploration_jobs(target)
 
 
 def get_session():

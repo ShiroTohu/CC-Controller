@@ -117,6 +117,57 @@ def migrate_mine_job_access(engine):
             connection.execute(text("ALTER TABLE minejob ADD COLUMN access_json TEXT"))
 
 
+def migrate_exploration_jobs(engine):
+    """Move legacy regions and their run links without rewriting planner state."""
+    from sqlmodel import Session, select
+
+    from app.models.computers import Computer
+    from app.models.exploration import ExplorationJob, ExplorationRegion, PathfindingAssignment
+    from app.services.exploration_region import SCOPE_KEYS
+    from app.services.pathfinding_jobs import legacy_job
+
+    with engine.begin() as connection:
+        if engine.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        else:
+            connection.exec_driver_sql("LOCK TABLE explorationregion IN EXCLUSIVE MODE")
+        if "pathfinding_job_id" not in {
+            column["name"] for column in inspect(connection).get_columns("explorationjob")
+        }:
+            connection.exec_driver_sql(
+                "ALTER TABLE explorationjob ADD COLUMN pathfinding_job_id INTEGER "
+                "REFERENCES pathfindingjob(id) ON DELETE SET NULL"
+            )
+            connection.exec_driver_sql(
+                "CREATE INDEX ix_explorationjob_pathfinding_job_id "
+                "ON explorationjob (pathfinding_job_id)"
+            )
+        with Session(connection) as session:
+            for region, computer in session.exec(
+                select(ExplorationRegion, Computer).join(Computer)
+            ).all():
+                # Keep stale/out-of-scope rows intact rather than granting access
+                # to geometry that belonged to another world or device owner.
+                if computer.type != "turtle" or any(
+                    getattr(region, key) != getattr(computer, key) for key in SCOPE_KEYS
+                ):
+                    continue
+                if session.get(PathfindingAssignment, computer.id) is not None:
+                    continue
+                job = legacy_job(computer, region.region_json)
+                session.add(job)
+                session.flush()
+                session.add(PathfindingAssignment(computer_id=computer.id, job_id=job.id))
+                run = session.get(ExplorationJob, computer.id)
+                if run is not None and all(
+                    getattr(run, key) == getattr(computer, key) for key in SCOPE_KEYS
+                ):
+                    run.pathfinding_job_id = job.id
+                    session.add(run)
+                session.delete(region)
+            session.flush()
+
+
 def migrate_computer_fuel(engine):
     """Add last-reported fuel without rewriting existing accounts/maps/devices."""
     inspector = inspect(engine)

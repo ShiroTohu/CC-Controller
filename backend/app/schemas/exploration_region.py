@@ -1,6 +1,8 @@
 """Exploration uses the same exact inclusive run encoding as mining areas."""
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from app.schemas.exploration import WorldPoint
 from app.schemas.mining_region import MiningRunRegion, MAX_REGION_CELLS
 
@@ -8,6 +10,37 @@ from app.schemas.mining_region import MiningRunRegion, MAX_REGION_CELLS
 class SetExplorationRegion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     region: MiningRunRegion | None
+
+
+JobName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class CreatePathfindingJob(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: JobName = "Pathfinding Job"
+    region: MiningRunRegion | None = None
+
+
+class UpdatePathfindingJob(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Omitted fields retain their values; an explicit null clears only geometry.
+    name: JobName = "Pathfinding Job"
+    region: MiningRunRegion | None = None
+
+
+class SetPathfindingAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job_id: Annotated[int, Field(strict=True, gt=0)] | None
+
+
+class PathfindingJobResponse(BaseModel):
+    id: int
+    name: str
+    region: MiningRunRegion | None
+    computer_ids: list[int]
+    active_computer_id: int | None
+    active: bool
+    can_edit: bool
 
 
 class FillExplorationGap(BaseModel):

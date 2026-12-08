@@ -1,0 +1,202 @@
+from app.core.database import initialize_schema
+from app.core.security import digest
+from app.models.auth import DeviceCredential, Organisation, User, World
+from app.models.blocks import Block
+from app.models.computers import Computer
+from app.models.exploration import (
+    ExplorationJob,
+    ExplorationRegion,
+    ExplorationVisit,
+    PathfindingJob,
+)
+from app.schemas.mining_region import MiningRunRegion
+from tests.api.test_exploration_region import gap_data, region
+from tests.api.test_server_exploration import POSE, call, device, payload
+
+JOBS = "/api/v1/exploration/jobs"
+ASSIGNMENT = "/api/v1/exploration/assignment"
+DEVICE = "/api/v1/device/exploration"
+
+
+def add_job(client, geometry=None):
+    response = client.post(JOBS, json={"name": "Cave survey", "region": geometry})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def assign(client, computer_id, job_id):
+    return client.put(f"{ASSIGNMENT}/{computer_id}", json={"job_id": job_id})
+
+
+def test_world_scoped_draft_and_fill_do_not_require_a_turtle(client, session):
+    draft = add_job(client)
+    path = f"{JOBS}/{draft['id']}"
+    assert draft["computer_ids"] == []
+    assert draft["region"] is None
+    session.add(World(id=2, org_id=1, name="Elsewhere"))
+    for x, y, z in ((9, 63, 0), (11, 63, 0), (10, 62, 0), (10, 64, 0),
+                    (10, 63, -1), (10, 63, 1)):
+        session.add(Block(org_id=1, owner_id=1, world_id=1, x=x, y=y, z=z, name="minecraft:stone"))
+    session.commit()
+    for query in ("?world_id=2", "?dimension=minecraft:the_nether"):
+        assert client.get(JOBS + query).json() == []
+        assert client.patch(path + query, json={"name": "Other"}).status_code == 404
+    filled = client.post(path + "/fill", json=gap_data())
+    assert filled.json() == {"region": region(10, 10)}
+    assert client.get(JOBS).json() == [draft]
+    amended = client.patch(path, json={"name": "Cave entrance", **filled.json()}).json()
+    assert amended["name"] == "Cave entrance" and amended["region"] == region(10, 10)
+
+
+def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(client, session):
+    first_headers = device(session)
+    second_pose = {**POSE, "x": 2, "z": 1}
+    session.add(Computer(id=82, org_id=1, owner_id=1, world_id=1, type="turtle", **second_pose))
+    session.add(DeviceCredential(computer_id=82, token_hash=digest("second-turtle")))
+    session.commit()
+    second_headers = {"Authorization": "Bearer second-turtle"}
+    job_id = add_job(client)["id"]
+    path = f"{JOBS}/{job_id}"
+    assert assign(client, 81, job_id).status_code == 200
+    assert assign(client, 82, job_id).status_code == 200
+    assert client.get(JOBS).json()[0]["computer_ids"] == [81, 82]
+    assert session.get(ExplorationJob, 81) is None
+    browser_start = {"program": "explorer", "action": "start", "pathfinding_job_id": job_id}
+    stale = client.post("/api/v1/computers/81/program", json=browser_start | {"pathfinding_job_id": job_id + 1})
+    assert stale.json()["error"]["message"] == "Turtle is no longer assigned to this Pathfinding job"
+    blocked = client.post("/api/v1/computers/81/program", json=browser_start)
+    assert blocked.json()["error"]["message"] == "Apply a region to the assigned Pathfinding job before starting"
+    assert client.post(DEVICE, headers=first_headers, json=payload(region_protocol=1)).status_code == 409
+    assert client.patch(path, json={"region": region()}).status_code == 200
+    assert client.post(DEVICE, headers=first_headers, json=payload()).status_code == 409
+    call(client, first_headers, payload(region_protocol=1))
+    survey = call(client, first_headers, payload("import", 1, final=True, region_protocol=1))
+    assert survey["command"]["scan_targets"] == [{"x": 1, "y": 63, "z": 0}]
+    row = client.get(JOBS).json()[0]
+    assert row["active"] and row["active_computer_id"] == 81
+    assert client.patch(path, json={"region": None}).status_code == 409
+    assert client.delete(path).status_code == 409
+    assert assign(client, 81, None).status_code == 409
+    second_start = payload(run="second-run", region_protocol=1, pose=second_pose)
+    blocked = client.post(DEVICE, headers=second_headers, json=second_start)
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["message"] == "Another turtle is running this Pathfinding job"
+    assert (
+        client.post("/api/v1/computers/82/program", json=browser_start).json()["error"]["message"]
+        == "Another turtle is running this Pathfinding job"
+    )
+    assert session.get(ExplorationJob, 82) is None
+
+    paused = call(client, first_headers, payload(
+        "pause", 2, region_protocol=1, result={
+            "command_id": 1, "success": True,
+            "observations": [{"x": 1, "y": 63, "z": 0, "name": "minecraft:stone"}],
+        },
+    ))
+    assert paused["command"] is None
+    assert client.get(JOBS).json()[0]["active_computer_id"] is None
+    assert assign(client, 81, None).status_code == 200
+    assert client.get("/api/v1/exploration/81").json()["status"] == "paused"
+    call(client, second_headers, second_start)
+    imported = call(client, second_headers, second_start | {"op": "import", "sequence": 1, "final": True})
+    assert imported["command"]["scan_targets"] == [{"x": 2, "y": 63, "z": 0}]
+    assert client.get(JOBS).json()[0]["active_computer_id"] == 82
+
+
+def test_assignment_requires_turtle_control_and_shared_job_visibility(client, session):
+    device(session)
+    user = session.get(User, 1)
+    user.role = "member"
+    session.add(User(id=2, org_id=1, username="other", password_hash=user.password_hash))
+    session.commit()
+    draft = add_job(client, region())
+    job = session.get(PathfindingJob, draft["id"])
+    job.owner_id = 2
+    session.commit()
+    assert client.get(JOBS).json() == []
+    assert assign(client, 81, job.id).status_code == 404
+    org = session.get(Organisation, 1)
+    org.share_turtles = True
+    session.commit()
+    assert not client.get(JOBS).json()[0]["can_edit"]
+    assert assign(client, 81, job.id).status_code == 403
+    assert client.patch(f"{JOBS}/{job.id}", json={"region": None}).status_code == 403
+    org.share_control = True
+    session.commit()
+    assert assign(client, 81, job.id).status_code == 200
+
+
+def test_deleting_a_turtle_preserves_the_shared_geometry(client, session):
+    device(session)
+    job_id = add_job(client, region())["id"]
+    assert assign(client, 81, job_id).status_code == 200
+    assert client.delete("/api/v1/computers/81").status_code == 204
+    row = client.get(JOBS).json()[0]
+    assert row["region"] == region() and row["computer_ids"] == []
+    assert client.delete(f"{JOBS}/{job_id}").status_code == 204
+    assert client.get(JOBS).json() == []
+
+
+def test_controller_idle_ack_releases_a_stale_shared_run(client, session, monkeypatch):
+    headers = device(session)
+    job_id = add_job(client, region())["id"]
+    assert assign(client, 81, job_id).status_code == 200
+    call(client, headers, payload(region_protocol=1))
+    imported = payload("import", 1, final=True, region_protocol=1)
+    assert call(client, headers, imported)["command"] is not None
+
+    async def acknowledge_idle(computer_id, action):
+        assert (computer_id, action) == (81, "pause")
+        return dict(
+            request_id="0" * 32, computer_id=81,
+            action="pause", program="explorer", status="idle",
+        )
+
+    monkeypatch.setattr(
+        "app.api.v1.endpoints.computers.computer_manager.request_program", acknowledge_idle
+    )
+    assert client.post(
+        "/api/v1/computers/81/program", json={"program": "explorer", "action": "pause"}
+    ).status_code == 200
+    assert not client.get(JOBS).json()[0]["active"]
+    stopped = call(client, headers, imported)
+    assert stopped["status"] == "paused" and stopped["command"] is None
+    assert assign(client, 81, None).status_code == 200
+
+
+def test_migration_preserves_legacy_region_and_active_run(client, session):
+    headers = device(session)
+    stored = MiningRunRegion.model_validate(region())
+    scope = dict(org_id=1, owner_id=1, world_id=1, dimension="minecraft:overworld")
+    session.add(ExplorationRegion(computer_id=81, region_json=stored.model_dump_json(), **scope))
+    session.commit()
+    call(client, headers, payload(region_protocol=1))
+    pending = call(client, headers, payload("import", 1, final=True, region_protocol=1))
+
+    # Model an existing database whose planner table predates the run link.
+    engine = session.get_bind()
+    with engine.begin() as connection:
+        ddl = connection.exec_driver_sql(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'explorationjob'"
+        ).scalar_one()
+        old_ddl = "\n".join(line for line in ddl.splitlines() if "pathfinding_job_id" not in line)
+        old_ddl = old_ddl.replace("CREATE TABLE explorationjob", "CREATE TABLE old_job")
+        old_ddl = old_ddl.replace("REFERENCES computer (id),", "REFERENCES computer (id)")
+        connection.exec_driver_sql(old_ddl)
+        columns = ", ".join(
+            column.name for column in ExplorationJob.__table__.columns
+            if column.name != "pathfinding_job_id"
+        )
+        connection.exec_driver_sql(f"INSERT INTO old_job ({columns}) SELECT {columns} FROM explorationjob")
+        connection.exec_driver_sql("DROP TABLE explorationjob")
+        connection.exec_driver_sql("ALTER TABLE old_job RENAME TO explorationjob")
+
+    initialize_schema(engine)
+    initialize_schema(engine)
+    row, = client.get(JOBS).json()
+    assert row["region"] == region() and row["computer_ids"] == [81]
+    assert row["active_computer_id"] == 81
+    assert call(client, headers, payload("import", 1, final=True, region_protocol=1)) == pending
+    session.expire_all()
+    assert session.get(ExplorationRegion, 81) is None
+    assert session.get(ExplorationVisit, (81, 0, 63, 0)) is not None

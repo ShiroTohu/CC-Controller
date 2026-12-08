@@ -1,8 +1,10 @@
 import asyncio
 from fastapi import APIRouter, HTTPException, Query, Response
+from starlette.concurrency import run_in_threadpool
 from app.core.database import SessionDep
 from app.core.rate_limits import rate_limits
 from app.core.security import audit
+from app.models.exploration import ExplorationJob
 from app.schemas.computer import (
     ComputerCreate,
     ComputerUpdate,
@@ -16,6 +18,8 @@ from app.services.device_service import disconnect_device
 from app.services.telemetry_service import recent_logs
 from app.services.mine_runtime import pause_for_manual
 from app.services.build_runtime import pause_build_for_manual
+from app.services.pathfinding_jobs import STOPPED, assigned_job, startable_job
+from app.services.server_exploration import confirm_idle_pause
 from app.schemas.program import (
     ProgramRequest,
     ProgramResponse,
@@ -272,6 +276,28 @@ async def manual_control(
     return await computer_manager.manual.request(row.id, scope.user.id, data)
 
 
+async def send_explorer_control(session, row, action, pathfinding_job_id=None):
+    computer_id, org_id = row.id, row.org_id
+    run = None
+    if action == "start":
+        computer_manager.require_unreserved(computer_id)
+        startable_job(session, row, pathfinding_job_id)
+    else:
+        if pathfinding_job_id is not None:
+            assigned_job(session, row, pathfinding_job_id)
+        exploration = session.get(ExplorationJob, computer_id, populate_existing=True)
+        if (
+            exploration is not None
+            and exploration.pathfinding_job_id is not None
+            and exploration.status not in STOPPED
+        ):
+            run = exploration.run
+    result = await computer_manager.request_program(computer_id, action)
+    if run is not None and result["status"] == "idle":
+        await run_in_threadpool(confirm_idle_pause, computer_id, org_id, run)
+    return result
+
+
 @router.post("/program-batch", response_model=BatchProgramResponse)
 async def control_program_batch(
     data: BatchProgramRequest, session: SessionDep, scope: RequestScope
@@ -296,12 +322,11 @@ async def control_program_batch(
         audit(session, "explorer_" + data.action + "_requested", scope.user, row.id)
     gate = asyncio.Semaphore(4)
 
-    async def deliver(computer_id):
+    async def deliver(row):
+        computer_id = row.id
         async with gate:
             try:
-                if data.action == "start":
-                    computer_manager.require_unreserved(computer_id)
-                return await computer_manager.request_program(computer_id, data.action)
+                return await send_explorer_control(session, row, data.action)
             except HTTPException as error:
                 return {
                     "computer_id": computer_id,
@@ -310,7 +335,7 @@ async def control_program_batch(
                     "status_code": error.status_code,
                 }
 
-    results = await asyncio.gather(*(deliver(row.id) for row in rows))
+    results = await asyncio.gather(*(deliver(row) for row in rows))
     for result in results:
         audit(
             session,
@@ -429,9 +454,9 @@ async def control_program(
     rate_limits.consume(("program-control-device", row.id), 20, burst=4)
     audit(session, "explorer_" + data.action + "_requested", scope.user, row.id)
     try:
-        if data.action == "start":
-            computer_manager.require_unreserved(row.id)
-        response = await computer_manager.request_program(row.id, data.action)
+        response = await send_explorer_control(
+            session, row, data.action, data.pathfinding_job_id
+        )
     except HTTPException:
         audit(session, "explorer_" + data.action + "_unconfirmed", scope.user, row.id)
         raise

@@ -15,7 +15,12 @@ from app.core.config import get_settings
 from app.core.database import get_engine
 from app.core.rate_limits import block_upload_burst, rate_limits
 from app.core.security import policy
-from app.models.exploration import ExplorationJob, ExplorationScan, ExplorationVisit
+from app.models.exploration import (
+    ExplorationJob,
+    ExplorationScan,
+    ExplorationVisit,
+    PathfindingJob,
+)
 from app.schemas.exploration import ExplorationRequest, GeoScanBatch
 from app.services.access import get_scope
 from app.services.device_service import authenticate_device, observation_limits
@@ -32,6 +37,7 @@ from app.services.observations import store_observations
 from app.services.telemetry_service import serialize
 from app.core.observability import observed
 from app.services.exploration_region import load_region, scan_targets
+from app.services.pathfinding_jobs import STOPPED, exact_region, startable_job
 
 _locks = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
@@ -174,14 +180,13 @@ def acknowledge(session, job, computer, request):
 
 
 @observed("exploration.plan")
-def plan(session, job, computer, owner, request):
+def plan(session, job, computer, owner, request, region):
     if not job.legacy_imported:
         job.status, job.reason = (
             "importing",
             "Importing legacy trail; old checkpoint remains untouched",
         )
         return None
-    region = load_region(session, computer)
     if region is None and request.op in ("start", "import"):
         job.status, job.reason = "running", "Exploring"
         return {"kind": "survey"}
@@ -369,6 +374,37 @@ def reply(session, job, request, command=None):
     return response
 
 
+def run_region(session, computer, job):
+    if job and job.pathfinding_job_id is not None:
+        shared_job = session.get(PathfindingJob, job.pathfinding_job_id)
+        if shared_job is None:
+            raise HTTPException(409, "Pathfinding job for this run is unavailable")
+        return exact_region(shared_job)
+    return load_region(session, computer)
+
+
+def confirm_idle_pause(computer_id, org_id, run):
+    """An idle controller can confirm a stale shared run has no executor."""
+    from app.services.mine_runtime import lock_mining
+
+    with device_lock(computer_id), Session(get_engine()) as session:
+        lock_mining(session, org_id)
+        job = session.get(ExplorationJob, computer_id)
+        if (
+            job is None
+            or job.pathfinding_job_id is None
+            or job.run != run
+            or job.status in STOPPED
+        ):
+            return
+        job.status = "paused"
+        job.reason = "Controller confirmed idle; start a new run to resume"
+        response = json.loads(job.response_json)
+        response.update(status=job.status, reason=job.reason, command=None)
+        job.response_json = json.dumps(response)
+        session.commit()
+
+
 @observed("exploration.control")
 def control(authorization: str | None, request: ExplorationRequest):
     with Session(get_engine()) as session:
@@ -380,8 +416,6 @@ def control(authorization: str | None, request: ExplorationRequest):
             raise HTTPException(
                 409, "Only a turtle can execute exploration instructions"
             )
-        if load_region(session, computer) is not None and request.region_protocol != 1:
-            raise HTTPException(409, "Update the controller before using bounded exploration")
         if not -64 <= request.pose.y <= 319:
             raise HTTPException(
                 422, "Exploration pose is outside supported world height"
@@ -413,12 +447,25 @@ def control(authorization: str | None, request: ExplorationRequest):
                 409,
                 "Exploration ownership/world changed; administrator intervention required",
             )
-        if (
+        duplicate = (
             job
             and job.run == request.run
             and request.op != "pause"
             and request.sequence == job.sequence
-        ):
+        )
+        # Start claims a shared job under the same DB lock as the status update.
+        # Follow-ups use the current run's job, never a later assignment.
+        starting = request.op == "start" and not duplicate
+        shared_job = startable_job(session, computer) if starting else None
+        if shared_job:
+            region = exact_region(shared_job)
+        elif starting:
+            region = load_region(session, computer)
+        else:
+            region = run_region(session, computer, job)
+        if region is not None and request.region_protocol != 1:
+            raise HTTPException(409, "Update the controller before using bounded exploration")
+        if duplicate:
             return json.loads(job.response_json), None, [], None
         previous = (job.status, job.reason) if job else None
         if request.op == "start":
@@ -453,6 +500,7 @@ def control(authorization: str | None, request: ExplorationRequest):
                     ExplorationScan.computer_id == computer_id
                 )
             )
+            job.pathfinding_job_id = shared_job.id if shared_job else None
             job.run, job.sequence, job.avoided_json = request.run, -1, "{}"
         elif job is None or job.run != request.run:
             raise HTTPException(
@@ -462,6 +510,9 @@ def control(authorization: str | None, request: ExplorationRequest):
             raise HTTPException(
                 409, "Unexpected request sequence; no instruction issued"
             )
+        elif request.op != "pause" and job.status in STOPPED:
+            raise HTTPException(409, "Exploration run stopped; start a new run to resume")
+        pathfinding_job_id = job.pathfinding_job_id
         session.add(job)
         observations = []
         try:
@@ -503,7 +554,7 @@ def control(authorization: str | None, request: ExplorationRequest):
                         "Server planner busy; press R to retry or increase EXPLORATION_PARALLEL_PLANS"
                     )
                 try:
-                    command = plan(session, job, computer, owner, request)
+                    command = plan(session, job, computer, owner, request, region)
                 finally:
                     _planning_slots.release()
         except PlanningLimit as error:
@@ -514,6 +565,7 @@ def control(authorization: str | None, request: ExplorationRequest):
             session.rollback()
             job = session.get(ExplorationJob, computer_id) or job
             job.run = request.run
+            job.pathfinding_job_id = pathfinding_job_id
             job.status, job.reason, command = "paused", str(error.detail), None
             observations = []
         response = reply(session, job, request, command)
@@ -531,7 +583,10 @@ def upload_geoscan(authorization: str | None, data: GeoScanBatch):
     with device_lock(computer_id), Session(get_engine()) as session:
         computer, _ = authenticate_device(session, authorization)
         job = session.get(ExplorationJob, computer.id)
-        if load_region(session, computer) is not None:
+        if (
+            (job and job.pathfinding_job_id is not None)
+            or load_region(session, computer) is not None
+        ):
             raise HTTPException(409, "Geo Scanner sweeps are disabled for exact exploration regions")
         center = point(data.center.model_dump())
         if (

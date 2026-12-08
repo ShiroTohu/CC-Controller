@@ -132,6 +132,10 @@ class ComputerService:
             ExplorationScan,
             ExplorationRegion,
             ExplorationVisit,
+            PathfindingAssignment,
+        )
+        self.session.exec(
+            delete(PathfindingAssignment).where(PathfindingAssignment.computer_id == computer_id)
         )
         self.session.exec(delete(ExplorationVisit).where(ExplorationVisit.computer_id == computer_id))
         self.session.exec(delete(ExplorationRegion).where(ExplorationRegion.computer_id == computer_id))
