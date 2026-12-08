@@ -15,7 +15,7 @@ from app.models.exploration import (
     PathfindingJob,
 )
 from app.schemas.mining_region import MiningRunRegion
-from tests.api.test_exploration_region import gap_data, region
+from tests.api.test_exploration_region import gap_data, region, step
 from tests.api.test_server_exploration import POSE, call, device, payload
 
 JOBS = "/api/v1/exploration/jobs"
@@ -258,6 +258,34 @@ def test_default_terrain_job_follows_ground_and_returns_without_scanning_the_sky
     restarted = call(client, headers, payload(run="resurvey", region_protocol=1))
     assert restarted["status"] == "running"
     assert client.get(JOBS).json()[0]["completed"] is False
+
+
+@pytest.mark.parametrize("change_style", [False, True])
+def test_resumed_return_only_completes_the_survey_that_was_finished(client, session, change_style):
+    headers = device(session)
+    job_id = add_job(client, region(), survey_mode="exact", use_geo_scanner=False)["id"]
+    assert assign(client, 81, job_id).status_code == 200
+    call(client, headers, payload(region_protocol=1))
+    call(client, headers, payload("import", 1, final=True, region_protocol=1))
+    step(client, headers, 2, observations=[{"x": 1, "y": 63, "z": 0, "name": "minecraft:air"}])
+    away = POSE | {"x": 1}
+    returning = step(client, headers, 3, away, observations=[
+        {"x": 2, "y": 63, "z": 0, "name": "minecraft:stone"}
+    ])
+    assert returning["status"] == "returning"
+    paused = call(client, headers, payload("pause", 4, pose=away, region_protocol=1))
+    assert paused["status"] == "paused"
+    if change_style:
+        assert client.patch(f"{JOBS}/{job_id}", json={"survey_mode": "terrain"}).status_code == 200
+
+    resumed = call(client, headers, payload(run="finish-return", pose=away, region_protocol=1))
+    assert resumed["status"] == "returning"
+    stopped = call(client, headers, payload(
+        "step", 1, run="finish-return", region_protocol=1,
+        result={"command_id": resumed["command"]["id"], "success": True},
+    ))
+    assert stopped["status"] == "completed"
+    assert client.get(JOBS).json()[0]["completed"] is not change_style
 
 
 @pytest.mark.parametrize("complete", [True, False])

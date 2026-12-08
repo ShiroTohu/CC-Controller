@@ -66,10 +66,20 @@ def job_region(job):
     return REGION_ADAPTER.validate_json(job.region_json) if job.region_json else None
 
 
-def set_job_region(job, region_json):
-    if job.region_json != region_json:
-        job.region_json = region_json
-        job.completed = False
+def set_job_survey(session, job, region_json, survey_mode):
+    if (job.region_json, job.survey_mode) == (region_json, survey_mode):
+        return
+    job.region_json, job.survey_mode = region_json, survey_mode
+    job.completed = False
+    # A paused turtle may still need to finish returning from the previous survey.
+    session.exec(
+        update(ExplorationJob)
+        .where(
+            ExplorationJob.pathfinding_job_id == job.id,
+            ExplorationJob.survey_exhausted.is_(True),
+        )
+        .values(survey_exhausted=False)
+    )
 
 
 def responses(session, scope, jobs):
@@ -103,7 +113,7 @@ def responses(session, scope, jobs):
                 active[job.id] if active.get(job.id) in assignments[job.id] else None
             ),
             active=job.id in active,
-            completed=job.completed,
+            completed=job.completed and job.id not in active,
             can_edit=can_edit(scope, job),
         )
         for job in jobs

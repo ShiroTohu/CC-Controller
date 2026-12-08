@@ -560,8 +560,10 @@ def control(authorization: str | None, request: ExplorationRequest):
                     ExplorationScan.computer_id == computer_id
                 )
             )
-            job.pathfinding_job_id = shared_job.id if shared_job else None
-            job.survey_exhausted = False
+            next_job_id = shared_job.id if shared_job else None
+            if next_job_id != job.pathfinding_job_id or not job.return_mode:
+                job.survey_exhausted = False
+            job.pathfinding_job_id = next_job_id
             if shared_job:
                 shared_job.completed = False
             job.started_at = None
@@ -636,6 +638,7 @@ def control(authorization: str | None, request: ExplorationRequest):
                 # with no reachable frontiers is a completed Pathfinding job.
                 if shared_job and job.status == "completed" and job.survey_exhausted:
                     shared_job.completed = True
+                    job.survey_exhausted = False
         except PlanningLimit as error:
             job.status, job.reason, command = "paused", str(error), None
         except HTTPException as error:

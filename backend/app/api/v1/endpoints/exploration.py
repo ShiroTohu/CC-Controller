@@ -38,7 +38,7 @@ from app.services.pathfinding_jobs import (
     require_inactive,
     require_job,
     responses,
-    set_job_region,
+    set_job_survey,
 )
 from app.services.server_exploration import control, upload_geoscan, device_lock
 from app.services.telemetry_service import append_log
@@ -114,16 +114,18 @@ def update_pathfinding_job(job_id: int, data: UpdatePathfindingJob, scope: Reque
     with Session(get_engine()) as session:
         lock_mining(session, scope.org.id)
         job = require_job(session, scope, job_id, edit=True)
-        if {"region", "survey_mode", "use_geo_scanner"} & data.model_fields_set:
+        fields = data.model_fields_set
+        if {"region", "survey_mode", "use_geo_scanner"} & fields:
             require_inactive(session, job.id)
-        if "region" in data.model_fields_set:
-            set_job_region(job, serialize_region(session, data.region))
-        if "survey_mode" in data.model_fields_set and job.survey_mode != data.survey_mode:
-            job.survey_mode = data.survey_mode
-            job.completed = False
-        if "use_geo_scanner" in data.model_fields_set:
+        region_json = (
+            serialize_region(session, data.region) if "region" in fields
+            else job.region_json
+        )
+        survey_mode = data.survey_mode if "survey_mode" in fields else job.survey_mode
+        set_job_survey(session, job, region_json, survey_mode)
+        if "use_geo_scanner" in fields:
             job.use_geo_scanner = data.use_geo_scanner
-        if "name" in data.model_fields_set:
+        if "name" in fields:
             job.name = data.name
         session.add(job)
         result = responses(session, scope, [job])[0]
@@ -219,7 +221,7 @@ def set_region(computer_id: int, data: SetExplorationRegion, scope: RequestScope
                 delete_job(session, job)
             else:
                 require_inactive(session, job.id)
-                set_job_region(job, region_json)
+                set_job_survey(session, job, region_json, job.survey_mode)
         else:
             # Reject old rows whose scope no longer matches the turtle.
             load_region(session, computer)
