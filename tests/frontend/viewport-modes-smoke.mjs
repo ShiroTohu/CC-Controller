@@ -112,6 +112,7 @@ try {
   await evaluate(`localStorage.clear(); sessionStorage.clear()`)
   await reload()
   assert.equal(await mode(), 'object')
+  assert.equal(await evaluate(`document.querySelectorAll('.viewport-quick-block-tool').length`), 0)
   const viewportBounds = await evaluate(`document.querySelector('.viewport-scene').getBoundingClientRect().toJSON()`)
   const pointer = {
     x: Math.round(viewportBounds.left + 0.64 * viewportBounds.width),
@@ -463,33 +464,66 @@ try {
 
   await choose('object')
   const minePoint = await evaluate(`modeFixture.project(3,62.5,2)`)
+  const mineTool = `document.querySelector('.viewport-quick-block-tool[data-interaction-mode="mining"]')`
+  const buildTool = `document.querySelector('.viewport-quick-block-tool[data-interaction-mode="build"]')`
+  const pickTool = `document.querySelector('.viewport-scene').dataset.quickBlockTool`
+  const selectViewportTurtle = async (id) => {
+    const label = `document.querySelector('.turtle-label[data-turtle-id="${id}"]')`
+    await wait(label)
+    await evaluate(`${label}.click()`)
+    await wait(`${label}?.getAttribute('aria-pressed') === 'true'`)
+  }
   await openMenu()
   await clickAt(minePoint, 'right')
   await wait(`!${radialMenu}`)
   assert.equal(await evaluate(`!!document.querySelector('[role="menu"]')`), false, 'Cancelling does not open the block menu underneath')
   await clickAt(minePoint, 'right')
   await wait(`[...document.querySelectorAll('[role="menuitem"]')].some(item=>item.textContent.trim()==='Mine')`)
-  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(item=>item.textContent.trim()==='Mine').click()`)
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await wait(`!document.querySelector('[role="menu"]')`)
+
+  await selectViewportTurtle(7)
+  await wait(`${mineTool} && ${buildTool}`)
+  assert.deepEqual(await evaluate(`[${mineTool}.textContent, ${buildTool}.textContent]`), ['Mine', 'Build'])
+  await clickAtCenter(mineTool)
+  await wait(`${pickTool} === 'mine'`)
+  assert.equal(await evaluate(`${executions}.length`), 1, 'Arming Mine does not submit a job')
+  await selectViewportTurtle(8)
+  await wait(`!${pickTool}`)
+  await clickAtCenter(mineTool)
+  await wait(`${pickTool} === 'mine'`)
+  await clickAt(minePoint, 'right')
+  await wait(`!${pickTool} && !document.querySelector('[role="menu"]')`)
+  await clickAtCenter(mineTool)
+  await wait(`${pickTool} === 'mine'`)
+  await clickAt(minePoint)
   await wait(`document.querySelector('[data-mining-job-id="43"]')`)
   assert.deepEqual(await evaluate(`${executions}.map(r=>r.path)`), [
     '/api/v1/building/jobs', '/api/v1/mining/jobs', '/api/v1/mining/jobs/43/control'
   ])
   assert.equal(await evaluate(`modeFixture.mine.computer_id`), 8)
+  assert.deepEqual(await evaluate(`${executions}.find(r => r.path.endsWith('/mining/jobs')).body.selection.painted`),
+    [{ x: 3, y: 62, z: 2, block_type: 'minecraft:stone' }])
+  assert.equal(await mode(), 'object')
 
-  await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
-  await wait(`document.querySelector('[data-device-id="7"][aria-selected="true"]')`)
-  await clickAt(await evaluate(`modeFixture.project(3,62,2.5)`), 'right')
-  const quickBuild = `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Build')`
-  await wait(quickBuild)
-  await clickAtCenter(quickBuild)
+  await selectViewportTurtle(7)
+  await clickAtCenter(buildTool)
+  await wait(`${pickTool} === 'build'`)
+  await evaluate(`${buildTool}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await wait(`!${pickTool}`)
+  await clickAtCenter(buildTool)
+  await wait(`${pickTool} === 'build'`)
+  await clickAt(await evaluate(`modeFixture.project(3,62,2.5)`))
   const quickMaterial = `[...document.querySelectorAll('[role="menuitem"]')]
     .find(item => item.textContent.trim() === 'minecraft:stone ×3')`
   await wait(quickMaterial)
+  assert.equal(await evaluate(`modeFixture.builds.length`), 1, 'Picking a face does not place a block until a material is chosen')
   await clickAtCenter(quickMaterial)
   await wait(`modeFixture.builds.length === 2`)
   const quickRequest = await evaluate(`${executions}.filter(r => r.path.endsWith('/building/jobs')).at(-1).body`)
   assert.equal(quickRequest.computer_id, 7)
   assert.deepEqual(quickRequest.blocks, [{ x: 3, y: 62, z: 3, block_type: 'minecraft:stone' }])
+  assert.equal(await mode(), 'object')
 
   const clouds = `modeFixture.canvasState()?.scene.getObjectByName('Viewport clouds')`
   const cloudToggle = `[...document.querySelectorAll('.world-settings label')]

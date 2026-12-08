@@ -7,12 +7,15 @@ import { buildKey, validBuildPoint } from '../lib/buildPlan'
 import type { MinePoint } from '../lib/mineSelection'
 import type { ComputerData } from '../lib/worldState'
 
+export type QuickBlockTool = 'mine' | 'build'
+
 export interface QuickBlockTarget {
   block: BlockData
   adjacent: MinePoint | null
   x: number
   y: number
   canvas: HTMLCanvasElement
+  buildOnly?: boolean
 }
 
 interface QuickBuildOptions {

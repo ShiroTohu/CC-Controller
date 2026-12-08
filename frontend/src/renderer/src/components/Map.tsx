@@ -45,8 +45,9 @@ import { IconCopy, IconCubePlus, IconTrash } from '@tabler/icons-react'
 import { MiningDraftPanel } from './MiningDraftPanel'
 import type { MiningBoxEditor } from './MiningDraftPanel'
 import { MiningBlockMenu, MiningBlockPicker, MiningDepositFields } from './TurtleMiningWorkflow'
-import { ObjectBlockActions } from './ObjectBlockActions'
+import { ObjectBlockActions, ObjectBlockTools } from './ObjectBlockActions'
 import { useQuickBuild } from '../hooks/useQuickBuild'
+import type { QuickBlockTool } from '../hooks/useQuickBuild'
 import { useTurtleMiningWorkflow } from '../hooks/useTurtleMiningWorkflow'
 import { MiningJobsPanel } from './MiningJobsPanel'
 import { MiningSearchPanel } from './MiningSearchPanel'
@@ -635,6 +636,7 @@ function Map({
   const [display, setDisplay] = useState<MiningViewportDisplay>('shape')
   const [loopCutActive, setLoopCutActive] = useState(false)
   const [requestedTool, setRequestedTool] = useState<{ tool: MiningTool } | null>(null)
+  const [quickToolSelection, setQuickToolSelection] = useState<{ scope: string; tool: QuickBlockTool }>()
   const [chunkActive, setChunkActive] = useState(false)
   const [chunks, setChunks] = useState<ChunkCoordinate[]>([])
   const deviceRectangle = useRef<HTMLDivElement>(null)
@@ -1216,6 +1218,7 @@ function Map({
       setArea(null)
     }
     setWorkflowMode(keepExploration ? 'pathfinding' : null)
+    setQuickToolSelection(undefined)
     setTool(next)
     return true
   }
@@ -1623,8 +1626,28 @@ function Map({
     !flying && !manualMode && interactionMode === 'object' && (tool === 'cursor' || tool === 'mine')
   const canControlSelectedTurtle = !!manualTurtle &&
     (manualTurtle.owner_id === controlUserId || sharedControl)
+  const quickActionsVisible = objectCursor && workspaceView === 'viewport' && !accountOpen && !!manualTurtle
+  const turtleBlockUnavailable = world.status !== 'live' || !manualTurtle?.online
+    ? 'The selected turtle must be online.'
+    : !canControlSelectedTurtle
+      ? 'You do not have permission to control this turtle.'
+      : draft.previewOpen || turtleMining.picking
+        ? 'Finish the current viewport action first.'
+        : ''
+  const quickToolUnavailable: Record<QuickBlockTool, string> = {
+    mine: turtleBlockUnavailable ||
+      (mining.pending ? 'Wait for the current mining request.' : turtleMining.error),
+    build: turtleBlockUnavailable ||
+      (!manualTurtle?.build_control ? 'Update this turtle’s controller to enable Build.' : '')
+  }
+  const quickToolScope = `${viewportScope}:${manualTurtle?.id ?? ''}`
+  const activeQuickTool = quickActionsVisible && quickToolSelection?.scope === quickToolScope &&
+    !quickToolUnavailable[quickToolSelection.tool] ? quickToolSelection.tool : undefined
+  useLayoutEffect(() => {
+    if (!activeQuickTool) setQuickToolSelection(undefined)
+  }, [activeQuickTool, quickToolScope])
   const quickBuild = useQuickBuild({
-    enabled: objectCursor && workspaceView === 'viewport' && !accountOpen,
+    enabled: quickActionsVisible,
     context: viewportScope,
     scope,
     turtle: manualTurtle,
@@ -1667,6 +1690,7 @@ function Map({
             className="viewport-scene"
             hidden={workspaceView !== 'viewport'}
             data-interaction-mode={interactionMode}
+            data-quick-block-tool={activeQuickTool}
             tabIndex={0}
             aria-label="World viewport"
             aria-keyshortcuts="Control+Tab"
@@ -1709,6 +1733,15 @@ function Map({
                 }
                 workflow={turtleMining}
                 onQuickTarget={objectCursor ? quickBuild.open : undefined}
+                quickPick={activeQuickTool && {
+                  tool: activeQuickTool,
+                  onPick: (target) => {
+                    setQuickToolSelection(undefined)
+                    if (activeQuickTool === 'mine') void turtleMining.mine(target.block)
+                    else quickBuild.open({ ...target, buildOnly: true })
+                  },
+                  onCancel: () => setQuickToolSelection(undefined)
+                }}
               />
               <GpsHosts
                 computers={visibleComputers}
@@ -1810,7 +1843,7 @@ function Map({
                   jobs={pathfinding.jobs}
                   editingJobId={sharedExploration ? sharedExploration.id : null}
                   selectedJobId={selectedGeometryMode === 'pathfinding' ? pathfindingJob?.id : null}
-                  picking={objectCursor && !draft.previewOpen}
+                  picking={objectCursor && !draft.previewOpen && !activeQuickTool}
                   competingShapes={authoredShapes}
                   onSelect={(id, shapeId) => {
                     if (!canEditJobs) return false
@@ -1825,7 +1858,7 @@ function Map({
               )}
               <DeviceRectangleSelection
                 key={`${controlUserId}:${worldId}:${dimension}`}
-                enabled={objectCursor && workspaceView === 'viewport'}
+                enabled={objectCursor && workspaceView === 'viewport' && !activeQuickTool}
                 computers={visibleComputers}
                 selectedIds={selection.ids}
                 onSelect={selection.selectMany}
@@ -1875,7 +1908,7 @@ function Map({
                   material={currentBuildMaterial}
                   erase={buildErase}
                   onEdit={building.update}
-                  onSelect={objectCursor ? (id, block) => {
+                  onSelect={objectCursor && !activeQuickTool ? (id, block) => {
                     building.selectDraft(id, block)
                     setBlockSelection(null)
                     setSelectedGeometryMode('build')
@@ -1961,11 +1994,18 @@ function Map({
             />}
             <ObjectBlockActions
               quickBuild={quickBuild}
-              mineDisabled={mining.pending || world.status !== 'live' || !manualTurtle?.online ||
-                !canControlSelectedTurtle || !!turtleMining.error}
+              mineDisabled={!!quickToolUnavailable.mine}
               onMine={turtleMining.mine}
             />
-            {turtleMining.message && !quickBuild.status && (
+            {activeQuickTool && (
+              <p className="manual-control-status" role="status">
+                {activeQuickTool === 'mine'
+                  ? 'Click a mapped block to mine it.'
+                  : 'Click a mapped block face to choose what to build next to it.'}
+                {' '}Esc or right-click to cancel.
+              </p>
+            )}
+            {turtleMining.message && !quickBuild.status && !activeQuickTool && (
               <p role="status" className="manual-control-status">
                 {turtleMining.message}
               </p>
@@ -2067,6 +2107,17 @@ function Map({
                   ? { elements: setExplorationElements, tools: setExplorationTools }
                   : undefined
               }
+              quickBlockTools={quickActionsVisible && (
+                <ObjectBlockTools
+                  activeTool={activeQuickTool}
+                  unavailable={quickToolUnavailable}
+                  onChoose={(tool) => {
+                    quickBuild.close()
+                    quickBuild.dismissStatus()
+                    setQuickToolSelection(activeQuickTool === tool ? undefined : { tool, scope: quickToolScope })
+                  }}
+                />
+              )}
               modeDropdown={
                 <ViewportModeDropdown
                   interactionMode={interactionMode}

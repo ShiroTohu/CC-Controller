@@ -46,10 +46,13 @@ mode the dropdown enables. The Explorer can also reopen an empty draft.
 - Let these actions target the selected turtle directly, without entering a
   job’s cube-editing mode.
 
-Right-click a mapped block with a turtle selected. **Mine** submits work on
-that block. **Build** offers supported materials from the turtle's inventory
-and places one block next to the clicked face. Selecting a material submits
-the Build. Both actions appear in the Explorer as regular jobs.
+Select one turtle to show **Mine** and **Build** beside its viewport controls.
+Choose **Mine** and click a mapped block to submit work on it. Choose **Build**
+and click a block face to see the turtle's supported inventory materials
+for the adjacent cell. Selecting a material submits the Build. Press **Esc**
+or right-click to cancel a pending target pick. You can also right-click a
+mapped block without a tool armed to open the same quick actions. Both actions
+appear in the Explorer as regular jobs.
 
 ## 4. Represent the deposit point with a movable blue cube
 

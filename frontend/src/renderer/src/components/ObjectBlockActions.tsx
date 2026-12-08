@@ -1,9 +1,44 @@
 import { useState } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { IconChevronDown, IconCubePlus, IconPick } from '@tabler/icons-react'
-import type { QuickBlockTarget, QuickBuild } from '../hooks/useQuickBuild'
+import type { QuickBlockTarget, QuickBlockTool, QuickBuild } from '../hooks/useQuickBuild'
 import type { BlockData } from './BlockData'
 import { DropdownSurface } from './DropdownSurface'
+
+const quickTools = [
+  { action: 'mine', mode: 'mining', label: 'Mine', icon: IconPick, hint: 'Mine — pick a block' },
+  { action: 'build', mode: 'build', label: 'Build', icon: IconCubePlus, hint: 'Build — pick a block face' }
+] as const
+
+export function ObjectBlockTools({
+  activeTool,
+  unavailable,
+  onChoose
+}: {
+  activeTool?: QuickBlockTool
+  unavailable: Record<QuickBlockTool, string>
+  onChoose: (action: QuickBlockTool) => void
+}): React.JSX.Element {
+  return (
+    <>
+      {quickTools.map(({ action, mode, label, icon: Icon, hint }) => (
+        <button
+          key={action}
+          type="button"
+          className="viewport-quick-block-tool"
+          data-interaction-mode={mode}
+          title={unavailable[action] || hint}
+          disabled={!!unavailable[action]}
+          aria-pressed={activeTool === action}
+          onClick={() => onChoose(action)}
+        >
+          <Icon aria-hidden="true" />
+          <span>{label}</span>
+        </button>
+      ))}
+    </>
+  )
+}
 
 export function ObjectBlockActions({
   quickBuild,
@@ -16,7 +51,8 @@ export function ObjectBlockActions({
 }): React.JSX.Element {
   const { target, disabledReason, materials, status, close, dismissStatus, place } = quickBuild
   const [materialTarget, setMaterialTarget] = useState<QuickBlockTarget>()
-  const choosingMaterial = !!target && target === materialTarget
+  const choosingMaterial = target?.buildOnly || (!!target && target === materialTarget)
+  const menuLabel = target?.buildOnly ? 'Build inventory material' : 'Selected turtle block actions'
   return (
     <>
       {target && (
@@ -24,41 +60,45 @@ export function ObjectBlockActions({
           <DropdownMenu.Trigger
             className="mining-shape-menu-anchor"
             style={{ left: target.x, top: target.y }}
-            aria-label="Selected turtle block actions"
+            aria-label={menuLabel}
             tabIndex={-1}
           />
           <DropdownMenu.Portal>
             <DropdownSurface
-              aria-label="Selected turtle block actions"
+              aria-label={menuLabel}
               className="explorer-view-menu"
               align="start"
               collisionPadding={8}
               onEscapeKeyDown={() => target.canvas.focus({ preventScroll: true })}
               onCloseAutoFocus={(event) => event.preventDefault()}
             >
-              <DropdownMenu.Item
-                className="explorer-view-option"
-                disabled={mineDisabled}
-                onSelect={() => {
-                  void onMine(target.block)
-                  target.canvas.focus({ preventScroll: true })
-                }}
-              >
-                <IconPick size={18} aria-hidden="true" />
-                <span>Mine</span>
-              </DropdownMenu.Item>
-              <DropdownMenu.Item
-                className="explorer-view-option"
-                aria-expanded={choosingMaterial}
-                onSelect={(event) => {
-                  event.preventDefault()
-                  setMaterialTarget(choosingMaterial ? undefined : target)
-                }}
-              >
-                <IconCubePlus size={18} aria-hidden="true" />
-                <span>Build</span>
-                <IconChevronDown size={16} aria-hidden="true" />
-              </DropdownMenu.Item>
+              {!target.buildOnly && (
+                <>
+                  <DropdownMenu.Item
+                    className="explorer-view-option"
+                    disabled={mineDisabled}
+                    onSelect={() => {
+                      void onMine(target.block)
+                      target.canvas.focus({ preventScroll: true })
+                    }}
+                  >
+                    <IconPick size={18} aria-hidden="true" />
+                    <span>Mine</span>
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    className="explorer-view-option"
+                    aria-expanded={choosingMaterial}
+                    onSelect={(event) => {
+                      event.preventDefault()
+                      setMaterialTarget(choosingMaterial ? undefined : target)
+                    }}
+                  >
+                    <IconCubePlus size={18} aria-hidden="true" />
+                    <span>Build</span>
+                    <IconChevronDown size={16} aria-hidden="true" />
+                  </DropdownMenu.Item>
+                </>
+              )}
               {choosingMaterial && (
                 <DropdownMenu.Group aria-label="Build inventory material">
                   <DropdownMenu.Label style={{ padding: '6px 8px', lineHeight: 1.35 }}>

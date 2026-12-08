@@ -4,7 +4,7 @@ import type { MinePoint } from './mineSelection'
 import { validMinePoint } from './mineSelection.ts'
 import type { MiningConfirmation } from '../hooks/useMiningJobs'
 
-/** A context-menu target is a frozen mapped block, never a new draft or an assignment picker. */
+/** Submit the picked mapped block directly for the selected turtle. */
 export function immediateMineRequest(
   turtle: ComputerData,
   block: BlockData,

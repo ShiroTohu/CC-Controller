@@ -34,6 +34,7 @@ export function ViewportIconMenu({
   mining,
   modeDropdown,
   explorationToolbar,
+  quickBlockTools,
   onManualControl,
   manualActive = false,
   manualDisabled = false
@@ -49,6 +50,7 @@ export function ViewportIconMenu({
   mining?: MiningViewportControls
   modeDropdown?: ReactNode
   explorationToolbar?: ExplorationToolbarRefs
+  quickBlockTools?: ReactNode
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -287,6 +289,7 @@ export function ViewportIconMenu({
           >
             <IconDeviceGamepad3 size={28} aria-hidden="true" />
           </button>
+          {quickBlockTools}
         </div>
       )}
       {miningControls && <MiningChunkActions {...miningControls} />}

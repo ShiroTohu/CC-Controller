@@ -37,6 +37,7 @@ export function ViewportOrientation({
   mining,
   modeDropdown,
   explorationToolbar,
+  quickBlockTools,
   onManualControl,
   manualActive,
   manualDisabled
@@ -60,6 +61,7 @@ export function ViewportOrientation({
   mining?: MiningViewportControls
   modeDropdown?: ReactNode
   explorationToolbar?: ExplorationToolbarRefs
+  quickBlockTools?: ReactNode
   onManualControl?: () => void
   manualActive?: boolean
   manualDisabled?: boolean
@@ -167,6 +169,7 @@ export function ViewportOrientation({
         mining={miningControls}
         modeDropdown={modeDropdown}
         explorationToolbar={explorationToolbar}
+        quickBlockTools={quickBlockTools}
         onManualControl={onManualControl}
         manualActive={manualActive}
         manualDisabled={manualDisabled}
