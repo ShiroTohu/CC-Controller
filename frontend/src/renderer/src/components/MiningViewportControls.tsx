@@ -100,11 +100,13 @@ export function MiningEditTools({
   controls,
   legacyAddCube,
   label = 'Mining edit tools',
+  addCubeUnavailable,
   children
 }: {
   controls?: ViewportEditControls
   legacyAddCube?: () => void
   label?: string
+  addCubeUnavailable?: string
   children?: ReactNode
 }): React.JSX.Element | null {
   const editing = controls?.mode === 'mining'
@@ -116,7 +118,7 @@ export function MiningEditTools({
         <button
           type="button"
           aria-label="Add cube"
-          title="Add cube"
+          title={addCubeUnavailable || 'Add cube'}
           onClick={addCube}
           disabled={!addCube}
         >

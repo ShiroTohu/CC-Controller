@@ -252,6 +252,8 @@ try {
   await wait(`${pathfindingPanel}?.getClientRects().length && ${explorationCube} &&
     document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]') && ${pathfindingJob}`)
   assert.equal(await evaluate(`${pathfindingPanel}.querySelector('[aria-label="Survey style"]').value`), 'terrain')
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Start / resume"]').title`),
+    'Apply a region before starting.')
   assert.equal(await evaluate(`${pathfindingJob}.matches('[role="treeitem"][aria-level="1"]') &&
     !!${pathfindingJob}.closest('[role="tree"]') &&
     !document.querySelector('section[aria-label="Pathfinding jobs"]')`), true,
@@ -298,6 +300,22 @@ try {
   await clickAtCenter(deviceTab('Turtle details'))
   await assignTo('pathfinding', pathfindingId)
   await wait(`${pathfindingJob}.textContent.includes('Fixture turtle')`)
+  const markPathfindingActive = (active) => evaluate(`(() => {
+    const key = 'fixture-pathfinding:' + JSON.stringify(modeFixture.currentScope);
+    const jobs = JSON.parse(sessionStorage.getItem(key));
+    const job = jobs.find(job => job.id === ${pathfindingId});
+    job.active = ${active};
+    job.active_computer_id = ${active ? 7 : 'null'};
+    sessionStorage.setItem(key, JSON.stringify(jobs));
+  })()`)
+  await clickAtCenter(deviceTab('Pathfinding'))
+  await markPathfindingActive(true)
+  const editBlocked = 'Pause the active turtle to edit this job.'
+  await wait(`${explorationCube}?.disabled && ${explorationCube}.title === ${JSON.stringify(editBlocked)}`)
+  assert.equal(await evaluate(`${pathfindingPanel}.querySelector('header + [role="status"]').textContent`), editBlocked)
+  await markPathfindingActive(false)
+  await wait(`${explorationCube} && !${explorationCube}.disabled`)
+  await clickAtCenter(deviceTab('Turtle details'))
   await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
   await wait(`document.querySelector('[data-device-id="8"][aria-selected="true"]')`)
   await assignTo('pathfinding', pathfindingId)

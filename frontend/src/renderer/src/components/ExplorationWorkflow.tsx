@@ -150,8 +150,21 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const selectedFace = draft.editorSelection.element?.kind === 'face'
     ? draft.editorSelection.element.index : undefined
   const canEdit = !job || (job.can_edit && !job.active)
-  const editingLocked = !canEdit || busy || gestureOpen
+  const editBlocker = job?.active
+    ? 'Pause the active turtle to edit this job.'
+    : !canEdit
+      ? 'Only the job owner or an administrator can edit this region.'
+      : busy
+        ? 'Wait for the current Pathfinding request.'
+        : gestureOpen
+          ? 'Finish or cancel the current viewport edit.'
+          : ''
+  const editingLocked = !!editBlocker
   const canAddShape = !!active && active.shapes.length < MINE_LIMITS.cubes
+  const addCubeBlocker = editBlocker || (
+    !active ? 'Waiting for the cube draft to load.'
+      : !canAddShape ? `This draft already has ${MINE_LIMITS.cubes} shapes.` : ''
+  )
   const saved = job ? job.region : legacySaved
   const loaded = !!job || legacyLoaded
   const query = new URLSearchParams({ world_id: String(scope.worldId), dimension: scope.dimension })
@@ -362,8 +375,13 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const updatingSavedStyle = !usingFill && !active?.shapes.length && !!saved &&
     surveyOverride !== undefined && surveyOverride !== job?.survey_mode
   const regionToApply = updatingSavedStyle ? saved : region
-  const canApply = loaded && !!regionToApply && !editingLocked && !chunkActive && chunks.length === 0 &&
-    (usingFill || updatingSavedStyle || (!draft.areaError && !draft.hasOpenBoundaries))
+  const applyBlocker = editBlocker ||
+    (!loaded && 'Wait for the applied region to load.') ||
+    ((chunkActive || chunks.length > 0) && 'Add or clear selected chunks before applying.') ||
+    (!usingFill && !updatingSavedStyle &&
+      (draft.areaError || (draft.hasOpenBoundaries && 'Close the open geometry before applying.'))) ||
+    (!regionToApply && (usingFill ? 'Select an enclosed gap before applying.' : 'Add a cube before applying.')) ||
+    ''
   const targetId = job?.active
     ? job.active_computer_id
     : selectedTurtle === null
@@ -373,11 +391,21 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const targetName = target ? deviceName(target) : `Turtle #${targetId}`
   const canControlTarget = !!shared && !!target?.online && !!target.program_control &&
     target.program_status !== 'manual' && shared.canControl(target)
-  const canStart = shared
-    ? canControlTarget && !!saved && !busy && !gestureOpen && !job?.active &&
-      target?.program_status !== 'busy' && target?.program_status !== 'exploring' &&
-      target?.program_status !== 'pausing'
-    : available && loaded && !!saved && !editingLocked
+  const sharedTurtleBlocker = (!target && (job?.computer_ids.length
+    ? 'Choose a turtle under Run with.'
+    : 'Assign a turtle to this job from Turtle details.')) ||
+    (!target?.online && 'The assigned turtle is offline.') ||
+    (!target?.program_control && 'Update the turtle controller to enable remote programs.') ||
+    (target?.program_status === 'manual' && 'End manual control before starting.') ||
+    (!canControlTarget && 'Wait for a live connection or choose a turtle you can control.') ||
+    (['busy', 'exploring', 'pausing'].some((status) => target?.program_status === status) &&
+      'Wait for the assigned turtle to become idle.')
+  const startBlocker = (job?.active && 'This job already has an active turtle.') ||
+    (!loaded && 'Wait for the applied region to load.') ||
+    (!saved && 'Apply a region before starting.') ||
+    ((busy || gestureOpen) && 'Finish the current Pathfinding action before starting.') ||
+    (shared ? sharedTurtleBlocker : (!available && 'Select an online turtle that you can control.')) ||
+    ''
   const canPause = shared
     ? canControlTarget && !!job?.active && !busy
     : available && !busy
@@ -409,7 +437,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       : 'Region removed. Apply new bounds before starting.')
   }
   const control = (action: PathfindingAction): void => {
-    if (action === 'start' ? !canStart : !canPause) return
+    if (action === 'start' ? !!startBlocker : !canPause) return
     void run(async () => {
       if (shared && target) {
         await shared.control(shared.job.id, target.id, action)
@@ -428,7 +456,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     mode: 'mining',
     elementMode,
     hasSelection: !!shape,
-    onAddCube: canAddShape && !editingLocked ? addCube : undefined,
+    onAddCube: addCubeBlocker ? undefined : addCube,
     onMove: canTransform ? () => transform('move') : undefined,
     onScale: canTransform && !faceSelect ? () => transform('scale') : undefined,
     onExtrude: canTransform && faceSelect ? () => transform('extrude') : undefined,
@@ -485,7 +513,8 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
         {toolbar.tools && createPortal(
           <>
             {visible && <div onClick={editing ? undefined : onActivate}>
-              <MiningEditTools controls={editTools} label="Exploration edit tools">
+              <MiningEditTools controls={editTools} label="Exploration edit tools"
+                addCubeUnavailable={addCubeBlocker}>
                 <button type="button" aria-label="Fill Mode" title="Fill Mode — select an enclosed gap"
                   aria-pressed={fillActive} disabled={editingLocked} onClick={() => {
                     setFillActive(!fillActive)
@@ -531,13 +560,13 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
                 disabled={!canPause} onClick={() => control('pause')}>
                 <IconPlayerPause aria-hidden="true" />
               </button>
-              <button type="button" aria-label="Apply region" title="Apply region"
-                disabled={!canApply} onClick={() => void run(() => save(regionToApply))}>
+              <button type="button" aria-label="Apply region" title={applyBlocker || 'Apply region'}
+                disabled={!!applyBlocker} onClick={() => void run(() => save(regionToApply))}>
                 <IconDeviceFloppy aria-hidden="true" />
               </button>
               <button type="button" aria-label="Start / resume"
-                title={target ? `Start / resume exploration on ${targetName}` : 'Start / resume exploration'}
-                disabled={!canStart} onClick={() => control('start')}>
+                title={startBlocker || (target ? `Start / resume exploration on ${targetName}` : 'Start / resume exploration')}
+                disabled={!!startBlocker} onClick={() => control('start')}>
                 <IconPlayerPlay aria-hidden="true" />
               </button>
               <button type="button" aria-label="Remove applied bounds" title="Remove applied bounds"
@@ -551,6 +580,9 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
         {panel && createPortal(
           <section className="exploration-region-panel" aria-label="Exploration region">
             <header><strong>{jobName ?? `Pathfinding · #${computer?.id}`}</strong></header>
+            {(addCubeBlocker || startBlocker) && (
+              <p role="status"><strong>{addCubeBlocker || startBlocker}</strong></p>
+            )}
             <p>
               The region limits where the turtle surveys. It can travel through known air outside
               the bounds to reach the region or return home. No digging or blind entry.
@@ -647,9 +679,6 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
               </fieldset>
             )}
             <small>
-              {canEdit ? 'Apply requires paused exploration. ' : job?.active
-                ? 'Pause the active turtle to edit this job. '
-                : 'Only the job owner or an administrator can edit this region. '}
               Exact regions disable spherical Geo Scanner
               sweeps and require an updated controller. Up to 65,536 cells / 16,384 runs.
             </small>
