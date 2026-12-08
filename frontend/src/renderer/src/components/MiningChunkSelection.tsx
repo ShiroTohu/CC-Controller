@@ -54,12 +54,14 @@ export function MiningChunkSelection({
   enabled,
   selected,
   onPaint,
-  dimension
+  dimension,
+  color = MINING_OVERLAY_COLOR
 }: {
   enabled: boolean
   selected: ChunkCoordinate[]
   onPaint: (chunks: ChunkCoordinate[], mode: ChunkBrushMode) => void
   dimension: string
+  color?: string
 }): React.JSX.Element {
   const canvas = useThree((state) => state.gl.domElement)
   const get = useThree((state) => state.get)
@@ -206,13 +208,13 @@ export function MiningChunkSelection({
   return (
     <group name="Chunk preview">
       {selected.length > 0 && (
-        <HatchedVolume buffers={buffers} color={MINING_OVERLAY_COLOR} doubleSided />
+        <HatchedVolume buffers={buffers} color={color} doubleSided />
       )}
       <group ref={hover} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
         <mesh raycast={ignoreRaycast} renderOrder={12}>
           <planeGeometry args={[CHUNK_SIZE, CHUNK_SIZE]} />
           <meshBasicMaterial
-            color={MINING_OVERLAY_COLOR}
+            color={color}
             transparent
             opacity={0.15}
             side={DoubleSide}
@@ -226,7 +228,7 @@ export function MiningChunkSelection({
             <primitive object={hoverOutline} attach="attributes-position" />
           </bufferGeometry>
           <lineBasicMaterial
-            color={MINING_OVERLAY_COLOR}
+            color={color}
             depthTest={false}
             depthWrite={false}
             toneMapped={false}

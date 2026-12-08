@@ -48,7 +48,8 @@ the left tool rail offers all four modes, including in browsers that reserve
 **Ctrl+Tab** for switching tabs.
 
 Keep the **Pathfinding** toolbar yellow and the **Mining** toolbar red. Use
-green for the **Build** toolbar.
+green for the **Build** toolbar. Match cube, chunk, and placement previews
+to the active workflow’s color.
 
 In **Object Mode**, **Shift+A** opens a dropdown to add a Mining, Pathfinding,
 or Build job.

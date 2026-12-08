@@ -30,6 +30,7 @@ import { loopCutLimit, miningRunVolume } from '../lib/miningGeometry'
 import { createBlockPicker } from '../lib/blockPicking'
 import { editExplorationGeometry, explorationSurface, fillBounds } from '../lib/explorationRegion'
 import type { ExplorationRegion } from '../lib/explorationRegion'
+import { PATHFINDING_COLOR } from '../lib/viewportMode'
 
 /** The draft, viewport tools, and Pathfinding side panel share one turtle-scoped editor. */
 export function ExplorationWorkflow({
@@ -270,13 +271,13 @@ export function ExplorationWorkflow({
   return (
     <>
       <MiningViewport enabled={editing} selection={{ painted: [], keep: [] }} brush="paint"
-        anchor={anchor} draft={viewport} />
+        anchor={anchor} draft={viewport} overlayColor={PATHFINDING_COLOR} />
       {(chunkActive || chunks.length > 0) && (
         <MiningChunkSelection enabled={editing && chunkActive && !editingLocked} selected={chunks}
-          onPaint={paintChunks} dimension={scope.dimension} />
+          onPaint={paintChunks} dimension={scope.dimension} color={PATHFINDING_COLOR} />
       )}
-      {gap && <BlocksOverlay runs={gap.runs} name="Unknown exploration gap preview" />}
-      {!gap && saved && <BlocksOverlay runs={saved.runs} name="Applied exploration region" />}
+      {gap && <BlocksOverlay runs={gap.runs} color={PATHFINDING_COLOR} name="Unknown exploration gap preview" />}
+      {!gap && saved && <BlocksOverlay runs={saved.runs} color={PATHFINDING_COLOR} name="Applied exploration region" />}
       <FillGapPicker enabled={editing && fillActive && !busy} onPick={(seed) => {
         setFill(fillBounds(seed))
         setGap(null)

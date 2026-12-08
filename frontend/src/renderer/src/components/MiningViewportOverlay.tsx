@@ -202,7 +202,8 @@ export function AuthoredOverlay({
   active,
   hovered,
   boundary,
-  from
+  from,
+  color
 }: {
   surface: Outline & Partial<Pick<ViewportMeshSurface, 'faces'>>
   preview?: boolean
@@ -210,6 +211,7 @@ export function AuthoredOverlay({
   hovered?: boolean
   boundary?: boolean
   from?: ViewportMeshSurface
+  color?: string
 }): React.JSX.Element {
   const buffers = useMemo(() => {
     const original = from?.mesh.vertices
@@ -227,11 +229,13 @@ export function AuthoredOverlay({
     }
   }, [from, surface])
   const emphasized = preview || active || hovered
+  const fill = color ?? MINING_OVERLAY_COLOR
+  const highlight = color ?? previewColor
   return (
     <HatchedVolume
       buffers={buffers}
-      color={hovered ? previewColor : MINING_OVERLAY_COLOR}
-      outlineColor={boundary ? '#ffe153' : emphasized ? previewColor : MINING_OVERLAY_COLOR}
+      color={hovered ? highlight : fill}
+      outlineColor={boundary ? (color ?? '#ffe153') : emphasized ? highlight : fill}
       order={boundary ? 16 : emphasized ? 13 : 12}
       opacity={boundary || emphasized ? 1 : 0.7}
     />
@@ -240,10 +244,12 @@ export function AuthoredOverlay({
 
 export function BlocksOverlay({
   runs,
+  color = MINING_OVERLAY_COLOR,
   name = 'Exact mining cell boundary'
 }: {
   runs: readonly ViewportRun[]
   name?: string
+  color?: string
 }): React.JSX.Element {
   const buffers = useMemo(() => miningMaskLines(runs), [runs])
   return (
@@ -252,7 +258,7 @@ export function BlocksOverlay({
         <Lines
           key={`${buffer.origin.x},${buffer.origin.y},${buffer.origin.z}`}
           buffer={buffer}
-          color={MINING_OVERLAY_COLOR}
+          color={color}
         />
       ))}
     </group>
@@ -263,12 +269,14 @@ export function SelectedFaces({
   surface,
   index,
   selected = false,
-  from
+  from,
+  color = previewColor
 }: {
   surface: Pick<ViewportMeshSurface, 'mesh'> & Partial<Pick<ViewportMeshSurface, 'faces'>>
   index?: number
   selected?: boolean
   from?: ViewportMeshSurface
+  color?: string
 }): React.JSX.Element {
   const buffer = useMemo(() => {
     const original = from?.mesh.vertices
@@ -292,7 +300,7 @@ export function SelectedFaces({
       frustumCulled={!buffer.from}
     >
       <meshBasicMaterial
-        color={previewColor}
+        color={color}
         opacity={index === undefined ? 0.3 : selected ? 0.48 : 0.26}
         transparent
         depthTest={false}
@@ -307,7 +315,10 @@ export function SelectedFaces({
 
 const axisColors = { x: '#ff5265', y: '#94dd55', z: '#69a2ff' }
 
-export function AxisGuide({ guide }: { guide: MiningAxisGuide }): React.JSX.Element {
+export function AxisGuide({
+  guide,
+  color = previewColor
+}: { guide: MiningAxisGuide; color?: string }): React.JSX.Element {
   const axes = useRef<Group>(null)
   const planeMarker = useRef<Group>(null)
   const viewport = useThree((state) => state.viewport)
@@ -345,7 +356,7 @@ export function AxisGuide({ guide }: { guide: MiningAxisGuide }): React.JSX.Elem
         <group ref={planeMarker}>
           <mesh geometry={geometry} renderOrder={16} raycast={ignoreRaycast}>
             <meshBasicMaterial
-              color={previewColor}
+              color={color}
               opacity={0.15}
               transparent
               side={DoubleSide}
@@ -365,7 +376,7 @@ export function AxisGuide({ guide }: { guide: MiningAxisGuide }): React.JSX.Elem
               origin: zero,
               positions: [...vector.clone().negate().toArray(), ...vector.toArray()]
             }}
-            color={axis ? axisColors[axis] : previewColor}
+            color={axis ? axisColors[axis] : color}
             order={17}
             opacity={0.9}
             fog={false}

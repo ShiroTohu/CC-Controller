@@ -35,7 +35,8 @@ export function MiningViewport({
   onPick,
   area,
   anchor,
-  draft
+  draft,
+  overlayColor
 }: {
   enabled: boolean
   selection: Pick<MineSelection, 'painted' | 'keep'> &
@@ -46,6 +47,7 @@ export function MiningViewport({
   area?: MiningAreaVolume
   anchor: RefObject<(() => MinePoint) | null>
   draft?: MiningViewportDraft
+  overlayColor?: string
 }): React.JSX.Element | null {
   const get = useThree((state) => state.get)
   const canvas = useThree((state) => state.gl.domElement)
@@ -159,7 +161,7 @@ export function MiningViewport({
   return (
     <group aria-label="Mining preview">
       {draft ? (
-        <DraftViewport draft={draft} canvas={canvas} getScene={get} pickBlock={pick} />
+        <DraftViewport draft={draft} canvas={canvas} getScene={get} pickBlock={pick} color={overlayColor} />
       ) : (
         <>
           {selection.cuboids?.map((cube, index) =>
@@ -182,12 +184,14 @@ function DraftViewport({
   draft,
   canvas,
   getScene,
-  pickBlock
+  pickBlock,
+  color
 }: {
   draft: MiningViewportDraft
   canvas: HTMLCanvasElement
   getScene: Parameters<typeof useMiningViewportGestures>[1]
   pickBlock: ReturnType<typeof createBlockPicker>
+  color?: string
 }): React.JSX.Element {
   const activeShape = draft.shapes.find(
     ({ id, draftId }) => id === draft.activeShapeId && draftId === draft.draftId
@@ -212,14 +216,15 @@ function DraftViewport({
       : undefined
   return (
     <>
-      {blockRuns && <BlocksOverlay runs={blockRuns} />}
+      {blockRuns && <BlocksOverlay runs={blockRuns} color={color} />}
       {draft.shapes.map((shape) => {
         const inActiveDraft = shape.draftId === draft.draftId
         if (inActiveDraft && (blockRuns || shape.id === replacedShapeId)) return null
         return (
           <AuthoredOverlay
             key={`${shape.draftId}:${shape.id}`}
-            surface={shape.surface}
+             surface={shape.surface}
+             color={color}
             active={shape === activeShape}
             hovered={
               edit
@@ -238,18 +243,20 @@ function DraftViewport({
             <AuthoredOverlay
               key={`boundary:${id}`}
               surface={{ mesh, edges: miningOpenEdges(mesh) }}
+              color={color}
               from={id === replacedShapeId ? smoothFrom : undefined}
               boundary
             />
           )
         })}
-      {edit && draft.boxPreview && <AuthoredOverlay surface={draft.boxPreview.surface} preview />}
-      {preview && <AuthoredOverlay surface={preview} from={smoothFrom} preview />}
-      {axisGuide && <AxisGuide guide={axisGuide} />}
+      {edit && draft.boxPreview && <AuthoredOverlay surface={draft.boxPreview.surface} color={color} preview />}
+      {preview && <AuthoredOverlay surface={preview} color={color} from={smoothFrom} preview />}
+      {axisGuide && <AxisGuide guide={axisGuide} color={color} />}
       {(!edit || draft.elementMode === 'cube') && selectedCube?.faces?.length ? (
         <SelectedFaces
           key={smoothFrom ? 'transform' : 'selected'}
           surface={selectedCube}
+          color={color}
           from={smoothFrom}
           selected
         />
@@ -261,7 +268,8 @@ function DraftViewport({
         (!preview || smoothFrom) && (
           <SelectedFaces
             key={smoothFrom ? 'face-transform' : 'selected-face'}
-            surface={selectedCube}
+             surface={selectedCube}
+             color={color}
             from={smoothFrom}
             index={draft.selectedFace}
             selected
@@ -271,7 +279,7 @@ function DraftViewport({
         hover &&
         draft.elementMode === 'face' &&
         (hover.shape !== activeShape || hover.face !== draft.selectedFace) && (
-          <SelectedFaces surface={hover.shape.surface} index={hover.face} />
+           <SelectedFaces surface={hover.shape.surface} color={color} index={hover.face} />
         )}
     </>
   )

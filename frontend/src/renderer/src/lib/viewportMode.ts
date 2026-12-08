@@ -1,4 +1,6 @@
 export const VIEWPORT_MODES = ['object', 'mining', 'build', 'pathfinding'] as const
+export const PATHFINDING_COLOR = '#f2cf54'
+export const BUILD_COLOR = '#65cb82'
 export type InteractionMode = (typeof VIEWPORT_MODES)[number]
 export const MODE_LABELS: Record<InteractionMode, string> = {
   object: 'Object',

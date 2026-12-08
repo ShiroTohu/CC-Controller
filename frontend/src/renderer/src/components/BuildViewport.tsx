@@ -8,6 +8,7 @@ import { setCameraRay } from '../lib/cameraRay'
 import { buildAdjacent, buildKey } from '../lib/buildPlan'
 import type { BuildBlock } from '../lib/buildPlan'
 import type { MinePoint } from '../lib/mineSelection'
+import { BUILD_COLOR } from '../lib/viewportMode'
 
 /** Holograms have their own picking metadata and never enter the terrain store. */
 export function BuildViewport({ enabled, blocks, material, erase, onEdit }: {
@@ -96,7 +97,7 @@ export function BuildViewport({ enabled, blocks, material, erase, onEdit }: {
         <mesh key={buildKey(block)} position={[block.x, block.y, block.z]}
           userData={{ buildBlock: block }}>
           <boxGeometry args={[1.002, 1.002, 1.002]} />
-          <meshBasicMaterial color="#47efaa" transparent opacity={0.3}
+          <meshBasicMaterial color={BUILD_COLOR} transparent opacity={0.3}
             depthWrite={false} toneMapped={false} />
         </mesh>
       ))}

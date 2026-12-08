@@ -41,7 +41,10 @@
     return h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 260px', height: '100vh' } },
       h('div', { style: { position: 'relative' } },
         h('div', { className: 'viewport-scene', 'data-interaction-mode': pathfinding ? 'pathfinding' : 'object' },
-          h(Canvas, { camera: { position: [16, 80, 16], near: 0.1, far: 2000 } },
+          h(Canvas, {
+            camera: { position: [16, 80, 16], near: 0.1, far: 2000 },
+            onCreated: ({ scene }) => { window.explorationScene = scene }
+          },
             h(OrbitControls, { target: [0, 63, 0], makeDefault: true }),
             h('mesh', { position: [0, 63, 0], userData: terrain },
               h('boxGeometry'), h('meshBasicMaterial')),

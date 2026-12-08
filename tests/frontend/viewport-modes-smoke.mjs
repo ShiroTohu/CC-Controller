@@ -350,6 +350,8 @@ try {
   await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
   await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
   await wait(`document.querySelector('[aria-label="Build plan"]').textContent.includes('1/256 planned blocks')`)
+  assert.equal(await evaluate(`modeFixture.canvasState().scene.getObjectByName('Build holograms — not terrain')
+    .children[0].material.color.getHexString()`), '65cb82')
   assert.equal(await evaluate(`modeFixture.requests.some(r=>r.method==='POST')`), false)
   await evaluate(`[...document.querySelectorAll('[aria-label="Build plan"] button')].find(b=>b.textContent==='Confirm Build').click()`)
   await wait(`document.querySelector('[aria-label="Submitted build jobs"]')?.textContent.includes('Build #19')`)

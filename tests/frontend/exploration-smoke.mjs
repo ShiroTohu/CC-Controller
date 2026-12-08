@@ -163,6 +163,14 @@ try {
   await wait(`${addChunks}?.disabled && ${clearChunks}?.disabled`)
   await clickAt(face)
   await wait(`${rail}.contains(${addChunks}) && !${addChunks}.disabled`)
+  assert.equal(await evaluate(`(() => {
+    const colors = [];
+    explorationScene.getObjectByName('Chunk preview').traverse(object => {
+      const color = object.material?.uniforms?.ink?.value || object.material?.color;
+      if (color) colors.push(color.getHexString());
+    });
+    return colors.length >= 4 && colors.every(color => color === 'f2cf54');
+  })()`), true, 'Pathfinding chunk fill and outlines are yellow')
   await click('Clear chunk preview')
   await wait(`${addChunks}.disabled`)
   await clickAt(face)
