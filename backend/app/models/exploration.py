@@ -1,6 +1,6 @@
 """Durable planning state. No growing world map is kept on a turtle."""
 
-from sqlalchemy import Index, Text, true
+from sqlalchemy import Index, Text, false, true
 from sqlmodel import Field, SQLModel
 
 
@@ -36,6 +36,7 @@ class PathfindingJob(SQLModel, table=True):
         default="terrain", max_length=7, sa_column_kwargs={"server_default": "exact"}
     )
     use_geo_scanner: bool = Field(default=True, sa_column_kwargs={"server_default": true()})
+    completed: bool = Field(default=False, sa_column_kwargs={"server_default": false()})
     legacy: bool = False
 
 
@@ -67,6 +68,7 @@ class ExplorationJob(SQLModel, table=True):
     status: str = "paused"
     reason: str = "Not started"
     return_mode: bool = False
+    survey_exhausted: bool = Field(default=False, sa_column_kwargs={"server_default": false()})
     started_at: float | None = None
     legacy_imported: bool = False
     steps: int = 0

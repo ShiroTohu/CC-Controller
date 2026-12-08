@@ -116,10 +116,21 @@ def test_exploration_time_limit_returns_home_when_configured(client, session, mo
         assert result["command"]["target"] == {"x": 0, "y": 63, "z": 0}
         assert result["command"]["scan_targets"] == []
         assert acknowledge(4, 0, [])["status"] == "completed"
+        assert client.get(JOBS).json()[0]["completed"] is False
         resumed = call(client, headers, payload(run="next-run", region_protocol=1))
         assert resumed["status"] == "running" and resumed["command"]
     else:
         assert result["status"] == "running" and result["command"]["target"]["x"] == 2
+
+
+def test_returning_for_fuel_does_not_complete_the_saved_job(client, session):
+    headers = device(session)
+    job_id = add_job(client, region(), survey_mode="exact")["id"]
+    assert assign(client, 81, job_id).status_code == 200
+    call(client, headers, payload(region_protocol=1, fuel=0))
+    stopped = call(client, headers, payload("import", 1, final=True, region_protocol=1, fuel=0))
+    assert stopped["status"] == "completed" and "Low fuel" in stopped["reason"]
+    assert client.get(JOBS).json()[0]["completed"] is False
 
 
 def test_world_scoped_draft_and_fill_do_not_require_a_turtle(client, session):
@@ -128,6 +139,7 @@ def test_world_scoped_draft_and_fill_do_not_require_a_turtle(client, session):
     assert draft["computer_ids"] == []
     assert draft["region"] is None
     assert draft["survey_mode"] == "terrain"
+    assert draft["completed"] is False
     session.add(World(id=2, org_id=1, name="Elsewhere"))
     for x, y, z in ((9, 63, 0), (11, 63, 0), (10, 62, 0), (10, 64, 0),
                     (10, 63, -1), (10, 63, 1)):
@@ -191,7 +203,8 @@ def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(clie
         },
     ))
     assert paused["command"] is None
-    assert client.get(JOBS).json()[0]["active_computer_id"] is None
+    row = client.get(JOBS).json()[0]
+    assert row["active_computer_id"] is None and not row["completed"]
     assert assign(client, 81, None).status_code == 200
     assert client.get("/api/v1/exploration/81").json()["status"] == "paused"
     call(client, second_headers, second_start)
@@ -229,8 +242,22 @@ def test_default_terrain_job_follows_ground_and_returns_without_scanning_the_sky
     assert returning["status"] == "returning"
     assert returning["command"]["target"] == {"x": 0, "y": 63, "z": 0}
     assert returning["command"]["scan_targets"] == []
+    assert client.get(JOBS).json()[0]["completed"] is False
     done = acknowledge(5, 0, [])
     assert done["status"] == "completed" and done["command"] is None
+    row = client.get(JOBS).json()[0]
+    assert row["completed"] and not row["active"]
+
+    path = f"{JOBS}/{job['id']}"
+    renamed = client.patch(path, json={"name": "Walkable ground", "region": bounds})
+    assert renamed.status_code == 200 and renamed.json()["completed"]
+    assert assign(client, 81, None).status_code == 200
+    assert client.get(JOBS).json()[0]["completed"] is True
+
+    assert assign(client, 81, job["id"]).status_code == 200
+    restarted = call(client, headers, payload(run="resurvey", region_protocol=1))
+    assert restarted["status"] == "running"
+    assert client.get(JOBS).json()[0]["completed"] is False
 
 
 @pytest.mark.parametrize("complete", [True, False])
@@ -278,6 +305,7 @@ def test_scoped_geo_sweep_and_upload_keep_the_original_region(client, session, c
         assert scan.covers((1, 63, 0)) and not scan.blocks((1, 63, 0))
         assert not scan.blocks((-1, 63, 0)), "Discard outside occupancy before persisting"
         assert reply["status"] == "completed"
+        assert client.get(JOBS).json()[0]["completed"] is True
     else:
         assert not scan.covers((1, 63, 0)), "Incomplete sweeps must not imply air"
         assert reply["command"]["scan_targets"] == command["scan_targets"]
@@ -289,6 +317,10 @@ def test_scoped_geo_sweep_and_upload_keep_the_original_region(client, session, c
     ]}
     updated = client.patch(path, json={"region": updated_bounds, "use_geo_scanner": False})
     assert updated.status_code == 200 and updated.json()["use_geo_scanner"] is False
+    assert updated.json()["completed"] is False
+    if complete:
+        assert call(client, headers, report) == reply
+        assert client.get(JOBS).json()[0]["completed"] is False
     upload = {
         "run": "run-1",
         "center": {"x": 0, "y": 63, "z": 0},
@@ -437,13 +469,14 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
         connection.exec_driver_sql("ALTER TABLE buildjob DROP COLUMN name")
         connection.exec_driver_sql("ALTER TABLE pathfindingjob DROP COLUMN survey_mode")
         connection.exec_driver_sql("ALTER TABLE pathfindingjob DROP COLUMN use_geo_scanner")
+        connection.exec_driver_sql("ALTER TABLE pathfindingjob DROP COLUMN completed")
         connection.exec_driver_sql("ALTER TABLE explorationscan DROP COLUMN coverage")
         connection.exec_driver_sql("ALTER TABLE serverpolicy DROP COLUMN exploration_run_minutes")
         connection.exec_driver_sql("ALTER TABLE serverpolicy DROP COLUMN exploration_cube_cells")
         ddl = connection.exec_driver_sql(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'explorationjob'"
         ).scalar_one()
-        missing_columns = ("pathfinding_job_id", "started_at")
+        missing_columns = ("pathfinding_job_id", "started_at", "survey_exhausted")
         old_ddl = "\n".join(line for line in ddl.splitlines()
                             if not any(column in line for column in missing_columns))
         old_ddl = old_ddl.replace("CREATE TABLE explorationjob", "CREATE TABLE old_job")
@@ -468,6 +501,7 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
     existing, row = jobs
     assert existing["id"] == existing_job["id"] and existing["survey_mode"] == "exact"
     assert existing["use_geo_scanner"] is True
+    assert existing["completed"] is False
     assert existing["region"] == existing_job["region"]
     assert row["region"] == region() and row["computer_ids"] == [81]
     assert row["survey_mode"] == "exact"

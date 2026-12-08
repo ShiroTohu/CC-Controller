@@ -374,6 +374,7 @@ def plan_region(
                 command["scoped_geo"] = True
             return command
         job.return_mode = True
+        job.survey_exhausted = True
     if not route_home:
         job.status = "completed"
         if low_fuel:
@@ -560,6 +561,9 @@ def control(authorization: str | None, request: ExplorationRequest):
                 )
             )
             job.pathfinding_job_id = shared_job.id if shared_job else None
+            job.survey_exhausted = False
+            if shared_job:
+                shared_job.completed = False
             job.started_at = None
             job.run, job.sequence, job.avoided_json = request.run, -1, "{}"
         elif job is None or job.run != request.run:
@@ -628,6 +632,10 @@ def control(authorization: str | None, request: ExplorationRequest):
                     )
                 finally:
                     _planning_slots.release()
+                # An early return can also end the run. Only a surveyed region
+                # with no reachable frontiers is a completed Pathfinding job.
+                if shared_job and job.status == "completed" and job.survey_exhausted:
+                    shared_job.completed = True
         except PlanningLimit as error:
             job.status, job.reason, command = "paused", str(error), None
         except HTTPException as error:

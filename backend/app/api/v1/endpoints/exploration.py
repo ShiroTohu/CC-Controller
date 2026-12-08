@@ -38,6 +38,7 @@ from app.services.pathfinding_jobs import (
     require_inactive,
     require_job,
     responses,
+    set_job_region,
 )
 from app.services.server_exploration import control, upload_geoscan, device_lock
 from app.services.telemetry_service import append_log
@@ -116,9 +117,10 @@ def update_pathfinding_job(job_id: int, data: UpdatePathfindingJob, scope: Reque
         if {"region", "survey_mode", "use_geo_scanner"} & data.model_fields_set:
             require_inactive(session, job.id)
         if "region" in data.model_fields_set:
-            job.region_json = serialize_region(session, data.region)
-        if "survey_mode" in data.model_fields_set:
+            set_job_region(job, serialize_region(session, data.region))
+        if "survey_mode" in data.model_fields_set and job.survey_mode != data.survey_mode:
             job.survey_mode = data.survey_mode
+            job.completed = False
         if "use_geo_scanner" in data.model_fields_set:
             job.use_geo_scanner = data.use_geo_scanner
         if "name" in data.model_fields_set:
@@ -217,7 +219,7 @@ def set_region(computer_id: int, data: SetExplorationRegion, scope: RequestScope
                 delete_job(session, job)
             else:
                 require_inactive(session, job.id)
-                job.region_json = region_json
+                set_job_region(job, region_json)
         else:
             # Reject old rows whose scope no longer matches the turtle.
             load_region(session, computer)

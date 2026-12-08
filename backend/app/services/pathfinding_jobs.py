@@ -66,6 +66,12 @@ def job_region(job):
     return REGION_ADAPTER.validate_json(job.region_json) if job.region_json else None
 
 
+def set_job_region(job, region_json):
+    if job.region_json != region_json:
+        job.region_json = region_json
+        job.completed = False
+
+
 def responses(session, scope, jobs):
     if not jobs:
         return []
@@ -97,6 +103,7 @@ def responses(session, scope, jobs):
                 active[job.id] if active.get(job.id) in assignments[job.id] else None
             ),
             active=job.id in active,
+            completed=job.completed,
             can_edit=can_edit(scope, job),
         )
         for job in jobs

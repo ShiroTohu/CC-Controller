@@ -147,6 +147,10 @@ def migrate_exploration_jobs(engine):
             connection.exec_driver_sql(
                 "ALTER TABLE pathfindingjob ADD COLUMN use_geo_scanner BOOLEAN NOT NULL DEFAULT TRUE"
             )
+        if "completed" not in job_columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE pathfindingjob ADD COLUMN completed BOOLEAN NOT NULL DEFAULT FALSE"
+            )
         if "coverage" not in {
             column["name"] for column in inspect(connection).get_columns("explorationscan")
         }:
@@ -162,6 +166,10 @@ def migrate_exploration_jobs(engine):
         if "started_at" not in run_columns:
             connection.exec_driver_sql(
                 "ALTER TABLE explorationjob ADD COLUMN started_at FLOAT"
+            )
+        if "survey_exhausted" not in run_columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE explorationjob ADD COLUMN survey_exhausted BOOLEAN NOT NULL DEFAULT FALSE"
             )
         if "pathfinding_job_id" not in run_columns:
             connection.exec_driver_sql(

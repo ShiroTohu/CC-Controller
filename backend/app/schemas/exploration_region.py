@@ -106,6 +106,7 @@ class PathfindingJobResponse(BaseModel):
     computer_ids: list[int]
     active_computer_id: int | None
     active: bool
+    completed: bool
     can_edit: bool
 
 
