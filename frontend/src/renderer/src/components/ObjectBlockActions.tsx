@@ -42,11 +42,11 @@ export function ObjectBlockTools({
 
 export function ObjectBlockActions({
   quickBuild,
-  mineDisabled,
+  mineUnavailable,
   onMine
 }: {
   quickBuild: QuickBuild
-  mineDisabled: boolean
+  mineUnavailable: string
   onMine: (block: BlockData) => Promise<void>
 }): React.JSX.Element {
   const { target, disabledReason, materials, status, close, dismissStatus, place } = quickBuild
@@ -76,7 +76,8 @@ export function ObjectBlockActions({
                 <>
                   <DropdownMenu.Item
                     className="explorer-view-option"
-                    disabled={mineDisabled}
+                    disabled={!!mineUnavailable}
+                    title={mineUnavailable || undefined}
                     onSelect={() => {
                       void onMine(target.block)
                       target.canvas.focus({ preventScroll: true })

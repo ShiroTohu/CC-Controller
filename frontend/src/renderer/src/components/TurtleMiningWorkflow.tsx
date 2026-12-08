@@ -197,10 +197,10 @@ export function MiningDepositFields({
 
 export function MiningBlockMenu({
   workflow,
-  disabled
+  unavailable
 }: {
   workflow: Workflow
-  disabled: boolean
+  unavailable: string
 }): React.JSX.Element | null {
   const { menu, setMenu } = workflow
   const button = useRef<HTMLButtonElement>(null)
@@ -232,7 +232,8 @@ export function MiningBlockMenu({
         type="button"
         role="menuitem"
         className="explorer-view-option"
-        disabled={disabled || !!workflow.error}
+        disabled={!!unavailable}
+        title={unavailable || undefined}
         onClick={() => void workflow.mine(menu.block)}
       >
         Mine

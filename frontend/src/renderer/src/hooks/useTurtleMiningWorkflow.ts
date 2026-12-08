@@ -21,6 +21,7 @@ export interface TurtleMiningWorkflow {
   getPoint: (turtleId: number) => MinePoint | undefined
   setPoint: (point: MinePoint | undefined) => void
   error: string
+  mineUnavailable: string
   picking: boolean
   setPicking: (picking: boolean) => void
   menu: { block: BlockData; x: number; y: number } | undefined
@@ -57,6 +58,10 @@ export function useTurtleMiningWorkflow(
   const point = deposits[key]
   const error =
     point && !validMinePoint(point) ? 'Enter valid integer deposit X, Y and Z coordinates.' : ''
+  const equipped = turtle?.equipped
+  const hasPickaxe =
+    equipped?.left === 'minecraft:diamond_pickaxe' || equipped?.right === 'minecraft:diamond_pickaxe'
+  const mineUnavailable = !hasPickaxe ? 'Equip a diamond pickaxe on the selected turtle to mine.' : error
   const setPoint = (point: MinePoint | undefined): void => {
     setDeposits((previous) => ({ ...previous, [key]: point }))
     if (!point) setSelectedMarkerKey(undefined)
@@ -70,7 +75,7 @@ export function useTurtleMiningWorkflow(
   }
   const mine = async (block: BlockData): Promise<void> => {
     setMenu(undefined)
-    if (!turtle || error) return
+    if (!turtle || mineUnavailable) return
     const origin = key
     try {
       const result = await service.start(immediateMineRequest(turtle, block, point), {
@@ -90,6 +95,7 @@ export function useTurtleMiningWorkflow(
     getPoint: (turtleId) => deposits[`${scope}:${turtleId}`],
     setPoint,
     error,
+    mineUnavailable,
     picking,
     setPicking,
     menu,

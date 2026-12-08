@@ -13,7 +13,9 @@
       // Browser-only fixture: every controller request/socket is replaced. No real API.
       const turtle = {
         id: 7, type: 'turtle', label: 'Fixture turtle', x: 0, y: 63, z: 0,
-        online: true, owner_id: 1, fuel: 100, inventory: { 1: { name: 'minecraft:stone', count: 3 } },
+        online: true, owner_id: 1, fuel: 100,
+        inventory: { 1: { name: 'minecraft:stone', count: 3 }, 2: { name: 'minecraft:diamond_pickaxe', count: 1 } },
+        equipped: { left: 'computercraft:wireless_modem_advanced' },
         manual_control: true, program_control: true, build_control: true, direction: 'north',
         terminal_control: true, terminal_ready: true, program_status: 'idle'
       }
@@ -24,7 +26,8 @@
         { ...turtle, id: 9, label: 'West offline', x: -49, online: false },
         { ...turtle, id: 10, label: 'East scout', x: 57 },
         { ...turtle, id: 12, label: 'East miner', x: 63 }
-      ] : [turtle, { ...turtle, id: 8, label: 'Other turtle', x: 5 }]
+      ] : [turtle, { ...turtle, id: 8, label: 'Other turtle', x: 5,
+        equipped: { right: 'minecraft:diamond_pickaxe' } }]
       const seedMine = { id: 42, computer_id: 7, kind: 'mine', status: 'running',
         reason: '', home: { x: 0, y: 63, z: 0 }, total: 2, mined: 0, skipped: 0 }
       document.cookie = 'cc_csrf=viewport-modes-fixture; Path=/'

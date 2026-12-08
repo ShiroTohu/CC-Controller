@@ -523,15 +523,31 @@ try {
   await wait(`!document.querySelector('[role="menu"]')`)
 
   await selectViewportTurtle(7)
-  await wait(`${mineTool} && ${buildTool}`)
+  await wait(`${mineTool}?.disabled && ${buildTool} && !${buildTool}.disabled`)
   assert.deepEqual(await evaluate(`[${mineTool}, ${buildTool}].map(
     button => [button.getAttribute('aria-label'), button.textContent.trim()])`),
     [['Mine', ''], ['Build', '']])
+  assert.match(await evaluate(`${mineTool}.title`), /Equip a diamond pickaxe/,
+    'A pickaxe in inventory does not enable Mine')
+  const contextMine = `[...document.querySelectorAll('[role="menuitem"]')]
+    .find(item => item.textContent.trim() === 'Mine')`
+  await clickAt(await evaluate(`modeFixture.project(3,62.5,2)`), 'right')
+  await wait(`${contextMine}?.getAttribute('aria-disabled') === 'true'`)
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await wait(`!document.querySelector('[role="menu"]')`)
+  await evaluate(`modeFixture.updateComputer(7, { equipped: { left: 'minecraft:diamond_pickaxe' } })`)
+  await wait(`!${mineTool}.disabled`)
+  await clickAtCenter(mineTool)
+  await wait(`${pickTool} === 'mine'`)
+  await evaluate(`modeFixture.updateComputer(7, { equipped: {} })`)
+  await wait(`${mineTool}.disabled && !${pickTool}`)
+  await evaluate(`modeFixture.updateComputer(7, { equipped: { left: 'minecraft:diamond_pickaxe' } })`)
+  await wait(`!${mineTool}.disabled`)
   await clickAtCenter(mineTool)
   await wait(`${pickTool} === 'mine'`)
   assert.equal(await evaluate(`${executions}.length`), 1, 'Arming Mine does not submit a job')
   await selectViewportTurtle(8)
-  await wait(`!${pickTool}`)
+  await wait(`!${pickTool} && !${mineTool}.disabled`)
   await clickAtCenter(mineTool)
   await wait(`${pickTool} === 'mine'`)
   await clickAt(minePoint, 'right')
@@ -558,6 +574,7 @@ try {
   await wait(`!${pickTool}`)
   await clickAtCenter(buildTool)
   await wait(`${pickTool} === 'build'`)
+  await frame()
   await clickAt(await evaluate(`modeFixture.project(3,62,2.5)`))
   const quickMaterial = `[...document.querySelectorAll('[role="menuitem"]')]
     .find(item => item.textContent.trim() === 'minecraft:stone ×3')`

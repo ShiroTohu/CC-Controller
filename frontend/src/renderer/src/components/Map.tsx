@@ -1651,7 +1651,7 @@ function Map({
         : ''
   const quickToolUnavailable: Record<QuickBlockTool, string> = {
     mine: turtleBlockUnavailable ||
-      (mining.pending ? 'Wait for the current mining request.' : turtleMining.error),
+      (mining.pending ? 'Wait for the current mining request.' : turtleMining.mineUnavailable),
     build: turtleBlockUnavailable ||
       (!manualTurtle?.build_control ? 'Update this turtle’s controller to enable Build.' : '')
   }
@@ -2005,11 +2005,11 @@ function Map({
             </ViewportCanvas>
             {inMiningMode && <MiningBlockMenu
               workflow={turtleMining}
-              disabled={mining.pending || world.status !== 'live' || !canControlSelectedTurtle}
+              unavailable={quickToolUnavailable.mine}
             />}
             <ObjectBlockActions
               quickBuild={quickBuild}
-              mineDisabled={!!quickToolUnavailable.mine}
+              mineUnavailable={quickToolUnavailable.mine}
               onMine={turtleMining.mine}
             />
             {activeQuickTool && (
