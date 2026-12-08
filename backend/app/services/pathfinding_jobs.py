@@ -91,6 +91,7 @@ def responses(session, scope, jobs):
             id=job.id,
             name=job.name,
             region=exact_region(job),
+            survey_mode=job.survey_mode,
             computer_ids=assignments[job.id],
             active_computer_id=(
                 active[job.id] if active.get(job.id) in assignments[job.id] else None
@@ -107,6 +108,7 @@ def legacy_job(computer, region_json):
     return PathfindingJob(
         name=f"Pathfinding — {label}"[:100],
         region_json=region_json,
+        survey_mode="exact",
         legacy=True,
         **{key: getattr(computer, key) for key in SCOPE_KEYS},
     )

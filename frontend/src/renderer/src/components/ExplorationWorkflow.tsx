@@ -30,6 +30,7 @@ import { pathfindingJobName } from '../hooks/useSharedPathfindingJobs'
 import type {
   PathfindingAction,
   PathfindingFillBounds,
+  PathfindingSurveyMode,
   SharedPathfindingJob
 } from '../hooks/useSharedPathfindingJobs'
 import { MiningViewport } from './MiningViewport'
@@ -65,7 +66,7 @@ export interface SharedExplorationEditor {
   job: SharedPathfindingJob
   computers: readonly ComputerData[]
   canControl: (computer: ComputerData) => boolean
-  saveRegion: (jobId: number, region: ExplorationRegion | null) => Promise<unknown>
+  saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<unknown>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExplorationRegion>
   control: (jobId: number, computerId: number, action: PathfindingAction) => Promise<unknown>
 }
@@ -135,6 +136,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const [fill, setFill] = useState(() => fillBounds(computer ?? defaultSeed))
   const [gap, setGap] = useState<ExplorationRegion | null>(null)
   const [selectionSource, setSelectionSource] = useState<'geometry' | 'fill'>('geometry')
+  const [surveyOverride, setSurveyOverride] = useState<PathfindingSurveyMode>()
   const [legacySaved, setLegacySaved] = useState<ExplorationRegion | null>(null)
   const [legacyLoaded, setLegacyLoaded] = useState(false)
   const [selectedTurtle, setSelectedTurtle] = useState<number | null>(null)
@@ -312,6 +314,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     onPreviewOpenChange: setGestureOpen
   }
   const usingFill = selectionSource === 'fill'
+  const surveyMode = surveyOverride ?? job?.survey_mode ?? 'exact'
   const region = usingFill ? gap : (draft.areaRuns ? { runs: draft.areaRuns } : null)
   const run = async (action: () => Promise<void>): Promise<void> => {
     if (inFlight.current) return
@@ -356,8 +359,11 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     (!faceSelect || selectedFace !== undefined)
   const canLoopCut = !!shape && canEdit && !busy && (!gestureOpen || loopCut) &&
     MINE_AXES.some((axis) => loopCutLimit(shape.geometry, axis) > 0)
-  const canApply = loaded && !!region && !editingLocked && !chunkActive && chunks.length === 0 &&
-    (usingFill || (!draft.areaError && !draft.hasOpenBoundaries))
+  const updatingSavedStyle = !usingFill && !active?.shapes.length && !!saved &&
+    surveyOverride !== undefined && surveyOverride !== job?.survey_mode
+  const regionToApply = updatingSavedStyle ? saved : region
+  const canApply = loaded && !!regionToApply && !editingLocked && !chunkActive && chunks.length === 0 &&
+    (usingFill || updatingSavedStyle || (!draft.areaError && !draft.hasOpenBoundaries))
   const targetId = job?.active
     ? job.active_computer_id
     : selectedTurtle === null
@@ -389,7 +395,11 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     draft.addShapes(boxes.map((geometry) => ({ id: newMiningId(), geometry, block_types: null })))
   }
   const save = async (next: ExplorationRegion | null): Promise<void> => {
-    if (shared) await shared.saveRegion(shared.job.id, next)
+    if (shared) {
+      const mode = next && job?.survey_mode ? (usingFill ? 'exact' : surveyMode) : undefined
+      await shared.saveRegion(shared.job.id, next, mode)
+      if (mounted.current) setSurveyOverride(undefined)
+    }
     else if (path) {
       const result = await api<{ region: ExplorationRegion | null }>(path, 'PUT', { region: next })
       if (mounted.current) setLegacySaved(result.region)
@@ -522,7 +532,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
                 <IconPlayerPause aria-hidden="true" />
               </button>
               <button type="button" aria-label="Apply region" title="Apply region"
-                disabled={!canApply} onClick={() => void run(() => save(region))}>
+                disabled={!canApply} onClick={() => void run(() => save(regionToApply))}>
                 <IconDeviceFloppy aria-hidden="true" />
               </button>
               <button type="button" aria-label="Start / resume"
@@ -542,9 +552,22 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
           <section className="exploration-region-panel" aria-label="Exploration region">
             <header><strong>{jobName ?? `Pathfinding · #${computer?.id}`}</strong></header>
             <p>
-              Only selected unknown cells are surveyed. Known-air travel to the region and home
-              may go outside it. No digging or blind entry.
+              The region limits where the turtle surveys. It can travel through known air outside
+              the bounds to reach the region or return home. No digging or blind entry.
             </p>
+            {job?.survey_mode && !usingFill && (
+              <label>
+                Survey style{' '}
+                <select aria-label="Survey style" value={surveyMode} disabled={editingLocked}
+                  onChange={(event) => setSurveyOverride(event.target.value as PathfindingSurveyMode)}>
+                  <option value="terrain">Follow terrain</option>
+                  <option value="exact">Survey every reachable cell</option>
+                </select>
+              </label>
+            )}
+            {job?.survey_mode && !usingFill && surveyMode === 'terrain' && (
+              <small>Place the turtle near the ground. It follows terrain and one-block steps without filling the sky with scans.</small>
+            )}
             {shape && box && (
               <fieldset disabled={editingLocked}>
                 <legend>Cube bounds (inclusive)</legend>
@@ -590,13 +613,13 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
               (active?.shapes.length ? draft.areaError : '')}</p>
             {region && (
               <p>
-                {miningRunVolume(region.runs).toLocaleString()} selected cells
+                {miningRunVolume(region.runs).toLocaleString()}{!usingFill && surveyMode === 'terrain' ? ' cells inside the bounds' : ' selected cells'}
                 {gap ? ' · Fill preview' : ' · Cube preview'}
               </p>
             )}
             <p>
               {!loaded ? 'Loading applied region…' : saved
-                ? `${miningRunVolume(saved.runs).toLocaleString()} cells applied to ${shared ? 'this job' : 'this turtle'}`
+                ? `${miningRunVolume(saved.runs).toLocaleString()} cells applied to ${shared ? 'this job' : 'this turtle'}${job?.survey_mode === 'terrain' ? ' as terrain bounds' : ''}`
                 : 'Apply a region before starting exploration from this tool.'}
             </p>
             {shared && (

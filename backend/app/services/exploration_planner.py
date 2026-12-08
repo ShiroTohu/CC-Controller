@@ -155,7 +155,9 @@ def _crosses_gap(world, approach, target):
     return False
 
 
-def search(world: WorldMap, start, goal=None, *, home=None, avoided=None, region=None):
+def search(
+    world: WorldMap, start, goal=None, *, home=None, avoided=None, region=None, scan_from=None
+):
     """A* to a fixed goal; best-first frontier selection otherwise. Never enter unknown space."""
     if goal is not None and world.get(goal) != "air":
         return None
@@ -189,11 +191,11 @@ def search(world: WorldMap, start, goal=None, *, home=None, avoided=None, region
             approach_score = cost + max(0, cell[1] - home[1]) * 8
             if approach_score < best_score:
                 observed = {other: world.get(other) for other in neighbors}
-                targets = [
+                targets = scan_from(cell) if scan_from else [
                     other for other, kind in observed.items()
                     if kind is None and (region is None or region.contains(other))
                 ]
-                if targets or (region is None and not world.scanned(cell)):
+                if targets or (scan_from is None and region is None and not world.scanned(cell)):
                     surface = any(kind not in (None, "air") for kind in observed.values())
                     score = approach_score + (0 if surface else 8)
                     if score < best_score and (

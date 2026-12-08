@@ -1,6 +1,6 @@
 """Exploration uses the same exact inclusive run encoding as mining areas."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from app.schemas.exploration import WorldPoint
@@ -13,12 +13,14 @@ class SetExplorationRegion(BaseModel):
 
 
 JobName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+SurveyMode = Literal["terrain", "exact"]
 
 
 class CreatePathfindingJob(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: JobName = "Pathfinding Job"
     region: MiningRunRegion | None = None
+    survey_mode: SurveyMode = "terrain"
 
 
 class UpdatePathfindingJob(BaseModel):
@@ -26,6 +28,7 @@ class UpdatePathfindingJob(BaseModel):
     # Omitted fields retain their values; an explicit null clears only geometry.
     name: JobName = "Pathfinding Job"
     region: MiningRunRegion | None = None
+    survey_mode: SurveyMode = "terrain"
 
 
 class SetPathfindingAssignment(BaseModel):
@@ -37,6 +40,7 @@ class PathfindingJobResponse(BaseModel):
     id: int
     name: str
     region: MiningRunRegion | None
+    survey_mode: SurveyMode
     computer_ids: list[int]
     active_computer_id: int | None
     active: bool

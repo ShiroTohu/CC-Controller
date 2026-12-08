@@ -7,6 +7,7 @@ export interface SharedPathfindingJob {
   id: number
   name: string
   region: ExplorationRegion | null
+  survey_mode?: PathfindingSurveyMode
   computer_ids: number[]
   active_computer_id: number | null
   active: boolean
@@ -18,6 +19,7 @@ export function pathfindingJobName(job: SharedPathfindingJob): string {
 }
 
 export type PathfindingAction = 'start' | 'pause'
+export type PathfindingSurveyMode = 'terrain' | 'exact'
 export type PathfindingFillBounds = {
   seed: MinePoint
   lower: MinePoint
@@ -48,7 +50,7 @@ function reuseJobs(previous: SharedPathfindingJob[], jobs: SharedPathfindingJob[
   const next = jobs.map((job) => {
     const old = byId.get(job.id)
     if (!old || !sameRegion(old.region, job.region)) return job
-    if (old.name === job.name && old.active === job.active &&
+    if (old.name === job.name && old.survey_mode === job.survey_mode && old.active === job.active &&
       old.active_computer_id === job.active_computer_id && old.can_edit === job.can_edit &&
       old.computer_ids.length === job.computer_ids.length &&
       job.computer_ids.every((id, index) => old.computer_ids[index] === id)) return old
@@ -67,7 +69,7 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   create: (name?: string) => Promise<SharedPathfindingJob>
   rename: (jobId: number, name: string) => Promise<SharedPathfindingJob>
   assign: (computerId: number, jobId: number | null) => Promise<void>
-  saveRegion: (jobId: number, region: ExplorationRegion | null) => Promise<SharedPathfindingJob>
+  saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<SharedPathfindingJob>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExplorationRegion>
   control: (jobId: number, computerId: number, action: PathfindingAction) => Promise<void>
 } {
@@ -164,8 +166,9 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
     mutate(root, 'POST', name ? { name } : {}, upsert), [mutate, upsert])
   const rename = (jobId: number, name: string): Promise<SharedPathfindingJob> =>
     mutate(`${root}/${jobId}`, 'PATCH', { name }, upsert)
-  const saveRegion = useCallback((jobId: number, region: ExplorationRegion | null) =>
-    mutate(`${root}/${jobId}`, 'PATCH', { region }, upsert), [mutate, upsert])
+  const saveRegion = useCallback((
+    jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode
+  ) => mutate(`${root}/${jobId}`, 'PATCH', { region, survey_mode: surveyMode }, upsert), [mutate, upsert])
   const assign = useCallback(async (computerId: number, jobId: number | null): Promise<void> => {
     await mutate(`/exploration/assignment/${computerId}`, 'PUT', { job_id: jobId })
   }, [mutate])

@@ -6,6 +6,7 @@ from app.schemas.mining_region import MiningRunRegion
 from app.services.exploration_planner import adjacent
 
 SCOPE_KEYS = ("org_id", "owner_id", "world_id", "dimension")
+NOT_GROUND = {None, "air", "computer", "occupied", "minecraft:water", "minecraft:lava"}
 
 
 def load_region(session, computer):
@@ -27,6 +28,48 @@ def scan_targets(world, cell, region):
         other for other in adjacent(cell)
         if region.contains(other) and world.get(other) is None
     ]
+
+
+def terrain_scan_targets(world, cell, region, home):
+    """Inspect a walkable frontier and the headroom/floor of one-block steps."""
+    x, y, z = cell
+    if y == -64:
+        return []
+    below = (x, y - 1, z)
+    above = (x, y + 1, z)
+    sides = [other for other in adjacent(cell) if other[1] == y]
+
+    def ground(position):
+        return world.get(position) not in NOT_GROUND
+
+    def unknown(position):
+        return region.contains(position) and world.get(position) is None
+
+    floor = world.get(below)
+    if floor not in NOT_GROUND:
+        targets = [side for side in sides if unknown(side)]
+        if unknown(above) and any(
+            region.contains((sx, y + 1, sz))
+            and ground((sx, y, sz))
+            and world.get((sx, y + 1, sz)) in (None, "air")
+            for sx, _, sz in sides
+        ):
+            targets.append(above)
+        return targets
+    # A raised vantage only inspects cells directly above a known step.
+    if floor == "air" and y > -63 and ground((x, y - 2, z)):
+        return [side for side in sides if unknown(side) and ground((side[0], y - 1, side[2]))]
+    if floor is not None or not region.contains(below):
+        return []
+    if cell == home or any(ground((sx, y - 1, sz)) for sx, _, sz in sides):
+        return [below]
+    # Probe one step below an adjacent ledge, without chasing a long drop.
+    if y < 319 and world.get(above) == "air" and any(
+        ground((sx, y, sz)) and world.get((sx, y + 1, sz)) == "air"
+        for sx, _, sz in sides
+    ):
+        return [below]
+    return []
 
 
 def fill_gap(world, data):

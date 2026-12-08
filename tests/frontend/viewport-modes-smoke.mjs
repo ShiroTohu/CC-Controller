@@ -251,6 +251,7 @@ try {
   const pathfindingJob = `document.querySelector('#device-explorer [data-pathfinding-job-id]')`
   await wait(`${pathfindingPanel}?.getClientRects().length && ${explorationCube} &&
     document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]') && ${pathfindingJob}`)
+  assert.equal(await evaluate(`${pathfindingPanel}.querySelector('[aria-label="Survey style"]').value`), 'terrain')
   assert.equal(await evaluate(`${pathfindingJob}.matches('[role="treeitem"][aria-level="1"]') &&
     !!${pathfindingJob}.closest('[role="tree"]') &&
     !document.querySelector('section[aria-label="Pathfinding jobs"]')`), true,
@@ -276,6 +277,8 @@ try {
     ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
   await evaluate(`document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]').click()`)
   await wait(`${pathfindingPanel}.textContent.includes('cells applied to this job')`)
+  assert.equal(await evaluate(`modeFixture.requests.find(r => r.method === 'PATCH' &&
+    r.path === '/api/v1/exploration/jobs/101').body.survey_mode`), 'terrain')
   const pathfindingEye = eye('[data-shared-pathfinding-job-id="101"]')
   const appliedRegion = `modeFixture.canvasState()?.scene.getObjectByName('Applied exploration region')`
   const pathfindingOverlay = `modeFixture.canvasState()?.scene.getObjectByName('Pathfinding job #101')`

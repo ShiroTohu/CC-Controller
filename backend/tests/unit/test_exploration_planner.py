@@ -14,6 +14,7 @@ from app.services.exploration_planner import (
     edge_key,
     search,
 )
+from app.services.exploration_region import terrain_scan_targets
 
 
 class Voxels:
@@ -102,6 +103,27 @@ def test_legacy_survey_flags_do_not_hide_missing_boundary_observations():
     assert search(world, (0, 63, 0), home=(0, 63, 0)) == [], (
         "resurvey missing neighbors instead of falsely declaring completion"
     )
+
+
+def test_terrain_frontiers_climb_one_block_and_probe_only_one_step_down():
+    home = (0, 63, 0)
+    world = Voxels({
+        home: "air",
+        (0, 62, 0): "stone",
+        (1, 63, 0): "stone",
+        (-1, 63, 0): "air",
+        (-1, 62, 0): "air",
+    })
+    region = SimpleNamespace(contains=lambda cell: cell[2] == 0 and 58 <= cell[1] <= 70)
+    assert terrain_scan_targets(world, home, region, home) == [(0, 64, 0)]
+    world.cells[(0, 64, 0)] = "air"
+    assert terrain_scan_targets(world, (0, 64, 0), region, home) == [(1, 64, 0)]
+    assert terrain_scan_targets(world, (-1, 62, 0), region, home) == [(-1, 61, 0)]
+    world.cells[(-1, 61, 0)] = "air"
+    assert terrain_scan_targets(world, (-1, 61, 0), region, home) == []
+    assert terrain_scan_targets(world, (0, 65, 0), region, home) == []
+    region.contains = lambda cell: cell == home
+    assert terrain_scan_targets(world, (0, 64, 0), region, home) == []
 
 
 def test_shared_world_lookup_obeys_map_permissions_and_cache_limit(client, session):

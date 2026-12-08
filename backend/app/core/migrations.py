@@ -131,6 +131,12 @@ def migrate_exploration_jobs(engine):
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         else:
             connection.exec_driver_sql("LOCK TABLE explorationregion IN EXCLUSIVE MODE")
+        if "survey_mode" not in {
+            column["name"] for column in inspect(connection).get_columns("pathfindingjob")
+        }:
+            connection.exec_driver_sql(
+                "ALTER TABLE pathfindingjob ADD COLUMN survey_mode VARCHAR(7) NOT NULL DEFAULT 'exact'"
+            )
         if "pathfinding_job_id" not in {
             column["name"] for column in inspect(connection).get_columns("explorationjob")
         }:

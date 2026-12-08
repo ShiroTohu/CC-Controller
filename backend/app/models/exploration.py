@@ -32,6 +32,9 @@ class PathfindingJob(SQLModel, table=True):
     dimension: str = Field(max_length=100)
     name: str = Field(max_length=100)
     region_json: str | None = Field(default=None, sa_type=Text)
+    survey_mode: str = Field(
+        default="terrain", max_length=7, sa_column_kwargs={"server_default": "exact"}
+    )
     legacy: bool = False
 
 

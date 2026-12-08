@@ -18,8 +18,8 @@ ASSIGNMENT = "/api/v1/exploration/assignment"
 DEVICE = "/api/v1/device/exploration"
 
 
-def add_job(client, geometry=None):
-    response = client.post(JOBS, json={"name": "Cave survey", "region": geometry})
+def add_job(client, geometry=None, **options):
+    response = client.post(JOBS, json={"name": "Cave survey", "region": geometry, **options})
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -33,6 +33,7 @@ def test_world_scoped_draft_and_fill_do_not_require_a_turtle(client, session):
     path = f"{JOBS}/{draft['id']}"
     assert draft["computer_ids"] == []
     assert draft["region"] is None
+    assert draft["survey_mode"] == "terrain"
     session.add(World(id=2, org_id=1, name="Elsewhere"))
     for x, y, z in ((9, 63, 0), (11, 63, 0), (10, 62, 0), (10, 64, 0),
                     (10, 63, -1), (10, 63, 1)):
@@ -44,8 +45,9 @@ def test_world_scoped_draft_and_fill_do_not_require_a_turtle(client, session):
     filled = client.post(path + "/fill", json=gap_data())
     assert filled.json() == {"region": region(10, 10)}
     assert client.get(JOBS).json() == [draft]
-    amended = client.patch(path, json={"name": "Cave entrance", **filled.json()}).json()
+    amended = client.patch(path, json={"name": "Cave entrance", "survey_mode": "exact", **filled.json()}).json()
     assert amended["name"] == "Cave entrance" and amended["region"] == region(10, 10)
+    assert amended["survey_mode"] == "exact"
 
 
 def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(client, session):
@@ -55,7 +57,7 @@ def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(clie
     session.add(DeviceCredential(computer_id=82, token_hash=digest("second-turtle")))
     session.commit()
     second_headers = {"Authorization": "Bearer second-turtle"}
-    job_id = add_job(client)["id"]
+    job_id = add_job(client, survey_mode="exact")["id"]
     path = f"{JOBS}/{job_id}"
     assert assign(client, 81, job_id).status_code == 200
     assert assign(client, 82, job_id).status_code == 200
@@ -75,6 +77,7 @@ def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(clie
     row = client.get(JOBS).json()[0]
     assert row["active"] and row["active_computer_id"] == 81
     assert client.patch(path, json={"region": None}).status_code == 409
+    assert client.patch(path, json={"survey_mode": "terrain"}).status_code == 409
     assert client.delete(path).status_code == 409
     assert assign(client, 81, None).status_code == 409
     second_start = payload(run="second-run", region_protocol=1, pose=second_pose)
@@ -101,6 +104,37 @@ def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(clie
     imported = call(client, second_headers, second_start | {"op": "import", "sequence": 1, "final": True})
     assert imported["command"]["scan_targets"] == [{"x": 2, "y": 63, "z": 0}]
     assert client.get(JOBS).json()[0]["active_computer_id"] == 82
+
+
+def test_default_terrain_job_follows_ground_and_returns_without_scanning_the_sky(client, session):
+    headers = device(session)
+    bounds = {"runs": [
+        {"y": y, "z": 0, "min_x": 0, "max_x": 1} for y in range(62, 70)
+    ]}
+    job = add_job(client, bounds)
+    assert job["survey_mode"] == "terrain"
+    assert assign(client, 81, job["id"]).status_code == 200
+    call(client, headers, payload(region_protocol=1))
+    survey = call(client, headers, payload("import", 1, final=True, region_protocol=1))
+    assert survey["command"]["scan_targets"] == [{"x": 0, "y": 62, "z": 0}]
+
+    def acknowledge(sequence, x, observations):
+        return call(client, headers, payload(
+            "step", sequence, region_protocol=1, pose=POSE | {"x": x},
+            result={"command_id": sequence - 1, "success": True, "observations": observations},
+        ))
+
+    along = acknowledge(2, 0, [{"x": 0, "y": 62, "z": 0, "name": "minecraft:stone"}])
+    assert along["command"]["scan_targets"] == [{"x": 1, "y": 63, "z": 0}]
+    forward = acknowledge(3, 0, [{"x": 1, "y": 63, "z": 0, "name": "minecraft:air"}])
+    assert forward["command"]["target"] == {"x": 1, "y": 63, "z": 0}
+    assert forward["command"]["scan_targets"] == [{"x": 1, "y": 62, "z": 0}]
+    returning = acknowledge(4, 1, [{"x": 1, "y": 62, "z": 0, "name": "minecraft:stone"}])
+    assert returning["status"] == "returning"
+    assert returning["command"]["target"] == {"x": 0, "y": 63, "z": 0}
+    assert returning["command"]["scan_targets"] == []
+    done = acknowledge(5, 0, [])
+    assert done["status"] == "completed" and done["command"] is None
 
 
 def test_assignment_requires_turtle_control_and_shared_job_visibility(client, session):
@@ -139,7 +173,7 @@ def test_deleting_a_turtle_preserves_the_shared_geometry(client, session):
 
 def test_controller_idle_ack_releases_a_stale_shared_run(client, session, monkeypatch):
     headers = device(session)
-    job_id = add_job(client, region())["id"]
+    job_id = add_job(client, region(), survey_mode="exact")["id"]
     assert assign(client, 81, job_id).status_code == 200
     call(client, headers, payload(region_protocol=1))
     imported = payload("import", 1, final=True, region_protocol=1)
@@ -165,6 +199,7 @@ def test_controller_idle_ack_releases_a_stale_shared_run(client, session, monkey
 
 
 def test_migration_preserves_legacy_region_and_active_run(client, session):
+    existing_job = add_job(client, region(10, 10))
     headers = device(session)
     stored = MiningRunRegion.model_validate(region())
     scope = dict(org_id=1, owner_id=1, world_id=1, dimension="minecraft:overworld")
@@ -182,6 +217,7 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
         connection.exec_driver_sql("ALTER TABLE computer DROP COLUMN label_locked")
         connection.exec_driver_sql("ALTER TABLE minejob DROP COLUMN name")
         connection.exec_driver_sql("ALTER TABLE buildjob DROP COLUMN name")
+        connection.exec_driver_sql("ALTER TABLE pathfindingjob DROP COLUMN survey_mode")
         ddl = connection.exec_driver_sql(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'explorationjob'"
         ).scalar_one()
@@ -203,8 +239,12 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
         assert connection.exec_driver_sql(
             "SELECT label, label_locked FROM computer WHERE id = 81"
         ).one() == (old_label, False)
-    row, = client.get(JOBS).json()
+    jobs = client.get(JOBS).json()
+    existing, row = jobs
+    assert existing["id"] == existing_job["id"] and existing["survey_mode"] == "exact"
+    assert existing["region"] == existing_job["region"]
     assert row["region"] == region() and row["computer_ids"] == [81]
+    assert row["survey_mode"] == "exact"
     assert row["active_computer_id"] == 81
     assert call(client, headers, payload("import", 1, final=True, region_protocol=1)) == pending
     session.expire_all()

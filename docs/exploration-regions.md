@@ -2,13 +2,15 @@
 
 ## Define an exploration region
 
-- Select one turtle and switch to **Pathfinding Mode**. Cube edits, Chunk
-  Select, and Fill Mode appear in the yellow viewport tool rail. Use **Cube
+- Create a Pathfinding job from Explorer’s **+** menu or the **Ctrl+Tab** wheel.
+  Cube edits, Chunk Select, and Fill Mode appear in the yellow viewport tool rail. Use **Cube
   Select** and **Face Select** beside the mode dropdown, just as in Mining Mode.
   Exact bounds are in the **Pathfinding** side panel alongside Turtle details
   and Turtle inventory. Apply, Start, and Pause are in the left tool rail and
-  use the existing exploration and program controls. Authoring does not start
-  movement.
+  use the existing exploration and program controls. Apply the bounds, then select
+  an idle turtle and choose the job under **Assign to** in Turtle details.
+  Reopen the job, choose the assigned turtle, and click **Start / resume**.
+  Authoring and assignment do not start movement.
 - Use the **Route** toolbar button for waypoints. An exploration tool returns
   the viewport to region editing. This does not stop a confirmed route; stop
   it before starting autonomous exploration.
@@ -22,7 +24,18 @@
 - **Ctrl+Shift+R** or the **Loop Cut** toolbar button starts a cut. **Ctrl+Tab**
   opens the radial mode menu where the browser lets the app handle it.
 
-## Exact policy
+## Survey style
+
+**Follow terrain** is the default for newly created Pathfinding jobs. The cube
+sets the survey bounds. Park the assigned turtle near the ground and include the
+ground and the air above it in the region. The turtle surveys along mapped or
+newly inspected ground and can follow one-block rises and drops. It doesn't
+systematically scan open air above the terrain. It stops and returns home when
+there are no reachable terrain frontiers.
+
+Choose **Survey every reachable cell** and apply the region for the previous
+exact behavior. Existing jobs retain their exact policy until explicitly
+changed. **Fill Mode** uses exact surveying for the enclosed gap.
 
 The browser submits canonical inclusive X runs using the existing
 `MiningRunRegion` schema. Limits are 65,536 cells and 16,384 runs. Closed geometry
@@ -33,7 +46,7 @@ exploration models). Existing schema initialization creates this new table;
 there is no rewrite of legacy jobs or maps.
 
 Routes may traverse known air outside the region to reach it or return home.
-Frontier scoring considers only unknown cells inside the exact mask. A known-air
+Survey targets must be inside the region in either style. A known-air
 cell immediately outside a gap can be used as an entry vantage, but its scan
 instruction targets only selected adjacent cells. Unknown cells are never entered
 until an inspection has established air. Unreachable targets do not permit

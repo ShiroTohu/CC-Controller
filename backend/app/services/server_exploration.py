@@ -36,7 +36,11 @@ from app.services.exploration_planner import (
 from app.services.observations import store_observations
 from app.services.telemetry_service import serialize
 from app.core.observability import observed
-from app.services.exploration_region import load_region, scan_targets
+from app.services.exploration_region import (
+    load_region,
+    scan_targets,
+    terrain_scan_targets,
+)
 from app.services.pathfinding_jobs import STOPPED, exact_region, startable_job
 
 _locks = weakref.WeakValueDictionary()
@@ -180,7 +184,7 @@ def acknowledge(session, job, computer, request):
 
 
 @observed("exploration.plan")
-def plan(session, job, computer, owner, request, region):
+def plan(session, job, computer, owner, request, region, follow_terrain):
     if not job.legacy_imported:
         job.status, job.reason = (
             "importing",
@@ -205,7 +209,9 @@ def plan(session, job, computer, owner, request, region):
         if until > time()
     }
     if region is not None:
-        return plan_region(world, job, request, current, home, avoided, region)
+        return plan_region(
+            world, job, request, current, home, avoided, region, follow_terrain
+        )
     needs_survey = not job.return_mode and not world.scanned(current)
     if needs_survey and not world.has_scans:
         job.status, job.reason = "running", "Exploring"
@@ -293,7 +299,7 @@ def plan(session, job, computer, owner, request, region):
     return command
 
 
-def plan_region(world, job, request, current, home, avoided, region):
+def plan_region(world, job, request, current, home, avoided, region, follow_terrain):
     """Unrestricted known-air transit, but only selected unknown scan targets.
 
     Scoped runs deliberately use direct inspections, not spherical Geo Scanner
@@ -311,20 +317,37 @@ def plan_region(world, job, request, current, home, avoided, region):
         job.return_mode = True
     route = None
     if not job.return_mode:
-        route = search(world, current, home=home, avoided=avoided, region=region)
+        def terrain_targets(cell):
+            return terrain_scan_targets(world, cell, region, home)
+
+        route = search(
+            world, current, home=home, avoided=avoided, region=region,
+            scan_from=terrain_targets if follow_terrain else None,
+        )
         if route is not None:
-            job.status, job.reason = "running", "Exploring selected region"
+            job.status = "running"
+            job.reason = (
+                "Following terrain within selected bounds"
+                if follow_terrain else "Exploring selected region"
+            )
             destination = route[0] if route else current
-            targets = [coordinates(cell) for cell in scan_targets(world, destination, region)]
+            cells = (
+                terrain_targets(destination)
+                if follow_terrain else scan_targets(world, destination, region)
+            )
+            targets = [coordinates(cell) for cell in cells]
             if not route:
                 return {"kind": "survey", "scan_targets": targets}
             return {"kind": "move", "target": coordinates(destination), "scan_targets": targets}
         job.return_mode = True
     if not route_home:
-        job.status, job.reason = "completed", (
-            "Low fuel at home; refuel then resume" if low_fuel
-            else "No reachable unknown cells in selected region; reached home"
-        )
+        job.status = "completed"
+        if low_fuel:
+            job.reason = "Low fuel at home; refuel then resume"
+        elif follow_terrain:
+            job.reason = "No reachable terrain frontiers within bounds; reached home"
+        else:
+            job.reason = "No reachable unknown cells in selected region; reached home"
         return None
     if isinstance(fuel, int) and fuel < len(route_home):
         job.status, job.reason = "paused", "Not enough fuel for the known route home"
@@ -374,13 +397,13 @@ def reply(session, job, request, command=None):
     return response
 
 
-def run_region(session, computer, job):
+def run_bounds(session, computer, job):
     if job and job.pathfinding_job_id is not None:
         shared_job = session.get(PathfindingJob, job.pathfinding_job_id)
         if shared_job is None:
             raise HTTPException(409, "Pathfinding job for this run is unavailable")
-        return exact_region(shared_job)
-    return load_region(session, computer)
+        return exact_region(shared_job), shared_job.survey_mode == "terrain"
+    return load_region(session, computer), False
 
 
 def confirm_idle_pause(computer_id, org_id, run):
@@ -458,11 +481,11 @@ def control(authorization: str | None, request: ExplorationRequest):
         starting = request.op == "start" and not duplicate
         shared_job = startable_job(session, computer) if starting else None
         if shared_job:
-            region = exact_region(shared_job)
+            region, follow_terrain = exact_region(shared_job), shared_job.survey_mode == "terrain"
         elif starting:
-            region = load_region(session, computer)
+            region, follow_terrain = load_region(session, computer), False
         else:
-            region = run_region(session, computer, job)
+            region, follow_terrain = run_bounds(session, computer, job)
         if region is not None and request.region_protocol != 1:
             raise HTTPException(409, "Update the controller before using bounded exploration")
         if duplicate:
@@ -554,7 +577,7 @@ def control(authorization: str | None, request: ExplorationRequest):
                         "Server planner busy; press R to retry or increase EXPLORATION_PARALLEL_PLANS"
                     )
                 try:
-                    command = plan(session, job, computer, owner, request, region)
+                    command = plan(session, job, computer, owner, request, region, follow_terrain)
                 finally:
                     _planning_slots.release()
         except PlanningLimit as error:
