@@ -25,6 +25,8 @@ from app.schemas.program import (
     ProgramResponse,
     BatchProgramRequest,
     BatchProgramResponse,
+    BatchControllerUpdateResponse,
+    ComputerSelection,
 )
 from app.schemas.filesystem import (
     DirectoryQuery,
@@ -177,8 +179,7 @@ async def assign_gps_layout(
     return result
 
 
-@router.post("/{computer_id}/update")
-async def update_controller(computer_id: int, session: SessionDep, scope: RequestScope):
+def require_update_device(session, scope, computer_id):
     row = ComputerService(session, scope).get_computer_by_id(computer_id)
     if row is None:
         raise HTTPException(404, "Turtle not found")
@@ -188,10 +189,47 @@ async def update_controller(computer_id: int, session: SessionDep, scope: Reques
         raise HTTPException(
             409, "Controller updates are only supported on turtles and GPS hosts"
         )
+    return row
+
+
+@router.post("/{computer_id}/update")
+async def update_controller(computer_id: int, session: SessionDep, scope: RequestScope):
+    row = require_update_device(session, scope, computer_id)
     rate_limits.consume(("controller-update-user", scope.user.id), 20, burst=4)
     rate_limits.consume(("controller-update-device", row.id), 6, burst=1)
     audit(session, "controller_update_requested", scope.user, row.id)
     return await computer_manager.request_program(row.id, "update")
+
+
+@router.post("/update-batch", response_model=BatchControllerUpdateResponse)
+async def update_controller_batch(
+    data: ComputerSelection, session: SessionDep, scope: RequestScope
+):
+    # Validate the selection before delivering any commands. A batch uses one
+    # user rate-limit slot; each device still has its own independent limit.
+    ids = [
+        require_update_device(session, scope, computer_id).id
+        for computer_id in data.computer_ids
+    ]
+    rate_limits.consume(("controller-update-user", scope.user.id), 20, burst=4)
+    gate = asyncio.Semaphore(4)
+
+    async def deliver(computer_id):
+        async with gate:
+            try:
+                rate_limits.consume(("controller-update-device", computer_id), 6, burst=1)
+                audit(session, "controller_update_requested", scope.user, computer_id)
+                return await computer_manager.request_program(computer_id, "update")
+            except HTTPException as error:
+                return {
+                    "computer_id": computer_id,
+                    "status": "error",
+                    "detail": str(error.detail),
+                    "status_code": error.status_code,
+                    "retry_after": (error.headers or {}).get("Retry-After"),
+                }
+
+    return {"results": await asyncio.gather(*(deliver(computer_id) for computer_id in ids))}
 
 
 @router.post("/{computer_id}/route-preview")

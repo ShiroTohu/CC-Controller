@@ -34,9 +34,20 @@
       window.enrollmentReplies = []
       window.programBatchRequests = []
       window.programBatchReplies = []
+      window.updateRequests = []
       let folderStore = JSON.parse(sessionStorage.getItem('cc-folder-test-store') || '{}')
       const originalFetch = window.fetch
       window.fetch = (url, options) => {
+        const path = new URL(url, location.href).pathname
+        const singleUpdate = path.match(/\/computers\/(\d+)\/update$/)
+        if (path.endsWith('/computers/update-batch') || singleUpdate) {
+          const ids = singleUpdate ? [Number(singleUpdate[1])] : JSON.parse(options.body).computer_ids
+          window.updateRequests.push(ids)
+          const results = ids.map(computer_id => computer_id === 24
+            ? { computer_id, status: 'error', detail: 'Turtle disconnected before acknowledgement' }
+            : { computer_id, status: 'accepted' })
+          return Promise.resolve(Response.json(singleUpdate ? results[0] : { results }))
+        }
         if (String(url).includes('/manual?')) {
           const body = JSON.parse(options.body)
           window.positionRequests.push(body)
@@ -369,6 +380,7 @@
             selectedIds: selection.ids,
             onSelectionChange: selection.selectMany,
             onSelect,
+            ownerId: 1,
             canControl: () => controlAllowed,
             jobAssignment: {
               jobs,

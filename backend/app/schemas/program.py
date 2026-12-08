@@ -42,7 +42,9 @@ class ProgramResponse(ExplorerControl):
     status: Literal["accepted", "already_running", "pausing", "idle"]
 
 
-class BatchProgramRequest(ExplorerControl):
+class ComputerSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     computer_ids: list[Annotated[int, Field(strict=True, gt=0)]] = Field(
         min_length=1, max_length=50
     )
@@ -55,6 +57,10 @@ class BatchProgramRequest(ExplorerControl):
         return value
 
 
+class BatchProgramRequest(ExplorerControl, ComputerSelection):
+    pass
+
+
 class BatchProgramResult(BaseModel):
     computer_id: int
     status: Literal["accepted", "already_running", "pausing", "idle", "error"]
@@ -65,3 +71,12 @@ class BatchProgramResult(BaseModel):
 
 class BatchProgramResponse(ProgramRequest):
     results: list[BatchProgramResult]
+
+
+class ControllerUpdateResult(BatchProgramResult):
+    status: Literal["accepted", "already_running", "error"]
+    retry_after: int | None = None
+
+
+class BatchControllerUpdateResponse(BaseModel):
+    results: list[ControllerUpdateResult]

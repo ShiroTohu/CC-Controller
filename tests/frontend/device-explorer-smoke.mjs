@@ -565,13 +565,13 @@ try {
   assert.doesNotMatch(await details(),/Assigned to Footbridge/,'An acknowledgement does not leak across selections')
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial)`)
   await act(`window.deviceFixture.setComputers([...window.deviceFixture.initial,...[20,21].map(id=>({...window.deviceFixture.initial[2],id,label:'Group '+id,x:id-17,online:true,program_control:true,program_status:'idle'}))])`)
-  const clickRow = async (id, modifiers=0) => {
+  const clickRow = async (id, modifiers=0, button='left') => {
     await act(`(()=>{const tree=document.querySelector('.device-tree'),row=document.querySelector('[data-device-id="${id}"]').getBoundingClientRect(),bounds=tree.getBoundingClientRect();if(row.bottom>bounds.bottom)tree.scrollTop+=row.bottom-bounds.bottom+2;else if(row.top<bounds.top)tree.scrollTop-=bounds.top-row.top+2})()`)
     const point=await evaluate(`(()=>{const r=document.querySelector('[data-device-id="${id}"]').getBoundingClientRect();return {x:r.x+90,y:r.y+r.height/2}})()`)
     await waitFor(`document.elementFromPoint(${point.x},${point.y})?.closest('[data-device-id]')?.getAttribute('data-device-id')==='${id}'`)
     await command('Input.dispatchMouseEvent',{type:'mouseMoved',...point,modifiers})
-    await command('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1,modifiers})
-    await command('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1,modifiers})
+    await command('Input.dispatchMouseEvent',{type:'mousePressed',...point,button,clickCount:1,modifiers})
+    await command('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button,clickCount:1,modifiers})
     await act(`void 0`)
   }
   const selectionIds=()=>evaluate(`[...window.deviceFixture.selectedIds].sort((a,b)=>a-b)`)
@@ -622,6 +622,37 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.turtle-label[aria-pressed="true"]').length`),2)
   await act(`[...document.querySelectorAll('.turtle-label')].find(button=>button.textContent.includes('Scout')).dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}))`)
   assert.deepEqual(await selectionIds(),[11],'Cmd-click on map labels toggles selected turtles')
+  const updateTargets = [20, 21, 22, 23, 24, 25]
+  await act(`window.deviceFixture.setComputers([...window.deviceFixture.initial,
+    ...[...${JSON.stringify(updateTargets)}, 26].map(id => ({
+      ...window.deviceFixture.initial[2], id, label: 'Update turtle '+id,
+      update_available: id !== 26, update_control: true
+    }))])`)
+  await clickRow(20)
+  for (const id of [...updateTargets.slice(1), 26]) await clickRow(id, 2)
+  await clickRow(20, 0, 'right')
+  const updateAll = `[...document.querySelectorAll('[role="menuitem"]')]
+    .find(item => item.textContent.trim() === 'Update all (6)')`
+  await waitFor(updateAll)
+  await act(`${updateAll}.click()`)
+  await waitFor(`document.querySelector('.explorer-controller-update-status')?.textContent.includes('#25: update accepted')`)
+  const updateStatus = await evaluate(`document.querySelector('.explorer-controller-update-status').textContent`)
+  assert.match(updateStatus, /#24: Turtle disconnected/)
+  assert.deepEqual(await evaluate(`window.updateRequests`), [updateTargets])
+  assert.deepEqual(await selectionIds(), [...updateTargets, 26])
+  await act(`window.deviceFixture.setComputers(rows => rows.map(row =>
+    row.id >= 20 ? {...row, update_available: row.id === 24} : row))`)
+  await clickRow(24, 0, 'right')
+  const updateOne = `[...document.querySelectorAll('[role="menuitem"]')]
+    .find(item => item.textContent.trim() === 'Update')`
+  await waitFor(updateOne)
+  await act(`${updateOne}.click()`)
+  assert.deepEqual(await evaluate(`window.updateRequests`), [updateTargets, [24]])
+  await act(`window.deviceFixture.setComputers(rows => rows.map(row =>
+    row.id >= 20 && row.id < 26 ? {...row, update_available: true} : row))`)
+  await act(`document.querySelector('.turtle-update-button').click()`)
+  assert.deepEqual(await evaluate(`window.updateRequests`), [updateTargets, [24], updateTargets],
+    'The selection panel uses the same batch update')
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial);window.deviceFixture.onSelect(2)`)
   await waitFor(`!document.querySelector('[data-explorer-add-trigger]').disabled`)
   const openAddMenu = async () => {

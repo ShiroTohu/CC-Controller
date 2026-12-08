@@ -30,6 +30,7 @@ import { matchesKeybind } from '../lib/keybinds'
 import { ViewportVisibilityContext } from '../lib/viewportVisibility'
 import { gpsExplorerReady } from '../lib/gpsHealth'
 import { TurtleUpdateButton } from './TurtleUpdateButton'
+import { controllerUpdateBlocker, hasControllerUpdate, useControllerUpdates } from '../hooks/useControllerUpdates'
 import { ExplorerRenameItem } from './ExplorerRenameDialog'
 import { pathfindingExplorerKey } from '../hooks/usePathfindingExplorerRows'
 import type { PathfindingExplorerRow } from '../hooks/usePathfindingExplorerRows'
@@ -107,11 +108,17 @@ type DeviceTreeContextValue = {
   mining?: MiningExplorerSelection
   renamePathfinding?: PathfindingExplorerSelection['onRename']
   activePathfindingKey?: string
+  updateAction: (computer: ComputerData) => {
+    label: string
+    unavailable?: string
+    run: () => void
+  } | undefined
 }
 
 const DeviceTreeContext = createContext<DeviceTreeContextValue>({
   status: 'connecting',
-  onFocus: () => {}
+  onFocus: () => {},
+  updateAction: () => undefined
 })
 
 function DeviceRow({
@@ -122,11 +129,12 @@ function DeviceRow({
 }: RowRendererProps<DeviceNode>): React.JSX.Element {
   const {
     status, onFocus, folderActions, onDeleteComputer, canDeleteComputer, gpsReady, mining,
-    activePathfindingKey, renameTurtle, renamePathfinding
+    activePathfindingKey, renameTurtle, renamePathfinding, updateAction
   } = useContext(DeviceTreeContext)
   const editingFromMenu = useRef(false)
   const treeAfterMiningRemoval = useRef<HTMLElement | null>(null)
   const computer = node.data.computer
+  const update = computer?.type === 'turtle' ? updateAction(computer) : undefined
   const folder = node.data.folder
   const deletable =
     !!computer &&
@@ -145,7 +153,7 @@ function DeviceRow({
     editingFromMenu.current = true
     rename?.()
   }
-  const menuEnabled = !!rename || !!row?.removable || deletable ||
+  const menuEnabled = !!rename || !!update || !!row?.removable || deletable ||
     (!!folder && !!folderActions && !folderActions.editing && !folderActions.busy)
   const miningRemoval =
     row && mining?.selectedKeys.includes(row.key)
@@ -270,7 +278,7 @@ function DeviceRow({
           {children}
         </div>
       </ContextMenu.Trigger>
-      {(deletable || rename) && computer && (
+      {(deletable || rename || update) && computer && (
         <ContextMenu.Portal>
           <ContextMenu.Content
             className="explorer-view-menu"
@@ -283,6 +291,17 @@ function DeviceRow({
             }}
           >
             {rename && <ExplorerRenameItem onSelect={beginRename} />}
+            {update && (
+              <ContextMenu.Item
+                className="explorer-view-option"
+                disabled={!!update.unavailable}
+                title={update.unavailable}
+                onSelect={update.run}
+              >
+                <IconDownload size={18} aria-hidden="true" />
+                <span>{update.label}</span>
+              </ContextMenu.Item>
+            )}
             {deletable && (
               <ContextMenu.Item
                 className="explorer-view-option delete-turtle-action"
@@ -661,6 +680,38 @@ export function DeviceTree({
   const ready = useRef(false)
   const previousKeyboardFocus = useRef<string | null>(null)
   const ids = selectedIds ?? (selectedId === null ? [] : [selectedId])
+  const selectionKey = ids.join(',')
+  const [updateSelection, setUpdateSelection] = useState<string>()
+  useEffect(() => setUpdateSelection(undefined), [selectionKey])
+  const controllerScope = {
+    ...updateScope,
+    live: status === 'live' && !!updateScope,
+    worldId: updateScope?.worldId ?? 0,
+    dimension: updateScope?.dimension ?? ''
+  }
+  const controllerUpdates = useControllerUpdates(controllerScope)
+  const selection = new Set(ids)
+  const selectedUpdates = computers.filter(
+    (device) => selection.has(device.id) && device.type === 'turtle' && hasControllerUpdate(device)
+  )
+  const updateAction: DeviceTreeContextValue['updateAction'] = (computer) => {
+    if (!updateScope) return undefined
+    const targets = selection.has(computer.id)
+      ? selectedUpdates
+      : hasControllerUpdate(computer) ? [computer] : []
+    if (!targets.length) return undefined
+    const blockers = targets.map((device) => controllerUpdateBlocker(device, controllerScope))
+    return {
+      label: targets.length === 1 ? 'Update' : `Update all (${targets.length})`,
+      unavailable: controllerUpdates.result?.busy
+        ? 'Updates are already being requested'
+        : blockers.every(Boolean) ? blockers[0] : undefined,
+      run: () => {
+        setUpdateSelection(selectionKey)
+        void controllerUpdates.update(targets)
+      }
+    }
+  }
   const wanted = [
     ...ids.filter((id) => computers.some((computer) => computer.id === id)).map(String),
     ...(mining?.selectedKeys ?? [])
@@ -783,6 +834,7 @@ export function DeviceTree({
       updateScope,
       mining,
       activePathfindingKey,
+      updateAction,
       gpsReady: gpsExplorerReady(computers, status === 'live')
     }),
     [
@@ -796,7 +848,8 @@ export function DeviceTree({
       computers,
       updateScope,
       mining,
-      activePathfindingKey
+      activePathfindingKey,
+      updateAction
     ]
   )
   const hasMatches =
@@ -807,6 +860,14 @@ export function DeviceTree({
   const hasJobs = !!(miningRows?.length || pathfindingRows?.length)
   return (
     <DeviceTreeContext.Provider value={context}>
+      {controllerUpdates.result?.busy && (
+        <p className="device-tree-empty" role="status">Requesting controller updates…</p>
+      )}
+      {updateSelection === selectionKey && controllerUpdates.result?.message && (
+        <p className="device-tree-empty explorer-controller-update-status" role="status">
+          {controllerUpdates.result.message}
+        </p>
+      )}
       {(computers.length > 0 || folders.length > 0 || hasJobs) && !hasMatches && (
         <p className="device-tree-empty" role="status">
           {hasJobs
