@@ -446,13 +446,16 @@ def test_unconfigured_server_cannot_start_mining(client):
         assert client.get(JOBS + SCOPE).json() == []
 
 
-def test_shared_manual_control_does_not_allow_confirmation(client, session, configured):
+def test_shared_manual_control_does_not_allow_confirmation_or_renaming(client, session, configured):
     org = session.get(Organisation, 1)
     org.share_turtles = org.share_control = True
     session.add(User(org_id=1, username="shared-operator", password_hash=TEST_HASH))
     session.commit()
-    with device_connect(client, 77) as socket:
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
         register(socket)
+        created = mine_post(client, executor, socket, JOBS, draft())
+        assert created.status_code == 200, created.text
+        job_id = created.json()["id"]
         auth = client.post(
             "/api/v1/auth/login",
             json={
@@ -464,6 +467,7 @@ def test_shared_manual_control_does_not_allow_confirmation(client, session, conf
         client.headers["X-CSRF-Token"] = client.cookies["cc_csrf"]
         reply = client.post(JOBS + SCOPE, json=draft())
         assert reply.status_code == 403
+        assert client.patch(f"{JOBS}/{job_id}" + SCOPE, json={"name": "Unauthorized"}).status_code == 403
         (readiness,) = client.get("/api/v1/mining/turtles" + SCOPE).json()
         assert not readiness["ready"] and "administrator" in readiness["reason"]
 

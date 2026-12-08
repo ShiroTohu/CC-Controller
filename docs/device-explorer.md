@@ -338,6 +338,13 @@ is allowed to finish. Programs that need keyboard input, such as `edit` or the
 interactive `lua` prompt, are not supported. The controller server relays the
 command; it runs with the turtle owner's normal ComputerCraft permissions.
 
+## Rename devices and jobs
+
+Right-click a turtle or a Mining, Build, or Pathfinding job in the Explorer and
+choose **Rename**. Renaming a turtle updates its display name in the controller,
+including after it reconnects. Renaming a job keeps its assignment, geometry,
+and progress. A draft's name carries over when you submit it.
+
 ## Remote explorer controls
 
 Create a **Pathfinding** job, apply its bounds, and assign one or more turtles

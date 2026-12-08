@@ -65,6 +65,7 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   error: string
   pending: boolean
   create: (name?: string) => Promise<SharedPathfindingJob>
+  rename: (jobId: number, name: string) => Promise<SharedPathfindingJob>
   assign: (computerId: number, jobId: number | null) => Promise<void>
   saveRegion: (jobId: number, region: ExplorationRegion | null) => Promise<SharedPathfindingJob>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExplorationRegion>
@@ -161,6 +162,8 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   }, [currentRequest, refresh, scope])
   const create = useCallback((name?: string) =>
     mutate(root, 'POST', name ? { name } : {}, upsert), [mutate, upsert])
+  const rename = (jobId: number, name: string): Promise<SharedPathfindingJob> =>
+    mutate(`${root}/${jobId}`, 'PATCH', { name }, upsert)
   const saveRegion = useCallback((jobId: number, region: ExplorationRegion | null) =>
     mutate(`${root}/${jobId}`, 'PATCH', { region }, upsert), [mutate, upsert])
   const assign = useCallback(async (computerId: number, jobId: number | null): Promise<void> => {
@@ -183,5 +186,5 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   }, [mutate])
   const ready = snapshot.context === context && snapshot.scope === scope
   return { jobs: ready ? snapshot.jobs : noJobs, error: ready ? snapshot.error : '',
-    pending, create, assign, saveRegion, fillRegion, control }
+    pending, create, rename, assign, saveRegion, fillRegion, control }
 }

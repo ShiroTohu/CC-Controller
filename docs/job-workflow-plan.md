@@ -34,6 +34,8 @@ mode the dropdown enables. The Explorer can also reopen an empty draft.
 - **Assign** saves the assignment without starting work. Mine and Build
   require explicit confirmation; submitted jobs stay with the original turtle.
   Use the Pathfinding toolbar to start or pause a shared job.
+- Right-click a turtle or job in the Explorer to rename it without changing
+  its assignments or progress.
 - A shared Pathfinding job can have several assigned turtles, with one
   actively exploring at a time. When another turtle takes over, it uses the
   same region and the map observations it can access. A busy turtle must

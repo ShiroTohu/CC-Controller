@@ -35,7 +35,7 @@ import { pathfindingJobName, useSharedPathfindingJobs } from '../hooks/useShared
 import { EXPLORATION_DRAFT_NAMESPACE } from '../lib/explorationRegion'
 import { BuildViewport } from './BuildViewport'
 import { BuildDraftsExplorer, BuildJobsExplorer, BuildPanel } from './BuildPanel'
-import { useBuildWorkflow } from '../hooks/useBuildWorkflow'
+import { buildJobName, useBuildWorkflow } from '../hooks/useBuildWorkflow'
 import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
 import { BlocksOverlay } from './MiningViewportOverlay'
 import { MiningChunkSelection } from './MiningChunkSelection'
@@ -59,7 +59,7 @@ import type {
   MiningEditorSelection,
   MiningViewportMode
 } from '../hooks/useMiningDraft'
-import { useMiningJobs } from '../hooks/useMiningJobs'
+import { miningJobName, useMiningJobs } from '../hooks/useMiningJobs'
 import type { MiningDraftForReview } from '../hooks/useMiningJobs'
 import { useHiddenMiningJobs } from '../hooks/useHiddenMiningJobs'
 import { canRemoveMiningJob } from '../lib/miningJobActions'
@@ -116,8 +116,10 @@ import {
 import { controllerOrigin } from '../lib/apiServer'
 import { ViewportTurtles } from './ViewportTurtles'
 import { DeviceExplorer } from './DeviceExplorer'
+import { ExplorerRenameDialog } from './ExplorerRenameDialog'
+import type { ExplorerRenameTarget } from './ExplorerRenameDialog'
 import type { TurtleAssignmentJob } from './TurtleJobAssignment'
-import { matchesExplorerName } from '../lib/devicePresentation'
+import { deviceName, matchesExplorerName } from '../lib/devicePresentation'
 import type { MiningExplorerRow } from './DeviceTree'
 import { TurtleLogPanel } from './TurtleLogPanel'
 import { LogManager } from './LogManager'
@@ -135,6 +137,7 @@ import { sectionAt, sectionKey } from '../lib/terrainChunks'
 import type { Section } from '../lib/terrainChunks'
 import type { ComputerData, WorldState } from '../lib/worldState'
 import type { Account } from '../lib/api'
+import { api } from '../lib/api'
 import { createCompassTransition } from '../lib/compass'
 import type { CompassDirection } from '../lib/compass'
 import { createBoundsFocus, createTurtleFocus, TURTLE_FOCUS_SECONDS } from '../lib/cameraFocus'
@@ -551,6 +554,7 @@ function Map({
   onRestoreWorld,
   onCompassXYZChange,
   sharedControl,
+  canManageAllDevices = false,
   worlds,
   onWorldChange,
   onCreateWorld,
@@ -571,6 +575,7 @@ function Map({
   onRestoreWorld?: (worldId: number, dimension: string) => Promise<void> | void
   onCompassXYZChange?: (value: boolean) => void
   sharedControl: boolean
+  canManageAllDevices?: boolean
   worlds: Account['worlds']
   onWorldChange: (id: number) => void
   onCreateWorld?: (name: string, serverAddress?: string) => Promise<void>
@@ -796,6 +801,12 @@ function Map({
   )
   const scope = new URLSearchParams({ world_id: String(worldId), dimension }).toString()
   const viewportScope = `${controllerOrigin()}:${controlUserId}:${scope}`
+  const [renaming, setRenaming] = useState<ExplorerRenameTarget | null>(null)
+  useLayoutEffect(() => setRenaming(null), [viewportScope])
+  const canManageDevice = useCallback((computerId: number): boolean =>
+    canManageAllDevices || world.computers.some(({ id, owner_id }) =>
+      id === computerId && owner_id === controlUserId
+    ), [canManageAllDevices, world.computers, controlUserId])
   const explorationDraftScope = { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
   const explorationDraftPrefix = `${miningDraftStorageKey(explorationDraftScope)}:${EXPLORATION_DRAFT_NAMESPACE}:`
   const pathfinding = useSharedPathfindingJobs(viewportScope, worldId > 0 ? scope : '')
@@ -837,7 +848,7 @@ function Map({
   const pathfindingActive = interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
   const explorationTurtle = pathfindingActive && pathfindingSelection?.kind === 'legacy'
     ? turtles.find(({ id }) => id === pathfindingSelection.id) : undefined
-  const pathfindingRows = usePathfindingExplorerRows(
+  const { rows: pathfindingRows, renameLegacy } = usePathfindingExplorerRows(
     turtles, pathfinding.jobs, explorationDraftPrefix, explorationTurtle?.id
   )
   const sharedExploration = pathfindingActive && pathfindingJob
@@ -890,11 +901,14 @@ function Map({
             hiddenShapeCount,
             visibilityDisabled: job.id === draft.selectedId && draft.previewOpen,
             disabled: !draftRowsEditable,
+            canRename: !manualMode && workspaceView === 'viewport' && !mining.pending &&
+              !(draft.previewOpen && draft.selectedId === job.id),
             removable: draftRowsEditable
           }
         ]
       }),
-    [draft.drafts, draft.previewOpen, draft.selectedId, draftRowsEditable, hiddenDrafts]
+    [draft.drafts, draft.previewOpen, draft.selectedId, draftRowsEditable, hiddenDrafts,
+      manualMode, mining.pending, workspaceView]
   )
   const jobRows = useMemo<Extract<MiningExplorerRow, { kind: 'job' }>[]>(
     () =>
@@ -905,15 +919,16 @@ function Map({
           const region = mining.regions.get(job.id)
           return {
             key: `mining-job:${job.id}`,
-            name: `${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job #${job.id}`,
+            name: miningJobName(job),
             id: job.id,
             kind: 'job',
             visible: !mining.hiddenRegions.has(job.id),
             visibilityError: region && 'error' in region ? region.error : undefined,
-            removable: canRemoveMiningJob(job.status)
+            removable: canRemoveMiningJob(job.status),
+            canRename: canManageDevice(job.computer_id)
           }
         }),
-    [mining.jobs, mining.regions, mining.hiddenRegions, hiddenMiningJobs]
+    [mining.jobs, mining.regions, mining.hiddenRegions, hiddenMiningJobs, canManageDevice]
   )
   const visibleJobRegions = jobRows.flatMap(({ key, id, name, visible }) => {
     const region = visible ? mining.regions.get(id) : undefined
@@ -954,7 +969,7 @@ function Map({
     ...(mining.jobs ?? []).filter((job) => !canRemoveMiningJob(job.status)).map((job) => ({
       id: job.id,
       kind: 'mining' as const,
-      name: `${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job #${job.id}`,
+      name: miningJobName(job),
       assignedTurtleIds: [job.computer_id],
       unavailable: 'Submitted jobs stay with their assigned turtle.'
     })),
@@ -962,7 +977,7 @@ function Map({
       .map((job) => ({
         id: job.id,
         kind: 'build' as const,
-        name: `Build #${job.id}`,
+        name: buildJobName(job),
         assignedTurtleIds: [job.computer_id],
         unavailable: 'Submitted jobs stay with their assigned turtle.'
       }))
@@ -2310,6 +2325,12 @@ function Map({
         </div>
         <DeviceExplorer
           folderControls={folders}
+          renameTurtle={(computer) => canManageDevice(computer.id) ? () => setRenaming({
+            kind: 'turtle',
+            name: deviceName(computer),
+            maxLength: 100,
+            save: async (label) => { await api(`/computers/${computer.id}?${scope}`, 'PUT', { label }) }
+          }) : undefined}
           pathfindingPanelRef={showPathfindingTools ? setPathfindingPanel : undefined}
           pathfindingPanelRequest={pathfindingPanelRequest}
           pathfindingJobs={{
@@ -2319,7 +2340,16 @@ function Map({
               : undefined,
             onOpen: (row) => {
               if (openPathfindingJob({ kind: row.kind, id: row.id })) setSelectedGeometryMode(null)
-            }
+            },
+            onRename: (row) => setRenaming({
+              kind: 'job',
+              name: row.name,
+              maxLength: 100,
+              save: async (name) => {
+                if (row.kind === 'shared') await pathfinding.rename(row.id, name)
+                else renameLegacy(row.id, name)
+              }
+            })
           }}
           buildJobs={
             <>
@@ -2328,6 +2358,10 @@ function Map({
                 selectedId={building.selectedId}
                 computers={turtles}
                 search={explorerSearch}
+                rename={(row) => building.pending ? undefined : () => setRenaming({
+                  kind: 'job', name: row.name, maxLength: 120,
+                  save: (name) => building.renameDraft(row.id, name)
+                })}
                 onOpen={(id) => {
                   if (!changeInteractionMode('build')) return
                   building.selectDraft(id)
@@ -2337,6 +2371,11 @@ function Map({
               />
               <BuildJobsExplorer
                 service={building}
+                search={explorerSearch}
+                rename={(job) => canManageDevice(job.computer_id) ? () => setRenaming({
+                  kind: 'job', name: buildJobName(job), maxLength: 120,
+                  save: (name) => building.renameJob(job.id, name)
+                }) : undefined}
                 onFocus={(id) => {
                   const computer = turtles.find((row) => row.id === id)
                   if (computer) focusTurtle(computer)
@@ -2396,6 +2435,18 @@ function Map({
               return true
             },
             onRemove: removeMiningRows,
+            onRename: (row) => setRenaming({
+              kind: 'job',
+              name: row.name,
+              maxLength: 120,
+              save: async (name) => {
+                if (row.kind === 'draft') draft.renameDraft(row.id, name)
+                else {
+                  await api(`/mining/jobs/${row.id}?${scope}`, 'PATCH', { name })
+                  mining.refresh()
+                }
+              }
+            }),
             onToggleVisibility: (row) => {
               if (row.kind === 'job') {
                 mining.toggleRegion(row.id)
@@ -2606,6 +2657,7 @@ function Map({
           onCreateWorld={onCreateWorld}
           onWorldChange={onWorldChange}
         />
+        {renaming && <ExplorerRenameDialog target={renaming} onClose={() => setRenaming(null)} />}
         <TurtleLogPanel
           logs={world.logs}
           computers={world.computers}

@@ -13,7 +13,8 @@ let id = 0
 const pending = new Map(), errors = []
 socket.on('message', raw => {
   const event = JSON.parse(raw)
-  if (event.method === 'Runtime.exceptionThrown') errors.push(event.params.exceptionDetails.text)
+  if (event.method === 'Runtime.exceptionThrown')
+    errors.push(event.params.exceptionDetails.exception?.description ?? event.params.exceptionDetails.text)
   const item = pending.get(event.id)
   if (!item) return
   pending.delete(event.id)
@@ -63,12 +64,49 @@ async function clickAt(point, button = 'left') {
   await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button, clickCount: 1 })
   await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button, clickCount: 1 })
 }
-async function clickAtCenter(selector) {
+async function clickAtCenter(selector, button = 'left') {
   const point = await evaluate(`(() => {
     const {left, top, width, height} = ${selector}.getBoundingClientRect();
     return {x:left+width/2,y:top+height/2};
   })()`)
-  await clickAt(point)
+  await clickAt(point, button)
+}
+async function renameExplorerRow(selector, name, cancel = false) {
+  const renameItem = `[...document.querySelectorAll('[role="menuitem"]')]
+    .find(item => item.textContent.trim() === 'Rename')`
+  const dialog = `document.querySelector('[role="dialog"]')`
+  await wait(selector)
+  const label = `(${selector}.querySelector('.device-tree-name') ?? ${selector})`
+  await evaluate(`${label}.scrollIntoView({ block: 'center' })`)
+  await wait(`(() => {
+    const row = ${selector};
+    const {x, y, width, height} = ${label}.getBoundingClientRect();
+    return !row.hasAttribute('data-disabled') &&
+      row.contains(document.elementFromPoint(x + width/2, y + height/2));
+  })()`)
+  await evaluate(`window.lastRenameContext = null;
+    document.addEventListener('contextmenu', event => {
+      window.lastRenameContext = event.target.closest('[data-state]')?.outerHTML.slice(0, 400)
+        ?? event.target.outerHTML.slice(0, 400)
+    }, { capture: true, once: true })`)
+  await clickAtCenter(label, 'right')
+  try {
+    await wait(renameItem)
+  } catch (error) {
+    throw new Error(`Context menu did not open for ${selector}: ${await evaluate('window.lastRenameContext')}`,
+      { cause: error })
+  }
+  await clickAtCenter(renameItem)
+  await wait(`${dialog}?.querySelector('input') === document.activeElement`)
+  await command('Input.insertText', { text: name })
+  if (cancel) {
+    await evaluate(`${dialog}.querySelector('button[type="button"]').click()`)
+    await wait(`!${dialog}`)
+    assert.equal(await evaluate(`${selector}.textContent.includes(${JSON.stringify(name)})`), false)
+  } else {
+    await evaluate(`${dialog}.querySelector('form').requestSubmit()`)
+    await wait(`!${dialog} && ${selector}?.textContent.includes(${JSON.stringify(name)})`)
+  }
 }
 async function openMenu() {
   await evaluate(`document.querySelector('.viewport-scene').focus()`)
@@ -338,7 +376,7 @@ try {
   assert.equal(await evaluate(`${dropdown}.querySelector('[data-interaction-mode="mining"]').hasAttribute('aria-disabled')`),
     false, 'A selected mining cube enables its edit mode')
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
-  await wait(`!${dropdown}`)
+  await wait(`!${dropdown} && document.activeElement === ${dropdownButton}`)
   // Outside the viewport and in text fields, the app leaves Ctrl+Tab alone.
   for (const target of [`document.querySelector('input[aria-label="Search devices"]')`, `document.body`]) {
     assert.equal(await evaluate(`(() => {
@@ -433,6 +471,7 @@ try {
   await clickAtCenter(`${addJobs}.querySelector('[data-interaction-mode="build"]')`)
   await wait(`!${addJobs}`)
   const buildId = await evaluate(`document.querySelector('[data-build-draft-id][aria-pressed="true"]').dataset.buildDraftId`)
+  await renameExplorerRow(`document.querySelector('[data-build-draft-id="${buildId}"]')`, 'East wall')
   await clickAtCenter(deviceTab('Turtle details'))
   await assignTo('build', buildId)
   const material = `document.querySelector('[aria-label="Build inventory material"]')`
@@ -457,10 +496,11 @@ try {
   await clickAtCenter(editBuild)
   await wait(`!${dropdown} && document.querySelector('.viewport-scene').dataset.interactionMode === 'build'`)
   await evaluate(`[...document.querySelectorAll('[aria-label="Build plan"] button')].find(b=>b.textContent==='Confirm Build').click()`)
-  await wait(`document.querySelector('[aria-label="Submitted build jobs"]')?.textContent.includes('Build #19')`)
+  await wait(`document.querySelector('[data-build-job-id="19"]')?.textContent.includes('East wall')`)
   const build = await evaluate(`modeFixture.requests.find(r=>r.path.endsWith('/building/jobs')&&r.method==='POST').body`)
   assert.equal(build.computer_id, 8)
   assert.deepEqual(build.blocks, [{ x: 3, y: 63, z: 2, block_type: 'minecraft:stone' }])
+  await renameExplorerRow(`document.querySelector('[data-build-job-id="19"]')`, 'Harbor wall')
 
   await choose('object')
   const minePoint = await evaluate(`modeFixture.project(3,62.5,2)`)
@@ -498,12 +538,15 @@ try {
   await wait(`!${pickTool} && !document.querySelector('[role="menu"]')`)
   await clickAtCenter(mineTool)
   await wait(`${pickTool} === 'mine'`)
-  await clickAt(minePoint)
+  await frame()
+  await clickAt(await evaluate(`modeFixture.project(3,62.5,2)`))
+  await wait(`modeFixture.mine?.status === 'running'`)
   await wait(`document.querySelector('[data-mining-job-id="43"]')`)
   assert.deepEqual(await evaluate(`${executions}.map(r=>r.path)`), [
     '/api/v1/building/jobs', '/api/v1/mining/jobs', '/api/v1/mining/jobs/43/control'
   ])
   assert.equal(await evaluate(`modeFixture.mine.computer_id`), 8)
+  await renameExplorerRow(`document.querySelector('[data-mining-job-id="43"]')`, 'Stone supply')
   assert.deepEqual(await evaluate(`${executions}.find(r => r.path.endsWith('/mining/jobs')).body.selection.painted`),
     [{ x: 3, y: 62, z: 2, block_type: 'minecraft:stone' }])
   assert.equal(await mode(), 'object')
@@ -613,10 +656,12 @@ try {
   await chooseExplorerJob('mining')
   await wait(`document.querySelectorAll('[data-mining-draft-id]').length > ${draftsBefore}`)
   assert.equal(await mode(), 'mining')
+  await renameExplorerRow(`document.querySelector('[data-mining-draft-id][aria-selected="true"]')`, 'West seam')
   await chooseExplorerJob('pathfinding')
   await wait(`document.querySelectorAll('[data-shared-pathfinding-job-id]').length >= 2 &&
     ${pathfindingPanel}?.getClientRects().length`)
   assert.equal(await mode(), 'pathfinding')
+  await renameExplorerRow(`document.querySelector('[data-shared-pathfinding-job-id][aria-current="true"]')`, 'West survey')
   await chooseExplorerJob('build')
   const buildDraft = `document.querySelector('[data-build-draft-id][aria-pressed="true"]')`
   await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]')`)
@@ -655,6 +700,11 @@ try {
   await wait(`document.querySelector('[data-device-id="7"]')`)
   await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   await wait(`!${terminalOutput}.textContent.includes('startup.lua')`)
+  await renameExplorerRow(`document.querySelector('[data-device-id="7"]')`, 'Discarded name', true)
+  assert.equal(await evaluate(`modeFixture.requests.some(request => request.method === 'PUT' &&
+    request.path === '/api/v1/computers/7')`), false)
+  await renameExplorerRow(`document.querySelector('[data-device-id="7"]')`, 'West scout')
+  assert.equal(await evaluate(`document.querySelector('.turtle-log-panel header strong').textContent.includes('West scout')`), true)
   assert.deepEqual(errors, [])
   console.log('PASS: viewport modes, Explorer jobs, bounded exploration, builds, mining, Overworld clouds, and turtle Terminal')
 } finally {

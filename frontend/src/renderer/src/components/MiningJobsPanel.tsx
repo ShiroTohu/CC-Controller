@@ -240,6 +240,7 @@ export function MiningJobsPanel({
                 const assigned = {
                   computer_id: candidate.computer_id,
                   expected_home: home,
+                  ...(draft.name ? { name: draft.name } : {}),
                   ...(depositPoint ? { deposit_point: { ...depositPoint } } : {})
                 }
                 setReview({
@@ -367,10 +368,10 @@ export function MiningJobsPanel({
           <article
             key={job.id}
             className="mining-job"
-            aria-label={`${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job ${job.id}`}
+            aria-label={job.name ?? `${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job ${job.id}`}
           >
             <strong>
-              Job #{job.id} · {turtleName(device, job.computer_id)}
+              {job.name ?? `Job #${job.id}`} · {turtleName(device, job.computer_id)}
               {job.kind === 'quarry' && ' · Quarry'}
             </strong>
             <p>

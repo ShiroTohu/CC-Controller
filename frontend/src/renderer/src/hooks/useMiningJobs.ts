@@ -24,6 +24,7 @@ export interface MiningCandidate {
 
 export interface MiningJob {
   id: number
+  name?: string
   kind?: 'mine' | 'quarry'
   computer_id: number
   status: string
@@ -33,6 +34,10 @@ export interface MiningJob {
   mined: number
   skipped: number
   deposit_point?: MinePoint | null
+}
+
+export function miningJobName(job: MiningJob): string {
+  return job.name ?? `${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job #${job.id}`
 }
 
 type JobRegion = ({ loading: true } | { runs: MiningRun[] } | { error: string }) & {
@@ -62,6 +67,7 @@ export type MiningDraftForReview = {
 
 export type MiningConfirmation = {
   computer_id: number
+  name?: string
   expected_home: MinePoint
   deposit_point?: MinePoint
 } & (
@@ -462,7 +468,7 @@ export function useMiningJobs(
         const { draft, request } = assignment
         const current = (): boolean => sameSession() && isCurrent(assignment)
         const submit = (): ReturnType<typeof submitMiningJob> =>
-          submitMiningJob(scope, request, current, csrf)
+          submitMiningJob(scope, { ...request, name: draft.name }, current, csrf)
         try {
           const result = await submit().catch(async (error: unknown) => {
             const delay =

@@ -7,11 +7,16 @@ import type { ComputerData } from '../lib/worldState'
 
 export interface BuildJob {
   id: number
+  name?: string
   computer_id: number
   status: string
   reason: string
   placed: number
   total: number
+}
+
+export function buildJobName(job: BuildJob): string {
+  return job.name ?? `Build #${job.id}`
 }
 
 export interface BuildDraft {
@@ -48,6 +53,8 @@ export interface BuildWorkflow {
   createDraft: () => string | null
   selectDraft: (id: string | null, block?: MinePoint) => void
   assignDraft: (id: string, computerId?: number) => boolean
+  renameDraft: (id: string, name: string) => void
+  renameJob: (id: number, name: string) => Promise<void>
   clear: () => void
   confirm: () => Promise<void>
   control: (job: BuildJob, action: 'resume' | 'pause' | 'cancel') => Promise<void>
@@ -66,6 +73,7 @@ export function useBuildWorkflow(
   const [actionError, setActionError] = useState('')
   const current = useRef(context)
   current.current = context
+  const refreshVersion = useRef(0)
   const lease = useRef<AbortController | null>(null)
   const busy = useRef(false)
   const draft = drafts.find(({ id }) => id === selectedId)
@@ -153,17 +161,28 @@ export function useBuildWorkflow(
         ? { ...row, blocks: [], requestId } : row)
     }))
   }
+  const renameDraft = (id: string, name: string): void => {
+    if (!canChange() || !drafts.some((draft) => draft.id === id))
+      throw new Error('This Build draft is unavailable.')
+    changeDrafts((state) => ({
+      ...state,
+      drafts: state.drafts.map((draft) => draft.id === id ? { ...draft, name } : draft)
+    }))
+  }
   const refresh = useCallback(async (signal?: AbortSignal) => {
     if (!scope) return
+    const version = ++refreshVersion.current
+    const isCurrent = (): boolean =>
+      version === refreshVersion.current && current.current === context && !signal?.aborted
     try {
       const [jobs, materials] = await Promise.all([
         api<BuildJob[]>(`/building/jobs?${scope}`, 'GET', undefined, undefined, signal),
         api<string[]>(`/building/materials?${scope}`, 'GET', undefined, undefined, signal)
       ])
-      if (current.current === context && !signal?.aborted)
+      if (isCurrent())
         setSnapshot({ context, jobs, materials, error: '' })
     } catch (error) {
-      if (current.current === context && !signal?.aborted)
+      if (isCurrent())
         setSnapshot((state) => ({
           context, jobs: state.context === context ? state.jobs : [],
           materials: state.context === context ? state.materials : [],
@@ -214,14 +233,20 @@ export function useBuildWorkflow(
     jobs: snapshot.context === context ? snapshot.jobs : [],
     materials,
     error: actionError || (snapshot.context === context ? snapshot.error : ''),
-    pending, update, createDraft, selectDraft, assignDraft, clear,
+    pending, update, createDraft, selectDraft, assignDraft, renameDraft, clear,
+    renameJob: async (id, name): Promise<void> => {
+      const signal = lease.current?.signal
+      if (current.current !== context || !signal || signal.aborted) throw new Error('The world changed.')
+      await api(`/building/jobs/${id}?${scope}`, 'PATCH', { name }, undefined, signal)
+      await refresh(signal)
+    },
     confirm: async (): Promise<void> => {
       if (!assignedTurtle || !draft?.blocks.length) return
       const { id, x, y, z } = assignedTurtle
       await run(async (signal) => {
         await api(`/building/jobs?${scope}`, 'POST', {
           computer_id: id, expected_home: { x, y, z },
-          request_id: draft.requestId, blocks: draft.blocks
+          request_id: draft.requestId, blocks: draft.blocks, name: draft.name
         }, undefined, signal)
         if (signal.aborted || current.current !== context) return
         removeDraft(draft)

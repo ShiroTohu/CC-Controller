@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ReactElement } from 'react'
+import * as ContextMenu from '@radix-ui/react-context-menu'
 import { IconCube } from '@tabler/icons-react'
-import type { BuildDraft, BuildWorkflow } from '../hooks/useBuildWorkflow'
+import { buildJobName } from '../hooks/useBuildWorkflow'
+import type { BuildDraft, BuildJob, BuildWorkflow } from '../hooks/useBuildWorkflow'
 import { buildKey, validBuildPoint } from '../lib/buildPlan'
 import type { ComputerData } from '../lib/worldState'
 import { matchesExplorerName } from '../lib/devicePresentation'
+import { ExplorerRenameItem } from './ExplorerRenameDialog'
 
 export type BuildService = BuildWorkflow
 
@@ -91,12 +95,42 @@ export function BuildPanel({ service, live, material, onMaterial, erase, onErase
   )
 }
 
-export function BuildDraftsExplorer({ drafts, selectedId, computers, search, onOpen }: {
+function BuildRenameMenu({ name, rename, children }: {
+  name: string
+  rename?: () => void
+  children: ReactElement
+}): React.JSX.Element {
+  const openingRename = useRef(false)
+  if (!rename) return children
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content
+          className="explorer-view-menu"
+          aria-label={name}
+          onCloseAutoFocus={(event) => {
+            if (openingRename.current) event.preventDefault()
+            openingRename.current = false
+          }}
+        >
+          <ExplorerRenameItem onSelect={() => {
+            openingRename.current = true
+            rename()
+          }} />
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  )
+}
+
+export function BuildDraftsExplorer({ drafts, selectedId, computers, search, onOpen, rename }: {
   drafts: readonly BuildDraft[]
   selectedId?: string | null
   computers: readonly ComputerData[]
   search: string
   onOpen: (id: string) => void
+  rename?: (draft: BuildDraft) => (() => void) | undefined
 }): React.JSX.Element | null {
   const rows = drafts.flatMap((draft) => {
     const computer = computers.find(({ id }) => id === draft.computerId)
@@ -110,26 +144,36 @@ export function BuildDraftsExplorer({ drafts, selectedId, computers, search, onO
     <section className="explorer-job-plans" data-interaction-mode="build" aria-label="Build drafts">
       <strong>Build drafts</strong>
       {rows.map(({ draft, assignee }) => (
-        <button key={draft.id} type="button" data-build-draft-id={draft.id}
-          aria-pressed={selectedId === draft.id} onClick={() => onOpen(draft.id)}>
-          <IconCube size={18} aria-hidden="true" />
-          <span>{draft.name} · {assignee}</span>
-        </button>
+        <BuildRenameMenu key={draft.id} name={draft.name} rename={rename?.(draft)}>
+          <button type="button" data-build-draft-id={draft.id}
+            aria-pressed={selectedId === draft.id} onClick={() => onOpen(draft.id)}>
+            <IconCube size={18} aria-hidden="true" />
+            <span>{draft.name} · {assignee}</span>
+          </button>
+        </BuildRenameMenu>
       ))}
     </section>
   )
 }
 
-export function BuildJobsExplorer({ service, onFocus }: {
+export function BuildJobsExplorer({ service, onFocus, search = '', rename }: {
   service: BuildService
   onFocus?: (computerId: number) => void
+  search?: string
+  rename?: (job: BuildJob) => (() => void) | undefined
 }): React.JSX.Element {
-  if (!service.jobs.length && !service.error) return <></>
+  const jobs = service.jobs.filter((job) =>
+    matchesExplorerName(`${buildJobName(job)} Build #${job.id} Turtle #${job.computer_id}`, search))
+  if (!jobs.length && !service.error) return <></>
   return <section aria-label="Submitted build jobs" className="build-jobs-explorer">
     <strong>Build jobs</strong>
     {service.error && <p role="alert">{service.error}</p>}
-    {service.jobs.map((job) => <details key={job.id}>
-      <summary>Build #{job.id} · Turtle #{job.computer_id} · {job.placed}/{job.total} · {job.status}</summary>
+    {jobs.map((job) => <details key={job.id}>
+      <BuildRenameMenu name={buildJobName(job)} rename={rename?.(job)}>
+        <summary data-build-job-id={job.id}>
+          {buildJobName(job)} · Turtle #{job.computer_id} · {job.placed}/{job.total} · {job.status}
+        </summary>
+      </BuildRenameMenu>
       <p>{job.reason}</p>
       <button type="button" onClick={() => onFocus?.(job.computer_id)}>Focus turtle</button>
       {!['completed', 'cancelled'].includes(job.status) && <>

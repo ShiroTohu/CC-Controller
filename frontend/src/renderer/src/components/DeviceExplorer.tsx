@@ -244,6 +244,7 @@ export function DeviceExplorer({
   pathfindingPanelRef,
   pathfindingPanelRequest,
   pathfindingJobs,
+  renameTurtle,
   miningNotice,
   buildJobs,
   jobCreation,
@@ -287,6 +288,7 @@ export function DeviceExplorer({
   pathfindingPanelRef?: Ref<HTMLDivElement>
   pathfindingPanelRequest?: number
   pathfindingJobs?: PathfindingExplorerSelection
+  renameTurtle?: ComponentProps<typeof DeviceTree>['renameTurtle']
   miningNotice?: ReactNode
   buildJobs?: ReactNode
   jobCreation?: ComponentProps<typeof ExplorerAddMenu>['jobs']
@@ -632,6 +634,7 @@ export function DeviceExplorer({
               onFocus={onFocus}
               onDeleteComputer={askDeleteTurtle}
               canDeleteComputer={canDeleteTurtle}
+              renameTurtle={renameTurtle}
               updateScope={{ worldId, dimension, ownerId }}
               onMove={
                 folders.loading || worldId <= 0

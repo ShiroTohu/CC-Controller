@@ -3,6 +3,7 @@ import { deviceName } from '../lib/devicePresentation'
 import type { ComputerData } from '../lib/worldState'
 import { pathfindingJobName } from './useSharedPathfindingJobs'
 import type { SharedPathfindingJob } from './useSharedPathfindingJobs'
+import { useStoredPreference } from './useStoredPreference'
 
 export type PathfindingExplorerRow = {
   id: number
@@ -10,6 +11,7 @@ export type PathfindingExplorerRow = {
   name: string
   detail: string
   searchText: string
+  canRename: boolean
 }
 
 export function pathfindingExplorerKey({ kind, id }: Pick<PathfindingExplorerRow, 'kind' | 'id'>): string {
@@ -31,12 +33,19 @@ function storedDraftIds(prefix: string): Set<number> {
   return ids
 }
 
+function parseLegacyNames(raw: string | null): Record<number, string> {
+  const value: unknown = raw ? JSON.parse(raw) : null
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(Object.entries(value).filter(([id, name]) =>
+    /^\d+$/.test(id) && typeof name === 'string' && name.trim() && name.length <= 100))
+}
+
 export function usePathfindingExplorerRows(
   computers: readonly ComputerData[],
   sharedJobs: readonly SharedPathfindingJob[],
   storagePrefix: string,
   activeTurtleId?: number
-): PathfindingExplorerRow[] {
+): { rows: PathfindingExplorerRow[]; renameLegacy: (id: number, name: string) => void } {
   const [history, setHistory] = useState(() => ({ storagePrefix, ids: storedDraftIds(storagePrefix) }))
   useEffect(() => {
     setHistory((previous) => {
@@ -48,6 +57,7 @@ export function usePathfindingExplorerRows(
     })
   }, [activeTurtleId, storagePrefix])
   const draftIds = history.storagePrefix === storagePrefix ? history.ids : undefined
+  const [legacyNames, updateLegacyNames] = useStoredPreference(`${storagePrefix}names`, parseLegacyNames)
   const byId = new Map(computers.map((computer) => [computer.id, computer]))
   const assigned = new Set(sharedJobs.flatMap(({ computer_ids }) => computer_ids))
   const sharedRows: PathfindingExplorerRow[] = sharedJobs.map((job) => {
@@ -62,6 +72,7 @@ export function usePathfindingExplorerRows(
       kind: 'shared',
       name,
       detail,
+      canRename: job.can_edit,
       searchText: `Pathfinding ${name} #${job.id} ${detail} ${job.computer_ids.map((id) => `#${id}`).join(' ')}`
     }
   })
@@ -69,14 +80,18 @@ export function usePathfindingExplorerRows(
     .filter((computer) => !assigned.has(computer.id) &&
       (computer.id === activeTurtleId || draftIds?.has(computer.id) || !!computer.exploration_status))
     .map((computer) => {
-      const name = `Pathfinding — ${deviceName(computer)}`
+      const name = legacyNames[computer.id] ?? `Pathfinding — ${deviceName(computer)}`
       return {
         id: computer.id,
         kind: 'legacy',
         name,
         detail: computer.exploration_status?.replaceAll('_', ' ') || 'Saved turtle draft',
-        searchText: `${name} #${computer.id}`
+        canRename: true,
+        searchText: `Pathfinding ${name} ${deviceName(computer)} #${computer.id}`
       }
     })
-  return [...sharedRows, ...legacyRows]
+  return {
+    rows: [...sharedRows, ...legacyRows],
+    renameLegacy: (id, name) => updateLegacyNames((previous) => ({ ...previous, [id]: name }))
+  }
 }

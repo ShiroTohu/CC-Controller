@@ -30,6 +30,7 @@ import { matchesKeybind } from '../lib/keybinds'
 import { ViewportVisibilityContext } from '../lib/viewportVisibility'
 import { gpsExplorerReady } from '../lib/gpsHealth'
 import { TurtleUpdateButton } from './TurtleUpdateButton'
+import { ExplorerRenameItem } from './ExplorerRenameDialog'
 import { pathfindingExplorerKey } from '../hooks/usePathfindingExplorerRows'
 import type { PathfindingExplorerRow } from '../hooks/usePathfindingExplorerRows'
 
@@ -68,6 +69,7 @@ export type MiningExplorerRow = {
   key: string
   name: string
   removable: boolean
+  canRename?: boolean
   visible: boolean
   visibilityDisabled?: boolean
   visibilityError?: string
@@ -83,15 +85,17 @@ export type MiningExplorerSelection = {
   onChange: (keys: string[], deviceIds: number[]) => boolean
   onRemove: (keys: readonly string[]) => void
   onToggleVisibility: (row: MiningExplorerRow) => void
+  onRename?: (row: MiningExplorerRow) => void
 }
 
 export type PathfindingExplorerSelection = {
   rows: readonly PathfindingExplorerRow[]
   activeKey?: string
   onOpen: (row: PathfindingExplorerRow) => void
+  onRename?: (row: PathfindingExplorerRow) => void
 }
 
-const DeviceTreeContext = createContext<{
+type DeviceTreeContextValue = {
   updateScope?: { worldId: number; dimension: string; ownerId?: number }
   gpsReady?: boolean
   status: StreamStatus
@@ -99,9 +103,16 @@ const DeviceTreeContext = createContext<{
   folderActions?: FolderActions
   onDeleteComputer?: (computer: ComputerData) => void
   canDeleteComputer?: (computer: ComputerData) => boolean
+  renameTurtle?: (computer: ComputerData) => (() => void) | undefined
   mining?: MiningExplorerSelection
+  renamePathfinding?: PathfindingExplorerSelection['onRename']
   activePathfindingKey?: string
-}>({ status: 'connecting', onFocus: () => {} })
+}
+
+const DeviceTreeContext = createContext<DeviceTreeContextValue>({
+  status: 'connecting',
+  onFocus: () => {}
+})
 
 function DeviceRow({
   node,
@@ -111,7 +122,7 @@ function DeviceRow({
 }: RowRendererProps<DeviceNode>): React.JSX.Element {
   const {
     status, onFocus, folderActions, onDeleteComputer, canDeleteComputer, gpsReady, mining,
-    activePathfindingKey
+    activePathfindingKey, renameTurtle, renamePathfinding
   } = useContext(DeviceTreeContext)
   const editingFromMenu = useRef(false)
   const treeAfterMiningRemoval = useRef<HTMLElement | null>(null)
@@ -127,9 +138,15 @@ function DeviceRow({
   const pathfindingLabel = pathfinding && `${pathfinding.name} — ${pathfinding.detail}`
   const draft = row?.kind === 'draft' ? row : undefined
   const root = !computer && !folder && !row && !pathfinding
-  const menuEnabled = row
-    ? row.removable
-    : deletable || (!!folder && !!folderActions && !folderActions.editing && !folderActions.busy)
+  const rename = computer?.type === 'turtle' ? renameTurtle?.(computer)
+    : row?.canRename && mining?.onRename ? () => mining.onRename?.(row)
+      : pathfinding?.canRename && renamePathfinding ? () => renamePathfinding(pathfinding) : undefined
+  const beginRename = (): void => {
+    editingFromMenu.current = true
+    rename?.()
+  }
+  const menuEnabled = !!rename || !!row?.removable || deletable ||
+    (!!folder && !!folderActions && !folderActions.editing && !folderActions.busy)
   const miningRemoval =
     row && mining?.selectedKeys.includes(row.key)
       ? mining.selectedRemovableRows.filter(({ kind }) => kind === row.kind)
@@ -217,6 +234,12 @@ function DeviceRow({
             if (computer?.type === 'turtle') onFocus(computer)
           }}
           onKeyDown={(event) => {
+            if (rename && matchesKeybind('explorer.rename', event)) {
+              event.preventDefault()
+              event.stopPropagation()
+              rename()
+              return
+            }
             if (
               menuEnabled &&
               (event.key === 'ContextMenu' || matchesKeybind('explorer.context', event))
@@ -247,7 +270,7 @@ function DeviceRow({
           {children}
         </div>
       </ContextMenu.Trigger>
-      {deletable && computer && (
+      {(deletable || rename) && computer && (
         <ContextMenu.Portal>
           <ContextMenu.Content
             className="explorer-view-menu"
@@ -259,26 +282,34 @@ function DeviceRow({
               }
             }}
           >
-            <ContextMenu.Item
-              className="explorer-view-option delete-turtle-action"
-              onSelect={() => {
-                editingFromMenu.current = true
-                onDeleteComputer?.(computer)
-              }}
-            >
-              <IconTrash size={18} aria-hidden="true" />
-              <span>{computer.type === 'gps' ? 'Delete GPS host' : 'Delete turtle'}</span>
-            </ContextMenu.Item>
+            {rename && <ExplorerRenameItem onSelect={beginRename} />}
+            {deletable && (
+              <ContextMenu.Item
+                className="explorer-view-option delete-turtle-action"
+                onSelect={() => {
+                  editingFromMenu.current = true
+                  onDeleteComputer?.(computer)
+                }}
+              >
+                <IconTrash size={18} aria-hidden="true" />
+                <span>{computer.type === 'gps' ? 'Delete GPS host' : 'Delete turtle'}</span>
+              </ContextMenu.Item>
+            )}
           </ContextMenu.Content>
         </ContextMenu.Portal>
       )}
-      {row?.removable && mining && (
+      {(row?.removable || rename) && (row || pathfinding) && (
         <ContextMenu.Portal>
           <ContextMenu.Content
             className="explorer-view-menu"
             aria-label={draft ? `Draft ${node.data.name}` : node.data.name}
             onKeyDown={(event) => event.stopPropagation()}
             onCloseAutoFocus={(event) => {
+              if (editingFromMenu.current) {
+                event.preventDefault()
+                editingFromMenu.current = false
+                return
+              }
               const tree = treeAfterMiningRemoval.current
               treeAfterMiningRemoval.current = null
               if (!tree?.isConnected) return
@@ -287,20 +318,23 @@ function DeviceRow({
               tree.focus({ preventScroll: true })
             }}
           >
-            <ContextMenu.Item
-              className="explorer-view-option"
-              onSelect={() => {
-                const element = document.getElementById(node.id)
-                treeAfterMiningRemoval.current =
-                  element?.closest<HTMLElement>('[role="tree"]') ?? null
-                mining.onRemove(
-                  miningRemoval.length ? miningRemoval.map(({ key }) => key) : [row.key]
-                )
-              }}
-            >
-              <IconTrash size={18} aria-hidden="true" />
-              <span>{removalLabel}</span>
-            </ContextMenu.Item>
+            {rename && <ExplorerRenameItem onSelect={beginRename} />}
+            {row?.removable && mining && (
+              <ContextMenu.Item
+                className="explorer-view-option"
+                onSelect={() => {
+                  const element = document.getElementById(node.id)
+                  treeAfterMiningRemoval.current =
+                    element?.closest<HTMLElement>('[role="tree"]') ?? null
+                  mining.onRemove(
+                    miningRemoval.length ? miningRemoval.map(({ key }) => key) : [row.key]
+                  )
+                }}
+              >
+                <IconTrash size={18} aria-hidden="true" />
+                <span>{removalLabel}</span>
+              </ContextMenu.Item>
+            )}
           </ContextMenu.Content>
         </ContextMenu.Portal>
       )}
@@ -598,6 +632,7 @@ export function DeviceTree({
   view = 'tree',
   onDeleteComputer,
   canDeleteComputer,
+  renameTurtle,
   updateScope
 }: {
   computers: ComputerData[]
@@ -616,6 +651,7 @@ export function DeviceTree({
   view?: 'tree' | 'type'
   onDeleteComputer?: (computer: ComputerData) => void
   canDeleteComputer?: (computer: ComputerData) => boolean
+  renameTurtle?: DeviceTreeContextValue['renameTurtle']
   updateScope?: { worldId: number; dimension: string; ownerId?: number }
 }): React.JSX.Element {
   const container = useRef<HTMLDivElement>(null)
@@ -672,6 +708,7 @@ export function DeviceTree({
   }, [])
   const miningRows = mining?.rows
   const pathfindingRows = pathfinding?.rows
+  const renamePathfinding = pathfinding?.onRename
   const data = useMemo<DeviceNode[]>(() => {
     const assigned = new Map<number, number>()
     for (const folder of folders)
@@ -741,6 +778,8 @@ export function DeviceTree({
       folderActions,
       onDeleteComputer,
       canDeleteComputer,
+      renameTurtle,
+      renamePathfinding,
       updateScope,
       mining,
       activePathfindingKey,
@@ -752,6 +791,8 @@ export function DeviceTree({
       folderActions,
       onDeleteComputer,
       canDeleteComputer,
+      renameTurtle,
+      renamePathfinding,
       computers,
       updateScope,
       mining,

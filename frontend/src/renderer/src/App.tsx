@@ -273,6 +273,7 @@ function App(): React.JSX.Element {
           onAccount={() => setSettings((open) => !open)}
           accountOpen={settings}
           controlUserId={user.id}
+          canManageAllDevices={user.role === 'owner' || user.role === 'admin'}
           organisationId={user.organisation.id}
           accountUsername={user.username}
           onLogout={logout}
