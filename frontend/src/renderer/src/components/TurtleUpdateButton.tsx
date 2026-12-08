@@ -19,26 +19,24 @@ export function TurtleUpdateButton({
 }): React.JSX.Element | null {
   const scope = { ownerId, live, worldId, dimension }
   const { result, update } = useControllerUpdates(scope)
-  const { busy = false, message = '', ids = [], accepted = false } = result ?? {}
+  const { busy = false, error = '', ids = [], accepted = false } = result ?? {}
   const targets = computers.filter(hasControllerUpdate)
-  if (!targets.length && !busy && !message) return null
-  if (
+  const waitingForReconnect =
     accepted &&
-    !busy &&
-    !targets.length &&
-    live &&
-    ids.length &&
-    ids.every((id) =>
-      computers.some((row) => row.id === id && row.online && row.update_control)
-    )
-  )
-    return null
+    (!live ||
+      ids.some((id) => !computers.some((row) => row.id === id && row.online && row.update_control)))
+  if (!targets.length && !busy && !error && !waitingForReconnect) return null
+
   const blockers = targets.map((row) => controllerUpdateBlocker(row, scope))
   const ready = blockers.some((reason) => !reason)
-  const reason = !ready ? blockers[0]
-    : targets.some((row) => row.type === 'gps')
+  const reason = ready
+    ? targets.some((row) => row.type === 'gps')
       ? 'Update and reboot; GPS broadcasting briefly stops during reboot. Coordinates and credentials are preserved.'
       : 'Install controller update and reboot; maps and configuration are preserved'
+    : blockers[0] ||
+      (waitingForReconnect
+        ? 'Waiting for the controller to reconnect'
+        : 'No updates currently reported; see the update error below')
   return (
     <div
       className={compact ? 'explorer-update-control' : 'turtle-update-control'}
@@ -66,22 +64,16 @@ export function TurtleUpdateButton({
         disabled={busy || !ready}
         aria-busy={busy}
         title={
-          busy
-            ? 'Requesting update; waiting for acknowledgement'
-            : compact && message
-              ? message
-              : !targets.length
-                ? 'No updates currently reported; see the update result below'
-                : reason
+          busy ? 'Requesting update; waiting for acknowledgement' : (compact && error) || reason
         }
         onClick={() => void update(targets)}
       >
         <IconDownload size={compact ? 18 : 16} aria-hidden="true" />
         {!compact && `Update${targets.length > 1 ? ` (${targets.length})` : ''}`}
       </button>
-      {message && (
+      {error && (
         <p className={compact ? 'explorer-update-result' : undefined} role="status">
-          {message}
+          {error}
         </p>
       )}
     </div>

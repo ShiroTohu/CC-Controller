@@ -839,11 +839,13 @@ export function DeviceTree({
   return (
     <DeviceTreeContext.Provider value={context}>
       {controllerUpdates.result?.busy && (
-        <p className="device-tree-empty" role="status">Requesting controller updates…</p>
+        <p className="explorer-update-result" role="status">
+          Requesting controller updates…
+        </p>
       )}
-      {updateSelection === selectionKey && controllerUpdates.result?.message && (
+      {updateSelection === selectionKey && controllerUpdates.result?.error && (
         <p className="device-tree-empty explorer-controller-update-status" role="status">
-          {controllerUpdates.result.message}
+          {controllerUpdates.result.error}
         </p>
       )}
       {(computers.length > 0 || folders.length > 0 || hasJobs) && !hasMatches && (

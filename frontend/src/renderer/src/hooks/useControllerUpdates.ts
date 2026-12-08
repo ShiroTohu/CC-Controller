@@ -19,7 +19,7 @@ type UpdateResult = {
 
 type UpdateStatus = {
   busy: boolean
-  message: string
+  error: string
   accepted: boolean
   ids: number[]
 }
@@ -61,7 +61,8 @@ export function useControllerUpdates(scope: UpdateScope): {
   const update = async (computers: readonly ComputerData[]): Promise<void> => {
     if (current.current !== context || sending.current === context) return
     const targets = computers.filter(hasControllerUpdate)
-    const results = new Map<number, string>()
+    // An acknowledgement is tracked for reconnect handling, but has no message.
+    const results = new Map<number, string | null>()
     const ids = targets.flatMap((device) => {
       const blocked = controllerUpdateBlocker(device, scope)
       if (!blocked) return [device.id]
@@ -73,10 +74,9 @@ export function useControllerUpdates(scope: UpdateScope): {
     const isCurrent = (): boolean =>
       current.current === context && getCsrfToken() === csrfToken && controllerOrigin() === controller
     const query = new URLSearchParams({ world_id: String(worldId), dimension })
-    let successes = 0
     for (const id of ids) updating.add(`${controller}:${id}`)
     sending.current = context
-    setState({ context, busy: true, message: '', accepted: false, ids })
+    setState({ context, busy: true, error: '', accepted: false, ids })
     try {
       for (let start = 0; start < ids.length; start += batchSize) {
         if (!isCurrent()) return
@@ -90,8 +90,7 @@ export function useControllerUpdates(scope: UpdateScope): {
           for (const id of batch) {
             const outcome = outcomes.find(({ computer_id }) => computer_id === id)
             if (outcome?.status === 'accepted' || outcome?.status === 'already_running') {
-              successes++
-              results.set(id, 'update accepted; reconnects after installation')
+              results.set(id, null)
             } else {
               const detail = outcome?.detail ?? 'Update unconfirmed; check the device before retrying'
               results.set(id, outcome?.retry_after ? `${detail}; retry in ${outcome.retry_after}s` : detail)
@@ -107,10 +106,15 @@ export function useControllerUpdates(scope: UpdateScope): {
     } finally {
       for (const id of ids) updating.delete(`${controller}:${id}`)
       if (sending.current === context) sending.current = null
-      if (current.current === context) setState({
-        context, busy: false, ids, accepted: successes === targets.length,
-        message: targets.map(({ id }) => `#${id}: ${results.get(id) ?? 'Update not requested'}`).join(' · ')
-      })
+      if (current.current === context) {
+        const error = targets
+          .flatMap(({ id }) => {
+            const detail = results.get(id)
+            return detail === null ? [] : [`#${id}: ${detail ?? 'Update not requested'}`]
+          })
+          .join(' · ')
+        setState({ context, busy: false, ids, accepted: !error, error })
+      }
     }
   }
 

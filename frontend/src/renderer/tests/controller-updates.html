@@ -6,7 +6,7 @@ import {TurtleUpdateButton} from '../src/components/TurtleUpdateButton'
 import '../src/assets/app.css'
 const fixture=window.updateFixture={requests:[]}
 const initial={id:77,label:'Scout',type:'turtle',x:0,y:63,z:0,online:true,owner_id:1,program_status:'idle',update_available:true,update_control:true,last_online:new Date().toISOString()}
-window.fetch=async(url,options)=>new Promise(resolve=>{fixture.requests.push({url,reply:()=>resolve(new Response(JSON.stringify({status:'accepted'}),{status:200,headers:{'Content-Type':'application/json'}}))})})
+window.fetch=async(url)=>new Promise(resolve=>{fixture.requests.push({url,reply:()=>resolve(Response.json({computer_id:initial.id,status:'accepted'}))})})
 function App(){const[row,setRow]=React.useState(initial),[selected,setSelected]=React.useState(null);fixture.setRow=patch=>setRow(r=>({...r,...patch}));return React.createElement('div',{style:{height:500,width:400}},
 React.createElement('div',{className:'turtle-diagnostics'},React.createElement('div',{className:'device-selection-actions'},React.createElement('button',null,'Move to folder'),React.createElement(TurtleUpdateButton,{computers:selected?[row]:[],ownerId:1,live:true,worldId:1,dimension:'minecraft:overworld'}))),
 React.createElement(DeviceTree,{computers:[row],status:'live',selectedId:selected,onSelect:setSelected,onFocus:()=>{},updateScope:{ownerId:1,worldId:1,dimension:'minecraft:overworld'}}))}

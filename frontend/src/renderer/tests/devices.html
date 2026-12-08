@@ -35,6 +35,7 @@
       window.programBatchRequests = []
       window.programBatchReplies = []
       window.updateRequests = []
+      window.failedUpdateId = 24
       let folderStore = JSON.parse(sessionStorage.getItem('cc-folder-test-store') || '{}')
       const originalFetch = window.fetch
       window.fetch = (url, options) => {
@@ -43,9 +44,9 @@
         if (path.endsWith('/computers/update-batch') || singleUpdate) {
           const ids = singleUpdate ? [Number(singleUpdate[1])] : JSON.parse(options.body).computer_ids
           window.updateRequests.push(ids)
-          const results = ids.map(computer_id => computer_id === 24
+          const results = ids.map(computer_id => computer_id === window.failedUpdateId
             ? { computer_id, status: 'error', detail: 'Turtle disconnected before acknowledgement' }
-            : { computer_id, status: 'accepted' })
+            : { computer_id, status: computer_id === 25 ? 'already_running' : 'accepted' })
           return Promise.resolve(Response.json(singleUpdate ? results[0] : { results }))
         }
         if (String(url).includes('/manual?')) {

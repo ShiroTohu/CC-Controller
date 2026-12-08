@@ -635,9 +635,10 @@ try {
     .find(item => item.textContent.trim() === 'Update all (6)')`
   await waitFor(updateAll)
   await act(`${updateAll}.click()`)
-  await waitFor(`document.querySelector('.explorer-controller-update-status')?.textContent.includes('#25: update accepted')`)
+  await waitFor(`document.querySelector('.explorer-controller-update-status')`)
   const updateStatus = await evaluate(`document.querySelector('.explorer-controller-update-status').textContent`)
-  assert.match(updateStatus, /#24: Turtle disconnected/)
+  assert.equal(updateStatus, '#24: Turtle disconnected before acknowledgement',
+    'The Explorer reports only the turtle that needs attention')
   assert.deepEqual(await evaluate(`window.updateRequests`), [updateTargets])
   assert.deepEqual(await selectionIds(), [...updateTargets, 26])
   await act(`window.deviceFixture.setComputers(rows => rows.map(row =>
@@ -646,13 +647,17 @@ try {
   const updateOne = `[...document.querySelectorAll('[role="menuitem"]')]
     .find(item => item.textContent.trim() === 'Update')`
   await waitFor(updateOne)
-  await act(`${updateOne}.click()`)
+  await act(`window.failedUpdateId = null; ${updateOne}.click()`)
   assert.deepEqual(await evaluate(`window.updateRequests`), [updateTargets, [24]])
+  assert.equal(await evaluate(`!!document.querySelector('.explorer-controller-update-status')`), false,
+    'A successful retry does not leave a status row in the Explorer')
   await act(`window.deviceFixture.setComputers(rows => rows.map(row =>
     row.id >= 20 && row.id < 26 ? {...row, update_available: true} : row))`)
   await act(`document.querySelector('.turtle-update-button').click()`)
   assert.deepEqual(await evaluate(`window.updateRequests`), [updateTargets, [24], updateTargets],
     'The selection panel uses the same batch update')
+  assert.equal(await evaluate(`!!document.querySelector('.turtle-update-control [role="status"]')`), false,
+    'Successful batch updates do not add a message in Turtle details')
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial);window.deviceFixture.onSelect(2)`)
   await waitFor(`!document.querySelector('[data-explorer-add-trigger]').disabled`)
   const openAddMenu = async () => {
