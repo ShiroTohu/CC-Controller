@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAuthRequest } from '../hooks/useAuthRequest'
-import { api } from '../lib/api'
+import { api, APIError } from '../lib/api'
 
 type Limits = {
   exploration_run_minutes: number
@@ -9,10 +9,13 @@ type Limits = {
 
 const limitsPath = '/exploration/settings'
 const maxSettingValue = 2_147_483_647
+const backendUpdateMessage =
+  'The controller backend doesn’t support exploration limits yet. Update or restart it, then retry.'
 
 export function ExplorationAdminSettings(): React.JSX.Element {
   const [limits, setLimits] = useState<Limits>()
   const [loadError, setLoadError] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const request = useAuthRequest()
   useEffect(() => {
     const controller = new AbortController()
@@ -21,17 +24,31 @@ export function ExplorationAdminSettings(): React.JSX.Element {
         if (!controller.signal.aborted) setLimits(settings)
       },
       (error: unknown) => {
-        if (!controller.signal.aborted)
+        if (controller.signal.aborted) return
+        // Older backends route this GET to the turtle status endpoint and reject "settings" as an ID.
+        if (error instanceof APIError && [404, 405, 422].includes(error.status))
+          setLoadError(backendUpdateMessage)
+        else
           setLoadError(error instanceof Error ? error.message : 'Could not load exploration limits.')
       }
     )
     return () => controller.abort()
-  }, [])
+  }, [loadAttempt])
   return (
     <section className="settings-content radix-settings" aria-labelledby="exploration-limits-title">
       <h3 id="exploration-limits-title">Exploration limits</h3>
       <p>Use 0 for unlimited. These settings apply controller-wide.</p>
-      {loadError && <p className="settings-feedback" role="alert">{loadError}</p>}
+      {loadError && (
+        <p className="settings-feedback" role="alert">
+          {loadError}{' '}
+          <button type="button" onClick={() => {
+            setLoadError('')
+            setLoadAttempt((attempt) => attempt + 1)
+          }}>
+            Retry
+          </button>
+        </p>
+      )}
       {!limits && !loadError && <p role="status">Loading exploration limits…</p>}
       {limits && (
         <form
@@ -44,7 +61,13 @@ export function ExplorationAdminSettings(): React.JSX.Element {
               exploration_cube_cells: Number(fields.get('exploration_cube_cells'))
             }
             void request.run(async () => {
-              await api(limitsPath, 'PUT', values)
+              try {
+                await api(limitsPath, 'PUT', values)
+              } catch (error) {
+                if (error instanceof APIError && [404, 405].includes(error.status))
+                  throw new Error(backendUpdateMessage)
+                throw error
+              }
             }, 'Exploration limits saved.')
           }}
         >

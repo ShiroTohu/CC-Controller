@@ -136,9 +136,17 @@
             blocks_per_org: 1000000
           }
         else if (url === '/api/v1/exploration/settings') {
-          if (init.method === 'PUT') window.accountFixture.explorationLimits = JSON.parse(init.body)
-          body = window.accountFixture.explorationLimits ||
-            { exploration_run_minutes: 0, exploration_cube_cells: 0 }
+          if (window.accountFixture.legacyExplorationSettings) {
+            status = 422
+            body = { error: {
+              type: 'validation_error', message: 'Validation failed',
+              details: [{ loc: ['path', 'computer_id'], msg: 'Input should be a valid integer' }]
+            } }
+          } else {
+            if (init.method === 'PUT') window.accountFixture.explorationLimits = JSON.parse(init.body)
+            body = window.accountFixture.explorationLimits ||
+              { exploration_run_minutes: 0, exploration_cube_cells: 0 }
+          }
         } else if (url === '/api/v1/auth/organisation') {
           Object.assign(account.organisation, JSON.parse(init.body))
           body = account.organisation

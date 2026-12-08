@@ -70,7 +70,10 @@ try{
  assert.equal(JSON.parse((await requests()).findLast(row=>row.url==='/api/v1/auth/oidc/users/2').body).subject,'synthetic-subject')
   await section('Server policy');await submit('Save server policy',{blocks_per_minute:'40000'})
   assert.equal(JSON.parse((await requests()).findLast(row=>row.url==='/api/v1/auth/server'&&row.method==='PUT').body).blocks_per_minute,40000)
-  await evaluate(`${adminTab}.click()`)
+  await evaluate(`accountFixture.legacyExplorationSettings=true;${adminTab}.click()`)
+  const limitsError = `document.querySelector('#admin-main-view [role="alert"]')`
+  await wait(`${limitsError}?.textContent.includes('backend doesn’t support exploration limits yet')`)
+  await evaluate(`accountFixture.legacyExplorationSettings=false;${limitsError}.querySelector('button').click()`)
   const limitsForm = `document.querySelector('#admin-main-view form')`
   await wait(limitsForm)
   assert.deepEqual(await evaluate(`[...${limitsForm}.querySelectorAll('input')].map(input=>input.valueAsNumber)`),[0,0])

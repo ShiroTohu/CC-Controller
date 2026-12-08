@@ -117,9 +117,11 @@ docker compose up --build -d
 - API documentation: http://localhost:8000/docs
 - Turtle installer (run in the turtle terminal): `wget run http://localhost:8000/install.lua`
 
-The frontend runs in a browser rather than launching Electron inside Docker. Frontend
-source and backend Python changes reload automatically; Lua files are served directly
-from `computers/`. Rebuild after changing dependencies or Dockerfiles.
+The frontend runs in a browser rather than launching Electron inside Docker.
+Frontend source reloads automatically, and Lua files are served directly from
+`computers/`. Run `docker compose restart backend` to load backend Python changes
+unless you enabled `BACKEND_RELOAD=true`. Rebuild after changing dependencies or
+Dockerfiles.
 
 The Compose stack uses PostgreSQL and stores its data in the `postgres-data`
 volume. A fresh install has no SQLite data to import.
