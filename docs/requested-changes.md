@@ -50,6 +50,9 @@ the left tool rail offers all four modes, including in browsers that reserve
 Keep the **Pathfinding** toolbar yellow and the **Mining** toolbar red. Use
 green for the **Build** toolbar.
 
+In **Object Mode**, **Shift+A** opens a dropdown to add a Mining, Pathfinding,
+or Build job.
+
 Add a **Show clouds** toggle in **World settings** for Minecraft-style
 Overworld clouds.
 

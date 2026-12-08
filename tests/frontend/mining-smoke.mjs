@@ -820,7 +820,7 @@ try {
   await wait(`document.querySelector('[role="menu"][aria-label="Viewport add menu"]')`);
   assert.deepEqual(
     await evaluate(`[...document.querySelectorAll('[aria-label="Viewport add menu"] [role="menuitem"]')].map(item => item.textContent.trim())`),
-    ["Add Mining Job"],
+    ["Add Mining Job", "Add Pathfinding Job", "Add Build Job"],
   );
   await mode("object");
   await menuItem("Add Mining Job");

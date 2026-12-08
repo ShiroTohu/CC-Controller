@@ -212,9 +212,9 @@ turtle code outside this iteration.
   undo an applied transform as one step.
   Draft geometry can extend to the world bounds. The limits for reviewing
   and submitting mining jobs still apply.
-- With the viewport focused, **Shift+A** offers **Add Mining Job** in Object
-  Mode or when no mining area is selected. When editing an area it offers
-  **Add Cube**, the same action as the toolbar's **Add cube** button.
+- With the viewport focused, **Shift+A** offers Mining, Pathfinding, and Build
+  jobs in Object Mode. In Mining Mode it offers **Add Mining Job** when no
+  mining area is selected, or **Add Cube** when editing an area.
 
 ## First release: Mine
 

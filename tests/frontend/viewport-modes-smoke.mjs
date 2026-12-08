@@ -47,6 +47,17 @@ async function reload() {
 const mode = () => evaluate(`document.querySelector('.viewport-scene').dataset.interactionMode`)
 const radialMenu = `document.querySelector('[data-viewport-mode-menu]')`
 const dropdown = `document.querySelector('[aria-label="Viewport mode choices"]')`
+const addJobs = `document.querySelector('[role="menu"][aria-label="Viewport add menu"]')`
+async function openAddJobs() {
+  await evaluate(`(() => {
+    const canvas = modeFixture.canvasState().gl.domElement;
+    canvas.focus();
+    canvas.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'A', code: 'KeyA', shiftKey: true, bubbles: true, cancelable: true
+    }));
+  })()`)
+  await wait(addJobs)
+}
 async function clickAt(point, button = 'left') {
   await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
   await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button, clickCount: 1 })
@@ -177,7 +188,12 @@ try {
   assert.equal(await mode(), 'build', 'Entering Mining requires selecting a turtle')
   await choose('object')
   assert.equal(await mode(), 'object')
-  await choose('pathfinding')
+  await openAddJobs()
+  assert.deepEqual(await evaluate(`[...${addJobs}.querySelectorAll('[role="menuitem"]')]
+    .map(item => item.textContent.trim())`), ['Add Mining Job', 'Add Pathfinding Job', 'Add Build Job'])
+  assert.equal(await evaluate(`${addJobs}.querySelector('[data-interaction-mode="mining"]').getAttribute('aria-disabled')`), 'true')
+  await clickAtCenter(`${addJobs}.querySelector('[data-interaction-mode="pathfinding"]')`)
+  await wait(`!${addJobs}`)
   assert.equal(await mode(), 'pathfinding')
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(242, 207, 84)')
   assert.match(await evaluate(`document.querySelector('.viewport-mode-toolbar').innerText`), /Select one turtle/)
@@ -323,7 +339,9 @@ try {
 
   // Place an actual hologram through the App canvas, then submit exactly once.
   await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
-  await choose('build')
+  await openAddJobs()
+  await clickAtCenter(`${addJobs}.querySelector('[data-interaction-mode="build"]')`)
+  await wait(`!${addJobs}`)
   const material = `document.querySelector('[aria-label="Build inventory material"]')`
   await wait(`${material}?.querySelector('option[value="minecraft:stone"]:not(:disabled)')`)
   await evaluate(`${material}.value='minecraft:stone'; ${material}.dispatchEvent(new Event('change',{bubbles:true}))`)

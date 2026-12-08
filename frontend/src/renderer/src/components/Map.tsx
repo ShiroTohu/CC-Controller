@@ -37,7 +37,7 @@ import { BlocksOverlay } from './MiningViewportOverlay'
 import { MiningChunkSelection } from './MiningChunkSelection'
 import type { MiningElementMode, MiningTool, MiningViewportDisplay } from './MiningViewportControls'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { IconCopy, IconCubePlus, IconPlus, IconTrash } from '@tabler/icons-react'
+import { IconCopy, IconCube, IconCubePlus, IconPick, IconRouteSquare2, IconTrash } from '@tabler/icons-react'
 import { MiningDraftPanel } from './MiningDraftPanel'
 import type { MiningBoxEditor } from './MiningDraftPanel'
 import { MiningBlockMenu, MiningBlockPicker, MiningDepositFields } from './TurtleMiningWorkflow'
@@ -1376,9 +1376,10 @@ function Map({
       }
     },
     onAddMenu: (point, canvas) => {
-      if (!manualTurtle || draft.previewOpen || previewOpening.current || gesturePreview.current)
+      if (accountOpen || flyCamera || draft.previewOpen || previewOpening.current || gesturePreview.current)
         return
-      if (!inMiningMode || !activeDraft) setViewportMenu({ ...point, kind: 'add-job', canvas })
+      if (!inMiningMode || (!activeDraft && canEnterMining))
+        setViewportMenu({ ...point, kind: 'add-job', canvas })
       else if (canEditGeometry && draft.selectedId)
         setViewportMenu({ ...point, kind: 'add-cube', draftId: draft.selectedId, canvas })
     },
@@ -1788,13 +1789,37 @@ function Map({
                     }}
                   >
                     {viewportMenu.kind === 'add-job' ? (
-                      <DropdownMenu.Item
-                        className="explorer-view-option"
-                        onSelect={startMiningDraft}
-                      >
-                        <IconPlus size={18} aria-hidden="true" />
-                        Add Mining Job
-                      </DropdownMenu.Item>
+                      <>
+                        <DropdownMenu.Item
+                          className="explorer-view-option"
+                          data-interaction-mode="mining"
+                          disabled={!canEnterMining}
+                          onSelect={startMiningDraft}
+                        >
+                          <IconPick className="viewport-mode-icon" size={18} aria-hidden="true" />
+                          Add Mining Job
+                        </DropdownMenu.Item>
+                        {interactionMode === 'object' && (
+                          <>
+                            <DropdownMenu.Item
+                              className="explorer-view-option"
+                              data-interaction-mode="pathfinding"
+                              onSelect={() => changeInteractionMode('pathfinding')}
+                            >
+                              <IconRouteSquare2 className="viewport-mode-icon" size={18} aria-hidden="true" />
+                              Add Pathfinding Job
+                            </DropdownMenu.Item>
+                            <DropdownMenu.Item
+                              className="explorer-view-option"
+                              data-interaction-mode="build"
+                              onSelect={() => changeInteractionMode('build')}
+                            >
+                              <IconCube className="viewport-mode-icon" size={18} aria-hidden="true" />
+                              Add Build Job
+                            </DropdownMenu.Item>
+                          </>
+                        )}
+                      </>
                     ) : viewportMenu.kind === 'add-cube' ? (
                       <DropdownMenu.Item
                         className="explorer-view-option"
