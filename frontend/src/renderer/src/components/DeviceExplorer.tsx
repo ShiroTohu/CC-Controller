@@ -152,13 +152,9 @@ function SelectedDeviceDiagnostics({
             />
             Auto refuel
           </label>
-          <small>
-            {computer.fuel === 'unlimited'
-              ? 'This turtle has unlimited fuel.'
-              : online && computer.auto_refuel === undefined
-                ? 'Update this turtle’s controller to enable auto refuel.'
-                : 'Uses coal, charcoal, or coal blocks from this turtle’s inventory.'}
-          </small>
+          {computer.fuel !== 'unlimited' && online && computer.auto_refuel === undefined && (
+            <small>Update this turtle’s controller to enable auto refuel.</small>
+          )}
           {refuelRequest.error && <p role="alert">{refuelRequest.error}</p>}
         </div>
       )}
@@ -167,9 +163,8 @@ function SelectedDeviceDiagnostics({
           <CopyInput
             label="Teleport to turtle"
             value={`/tp @s ${computer.x} ${computer.y} ${computer.z}`}
-            title="Copy and run in Minecraft in the turtle's dimension. Uses its last reported position."
+            title="Run in Minecraft in the turtle's dimension."
           />
-          <small>Last reported position. Run in the turtle&apos;s dimension.</small>
         </div>
       )}
       {computer.type === 'turtle' && computer.exploration_status && (
