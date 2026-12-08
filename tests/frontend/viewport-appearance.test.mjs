@@ -23,7 +23,7 @@ test('atmospheric haze eases across the local zoom limit and stays visible in ov
 })
 
 test('viewport appearance restores valid personal preferences and defaults malformed values', () => {
-  const stored = { mode: 'skybox', timeSource: 'fixed', fixedTime: '23:59', showFps: true, useWebGPU: true, animateLeaves: true }
+  const stored = { mode: 'skybox', timeSource: 'fixed', fixedTime: '23:59', showFps: true, showClouds: true, useWebGPU: true, animateLeaves: true }
   const defaults = {
     mode: 'textures',
     timeSource: 'live',
@@ -34,6 +34,7 @@ test('viewport appearance restores valid personal preferences and defaults malfo
     animateLeaves: false,
     underwaterTint: true,
     showFps: false,
+    showClouds: false,
     animateMiningHatches: true,
     useWebGPU: false
   }
@@ -53,6 +54,7 @@ test('viewport appearance restores valid personal preferences and defaults malfo
   assert.equal(parseViewportAppearance('{"animateFluids":false}').animateFluids, false)
   assert.equal(parseViewportAppearance('{"underwaterTint":false}').underwaterTint, false)
   assert.equal(parseViewportAppearance('{"showFps":"true"}').showFps, false)
+  assert.equal(parseViewportAppearance('{"showClouds":"true"}').showClouds, false)
   assert.equal(parseViewportAppearance('{"animateMiningHatches":false}').animateMiningHatches, false)
   assert.equal(parseViewportAppearance('{"useWebGPU":"true"}').useWebGPU, false)
 })

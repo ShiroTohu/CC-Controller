@@ -16,6 +16,7 @@ import {
   normalLocal,
   PI,
   positionGeometry,
+  positionWorld,
   screenCoordinate,
   screenDPR,
   screenSize,
@@ -192,6 +193,24 @@ export function gridMaterial(
     return vec4(color, opacity)
   })()
   return material
+}
+
+export function cloudMaterial(color: Color, distanceLimit: number): {
+  material: NodeMaterial
+  color: Color
+  opacity: UniformNode<number>
+} {
+  const opacity = uniform(0)
+  const material = new NodeMaterial()
+  material.setValues({ transparent: true, depthWrite: false, toneMapped: false, fog: false })
+  const distance = positionWorld.sub(cameraPosition).length()
+  const fade = smoothstep(distanceLimit * 0.5, distanceLimit, distance).oneMinus()
+  const shade = varying(attribute('cloudShade', 'float'))
+  material.fragmentNode = Fn(() => {
+    fade.lessThanEqual(0).discard()
+    return vec4(uniform(color).mul(shade), opacity.mul(fade))
+  })()
+  return { material, color, opacity }
 }
 
 export function hatchMaterial(

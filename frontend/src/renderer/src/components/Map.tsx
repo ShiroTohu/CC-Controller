@@ -1745,6 +1745,7 @@ function Map({
                 skyColors={appearance.settings.skyColors}
                 effects={lightingEffects}
                 backgroundColor={backgroundColor}
+                showClouds={appearance.settings.showClouds && dimension === 'minecraft:overworld'}
                 light={shadowLight}
               />
               {appearance.settings.underwaterTint && (

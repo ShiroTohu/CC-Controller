@@ -99,6 +99,14 @@ export function WorldSettings({
           <label className="world-fps-setting">
             <input
               type="checkbox"
+              checked={viewport.settings.showClouds}
+              onChange={(event) => viewport.update({ showClouds: event.currentTarget.checked })}
+            />
+            Show clouds
+          </label>
+          <label className="world-fps-setting">
+            <input
+              type="checkbox"
               checked={viewport.settings.animateLeaves}
               onChange={(event) => viewport.update({ animateLeaves: event.currentTarget.checked })}
             />

@@ -36,6 +36,7 @@ export interface ViewportAppearanceSettings {
   animateLeaves: boolean
   underwaterTint: boolean
   showFps: boolean
+  showClouds: boolean
   animateMiningHatches: boolean
   useWebGPU: boolean
 }
@@ -51,6 +52,7 @@ const defaults: ViewportAppearanceSettings = {
   animateLeaves: false,
   underwaterTint: true,
   showFps: false,
+  showClouds: false,
   animateMiningHatches: true,
   useWebGPU: false
 }
@@ -109,6 +111,7 @@ export function parseViewportAppearance(raw: string | null): ViewportAppearanceS
       animateLeaves: value?.animateLeaves === true,
       underwaterTint: value?.underwaterTint !== false,
       showFps: value?.showFps === true,
+      showClouds: value?.showClouds === true,
       animateMiningHatches: value?.animateMiningHatches !== false,
       useWebGPU: value?.useWebGPU === true
     }

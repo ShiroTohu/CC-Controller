@@ -353,8 +353,54 @@ try {
     '/api/v1/building/jobs', '/api/v1/mining/jobs', '/api/v1/mining/jobs/43/control'
   ])
   assert.equal(await evaluate(`modeFixture.mine.computer_id`), 8)
+
+  const clouds = `modeFixture.canvasState()?.scene.getObjectByName('Viewport clouds')`
+  const cloudToggle = `[...document.querySelectorAll('.world-settings label')]
+    .find(label => label.textContent.trim() === 'Show clouds')?.querySelector('input')`
+  await evaluate(`document.querySelector('.device-selector-rail [aria-label="World settings"]').click()`)
+  await wait(`${cloudToggle}?.checked === false && !${clouds}`)
+  await evaluate(`${cloudToggle}.click()`)
+  await wait(clouds)
+  assert.ok(await evaluate(`(() => {
+    const group = ${clouds}, mesh = group.children[0], geometry = mesh.geometry;
+    geometry.computeBoundingBox();
+    return group.children.length === 9 && group.children.every(tile => tile.geometry === geometry) &&
+      Math.abs(group.position.y - 192.33) < 0.001 && geometry.boundingBox.max.y === 4 &&
+      geometry.boundingBox.min.y === 0 && !mesh.material.depthWrite;
+  })()`), 'Clouds use a shared four-block-thick tile at the Overworld cloud height')
+  const firstCloudX = await evaluate(`${clouds}.position.x`)
+  await wait(`${clouds}.position.x < ${firstCloudX}`)
+  assert.ok(await evaluate(`(() => {
+    const { gl, scene, camera } = modeFixture.canvasState(), context = gl.getContext();
+    const group = ${clouds}, position = camera.position.clone(), rotation = camera.quaternion.clone();
+    camera.position.y = 115;
+    camera.lookAt(camera.position.x, 230, camera.position.z - 7);
+    const pixels = new Uint8Array(context.drawingBufferWidth * context.drawingBufferHeight * 4);
+    gl.render(scene, camera);
+    context.readPixels(0, 0, context.drawingBufferWidth, context.drawingBufferHeight,
+      context.RGBA, context.UNSIGNED_BYTE, pixels);
+    group.visible = false;
+    gl.render(scene, camera);
+    const clear = new Uint8Array(pixels.length);
+    context.readPixels(0, 0, context.drawingBufferWidth, context.drawingBufferHeight,
+      context.RGBA, context.UNSIGNED_BYTE, clear);
+    group.visible = true;
+    camera.position.copy(position);
+    camera.quaternion.copy(rotation);
+    return pixels.some((channel, index) => index % 4 !== 3 && Math.abs(channel - clear[index]) > 20);
+  })()`), 'Looking up draws visible clouds in WebGL')
+  await reload()
+  await wait(clouds)
+  await evaluate(`modeFixture.setScope({account:1,world:1,dimension:'minecraft:the_nether'})`)
+  await wait(`modeFixture.canvasState()?.scene && !${clouds}`)
+  await evaluate(`modeFixture.setScope({account:1,world:1,dimension:'minecraft:overworld'})`)
+  await wait(clouds)
+  await evaluate(`document.querySelector('.device-selector-rail [aria-label="World settings"]').click()`)
+  await wait(`${cloudToggle}?.checked === true`)
+  await evaluate(`${cloudToggle}.click()`)
+  await wait(`!${clouds}`)
   assert.deepEqual(errors, [])
-  console.log('PASS: pointer-positioned Ctrl+Tab donut and click selection, mode dropdown, bounded exploration, Build, immediate Mine, and visibility persistence')
+  console.log('PASS: viewport modes, bounded exploration, Build, immediate Mine, visibility persistence, and Overworld clouds')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

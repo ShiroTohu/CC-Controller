@@ -1,3 +1,4 @@
+/* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
 import { useEffect, useMemo, useRef } from 'react'
 import type { RefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
@@ -12,6 +13,7 @@ import {
 } from '../lib/viewportAppearance'
 import type { LightingEffects, SkyColors, ViewportMode } from '../lib/viewportAppearance'
 import { ViewportSkybox } from './ViewportSkybox'
+import { ViewportClouds } from './ViewportClouds'
 import { WorldEnvironment } from './WorldGrid'
 
 const shadowRadius = 56
@@ -23,6 +25,7 @@ export function ViewportLighting({
   skyColors,
   effects,
   backgroundColor,
+  showClouds,
   light
 }: {
   mode: ViewportMode
@@ -30,6 +33,7 @@ export function ViewportLighting({
   skyColors: SkyColors
   effects: LightingEffects
   backgroundColor?: string | null
+  showClouds?: boolean
   light: RefObject<DirectionalLight | null>
 }): React.JSX.Element {
   const dynamic = hasTimeOfDayLighting(mode)
@@ -62,7 +66,8 @@ export function ViewportLighting({
       zenith,
       sunDirection,
       twilight,
-      starlight
+      starlight,
+      daylight
     }
   }, [hours, skyColors])
 
@@ -143,6 +148,7 @@ export function ViewportLighting({
           celestialSprites={effects.celestialSprites}
         />
       )}
+      {showClouds && <ViewportClouds daylight={dynamic ? preset.daylight : 1} />}
     </>
   )
 }
