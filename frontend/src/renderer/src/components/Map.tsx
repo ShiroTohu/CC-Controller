@@ -2372,6 +2372,13 @@ function Map({
           selectedId={selectedId}
           selectedIds={selection.ids}
           onSelect={setSelectedId}
+          terminal={{
+            key: viewportScope,
+            ownerId: controlUserId,
+            worldId,
+            dimension,
+            live: world.status === 'live'
+          }}
         />
         <ViewportStatisticsFooter
           statistics={

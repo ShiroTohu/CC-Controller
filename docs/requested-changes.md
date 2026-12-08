@@ -58,6 +58,12 @@ for the selected turtle and lists the new drafts immediately.
 Add a **Show clouds** toggle in **World settings** for Minecraft-style
 Overworld clouds in Time-of-day lighting and Skybox.
 
+## Use the selected turtle’s terminal
+
+Add **Logs** and **Terminal** tabs to the bottom panel. Terminal runs one
+ComputerCraft shell command at a time on the selected idle turtle and shows
+its output separately from device logs.
+
 ## Define an area for autonomous exploration
 
 When **Pathfinding Mode** is active with a turtle selected, show the cube,

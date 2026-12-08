@@ -31,6 +31,7 @@ from app.websockets.manager import computer_manager
 from app.schemas.manual_control import ManualResult
 from app.schemas.mining import MineTick
 from app.schemas.mining_scan import StationaryScanResult
+from app.schemas.terminal import TerminalResult
 from app.core.rate_limits import MANUAL_FRAME_LIMIT, rate_limits
 from app.core.security import audit, policy
 from app.services.device_service import (
@@ -80,6 +81,8 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 "update_control",
                 "update_available",
                 "gps_config_control",
+                "terminal_control",
+                "terminal_ready",
             }
         }
         if data
@@ -269,6 +272,8 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         update_supported=registration.update_control == 1,
                         update_available=registration.update_available,
                         gps_config_control=registration.gps_config_control == 1,
+                        terminal_control=registration.type == "turtle" and registration.terminal_control == 1,
+                        terminal_ready=registration.terminal_ready,
                     )
                     data = registration.model_dump()
                     items = take_turtle_items(data)
@@ -315,6 +320,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         websocket,
                         status=position.get("program_status"),
                         update_available=position.get("update_available"),
+                        terminal_ready=position.get("terminal_ready"),
                     )
                     with Session(get_engine()) as session:
                         if session.get(Computer, id) is None:
@@ -410,6 +416,10 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                 elif kind == "stationary_scan_result":
                     computer_manager.stationary_scan.acknowledge(
                         id, websocket, StationaryScanResult.model_validate(data)
+                    )
+                elif kind == "terminal_result":
+                    computer_manager.terminal.acknowledge(
+                        id, websocket, TerminalResult.model_validate(data)
                     )
                 elif kind == "mine_tick":
                     if not computer_manager.supports_mining(id):

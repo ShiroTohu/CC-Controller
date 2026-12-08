@@ -14,7 +14,8 @@
       const turtle = {
         id: 7, type: 'turtle', label: 'Fixture turtle', x: 0, y: 63, z: 0,
         online: true, owner_id: 1, fuel: 100, inventory: { 1: { name: 'minecraft:stone', count: 3 } },
-        manual_control: true, program_control: true, build_control: true, direction: 'north'
+        manual_control: true, program_control: true, build_control: true, direction: 'north',
+        terminal_control: true, terminal_ready: true, program_status: 'idle'
       }
       const clustered = new URLSearchParams(location.search).has('clusters')
       const computers = clustered ? [
@@ -82,12 +83,21 @@
           } else body = modeFixture.builds
         }
         if (url.pathname.endsWith('/exploration/region')) body = { region: null }
+        if (url.pathname.endsWith('/terminal')) {
+          if (modeFixture.holdTerminal)
+            await new Promise(resolve => { modeFixture.finishTerminal = resolve })
+          body = { request_id: 'fixture-terminal', status: 'ok', output: 'startup.lua\ncontroller', truncated: false }
+        }
         return Response.json(body)
       }
       window.WebSocket = class {
         static OPEN = 1
         readyState = 1
         constructor() {
+          modeFixture.updateComputer = (id, patch) => {
+            this.onmessage?.({ data: JSON.stringify({ message: 'computer',
+              data: { ...computers.find(row => row.id === id), ...patch } }) })
+          }
           setTimeout(() => {
             if (this.closed) return
             this.onopen?.()

@@ -36,6 +36,7 @@ from app.websockets.manager import computer_manager
 from app.schemas.manual_control import ManualRequest
 from app.schemas.route import RouteRequest
 from app.schemas.gps import GPSLayout, GPSRotationRequest
+from app.schemas.terminal import TerminalRequest, TerminalResult
 
 router = APIRouter(prefix="/computers", tags=["computers"])
 
@@ -264,6 +265,8 @@ async def manual_control(
     if data.action == "calibrate":
         audit(session, "position_correction_requested", scope.user, row.id)
     if data.action == "begin":
+        if computer_manager.terminal.active(row.id):
+            raise HTTPException(409, "Wait for the terminal command to finish")
         pause_for_manual(row.id, row.org_id)
         pause_build_for_manual(row.id, row.org_id)
     return await computer_manager.manual.request(row.id, scope.user.id, data)
@@ -384,6 +387,31 @@ async def list_directory(
     rate_limits.consume(("directory-user", scope.user.id), 120, burst=20)
     rate_limits.consume(("directory-device", row.id), 120, burst=20)
     return await computer_manager.request_directory(row.id, data)
+
+
+@router.post("/{computer_id}/terminal", response_model=TerminalResult)
+async def run_terminal_command(
+    computer_id: int,
+    data: TerminalRequest,
+    session: SessionDep,
+    scope: RequestScope,
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    turtle = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if turtle is None or turtle.type != "turtle":
+        raise HTTPException(404, "Turtle not found")
+    if turtle.owner_id != scope.user.id:
+        raise HTTPException(403, "Only the turtle owner can use Terminal")
+    rate_limits.consume(("terminal-user", scope.user.id), 30, burst=5)
+    rate_limits.consume(("terminal-device", turtle.id), 30, burst=5)
+    audit(session, "terminal_command_requested", scope.user, turtle.id)
+    result = await computer_manager.terminal.request(turtle.id, data.command)
+    session.expire_all()
+    turtle = ComputerService(session, scope).get_computer_by_id(computer_id)
+    if turtle is None or turtle.owner_id != scope.user.id:
+        raise HTTPException(403, "Turtle access changed before the command returned")
+    return result
 
 
 @router.post("/{computer_id}/program", response_model=ProgramResponse)

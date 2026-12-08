@@ -59,6 +59,7 @@ class AutoRefuelRequest(BaseModel):
 
 
 class TurtleTelemetry(PositionMessage):
+    terminal_ready: bool | None = Field(default=None, strict=True)
     auto_refuel: bool | None = Field(default=None, strict=True)
     inventory: dict[InventorySlot, InventoryItem] | None = None
     equipped: dict[EquipmentSide, ItemName] | None = None
@@ -68,6 +69,7 @@ class TurtleTelemetry(PositionMessage):
 
 
 class RegisterMessage(TurtleTelemetry):
+    terminal_control: int | None = Field(default=None, strict=True, ge=1, le=1)
     equipment_equip: bool | None = Field(default=None, strict=True)
     gps_config_control: int | None = Field(default=None, strict=True, ge=1, le=1)
     update_control: int | None = Field(default=None, strict=True, ge=1, le=1)

@@ -19,7 +19,9 @@ local manual_handler
 local mine_tick, mine_state
 local build_tick, build_state
 local stationary_scan_handler
+local terminal_handler, terminal_ready
 local program_results, program_order = {}, {}
+local terminal_requests, terminal_order = {}, {}
 local connection_generation = 0
 function network.connection_token() return registered and connection_generation or nil end
 
@@ -30,6 +32,9 @@ function network.set_manual_handler(handler) manual_handler = handler end
 function network.set_mining_handlers(tick, state) mine_tick, mine_state = tick, state end
 function network.set_building_handlers(tick, state) build_tick, build_state = tick, state end
 function network.set_stationary_scan_handler(handler) stationary_scan_handler = handler end
+function network.set_terminal_handler(handler, ready)
+    terminal_handler, terminal_ready = handler, ready
+end
 
 function network.connected() return registered and not network.enrollment_required end
 function network.set_server_exploration(active)
@@ -254,6 +259,7 @@ local function telemetry_position()
     position.auto_refuel = refuel.enabled()
     position.game_time = os.time("ingame")
     if program_status then position.program_status = program_status() end
+    if terminal_ready then position.terminal_ready = terminal_ready() end
     position.update_available = logger.update_available
     return position
 end
@@ -305,6 +311,12 @@ end
 
 local function send(kind, data, options)
     socket.send(textutils.serializeJSON({ message = kind, data = data }, options))
+end
+
+function network.terminal_result(command, result, connection)
+    if not registered or connection ~= network.connection_token() then return end
+    result.request_id = command.request_id
+    pcall(send, "terminal_result", result)
 end
 
 function network.run()
@@ -379,6 +391,7 @@ function network.run()
                     data.build_control = build_tick and 1 or nil
                     data.stationary_scan = stationary_scan_handler and 1 or nil
                     data.stationary_scan_runs = stationary_scan_handler and 1 or nil
+                    data.terminal_control = terminal_handler and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1
                     data.file_edit = filesystem.editor and 1 or nil
@@ -489,6 +502,29 @@ function network.run()
                                             snapshot.probe = message.data.id
                                             send("build_tick", snapshot)
                                         end
+                                    end
+                                elseif message.message == "terminal_command" then
+                                    local command = message.data
+                                    if registered and terminal_handler and type(command) == "table"
+                                        and type(command.request_id) == "string" and #command.request_id == 32
+                                        and command.request_id:match("^[a-f0-9]+$")
+                                        and not terminal_requests[command.request_id]
+                                        and type(command.command) == "string" and #command.command <= 512
+                                        and command.command:find("%S") and not command.command:find("[%c]") then
+                                        local id = command.request_id
+                                        terminal_requests[id] = true
+                                        terminal_order[#terminal_order + 1] = id
+                                        if #terminal_order > 32 then
+                                            terminal_requests[table.remove(terminal_order, 1)] = nil
+                                        end
+                                        local now = os.epoch("utc")
+                                        if type(command.expires_at_ms) ~= "number" or command.expires_at_ms <= now
+                                            or command.expires_at_ms > now + 30000 then
+                                            send("terminal_result", { request_id = id, status = "expired" })
+                                        elseif not terminal_handler(command) then
+                                            send("terminal_result", { request_id = id, status = "busy" })
+                                        end
+                                        dirty = true
                                     end
                                 elseif message.message == "program_control" then
                                     local command = message.data

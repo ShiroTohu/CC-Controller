@@ -11,6 +11,7 @@ from app.schemas.filesystem import NamedFileEdit, SaveFile
 from app.websockets.manual_control import ManualControl
 from app.websockets.stationary_scan import StationaryScan
 from app.websockets.building import BuildConnections
+from app.websockets.terminal import TerminalControl
 
 logger = get_logger(__name__)
 PROGRAM_ACK_SECONDS = 5
@@ -28,6 +29,7 @@ class ComputerConnectionManager:
         self.manual = ManualControl(self)
         self.stationary_scan = StationaryScan(self)
         self.building = BuildConnections(self)
+        self.terminal = TerminalControl(self)
         self._game_times = {}
         self._turtle_items = {}
         self._filesystem = set()
@@ -87,6 +89,7 @@ class ComputerConnectionManager:
             and computer_id not in self.manual._pending
             and computer_id not in self._program_pending
             and not self.stationary_scan.active(computer_id)
+            and not self.terminal.active(computer_id)
             and self.program_info(computer_id)["program_status"] == "idle"
         )
 
@@ -445,6 +448,9 @@ class ComputerConnectionManager:
             "update_control": info.get("update_supported", False),
             "update_available": info.get("update_available", False),
             "gps_config_control": info.get("gps_config_control", False),
+            "terminal_control": info.get("terminal_control", False),
+            "terminal_ready": info.get("terminal_ready", False)
+            and not self.terminal.active(computer_id),
         }
 
     def set_program_info(
@@ -457,6 +463,8 @@ class ComputerConnectionManager:
         update_supported=None,
         update_available=None,
         gps_config_control=None,
+        terminal_control=None,
+        terminal_ready=None,
     ):
         if self.get_connection(computer_id) is not websocket:
             return
@@ -471,6 +479,10 @@ class ComputerConnectionManager:
             info["update_available"] = update_available
         if gps_config_control is not None:
             info["gps_config_control"] = gps_config_control
+        if terminal_control is not None:
+            info["terminal_control"] = terminal_control
+        if terminal_ready is not None:
+            info["terminal_ready"] = terminal_ready
 
     def acknowledge_program(self, computer_id, websocket, request_id, status):
         pending = self._program_pending.get(computer_id)
@@ -615,6 +627,8 @@ class ComputerConnectionManager:
             )
 
     async def _send_program_request(self, computer_id, websocket, program, arguments):
+        if self.terminal.active(computer_id):
+            raise HTTPException(409, "Wait for the terminal command to finish")
         if self.stationary_scan.active(computer_id):
             raise HTTPException(409, "Wait for the stationary Geo Scanner request to finish")
         if computer_id in self._program_pending:
@@ -670,6 +684,7 @@ class ComputerConnectionManager:
         await websocket.accept()
         async with self._lock:
             self._cancel_program(computer_id)
+            self.terminal.disconnect(computer_id)
             self.manual.cancel(computer_id)
             self.stationary_scan.disconnect(computer_id)
             self._cancel_directory(computer_id)
@@ -704,6 +719,7 @@ class ComputerConnectionManager:
                 self._mining.pop(computer_id, None)
                 self.building.disconnect(computer_id)
                 self._cancel_program(computer_id)
+                self.terminal.disconnect(computer_id)
                 self.manual.cancel(computer_id)
                 self.stationary_scan.disconnect(computer_id)
                 self._cancel_directory(computer_id)

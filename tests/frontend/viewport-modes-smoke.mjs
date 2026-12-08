@@ -410,6 +410,7 @@ try {
       Math.abs(group.position.y - 192.33) < 0.001 && geometry.boundingBox.max.y === 4 &&
       geometry.boundingBox.min.y === 0 && !mesh.material.depthWrite;
   })()`), 'Clouds use a shared four-block-thick tile at the Overworld cloud height')
+  await wait(`${clouds}.position.x !== 0`)
   const firstCloudX = await evaluate(`${clouds}.position.x`)
   await wait(`((${clouds}.position.x - ${firstCloudX} + 1024) % 1024 + 1024) % 1024 > 1020`)
   assert.ok(await evaluate(`(() => {
@@ -462,6 +463,7 @@ try {
   assert.equal(await evaluate(`${explorerAddMenu}.querySelectorAll('[data-interaction-mode][aria-disabled="true"]').length`), 3)
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
   await wait(`!${explorerAddMenu}`)
+  await wait(`document.querySelector('[data-device-id="8"]')`)
   await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
   const draftsBefore = await evaluate(`document.querySelectorAll('[data-mining-draft-id]').length`)
   await chooseExplorerJob('mining')
@@ -482,8 +484,36 @@ try {
   await wait(`!${buildDraft}`)
   assert.ok(await evaluate(`modeFixture.requests.every(request => request.method === 'GET')`),
     'Adding from Explorer creates drafts without submitting a job')
+
+  const terminalTab = `document.querySelector('.turtle-log-panel [role="tab"][aria-controls$="-terminal-panel"]')`
+  const logTab = `document.querySelector('.turtle-log-panel [role="tab"][aria-controls$="-logs-panel"]')`
+  const commandLine = `document.querySelector('[aria-label="Turtle shell command"]')`
+  const terminalOutput = `document.querySelector('[aria-label="Terminal output"]')`
+  await evaluate(`${terminalTab}.click()`)
+  await wait(`!${commandLine}.readOnly && document.querySelector('.turtle-log-panel header strong').textContent.includes('#8')`)
+  await evaluate(`modeFixture.updateComputer(8, { terminal_ready: false, program_status: 'exploring' })`)
+  await wait(`${commandLine}.readOnly && document.body.innerText.includes('Wait until the turtle is idle')`)
+  await evaluate(`modeFixture.updateComputer(8, { terminal_ready: true, program_status: 'idle' });
+    modeFixture.holdTerminal = true`)
+  await wait(`!${commandLine}.readOnly`)
+  await evaluate(`${commandLine}.focus()`)
+  await command('Input.insertText', { text: 'dir' })
+  await wait(`!document.querySelector('.turtle-terminal-command button').disabled`)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await wait(`modeFixture.finishTerminal && ${commandLine}.readOnly`)
+  await evaluate(`${logTab}.click(); modeFixture.finishTerminal()`)
+  await wait(`${terminalOutput}.textContent.includes('startup.lua')`)
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Device log history"]').textContent.includes('startup.lua')`), false)
+  await evaluate(`${terminalTab}.click()`)
+  assert.equal(await evaluate(`${terminalOutput}.textContent.includes('> dir')`), true)
+  assert.deepEqual(await evaluate(`modeFixture.requests.filter(request => request.path.endsWith('/terminal')).map(
+    ({ path, body }) => ({ path, body }))`), [{ path: '/api/v1/computers/8/terminal', body: { command: 'dir' } }])
+  await wait(`document.querySelector('[data-device-id="7"]')`)
+  await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
+  await wait(`!${terminalOutput}.textContent.includes('startup.lua')`)
   assert.deepEqual(errors, [])
-  console.log('PASS: viewport modes, Explorer job creation, bounded exploration, Build, immediate Mine, visibility persistence, and Overworld clouds')
+  console.log('PASS: viewport modes, Explorer jobs, bounded exploration, builds, mining, Overworld clouds, and turtle Terminal')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

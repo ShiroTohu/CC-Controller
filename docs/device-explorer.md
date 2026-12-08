@@ -323,6 +323,21 @@ and diagnostics have independent scrolling so long device lists or diagnostic
 messages do not push other panels out of view. The stacked layout is retained on
 narrow screens; very short explorer panes can scroll their header/tree together.
 
+## Turtle terminal
+
+The resizable bottom panel has **Logs** and **Terminal** tabs. Select one turtle
+you own, open Terminal, and enter a ComputerCraft shell command such as `ls`.
+The turtle runs the command and returns its text output privately to that tab.
+The command is separate from the device log, and commands are never queued or
+retried. Changing the selected turtle clears that terminal's visible history.
+
+Terminal requires an up-to-date controller and an idle turtle. It does not
+pause or resume exploration, Mine, Build, routes, or manual control. Each
+command has a time limit at a cooperative yield; an in-flight turtle action
+is allowed to finish. Programs that need keyboard input, such as `edit` or the
+interactive `lua` prompt, are not supported. The controller server relays the
+command; it runs with the turtle owner's normal ComputerCraft permissions.
+
 ## Remote explorer controls
 
 Select a turtle, choose **World explorer** under **Run program**, and click **Run**

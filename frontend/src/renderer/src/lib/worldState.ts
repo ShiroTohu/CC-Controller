@@ -27,6 +27,8 @@ export interface ComputerData {
   equipment_equip?: boolean
   owner_id?: number
   program_control?: boolean
+  terminal_control?: boolean
+  terminal_ready?: boolean
   manual_control?: boolean
   build_control?: boolean
   update_control?: boolean

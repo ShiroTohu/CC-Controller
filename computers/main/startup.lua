@@ -10,6 +10,7 @@ local program = "Idle"
 local active_action, active_connection
 local active_equipment
 local active_stationary_scan
+local active_terminal
 local mine, active_mine
 local build, active_build
 local manual_sequence, active_manual = 0, nil
@@ -105,6 +106,17 @@ build = require("controller/building").new({
     end,
 })
 network.set_building_handlers(build.tick, build.on_state)
+
+if shell and shell.run and window then
+    local function terminal_ready()
+        return not busy and not quitting and not manual.active() and not mine.reserved() and not build.reserved()
+    end
+    network.set_terminal_handler(function(command)
+        if not terminal_ready() or not launch("terminal", network.connection_token()) then return false end
+        active_terminal = command
+        return true
+    end, terminal_ready)
+end
 
 local stationary_scan = require("controller/stationary_scan").new({
     now = function() return os.epoch("utc") end,
@@ -203,6 +215,8 @@ local function dashboard()
 end
 
 local function worker()
+    local run_terminal
+    if shell and shell.run and window then run_terminal = require("controller/terminal").new(shell) end
     while true do
         local _, action, set_home = os.pullEvent("controller_action")
         program = action == "scan" and "World explorer" or action == "mine" and "Mine"
@@ -242,6 +256,13 @@ local function worker()
                 if active_connection ~= network.connection_token()
                     or active_equipment.expires_at_ms <= os.epoch("utc") then return "expired" end
                 return equipment.equip(active_equipment)
+            elseif action == "terminal" then
+                if active_connection ~= network.connection_token() or active_terminal.expires_at_ms <= os.epoch("utc") then
+                    return { status = "expired" }
+                end
+                return run_terminal(active_terminal.command, function()
+                    return stopping or quitting or active_connection ~= network.connection_token()
+                end)
             elseif action == "stationary_scan" then
                 return stationary_scan(active_stationary_scan, function()
                     return not stopping and not quitting and not mine.reserved()
@@ -259,12 +280,18 @@ local function worker()
         end)
         if action == "mine" then controller.set_mining(false); active_mine = nil end
         if action == "build" then controller.set_mining(false); active_build = nil end
-        if not ok then logger.error(success) end
+        if not ok and action ~= "terminal" then logger.error(success) end
         local completed = active_manual
         local completed_equipment = active_equipment
         local completed_scan = active_stationary_scan
+        local completed_terminal, terminal_connection = active_terminal, active_connection
         busy, program, active_action, active_connection = false, "Idle", nil, nil
         active_manual, active_equipment, active_stationary_scan = nil, nil, nil
+        active_terminal = nil
+        if completed_terminal then
+            network.terminal_result(completed_terminal, ok and success or { status = "error" }, terminal_connection)
+            network.position_changed()
+        end
         if completed then os.queueEvent("controller_manual_done", completed, ok, success, reason) end
         if completed_equipment then
             os.queueEvent("controller_equipment_done", completed_equipment.request_id, ok and success or "error")

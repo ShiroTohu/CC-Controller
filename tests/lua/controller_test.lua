@@ -18,7 +18,7 @@ local credential_writes = 0
 local credential_file = { device_id = 7, credential = "test-device-secret", server_url = "http://localhost:8000" }
 fs = {
     exists = function(path)
-        if path:match("^/%.controller%-mine%-") then return false end
+        if path:match("^/%.controller%-mine%-") or path:match("^/%.controller%-build%-") then return false end
         assert(path == "position.json" or path == "credentials.json")
         return true
     end,

@@ -1994,6 +1994,52 @@ canvas[data-mining-gesture] {
   gap: 8px;
   flex-shrink: 0;
 }
+.turtle-log-tabs,
+.turtle-terminal-command {
+  display: flex;
+  gap: 6px;
+}
+.turtle-log-tabs button[aria-selected='true'] {
+  background: var(--selection);
+  color: var(--accent);
+}
+.turtle-terminal {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.turtle-log-scroll[hidden],
+.turtle-terminal[hidden] {
+  display: none;
+}
+.turtle-terminal-transcript {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font: 12px/1.5 monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.turtle-terminal-line {
+  color: var(--accent);
+}
+.turtle-terminal-transcript pre {
+  margin: 0;
+  font: inherit;
+  white-space: inherit;
+}
+.turtle-terminal-command input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--fg);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: 12px monospace;
+}
 .turtle-diagnostics p,
 .turtle-diagnostics small {
   color: var(--muted);
