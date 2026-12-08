@@ -18,6 +18,27 @@ import {
   undoMiningDraftGeometry,
   withMiningDraftShapes
 } from '../../frontend/src/renderer/src/lib/mineSelection.ts'
+
+test('restores an assigned turtle on a job draft without requiring it on older drafts', () => {
+  const draft = {
+    id: 'assigned',
+    name: 'Mining job 1',
+    shapes: [],
+    painted: [],
+    keep: [],
+    include_unmapped: true
+  }
+  const input = {
+    version: 1,
+    drafts: [{ ...draft, computerId: 8 }, { ...draft, id: 'older' }],
+    rememberedId: draft.id
+  }
+  const { drafts } = restoreMiningDraftStore(JSON.stringify(input))
+  assert.deepEqual(drafts.map(({ id, computerId }) => [id, computerId]), [
+    ['assigned', 8],
+    ['older', undefined]
+  ])
+})
 import {
   boxToMesh,
   extrudeMiningElement,

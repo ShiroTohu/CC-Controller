@@ -56,6 +56,7 @@ export interface MiningDraft extends MineTargets {
   id: string
   name: string
   shapes: MiningShape[]
+  computerId?: number
   previousShapes?: MiningShape[]
   listed?: boolean
   edited?: boolean
@@ -605,6 +606,8 @@ function restoreDraft(value: unknown): MiningDraft | undefined {
   return {
     id: value.id,
     name: value.name,
+    ...(typeof value.computerId === 'number' && Number.isSafeInteger(value.computerId) &&
+      value.computerId > 0 ? { computerId: value.computerId } : {}),
     shapes,
     previousShapes,
     listed:

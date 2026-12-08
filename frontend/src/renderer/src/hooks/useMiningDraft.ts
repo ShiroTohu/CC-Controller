@@ -200,6 +200,7 @@ export interface ScopedMiningDraft {
     mode?: MiningViewportMode
   ) => void
   renameDraft: (id: string, name: string) => void
+  assignDraft: (id: string, computerId: number) => void
   deleteDrafts: (ids: readonly string[]) => void
   retireDraft: (expected: MiningDraftReference) => void
   retireDrafts: (expected: readonly MiningDraft[]) => void
@@ -617,6 +618,13 @@ export function useScopedMiningDraft(
         ? replaceDraft(current, { ...draft, name })
         : { ...current, error: 'Use a draft name between 1 and 120 characters.' }
     })
+  const assignDraft = (id: string, computerId: number): void =>
+    update((current) => {
+      const draft = current.store.drafts.find((draft) => draft.id === id)
+      return draft && draft.computerId !== computerId
+        ? replaceDraft(current, { ...draft, computerId })
+        : current
+    })
   const deleteDrafts = (ids: readonly string[]): void =>
     update((current) => deleteDraftEntries(current, ids))
   const retireDraft = (expected: MiningDraftReference): void =>
@@ -815,6 +823,7 @@ export function useScopedMiningDraft(
     createDraft,
     selectDraft,
     renameDraft,
+    assignDraft,
     deleteDrafts,
     retireDraft,
     retireDrafts,
