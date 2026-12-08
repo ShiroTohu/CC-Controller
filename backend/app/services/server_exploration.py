@@ -41,7 +41,7 @@ from app.services.exploration_region import (
     scan_targets,
     terrain_scan_targets,
 )
-from app.services.pathfinding_jobs import STOPPED, exact_region, startable_job
+from app.services.pathfinding_jobs import STOPPED, job_region, startable_job
 
 _locks = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
@@ -74,7 +74,8 @@ def pose_data(request):
 def record_visit(session, job, cell, scanned=False, *, preserve=False):
     visit = session.get(ExplorationVisit, (job.computer_id, *cell))
     if visit is None:
-        if job.visits >= get_settings().exploration_visits_per_device:
+        limit = get_settings().exploration_visits_per_device
+        if limit and job.visits >= limit:
             raise HTTPException(
                 409,
                 "Server exploration visit quota reached; increase EXPLORATION_VISITS_PER_DEVICE and press R to resume",
@@ -184,14 +185,20 @@ def acknowledge(session, job, computer, request):
 
 
 @observed("exploration.plan")
-def plan(session, job, computer, owner, request, region, follow_terrain):
+def plan(session, job, computer, owner, request, region, follow_terrain, run_minutes):
     if not job.legacy_imported:
         job.status, job.reason = (
             "importing",
             "Importing legacy trail; old checkpoint remains untouched",
         )
         return None
-    if region is None and request.op in ("start", "import"):
+    now = time()
+    if job.started_at is None:
+        job.started_at = now
+    time_expired = run_minutes > 0 and now - job.started_at >= run_minutes * 60
+    if time_expired:
+        job.return_mode = True
+    if region is None and request.op in ("start", "import") and not time_expired:
         job.status, job.reason = "running", "Exploring"
         return {"kind": "survey"}
     current = point(pose_data(request))
@@ -210,7 +217,8 @@ def plan(session, job, computer, owner, request, region, follow_terrain):
     }
     if region is not None:
         return plan_region(
-            world, job, request, current, home, avoided, region, follow_terrain
+            world, job, request, current, home, avoided, region, follow_terrain,
+            time_expired=time_expired,
         )
     needs_survey = not job.return_mode and not world.scanned(current)
     if needs_survey and not world.has_scans:
@@ -247,6 +255,8 @@ def plan(session, job, computer, owner, request, region, follow_terrain):
                     f"Low fuel at home: have {fuel}, need at least {minimum_fuel} to explore "
                     f"({reserve} kept in reserve). Refuel, then press R."
                 )
+            elif time_expired:
+                job.reason = "Exploration time limit reached; returned home"
             else:
                 job.reason = "Reached home. Press R to check for more unexplored terrain."
             return None
@@ -259,11 +269,12 @@ def plan(session, job, computer, owner, request, region, follow_terrain):
             return None
         route = route_home
         job.status = "returning"
-        job.reason = (
-            "Returning home to protect the fuel reserve"
-            if low_fuel
-            else "Following the return route home"
-        )
+        if low_fuel:
+            job.reason = "Returning home to protect the fuel reserve"
+        elif time_expired:
+            job.reason = "Exploration time limit reached; returning home"
+        else:
+            job.reason = "Following the return route home"
     else:
         route = None
         if world.has_scans and request.result and not request.result.geo:
@@ -299,7 +310,9 @@ def plan(session, job, computer, owner, request, region, follow_terrain):
     return command
 
 
-def plan_region(world, job, request, current, home, avoided, region, follow_terrain):
+def plan_region(
+    world, job, request, current, home, avoided, region, follow_terrain, *, time_expired
+):
     """Unrestricted known-air transit, but only selected unknown scan targets.
 
     Scoped runs deliberately use direct inspections, not spherical Geo Scanner
@@ -344,6 +357,8 @@ def plan_region(world, job, request, current, home, avoided, region, follow_terr
         job.status = "completed"
         if low_fuel:
             job.reason = "Low fuel at home; refuel then resume"
+        elif time_expired:
+            job.reason = "Exploration time limit reached; returned home"
         elif follow_terrain:
             job.reason = "No reachable terrain frontiers within bounds; reached home"
         else:
@@ -352,7 +367,11 @@ def plan_region(world, job, request, current, home, avoided, region, follow_terr
     if isinstance(fuel, int) and fuel < len(route_home):
         job.status, job.reason = "paused", "Not enough fuel for the known route home"
         return None
-    job.status, job.reason = "returning", "Returning home from selected region"
+    job.status = "returning"
+    job.reason = (
+        "Exploration time limit reached; returning home"
+        if time_expired else "Returning home from selected region"
+    )
     return {"kind": "move", "target": coordinates(route_home[0]), "scan_targets": []}
 
 
@@ -402,7 +421,7 @@ def run_bounds(session, computer, job):
         shared_job = session.get(PathfindingJob, job.pathfinding_job_id)
         if shared_job is None:
             raise HTTPException(409, "Pathfinding job for this run is unavailable")
-        return exact_region(shared_job), shared_job.survey_mode == "terrain"
+        return job_region(shared_job), shared_job.survey_mode == "terrain"
     return load_region(session, computer), False
 
 
@@ -447,7 +466,8 @@ def control(authorization: str | None, request: ExplorationRequest):
             raise HTTPException(422, "Home can only be changed when starting a new run")
         # One step report carries up to six observations. Keep control capacity
         # above the configured upload throughput, including retries/imports.
-        control_limit = max(600, (policy(session).blocks_per_minute + 5) // 6 * 2)
+        server_policy = policy(session)
+        control_limit = max(600, (server_policy.blocks_per_minute + 5) // 6 * 2)
         from app.services.build_runtime import unfinished_build
         from app.services.mine_runtime import lock_mining, unfinished_mine
 
@@ -481,7 +501,7 @@ def control(authorization: str | None, request: ExplorationRequest):
         starting = request.op == "start" and not duplicate
         shared_job = startable_job(session, computer) if starting else None
         if shared_job:
-            region, follow_terrain = exact_region(shared_job), shared_job.survey_mode == "terrain"
+            region, follow_terrain = job_region(shared_job), shared_job.survey_mode == "terrain"
         elif starting:
             region, follow_terrain = load_region(session, computer), False
         else:
@@ -524,6 +544,7 @@ def control(authorization: str | None, request: ExplorationRequest):
                 )
             )
             job.pathfinding_job_id = shared_job.id if shared_job else None
+            job.started_at = None
             job.run, job.sequence, job.avoided_json = request.run, -1, "{}"
         elif job is None or job.run != request.run:
             raise HTTPException(
@@ -577,7 +598,16 @@ def control(authorization: str | None, request: ExplorationRequest):
                         "Server planner busy; press R to retry or increase EXPLORATION_PARALLEL_PLANS"
                     )
                 try:
-                    command = plan(session, job, computer, owner, request, region, follow_terrain)
+                    command = plan(
+                        session,
+                        job,
+                        computer,
+                        owner,
+                        request,
+                        region,
+                        follow_terrain,
+                        server_policy.exploration_run_minutes,
+                    )
                 finally:
                     _planning_slots.release()
         except PlanningLimit as error:

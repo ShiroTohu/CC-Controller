@@ -78,6 +78,7 @@ def initialize_schema(target):
         migrate_computer_fuel,
         migrate_explorer_names,
         migrate_exploration_jobs,
+        migrate_exploration_limits,
         migrate_gps_layout,
         migrate_mine_job_access,
         migrate_mine_job_kind,
@@ -101,6 +102,7 @@ def initialize_schema(target):
     # The Pathfinding migration loads Computer rows using the current model.
     migrate_explorer_names(target)
     migrate_exploration_jobs(target)
+    migrate_exploration_limits(target)
 
 
 def get_session():

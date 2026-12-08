@@ -3,9 +3,11 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, select, update
 from starlette.concurrency import run_in_threadpool
-from app.core.database import get_engine
+from app.core.database import SessionDep, get_engine
+from app.core.security import CurrentUser, audit, policy, require_admin
+from app.models.auth import ServerPolicy
 from app.models.computers import Computer
 from app.models.exploration import (
     ExplorationJob,
@@ -16,6 +18,7 @@ from app.models.exploration import (
 from app.schemas.exploration import ExplorationRequest, GeoScanBatch
 from app.schemas.exploration_region import (
     CreatePathfindingJob,
+    ExplorationLimits,
     FillExplorationGap,
     PathfindingJobResponse,
     SetExplorationRegion,
@@ -30,7 +33,7 @@ from app.services.pathfinding_jobs import (
     assigned_job,
     can_edit,
     delete_job,
-    exact_region,
+    job_region,
     legacy_job,
     require_inactive,
     require_job,
@@ -40,7 +43,7 @@ from app.services.server_exploration import control, upload_geoscan, device_lock
 from app.services.telemetry_service import append_log
 from app.websockets.computer import update_computer
 from app.websockets.events import client_events
-from app.services.exploration_region import load_region, fill_gap
+from app.services.exploration_region import fill_gap, load_region, serialize_region
 from app.services.exploration_planner import WorldMap, PlanningLimit
 from app.core.config import get_settings
 from app.core.rate_limits import rate_limits
@@ -60,6 +63,25 @@ def region_turtle(session, scope, computer_id, *, edit=False):
     return computer
 
 
+@router.get("/exploration/settings", response_model=ExplorationLimits)
+def exploration_settings(user: CurrentUser, session: SessionDep):
+    require_admin(user, server=True)
+    return policy(session)
+
+
+@router.put("/exploration/settings", response_model=ExplorationLimits)
+def set_exploration_settings(
+    data: ExplorationLimits, user: CurrentUser, session: SessionDep
+):
+    require_admin(user, server=True)
+    row = policy(session)
+    session.exec(
+        update(ServerPolicy).where(ServerPolicy.id == row.id).values(**data.model_dump())
+    )
+    audit(session, "exploration_limits_updated", user)
+    return data
+
+
 @router.get("/exploration/jobs", response_model=list[PathfindingJobResponse])
 def list_pathfinding_jobs(scope: RequestScope):
     with Session(get_engine()) as session:
@@ -73,7 +95,7 @@ def create_pathfinding_job(data: CreatePathfindingJob, scope: RequestScope):
     with Session(get_engine()) as session:
         job = PathfindingJob(
             name=data.name,
-            region_json=data.region.model_dump_json() if data.region else None,
+            region_json=serialize_region(session, data.region),
             survey_mode=data.survey_mode,
             **scope.owned(),
         )
@@ -93,7 +115,7 @@ def update_pathfinding_job(job_id: int, data: UpdatePathfindingJob, scope: Reque
         if {"region", "survey_mode"} & data.model_fields_set:
             require_inactive(session, job.id)
         if "region" in data.model_fields_set:
-            job.region_json = data.region.model_dump_json() if data.region else None
+            job.region_json = serialize_region(session, data.region)
         if "survey_mode" in data.model_fields_set:
             job.survey_mode = data.survey_mode
         if "name" in data.model_fields_set:
@@ -162,7 +184,10 @@ def get_region(computer_id: int, scope: RequestScope):
     with Session(get_engine()) as session:
         computer = region_turtle(session, scope, computer_id)
         job = assigned_job(session, computer)
-        return {"region": exact_region(job) if job else load_region(session, computer)}
+        return {
+            "region": job_region(job) if job else load_region(session, computer),
+            "supports_cube_bounds": True,
+        }
 
 
 @router.put("/exploration/{computer_id}/region")
@@ -175,7 +200,7 @@ def set_region(computer_id: int, data: SetExplorationRegion, scope: RequestScope
         if run and run.status not in STOPPED:
             raise HTTPException(409, "Pause exploration before changing its region")
         job = assigned_job(session, computer)
-        region_json = data.region.model_dump_json() if data.region else None
+        region_json = serialize_region(session, data.region)
         if job:
             other = session.exec(
                 select(PathfindingAssignment.computer_id).where(

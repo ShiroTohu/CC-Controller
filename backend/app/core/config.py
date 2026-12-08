@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     exploration_search_seconds: float = Field(default=3, gt=0, le=60)
     exploration_cache_chunks: int = Field(default=32, ge=1, le=256)
     exploration_parallel_plans: int = Field(default=2, ge=1, le=16)
-    exploration_visits_per_device: int = Field(default=1000000, ge=1)
+    exploration_visits_per_device: int = Field(default=0, ge=0)
     exploration_fuel_reserve: int = Field(default=20, ge=0)
     # Exact equipped item IDs for setups verified by this server's operator.
     mining_chunk_loaders: list[str] = Field(default_factory=list, max_length=32)

@@ -25,7 +25,7 @@ def step(client, headers, sequence, pose=POSE, observations=(), success=True):
 
 def test_exact_targets_entry_return_and_legacy_compatibility(client, session):
     headers = device(session)
-    assert client.get(REGION_PATH).json() == {"region": None}
+    assert client.get(REGION_PATH).json() == {"region": None, "supports_cube_bounds": True}
     assert client.put(REGION_PATH, json={"region": region()}).status_code == 200
     # A controller that ignores the target list must not execute a scoped run.
     assert client.post("/api/v1/device/exploration", headers=headers, json=payload()).status_code == 409

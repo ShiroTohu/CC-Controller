@@ -5,8 +5,7 @@ from sqlmodel import delete, select, update
 
 from app.models.computers import Computer
 from app.models.exploration import ExplorationJob, PathfindingAssignment, PathfindingJob
-from app.schemas.exploration_region import PathfindingJobResponse
-from app.schemas.mining_region import MiningRunRegion
+from app.schemas.exploration_region import REGION_ADAPTER, PathfindingJobResponse
 from app.services.exploration_region import SCOPE_KEYS
 
 STOPPED = ("paused", "completed")
@@ -63,8 +62,8 @@ def startable_job(session, computer, expected_id=None):
     return job
 
 
-def exact_region(job):
-    return MiningRunRegion.model_validate_json(job.region_json) if job.region_json else None
+def job_region(job):
+    return REGION_ADAPTER.validate_json(job.region_json) if job.region_json else None
 
 
 def responses(session, scope, jobs):
@@ -90,7 +89,7 @@ def responses(session, scope, jobs):
         PathfindingJobResponse(
             id=job.id,
             name=job.name,
-            region=exact_region(job),
+            region=job_region(job),
             survey_mode=job.survey_mode,
             computer_ids=assignments[job.id],
             active_computer_id=(

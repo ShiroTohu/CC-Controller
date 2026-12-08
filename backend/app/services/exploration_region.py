@@ -1,7 +1,15 @@
 """Scoped region policy and bounded, server-authoritative gap selection."""
 
 from fastapi import HTTPException
+from sqlmodel import Session
+
+from app.models.auth import ServerPolicy
 from app.models.exploration import ExplorationRegion
+from app.schemas.exploration_region import (
+    REGION_ADAPTER,
+    ExplorationBounds,
+    ExplorationRegionData,
+)
 from app.schemas.mining_region import MiningRunRegion
 from app.services.exploration_planner import adjacent
 
@@ -15,7 +23,18 @@ def load_region(session, computer):
         return None
     if any(getattr(stored, key) != getattr(computer, key) for key in SCOPE_KEYS):
         raise HTTPException(409, "Exploration region ownership/world changed")
-    return MiningRunRegion.model_validate_json(stored.region_json)
+    return REGION_ADAPTER.validate_json(stored.region_json)
+
+
+def serialize_region(session: Session, region: ExplorationRegionData | None) -> str | None:
+    if isinstance(region, ExplorationBounds):
+        settings = session.get(ServerPolicy, 1)
+        limit = settings.exploration_cube_cells if settings else 0
+        if limit and any(box.volume > limit for box in region.boxes):
+            raise HTTPException(
+                422, f"Pathfinding cubes may contain at most {limit:,} blocks each"
+            )
+    return region.model_dump_json(exclude_none=True) if region is not None else None
 
 
 def scan_targets(world, cell, region):

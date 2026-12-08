@@ -1,15 +1,73 @@
-"""Exploration uses the same exact inclusive run encoding as mining areas."""
+"""Compact cuboid bounds and exact masks for Pathfinding regions."""
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    model_validator,
+)
 from app.schemas.exploration import WorldPoint
-from app.schemas.mining_region import MiningRunRegion, MAX_REGION_CELLS
+from app.schemas.mining_region import Cell, MAX_REGION_CELLS, MiningRunRegion
+
+
+class ExplorationCube(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    lower: WorldPoint
+    upper: WorldPoint
+
+    @model_validator(mode="after")
+    def ordered_bounds(self):
+        if any(getattr(self.lower, axis) > getattr(self.upper, axis) for axis in "xyz"):
+            raise ValueError("Cube lower coordinates must not exceed upper coordinates")
+        return self
+
+    @property
+    def volume(self) -> int:
+        return (
+            (self.upper.x - self.lower.x + 1)
+            * (self.upper.y - self.lower.y + 1)
+            * (self.upper.z - self.lower.z + 1)
+        )
+
+    def contains(self, cell: Cell) -> bool:
+        x, y, z = cell
+        return (
+            self.lower.x <= x <= self.upper.x
+            and self.lower.y <= y <= self.upper.y
+            and self.lower.z <= z <= self.upper.z
+        )
+
+
+class ExplorationBounds(BaseModel):
+    """A union of authored cuboids and an optional exact mask from custom shapes."""
+
+    model_config = ConfigDict(extra="forbid")
+    boxes: tuple[ExplorationCube, ...] = Field(min_length=1, max_length=32)
+    mesh: MiningRunRegion | None = None
+
+    def contains(self, cell: Cell) -> bool:
+        return any(box.contains(cell) for box in self.boxes) or (
+            self.mesh is not None and self.mesh.contains(cell)
+        )
+
+
+ExplorationRegionData = ExplorationBounds | MiningRunRegion
+REGION_ADAPTER = TypeAdapter(ExplorationRegionData)
 
 
 class SetExplorationRegion(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    region: MiningRunRegion | None
+    region: ExplorationRegionData | None
+
+
+class ExplorationLimits(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    exploration_run_minutes: int = Field(strict=True, ge=0, le=2_147_483_647)
+    exploration_cube_cells: int = Field(strict=True, ge=0, le=2_147_483_647)
 
 
 JobName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -19,7 +77,7 @@ SurveyMode = Literal["terrain", "exact"]
 class CreatePathfindingJob(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: JobName = "Pathfinding Job"
-    region: MiningRunRegion | None = None
+    region: ExplorationRegionData | None = None
     survey_mode: SurveyMode = "terrain"
 
 
@@ -27,7 +85,7 @@ class UpdatePathfindingJob(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # Omitted fields retain their values; an explicit null clears only geometry.
     name: JobName = "Pathfinding Job"
-    region: MiningRunRegion | None = None
+    region: ExplorationRegionData | None = None
     survey_mode: SurveyMode = "terrain"
 
 
@@ -39,8 +97,9 @@ class SetPathfindingAssignment(BaseModel):
 class PathfindingJobResponse(BaseModel):
     id: int
     name: str
-    region: MiningRunRegion | None
+    region: ExplorationRegionData | None
     survey_mode: SurveyMode
+    supports_cube_bounds: bool = True
     computer_ids: list[int]
     active_computer_id: int | None
     active: bool

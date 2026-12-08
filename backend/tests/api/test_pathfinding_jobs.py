@@ -1,3 +1,5 @@
+import pytest
+
 from app.core.database import initialize_schema
 from app.core.security import digest
 from app.models.auth import DeviceCredential, Organisation, User, World
@@ -16,6 +18,8 @@ from tests.api.test_server_exploration import POSE, call, device, payload
 JOBS = "/api/v1/exploration/jobs"
 ASSIGNMENT = "/api/v1/exploration/assignment"
 DEVICE = "/api/v1/device/exploration"
+LIMITS = "/api/v1/exploration/settings"
+UNLIMITED = {"exploration_run_minutes": 0, "exploration_cube_cells": 0}
 
 
 def add_job(client, geometry=None, **options):
@@ -26,6 +30,93 @@ def add_job(client, geometry=None, **options):
 
 def assign(client, computer_id, job_id):
     return client.put(f"{ASSIGNMENT}/{computer_id}", json={"job_id": job_id})
+
+
+def test_admin_limits_and_compact_cubes_bigger_than_exact_masks(client, session):
+    assert client.get(LIMITS).json() == UNLIMITED
+    bounds = {
+        "boxes": [
+            {
+                "lower": {"x": -30_000_000, "y": -64, "z": -30_000_000},
+                "upper": {"x": 30_000_000, "y": 319, "z": 30_000_000},
+            }
+        ]
+    }
+    oversized = add_job(client)
+    path = f"{JOBS}/{oversized['id']}"
+    saved = client.patch(path, json={"region": bounds})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["region"]["boxes"] == bounds["boxes"]
+    assert saved.json()["supports_cube_bounds"]
+    assert client.get(JOBS).json()[0]["region"] == saved.json()["region"]
+
+    limited = UNLIMITED | {"exploration_cube_cells": 500}
+    assert client.put(LIMITS, json=limited).json() == limited
+    assert client.get(LIMITS).json() == limited
+    assert client.patch(path, json={"region": bounds}).status_code == 422
+    assert client.post(JOBS, json={"region": bounds}).status_code == 422
+    assert client.get(JOBS).json()[0]["region"] == saved.json()["region"]
+    within_limit = {
+        "boxes": [
+            {"lower": {"x": 0, "y": 61, "z": 0}, "upper": {"x": 9, "y": 65, "z": 9}}
+        ]
+    }
+    assert add_job(client, within_limit)["region"]["boxes"] == within_limit["boxes"]
+    assert client.put(LIMITS, json=UNLIMITED | {"exploration_run_minutes": -1}).status_code == 422
+
+    user = session.get(User, 1)
+    user.is_server_admin = False  # Organisation owners cannot change server-wide settings.
+    session.add(user)
+    session.commit()
+    assert client.get(LIMITS).status_code == 403
+    assert client.put(LIMITS, json=UNLIMITED).status_code == 403
+
+
+def test_save_an_exact_region_whose_json_exceeds_the_generic_request_limit(client):
+    job = add_job(client)
+    selected = {"runs": [
+        {"y": y, "z": z, "min_x": 0, "max_x": 31}
+        for y in range(63, 95) for z in range(32)
+    ]}
+    response = client.patch(f"{JOBS}/{job['id']}", json={"region": selected})
+    assert response.status_code == 200, response.text
+    assert response.json()["region"] == selected
+    assert client.patch(f"{JOBS}/{job['id']}", content=b"x" * (2 * 1024 * 1024 + 1)).status_code == 413
+
+
+@pytest.mark.parametrize("minutes", [0, 1])
+def test_exploration_time_limit_returns_home_when_configured(client, session, monkeypatch, minutes):
+    clock = [1_000.0]
+    monkeypatch.setattr("app.services.server_exploration.time", lambda: clock[0])
+    assert client.put(LIMITS, json=UNLIMITED | {"exploration_run_minutes": minutes}).status_code == 200
+    headers = device(session)
+    bounds = {"boxes": [{"lower": {"x": 0, "y": 63, "z": 0},
+                         "upper": {"x": 3, "y": 63, "z": 0}}]}
+    job = add_job(client, bounds, survey_mode="exact")
+    assert assign(client, 81, job["id"]).status_code == 200
+    call(client, headers, payload(region_protocol=1))
+    survey = call(client, headers, payload("import", 1, final=True, region_protocol=1))
+    assert survey["command"]["scan_targets"] == [{"x": 1, "y": 63, "z": 0}]
+
+    def acknowledge(sequence, x, observations):
+        return call(client, headers, payload(
+            "step", sequence, region_protocol=1, pose=POSE | {"x": x},
+            result={"command_id": sequence - 1, "success": True, "observations": observations},
+        ))
+
+    forward = acknowledge(2, 0, [{"x": 1, "y": 63, "z": 0, "name": "minecraft:air"}])
+    assert forward["command"]["target"]["x"] == 1
+    clock[0] += 61
+    result = acknowledge(3, 1, [{"x": 2, "y": 63, "z": 0, "name": "minecraft:air"}])
+    if minutes:
+        assert result["status"] == "returning" and "time limit reached" in result["reason"]
+        assert result["command"]["target"] == {"x": 0, "y": 63, "z": 0}
+        assert result["command"]["scan_targets"] == []
+        assert acknowledge(4, 0, [])["status"] == "completed"
+        resumed = call(client, headers, payload(run="next-run", region_protocol=1))
+        assert resumed["status"] == "running" and resumed["command"]
+    else:
+        assert result["status"] == "running" and result["command"]["target"]["x"] == 2
 
 
 def test_world_scoped_draft_and_fill_do_not_require_a_turtle(client, session):
@@ -108,9 +199,11 @@ def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(clie
 
 def test_default_terrain_job_follows_ground_and_returns_without_scanning_the_sky(client, session):
     headers = device(session)
-    bounds = {"runs": [
-        {"y": y, "z": 0, "min_x": 0, "max_x": 1} for y in range(62, 70)
-    ]}
+    bounds = {
+        "boxes": [
+            {"lower": {"x": 0, "y": 62, "z": 0}, "upper": {"x": 1, "y": 319, "z": 0}}
+        ]
+    }
     job = add_job(client, bounds)
     assert job["survey_mode"] == "terrain"
     assert assign(client, 81, job["id"]).status_code == 200
@@ -218,16 +311,20 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
         connection.exec_driver_sql("ALTER TABLE minejob DROP COLUMN name")
         connection.exec_driver_sql("ALTER TABLE buildjob DROP COLUMN name")
         connection.exec_driver_sql("ALTER TABLE pathfindingjob DROP COLUMN survey_mode")
+        connection.exec_driver_sql("ALTER TABLE serverpolicy DROP COLUMN exploration_run_minutes")
+        connection.exec_driver_sql("ALTER TABLE serverpolicy DROP COLUMN exploration_cube_cells")
         ddl = connection.exec_driver_sql(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'explorationjob'"
         ).scalar_one()
-        old_ddl = "\n".join(line for line in ddl.splitlines() if "pathfinding_job_id" not in line)
+        missing_columns = ("pathfinding_job_id", "started_at")
+        old_ddl = "\n".join(line for line in ddl.splitlines()
+                            if not any(column in line for column in missing_columns))
         old_ddl = old_ddl.replace("CREATE TABLE explorationjob", "CREATE TABLE old_job")
         old_ddl = old_ddl.replace("REFERENCES computer (id),", "REFERENCES computer (id)")
         connection.exec_driver_sql(old_ddl)
         columns = ", ".join(
             column.name for column in ExplorationJob.__table__.columns
-            if column.name != "pathfinding_job_id"
+            if column.name not in missing_columns
         )
         connection.exec_driver_sql(f"INSERT INTO old_job ({columns}) SELECT {columns} FROM explorationjob")
         connection.exec_driver_sql("DROP TABLE explorationjob")
@@ -235,6 +332,7 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
 
     initialize_schema(engine)
     initialize_schema(engine)
+    assert client.get(LIMITS).json() == UNLIMITED
     with engine.connect() as connection:
         assert connection.exec_driver_sql(
             "SELECT label, label_locked FROM computer WHERE id = 81"

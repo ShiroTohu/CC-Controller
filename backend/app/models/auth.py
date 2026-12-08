@@ -85,6 +85,8 @@ class ServerPolicy(SQLModel, table=True):
     devices_per_org: int = 256
     blocks_per_user: int = 1000000
     blocks_per_org: int = 5000000
+    exploration_run_minutes: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
+    exploration_cube_cells: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
 
 
 class AuditEvent(SQLModel, table=True):

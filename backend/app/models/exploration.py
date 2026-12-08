@@ -66,6 +66,7 @@ class ExplorationJob(SQLModel, table=True):
     status: str = "paused"
     reason: str = "Not started"
     return_mode: bool = False
+    started_at: float | None = None
     legacy_imported: bool = False
     steps: int = 0
     visits: int = 0

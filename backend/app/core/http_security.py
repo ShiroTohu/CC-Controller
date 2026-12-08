@@ -15,6 +15,13 @@ MINING_SELECTION_ROUTE = re.compile(
 # A compact Mine confirmation is the largest selection request: 16,384 runs,
 # 32 lists of up to 256 100-byte IDs, plus Paint, Keep and an access corridor.
 MINING_SELECTION_BODY_LIMIT = 2 * 1024 * 1024
+# Custom Pathfinding shapes can still send up to 16,384 exact runs.
+EXPLORATION_REGION_BODY_LIMIT = 2 * 1024 * 1024
+EXPLORATION_REGION_ROUTES = {
+    "POST": re.compile(r"/api/v1/exploration/jobs/?"),
+    "PATCH": re.compile(r"/api/v1/exploration/jobs/[0-9]+/?"),
+    "PUT": re.compile(r"/api/v1/exploration/[0-9]+/region/?"),
+}
 
 
 class RequestBodyLimit:
@@ -31,6 +38,11 @@ class RequestBodyLimit:
             limit, detail = (
                 MINING_SELECTION_BODY_LIMIT,
                 "Mining selection request exceeds 2 MiB",
+            )
+        elif EXPLORATION_REGION_ROUTES[scope["method"]].fullmatch(path):
+            limit, detail = (
+                EXPLORATION_REGION_BODY_LIMIT,
+                "Exploration region request exceeds 2 MiB",
             )
         else:
             limit, detail = 16384, "Request exceeds 16 KiB"

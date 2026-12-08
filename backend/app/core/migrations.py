@@ -137,9 +137,14 @@ def migrate_exploration_jobs(engine):
             connection.exec_driver_sql(
                 "ALTER TABLE pathfindingjob ADD COLUMN survey_mode VARCHAR(7) NOT NULL DEFAULT 'exact'"
             )
-        if "pathfinding_job_id" not in {
+        run_columns = {
             column["name"] for column in inspect(connection).get_columns("explorationjob")
-        }:
+        }
+        if "started_at" not in run_columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE explorationjob ADD COLUMN started_at FLOAT"
+            )
+        if "pathfinding_job_id" not in run_columns:
             connection.exec_driver_sql(
                 "ALTER TABLE explorationjob ADD COLUMN pathfinding_job_id INTEGER "
                 "REFERENCES pathfindingjob(id) ON DELETE SET NULL"
@@ -172,6 +177,19 @@ def migrate_exploration_jobs(engine):
                     session.add(run)
                 session.delete(region)
             session.flush()
+
+
+def migrate_exploration_limits(engine):
+    """Existing installations have no time or cube size limit by default."""
+    with engine.begin() as connection:
+        columns = {
+            column["name"] for column in inspect(connection).get_columns("serverpolicy")
+        }
+        for name in ("exploration_run_minutes", "exploration_cube_cells"):
+            if name not in columns:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE serverpolicy ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0"
+                )
 
 
 def migrate_computer_fuel(engine):
