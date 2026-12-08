@@ -162,19 +162,29 @@ const runningJobIcon = (id, mode) => `document.querySelector('[data-device-id="$
 async function expectRunningJob(id, mode, name, { hover = false } = {}) {
   const icon = runningJobIcon(id, mode)
   await wait(`${icon}?.getAttribute('aria-label').endsWith(${JSON.stringify(name)})`)
-  await evaluate(`${icon}.scrollIntoView({ block: 'center' })`)
-  await frame()
-  const position = await evaluate(`(() => {
-    const icon = ${icon}, toggle = icon.nextElementSibling
+  await evaluate(`${icon}.scrollIntoView({ block: 'nearest' })`)
+  const geometry = `(() => {
+    const icon = ${icon}
+    if (!icon) return null
+    const toggle = icon.nextElementSibling
     const bounds = icon.getBoundingClientRect(), eye = toggle.getBoundingClientRect()
+    const center = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
     return {
       leftOfEye: toggle.matches('.device-visibility-toggle') && bounds.right <= eye.left && bounds.y === eye.y,
-      center: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+      reachable: icon.contains(document.elementFromPoint(center.x, center.y)),
+      center
     }
-  })()`)
+  })()`
+  // Wait for the virtualized tree to repaint after scrolling.
+  if (hover) await wait(`${geometry}?.reachable`)
+  await frame()
+  const position = await evaluate(geometry)
   assert.ok(position.leftOfEye, 'The job icon is immediately left of the turtle visibility control')
-  if (hover) await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position.center })
-  else await evaluate(`${icon}.focus({ preventScroll: true })`)
+  if (hover) {
+    const { x, y } = position.center
+    await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+    await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 1, y })
+  } else await evaluate(`${icon}.focus({ preventScroll: true })`)
   const jobTooltip = `[...document.querySelectorAll('[role="tooltip"]')]
     .some(element => element.textContent === ${JSON.stringify(name)})`
   await wait(jobTooltip)
