@@ -1,9 +1,11 @@
 /* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useThree } from '@react-three/fiber'
 import { Matrix3, Raycaster, Vector2, Vector3 } from 'three'
 import type { Intersection, Mesh, Object3D } from 'three'
-import type { BuildDraft } from '../hooks/useBuildWorkflow'
+import { buildJobName } from '../hooks/useBuildWorkflow'
+import type { BuildDraft, BuildJob } from '../hooks/useBuildWorkflow'
+import { api } from '../lib/api'
 import { createBlockPicker } from '../lib/blockPicking'
 import { setCameraRay } from '../lib/cameraRay'
 import { buildAdjacent, buildKey } from '../lib/buildPlan'
@@ -141,14 +143,53 @@ export function BuildViewport({
         const key = buildKey(block)
         const selected = selectedId === id && selectedKey === key
         return (
-          <mesh key={`${id}:${key}`} position={[block.x, block.y, block.z]}
-            userData={{ buildBlock: block, buildDraftId: id }}>
-            <boxGeometry args={[1.002, 1.002, 1.002]} />
-            <meshBasicMaterial color={BUILD_COLOR} transparent opacity={selected ? 0.65 : 0.3}
-              depthWrite={false} toneMapped={false} />
-          </mesh>
+          <BuildHologram key={`${id}:${key}`} block={block} draftId={id} opacity={selected ? 0.65 : 0.3} />
         )
       }))}
     </group>
+  )
+}
+
+export function BuildJobOverlay({ job, scope, onError }: {
+  job: BuildJob
+  scope: string
+  onError: (message: string) => void
+}): React.JSX.Element | null {
+  const { id } = job
+  const [blocks, setBlocks] = useState<BuildBlock[]>()
+  useEffect(() => {
+    const request = new AbortController()
+    void api<{ blocks: BuildBlock[] }>(`/building/jobs/${id}/plan?${scope}`, 'GET',
+      undefined, undefined, request.signal).then(
+      (plan) => {
+        if (!request.signal.aborted) setBlocks(plan.blocks)
+      },
+      (error: unknown) => {
+        if (!request.signal.aborted)
+          onError(`Could not show Build #${id}: ${error instanceof Error ? error.message : 'Plan unavailable'}`)
+      }
+    )
+    return () => request.abort()
+  }, [id, scope, onError])
+  if (!blocks) return null
+  return (
+    <group name={buildJobName(job)} userData={{ buildJobId: id }}>
+      {blocks.map((block) => <BuildHologram key={buildKey(block)} block={block} opacity={0.3} />)}
+    </group>
+  )
+}
+
+function BuildHologram({ block, draftId, opacity }: {
+  block: BuildBlock
+  draftId?: string
+  opacity: number
+}): React.JSX.Element {
+  return (
+    <mesh position={[block.x, block.y, block.z]}
+      userData={draftId === undefined ? undefined : { buildBlock: block, buildDraftId: draftId }}>
+      <boxGeometry args={[1.002, 1.002, 1.002]} />
+      <meshBasicMaterial color={BUILD_COLOR} transparent opacity={opacity}
+        depthWrite={false} toneMapped={false} />
+    </mesh>
   )
 }

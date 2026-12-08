@@ -276,6 +276,21 @@ try {
     ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
   await evaluate(`document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]').click()`)
   await wait(`${pathfindingPanel}.textContent.includes('cells applied to this job')`)
+  const pathfindingEye = eye('[data-shared-pathfinding-job-id="101"]')
+  const appliedRegion = `modeFixture.canvasState()?.scene.getObjectByName('Applied exploration region')`
+  const pathfindingOverlay = `modeFixture.canvasState()?.scene.getObjectByName('Pathfinding job #101')`
+  await wait(appliedRegion)
+  const boundsBeforeHide = await evaluate(`${pathfindingPanel}.querySelector('[aria-label="lower X"]').value`)
+  await evaluate(`(() => {
+    const canvas = modeFixture.canvasState().gl.domElement;
+    canvas.focus();
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', code: 'KeyH', bubbles: true, cancelable: true }));
+  })()`)
+  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${appliedRegion}`)
+  assert.equal(await evaluate(`${pathfindingPanel}.querySelector('[aria-label="lower X"]').value`), boundsBeforeHide,
+    'H hides the job without deleting its draft geometry')
+  await evaluate(`${pathfindingEye}.click()`)
+  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'true' && ${appliedRegion}`)
   const pathfindingId = await evaluate(`Number(${pathfindingJob}.dataset.pathfindingJobId)`)
   await clickAtCenter(deviceTab('Turtle details'))
   await assignTo('pathfinding', pathfindingId)
@@ -287,8 +302,14 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('[data-shared-pathfinding-job-id="${pathfindingId}"]').length`), 1)
   assert.equal(await evaluate(`${executions}.length`), 0, 'Assigning both turtles does not start exploration')
   await choose('object')
+  await wait(pathfindingOverlay)
+  await evaluate(`${pathfindingEye}.click()`)
+  await wait(`!${pathfindingOverlay} && ${pathfindingEye}?.getAttribute('aria-pressed') === 'false'`)
   await reload()
-  await wait(pathfindingJob)
+  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${pathfindingOverlay}`)
+  await evaluate(`${pathfindingEye}.click()`)
+  await wait(pathfindingOverlay)
+  assert.equal(await mode(), 'object', 'Showing a job does not switch the viewport mode')
   await wait(`document.querySelector('[data-device-id="8"]')`)
   await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
   await evaluate(`(() => {
@@ -483,6 +504,12 @@ try {
   const buildHologram = `modeFixture.canvasState().scene.getObjectByName('Build holograms — not terrain')?.children[0]`
   await wait(buildHologram)
   assert.equal(await evaluate(`${buildHologram}.material.color.getHexString()`), '65cb82')
+  const buildDraftEye = `document.querySelector('[data-build-draft-id="${buildId}"]')
+    .closest('.build-explorer-row').querySelector('.device-visibility-toggle')`
+  await evaluate(`${buildDraftEye}.click()`)
+  await wait(`${buildDraftEye}.getAttribute('aria-pressed') === 'false' && !${buildHologram}`)
+  await evaluate(`${buildDraftEye}.click()`)
+  await wait(`${buildDraftEye}.getAttribute('aria-pressed') === 'true' && ${buildHologram}`)
   assert.equal(await evaluate(`${executions}.length`), 0)
   await choose('object')
   await clickAt(await evaluate(`modeFixture.project(3,63,2)`))
@@ -499,6 +526,15 @@ try {
   assert.equal(build.computer_id, 8)
   assert.deepEqual(build.blocks, [{ x: 3, y: 63, z: 2, block_type: 'minecraft:stone' }])
   await renameExplorerRow(`document.querySelector('[data-build-job-id="19"]')`, 'Harbor wall')
+  const submittedBuildEye = `document.querySelector('[data-build-job-id="19"]')
+    .closest('.build-explorer-row').querySelector('.device-visibility-toggle')`
+  const submittedBuildOverlay = `modeFixture.canvasState().scene.getObjectByName('Harbor wall')`
+  await wait(`${submittedBuildEye}.getAttribute('aria-pressed') === 'false' && !${submittedBuildOverlay}`)
+  await evaluate(`${submittedBuildEye}.click()`)
+  await wait(`${submittedBuildOverlay}?.children[0]?.position.y === 63`)
+  assert.equal(await evaluate(`${submittedBuildEye}.closest('.build-explorer-row').querySelector('details').open`), false)
+  await evaluate(`${submittedBuildEye}.click()`)
+  await wait(`${submittedBuildEye}.getAttribute('aria-pressed') === 'false' && !${submittedBuildOverlay}`)
 
   await choose('object')
   const minePoint = await evaluate(`modeFixture.project(3,62.5,2)`)

@@ -33,7 +33,7 @@ import { ExplorationWorkflow, SharedPathfindingOverlays } from './ExplorationWor
 import { pathfindingExplorerKey, usePathfindingExplorerRows } from '../hooks/usePathfindingExplorerRows'
 import { pathfindingJobName, useSharedPathfindingJobs } from '../hooks/useSharedPathfindingJobs'
 import { EXPLORATION_DRAFT_NAMESPACE } from '../lib/explorationRegion'
-import { BuildViewport } from './BuildViewport'
+import { BuildJobOverlay, BuildViewport } from './BuildViewport'
 import { BuildDraftsExplorer, BuildJobsExplorer, BuildPanel } from './BuildPanel'
 import { buildJobName, useBuildWorkflow } from '../hooks/useBuildWorkflow'
 import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
@@ -727,6 +727,18 @@ function Map({
     parseVisibilityPreferences,
     serializeVisibilityPreferences
   )
+  const toggleJobVisibility = (key: string, defaultVisible = true): void => {
+    updateVisibility((current) => {
+      const jobs = { ...current.jobs }
+      const visible = !(jobs[key] ?? defaultVisible)
+      if (visible === defaultVisible) delete jobs[key]
+      else jobs[key] = visible
+      return { ...current, jobs }
+    })
+  }
+  const buildDraftVisible = (id: string): boolean => visibility.jobs[`build-draft:${id}`] ?? true
+  // Submitted plans are opt-in overlays so existing builds do not cover the map.
+  const buildJobVisible = (id: number): boolean => visibility.jobs[`build-job:${id}`] ?? false
   const hiddenIds = hiddenComputerIds(visibility, folders.folders)
   const visibleComputers = world.computers.filter((computer) => !hiddenIds.includes(computer.id))
   const viewportVisibility = {
@@ -851,6 +863,12 @@ function Map({
   const { rows: pathfindingRows, renameLegacy } = usePathfindingExplorerRows(
     turtles, pathfinding.jobs, explorationDraftPrefix, explorationTurtle?.id
   )
+  const activePathfindingVisibilityKey = pathfindingSelection && pathfindingExplorerKey(pathfindingSelection)
+  const pathfindingVisible = !activePathfindingVisibilityKey ||
+    visibility.jobs[activePathfindingVisibilityKey] !== false
+  const visiblePathfindingJobs = useMemo(() =>
+    pathfinding.jobs.filter(({ id }) => visibility.jobs[`pathfinding:shared:${id}`] !== false),
+    [pathfinding.jobs, visibility.jobs])
   const sharedExploration = pathfindingActive && pathfindingJob
   const showPathfindingTools = !!(sharedExploration || explorationTurtle)
   const buildingActive = interactionMode === 'build' && !manualMode && workspaceView === 'viewport'
@@ -1822,6 +1840,8 @@ function Map({
                   toolbar={{ elements: explorationElements, tools: explorationTools }}
                   panel={pathfindingPanel}
                   editing={tool !== 'route'}
+                  visible={pathfindingVisible}
+                  onHide={() => toggleJobVisibility(pathfindingExplorerKey({ kind: 'legacy', id: explorationTurtle.id }))}
                   onActivate={activateExploration}
                   available={
                     world.status === 'live' &&
@@ -1848,6 +1868,8 @@ function Map({
                   toolbar={{ elements: explorationElements, tools: explorationTools }}
                   panel={pathfindingPanel}
                   editing={tool !== 'route'}
+                  visible={pathfindingVisible}
+                  onHide={() => toggleJobVisibility(pathfindingExplorerKey({ kind: 'shared', id: sharedExploration.id }))}
                   onActivate={activateExploration}
                   scope={explorationDraftScope}
                 />
@@ -1855,7 +1877,7 @@ function Map({
               {(objectCursor || pathfindingActive) && (
                 <SharedPathfindingOverlays
                   scope={explorationDraftScope}
-                  jobs={pathfinding.jobs}
+                  jobs={visiblePathfindingJobs}
                   editingJobId={sharedExploration ? sharedExploration.id : null}
                   selectedJobId={selectedGeometryMode === 'pathfinding' ? pathfindingJob?.id : null}
                   picking={objectCursor && !draft.previewOpen && !activeQuickTool}
@@ -1916,8 +1938,9 @@ function Map({
               />
               {(buildingActive || objectCursor) && (
                 <BuildViewport
-                  enabled={buildingActive && !!building.selectedDraft && !building.pending}
-                  drafts={building.drafts}
+                  enabled={buildingActive && !!building.selectedDraft &&
+                    buildDraftVisible(building.selectedDraft.id) && !building.pending}
+                  drafts={building.drafts.filter(({ id }) => buildDraftVisible(id))}
                   selectedId={building.selectedId}
                   selectedBlock={selectedGeometryMode === 'build' ? building.selectedBlock : undefined}
                   material={currentBuildMaterial}
@@ -1930,6 +1953,10 @@ function Map({
                   } : undefined}
                 />
               )}
+              {(buildingActive || objectCursor) && building.jobs
+                .filter(({ id }) => buildJobVisible(id))
+                .map((job) => <BuildJobOverlay key={`${viewportScope}:${job.id}`} job={job}
+                  scope={scope} onError={notifications.notify} />)}
               {canEditGeometry && showActiveDraft && (
                 <MiningChunkSelection
                   key={`${controlUserId}:${scope}:${draft.selectedId}:${chunkAnchorRevision}`}
@@ -2102,6 +2129,7 @@ function Map({
                 key={`${viewportScope}:${building.selectedId}`}
                 service={building}
                 live={world.status === 'live'}
+                visible={!building.selectedDraft || buildDraftVisible(building.selectedDraft.id)}
                 material={buildMaterial}
                 onMaterial={setBuildMaterial}
                 erase={buildErase}
@@ -2335,6 +2363,8 @@ function Map({
           pathfindingPanelRequest={pathfindingPanelRequest}
           pathfindingJobs={{
             rows: pathfindingRows,
+            isVisible: (row) => visibility.jobs[pathfindingExplorerKey(row)] !== false,
+            onToggleVisibility: (row) => toggleJobVisibility(pathfindingExplorerKey(row)),
             activeKey: pathfindingActive && pathfindingSelection
               ? pathfindingExplorerKey(pathfindingSelection)
               : undefined,
@@ -2358,6 +2388,8 @@ function Map({
                 selectedId={building.selectedId}
                 computers={turtles}
                 search={explorerSearch}
+                isVisible={buildDraftVisible}
+                onToggleVisibility={(id) => toggleJobVisibility(`build-draft:${id}`)}
                 rename={(row) => building.pending ? undefined : () => setRenaming({
                   kind: 'job', name: row.name, maxLength: 120,
                   save: (name) => building.renameDraft(row.id, name)
@@ -2372,6 +2404,8 @@ function Map({
               <BuildJobsExplorer
                 service={building}
                 search={explorerSearch}
+                isVisible={buildJobVisible}
+                onToggleVisibility={(id) => toggleJobVisibility(`build-job:${id}`, false)}
                 rename={(job) => canManageDevice(job.computer_id) ? () => setRenaming({
                   kind: 'job', name: buildJobName(job), maxLength: 120,
                   save: (name) => building.renameJob(job.id, name)

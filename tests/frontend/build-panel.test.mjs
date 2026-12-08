@@ -77,13 +77,16 @@ test('Explorer lists distinct and empty drafts with assignment, selection, and s
     { id: 'draft-2', name: 'Build 2', computerId: 7, blocks: [] }
   ]
   const explorer = (search) => renderToStaticMarkup(React.createElement(BuildDraftsExplorer, {
-    drafts, selectedId: 'draft-2', computers: [turtle], search, onOpen() {}
+    drafts, selectedId: 'draft-2', computers: [turtle], search, onOpen() {},
+    isVisible: (id) => id === 'draft-1', onToggleVisibility() {}
   }))
   const html = explorer('')
   assert.match(html, /data-build-draft-id="draft-1" aria-pressed="false"/)
   assert.match(html, /Build 1 · Unassigned/)
   assert.match(html, /data-build-draft-id="draft-2" aria-pressed="true"/)
   assert.match(html, /Build 2 · Builder #7/)
+  assert.match(html, /aria-label="Hide Build 1 in viewport" aria-pressed="true"/)
+  assert.match(html, /aria-label="Show Build 2 in viewport" aria-pressed="false"/)
   assert.doesNotMatch(explorer('Builder #7'), /data-build-draft-id="draft-1"/)
   assert.match(explorer('Build 1'), /data-build-draft-id="draft-1"/)
 })
@@ -101,10 +104,12 @@ test('submitted durable Build jobs render in the Explorer with progress and resu
     service: { ...service, jobs: [{
       id: 13, computer_id: 7, placed: 4, total: 9, status: 'paused',
       reason: 'Waiting for supplies; refill and Resume'
-    }] }
+    }] },
+    isVisible: () => false, onToggleVisibility() {}
   }))
   assert.match(html, /Submitted build jobs/)
   assert.match(html, /Build #13 · Turtle #7 · 4\/9 · paused/)
   assert.match(html, /Waiting for supplies/)
   assert.match(html, /<button type="button">Resume/)
+  assert.match(html, /aria-label="Show Build #13 in viewport" aria-pressed="false"/)
 })

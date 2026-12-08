@@ -55,6 +55,21 @@ test('malformed storage is safe, and region IDs are validated and deduplicated',
   const value = parseVisibilityPreferences('{"hiddenIds":[1,"bad"],"drafts":{"a":"invalid","b":["ok",7]}}')
   assert.deepEqual(value.hiddenIds, [1])
   assert.deepEqual([...value.drafts], [['b', new Set(['ok'])]])
+  assert.deepEqual(value.jobs, {})
+})
+
+test('job visibility round-trips independently for overlapping job IDs', () => {
+  const value = parseVisibilityPreferences(JSON.stringify({ jobs: {
+    'pathfinding:shared:19': false,
+    'pathfinding:legacy:19': true,
+    'build-job:19': true,
+    'build-draft:old': 'false'
+  } }))
+  assert.deepEqual(reopen(value).jobs, {
+    'pathfinding:shared:19': false,
+    'pathfinding:legacy:19': true,
+    'build-job:19': true
+  })
 })
 
 test('controller, account, world, and dimension are independently scoped without delimiter collisions', () => {

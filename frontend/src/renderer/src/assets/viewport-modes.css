@@ -147,23 +147,26 @@
   max-height: 100px;
   overflow: auto;
 }
-.explorer-job-plans button {
+.build-explorer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: start;
+}
+.explorer-job-plans [data-build-draft-id] {
   display: flex;
   align-items: center;
   gap: 6px;
   text-align: left;
 }
-.explorer-job-plans button svg {
+.explorer-job-plans [data-build-draft-id] svg {
   flex-shrink: 0;
   color: var(--interaction-color);
 }
-.explorer-job-plans button span {
+.explorer-job-plans [data-build-draft-id] span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.explorer-job-plans button small {
-  margin-inline-start: auto;
 }
 .exploration-region-panel p {
   margin: 0;

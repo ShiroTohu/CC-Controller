@@ -79,6 +79,8 @@ export interface ExplorationGeometrySelection {
 type ExplorationWorkflowProps = {
   scope: MiningDraftScope
   editing: boolean
+  visible: boolean
+  onHide: () => void
   onActivate: () => void
   toolbar: { elements: HTMLDivElement | null; tools: HTMLDivElement | null }
   panel: HTMLDivElement | null
@@ -116,7 +118,7 @@ export function ExplorationWorkflow(props: ExplorationWorkflowProps): React.JSX.
 }
 
 function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string }): React.JSX.Element {
-  const { computer, available, shared, scope, editing, onActivate, toolbar, panel, namespace } = props
+  const { computer, available, shared, scope, editing, visible, onHide, onActivate, toolbar, panel, namespace } = props
   const job = shared?.job
   const requestedShapeId = props.shared ? props.selectedShapeId : undefined
   const onGeometryChange = props.shared ? props.onGeometryChange : undefined
@@ -206,12 +208,12 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     return () => abort.abort()
   }, [path])
   useEffect(() => {
-    if (editing) return
+    if (editing && visible) return
     setRequestedTool(null)
     setLoopCut(false)
     setChunkActive(false)
     setFillActive(false)
-  }, [editing])
+  }, [editing, visible])
 
   const shapes = useMemo(() => (active?.shapes ?? []).map(({ id, geometry }) => ({
     id, draftId: active!.id, geometry, surface: explorationSurface(geometry)
@@ -277,7 +279,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     }),
     onClearSelection: () => draft.setEditorSelection({ shapeId: null }),
     onClearFace: () => draft.setEditorSelection({ shapeId: shape?.id ?? null }),
-    onHideSelection: deleteShape,
+    onHideSelection: onHide,
     onAddMenu: addCube,
     onShapeMenu: (_point, picked) => draft.setEditorSelection({ shapeId: picked.id }),
     onHistory: changeHistory,
@@ -444,22 +446,22 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   }
   return (
     <>
-      <MiningViewport enabled={editing} selection={{ painted: [], keep: [] }} brush="paint"
+      <MiningViewport enabled={editing && visible} selection={{ painted: [], keep: [] }} brush="paint"
         anchor={anchor} draft={viewport} overlayColor={PATHFINDING_COLOR} />
-      {(chunkActive || chunks.length > 0) && (
+      {visible && (chunkActive || chunks.length > 0) && (
         <MiningChunkSelection enabled={editing && chunkActive && !editingLocked} selected={chunks}
           onPaint={paintChunks} dimension={scope.dimension} color={PATHFINDING_COLOR} />
       )}
-      {gap && <BlocksOverlay runs={gap.runs} color={PATHFINDING_COLOR} name="Unknown exploration gap preview" />}
-      {!gap && saved && <BlocksOverlay runs={saved.runs} color={PATHFINDING_COLOR} name="Applied exploration region" />}
-      <FillGapPicker enabled={editing && fillActive && !editingLocked} onPick={(seed) => {
+      {visible && gap && <BlocksOverlay runs={gap.runs} color={PATHFINDING_COLOR} name="Unknown exploration gap preview" />}
+      {visible && !gap && saved && <BlocksOverlay runs={saved.runs} color={PATHFINDING_COLOR} name="Applied exploration region" />}
+      <FillGapPicker enabled={visible && editing && fillActive && !editingLocked} onPick={(seed) => {
         setFill(fillBounds(seed))
         setGap(null)
         setMessage('Gap seed picked. Check the explicit bounds, then select enclosed gap.')
       }} />
       <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]}
         style={{ pointerEvents: 'none' }}>
-        {toolbar.elements && createPortal(
+        {visible && toolbar.elements && createPortal(
           <div onClick={editing ? undefined : onActivate}>
             <MiningElementControl
               elementMode={elementMode}
@@ -472,7 +474,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
         )}
         {toolbar.tools && createPortal(
           <>
-            <div onClick={editing ? undefined : onActivate}>
+            {visible && <div onClick={editing ? undefined : onActivate}>
               <MiningEditTools controls={editTools} label="Exploration edit tools">
                 <button type="button" aria-label="Fill Mode" title="Fill Mode — select an enclosed gap"
                   aria-pressed={fillActive} disabled={editingLocked} onClick={() => {
@@ -512,7 +514,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
                 )}
               </MiningEditTools>
               <MiningChunkActions {...editTools} />
-            </div>
+            </div>}
             <div className="viewport-mining-tools" role="group" aria-label="Exploration actions">
               <button type="button" aria-label="Pause exploration"
                 title={target ? `Pause exploration on ${targetName}` : 'Pause exploration'}
@@ -559,7 +561,11 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
                 ))}
               </fieldset>
             )}
-            {!shape && <p>Add or select a cube in the viewport to edit its exact bounds.</p>}
+            {visible && shape && (
+              <button type="button" disabled={editingLocked} onClick={deleteShape}>Delete cube</button>
+            )}
+            {visible && !shape && <p>Add or select a cube in the viewport to edit its exact bounds.</p>}
+            {!visible && <p>Hidden in the viewport. Use the eye in Explorer to show this job.</p>}
             {usingFill && (
               <fieldset disabled={editingLocked}>
                 <legend>Fill bounds (inclusive)</legend>

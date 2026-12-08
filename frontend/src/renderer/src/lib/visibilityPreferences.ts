@@ -4,6 +4,7 @@ export interface VisibilityPreferences {
   shownIds: number[]
   hiddenFolders: number[]
   drafts: ReadonlyMap<string, DraftVisibility>
+  jobs: Readonly<Record<string, boolean>>
 }
 
 export function visibilityStorageKey(
@@ -36,7 +37,8 @@ export function parseVisibilityPreferences(raw: string | null): VisibilityPrefer
     hiddenIds: [],
     shownIds: [],
     hiddenFolders: [],
-    drafts: new Map()
+    drafts: new Map(),
+    jobs: {}
   }
   try {
     const value = JSON.parse(raw ?? 'null')
@@ -53,7 +55,12 @@ export function parseVisibilityPreferences(raw: string | null): VisibilityPrefer
       hiddenIds: parseHiddenIds(JSON.stringify(value.hiddenIds)),
       shownIds: parseHiddenIds(JSON.stringify(value.shownIds)),
       hiddenFolders: parseHiddenIds(JSON.stringify(value.hiddenFolders)),
-      drafts
+      drafts,
+      jobs: value.jobs && typeof value.jobs === 'object' && !Array.isArray(value.jobs)
+        ? Object.fromEntries(Object.entries(value.jobs).filter(
+            (entry): entry is [string, boolean] => typeof entry[1] === 'boolean'
+          ))
+        : {}
     }
   } catch {
     return empty

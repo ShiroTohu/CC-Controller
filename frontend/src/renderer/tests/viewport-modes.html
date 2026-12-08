@@ -30,6 +30,7 @@
         equipped: { right: 'minecraft:diamond_pickaxe' } }]
       const seedMine = { id: 42, computer_id: 7, kind: 'mine', status: 'running',
         reason: '', home: { x: 0, y: 63, z: 0 }, total: 2, mined: 0, skipped: 0 }
+      const buildPlans = new globalThis.Map()
       document.cookie = 'cc_csrf=viewport-modes-fixture; Path=/'
       const modeFixture = window.modeFixture = {
         requests: [],
@@ -93,8 +94,11 @@
             body = { id: 19 + modeFixture.builds.length, computer_id: request.body.computer_id, status: 'running',
               reason: '', placed: 0, total: request.body.blocks.length, name: request.body.name }
             modeFixture.builds.push(body)
+            buildPlans.set(body.id, request.body.blocks)
           } else body = modeFixture.builds
         }
+        const buildPlan = url.pathname.match(/^\/api\/v1\/building\/jobs\/(\d+)\/plan$/)
+        if (buildPlan) body = { blocks: buildPlans.get(Number(buildPlan[1])) }
         if (request.method === 'PATCH' && /^\/api\/v1\/building\/jobs\/\d+$/.test(url.pathname)) {
           const id = Number(url.pathname.split('/').at(-1))
           body = Object.assign(modeFixture.builds.find(job => job.id === id), request.body)

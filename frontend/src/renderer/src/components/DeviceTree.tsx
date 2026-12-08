@@ -21,11 +21,10 @@ import {
   IconPick,
   IconRouteSquare2,
   IconTrash,
-  IconDownload,
-  IconEye,
-  IconEyeOff
+  IconDownload
 } from '@tabler/icons-react'
 import { ExplorerTooltip } from './ExplorerTooltip'
+import { ExplorerVisibilityButton } from './ExplorerVisibilityButton'
 import { matchesKeybind } from '../lib/keybinds'
 import { ViewportVisibilityContext } from '../lib/viewportVisibility'
 import { gpsExplorerReady } from '../lib/gpsHealth'
@@ -94,6 +93,8 @@ export type PathfindingExplorerSelection = {
   activeKey?: string
   onOpen: (row: PathfindingExplorerRow) => void
   onRename?: (row: PathfindingExplorerRow) => void
+  isVisible: (row: PathfindingExplorerRow) => boolean
+  onToggleVisibility: (row: PathfindingExplorerRow) => void
 }
 
 type DeviceTreeContextValue = {
@@ -106,6 +107,7 @@ type DeviceTreeContextValue = {
   canDeleteComputer?: (computer: ComputerData) => boolean
   renameTurtle?: (computer: ComputerData) => (() => void) | undefined
   mining?: MiningExplorerSelection
+  pathfinding?: PathfindingExplorerSelection
   renamePathfinding?: PathfindingExplorerSelection['onRename']
   activePathfindingKey?: string
   updateAction: (computer: ComputerData) => {
@@ -444,33 +446,16 @@ function VisibilityToggle({ node }: { node: DeviceNode }): React.JSX.Element {
       ? ids.every((id) => hiddenIds.includes(id))
       : !!node.folder && !!hiddenFolderIds?.includes(node.folder.id)
   const mixed = !hidden && ids.some((id) => hiddenIds.includes(id))
-  const label = `${hidden || mixed ? 'Show' : 'Hide'} ${node.name} in viewport`
   return (
-    <ExplorerTooltip label={label}>
-      <button
-        type="button"
-        className="device-visibility-toggle"
-        aria-label={label}
-        aria-pressed={mixed ? 'mixed' : !hidden}
-        disabled={!ids.length && !(node.folder && toggleFolder)}
-        onPointerDown={(event) => event.stopPropagation()}
-        onDoubleClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
-        }}
-        onClick={(event) => {
-          event.stopPropagation()
-          if (node.folder && toggleFolder) toggleFolder(node.folder.id, ids)
-          else toggle(ids)
-        }}
-      >
-        {hidden ? (
-          <IconEyeOff size={20} aria-hidden="true" />
-        ) : (
-          <IconEye size={20} aria-hidden="true" />
-        )}
-      </button>
-    </ExplorerTooltip>
+    <ExplorerVisibilityButton
+      name={node.name}
+      visible={mixed ? 'mixed' : !hidden}
+      disabled={!ids.length && !(node.folder && toggleFolder)}
+      onToggle={() => {
+        if (node.folder && toggleFolder) toggleFolder(node.folder.id, ids)
+        else toggle(ids)
+      }}
+    />
   )
 }
 
@@ -479,7 +464,8 @@ function DeviceNodeContent({
   style,
   dragHandle
 }: NodeRendererProps<DeviceNode>): React.JSX.Element {
-  const { status, folderActions, updateScope, mining } = useContext(DeviceTreeContext)
+  const { status, folderActions, updateScope, mining, pathfinding: pathfindingActions } =
+    useContext(DeviceTreeContext)
   const { hiddenIds, hiddenFolderIds } = useContext(ViewportVisibilityContext)
   const computerIds = nodeComputerIds(node.data)
   const hidden =
@@ -501,44 +487,34 @@ function DeviceNodeContent({
         </span>
         <span className="device-tree-name">{pathfinding.name}</span>
         <small className="device-tree-job-detail">{pathfinding.detail}</small>
+        {pathfindingActions && (
+          <ExplorerVisibilityButton
+            name={pathfinding.name}
+            visible={pathfindingActions.isVisible(pathfinding)}
+            onToggle={() => pathfindingActions.onToggleVisibility(pathfinding)}
+          />
+        )}
       </div>
     )
   if (row && mining) {
     const hiddenShapeCount = row.kind === 'draft' ? row.hiddenShapeCount : 0
     const mixed = row.visible && hiddenShapeCount > 0
-    const label = `${row.visible && !mixed ? 'Hide' : 'Show'} ${row.name} in viewport`
-    const tooltip = hiddenShapeCount
-      ? `${label} (${hiddenShapeCount} ${hiddenShapeCount === 1 ? 'shape' : 'shapes'} hidden)`
-      : label
+    const detail = hiddenShapeCount
+      ? `Show ${row.name} in viewport (${hiddenShapeCount} ${hiddenShapeCount === 1 ? 'shape' : 'shapes'} hidden)`
+      : undefined
     return (
       <div className="device-tree-item" style={contentStyle}>
         <span className="device-icon-label">
           <IconPick className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
         </span>
         <span className="device-tree-name">{node.data.name}</span>
-        <ExplorerTooltip label={row.visibilityError || tooltip}>
-          <button
-            type="button"
-            className="device-visibility-toggle"
-            aria-label={label}
-            aria-pressed={mixed ? 'mixed' : row.visible}
-            disabled={row.visibilityDisabled}
-            onPointerDown={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return
-              event.stopPropagation()
-              event.preventDefault()
-              if (!event.repeat) event.currentTarget.click()
-            }}
-            onClick={(event) => {
-              event.stopPropagation()
-              mining.onToggleVisibility(row)
-            }}
-          >
-            {row.visible ? <IconEye size={20} aria-hidden /> : <IconEyeOff size={20} aria-hidden />}
-          </button>
-        </ExplorerTooltip>
+        <ExplorerVisibilityButton
+          name={row.name}
+          visible={mixed ? 'mixed' : row.visible}
+          disabled={row.visibilityDisabled}
+          detail={row.visibilityError || detail}
+          onToggle={() => mining.onToggleVisibility(row)}
+        />
       </div>
     )
   }
@@ -833,6 +809,7 @@ export function DeviceTree({
       renamePathfinding,
       updateScope,
       mining,
+      pathfinding,
       activePathfindingKey,
       updateAction,
       gpsReady: gpsExplorerReady(computers, status === 'live')
@@ -848,6 +825,7 @@ export function DeviceTree({
       computers,
       updateScope,
       mining,
+      pathfinding,
       activePathfindingKey,
       updateAction
     ]
