@@ -252,6 +252,8 @@ try {
   await wait(`${pathfindingPanel}?.getClientRects().length && ${explorationCube} &&
     document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]') && ${pathfindingJob}`)
   assert.equal(await evaluate(`${pathfindingPanel}.querySelector('[aria-label="Survey style"]').value`), 'terrain')
+  const geoScanner = `${pathfindingPanel}.querySelector('input[type="checkbox"]')`
+  assert.equal(await evaluate(`${geoScanner}.checked`), true)
   assert.equal(await evaluate(`document.querySelector('[aria-label="Start / resume"]').title`),
     'Apply a region before starting.')
   assert.equal(await evaluate(`${pathfindingJob}.matches('[role="treeitem"][aria-level="1"]') &&
@@ -294,6 +296,12 @@ try {
   assert.equal(applied.region.boxes[0].upper.x, upperX)
   const { lower, upper } = applied.region.boxes[0]
   assert.ok((upper.x - lower.x + 1) * (upper.y - lower.y + 1) * (upper.z - lower.z + 1) > 65_536)
+  await evaluate(`${geoScanner}.click()`)
+  await wait(`!${geoScanner}.checked && ${pathfindingPanel}.textContent.includes('Geo Scanner disabled.')`)
+  const scanToggle = await evaluate(`modeFixture.requests.find(r => r.method === 'PATCH' &&
+    r.path === '/api/v1/exploration/jobs/101' && 'use_geo_scanner' in r.body).body`)
+  assert.deepEqual(scanToggle, { use_geo_scanner: false })
+  assert.ok(await evaluate(`${pathfindingPanel}.textContent.includes('1 cube applied to this job')`))
   const pathfindingEye = eye('[data-shared-pathfinding-job-id="101"]')
   const appliedRegion = `modeFixture.canvasState()?.scene.getObjectByName('Applied exploration region')`
   const pathfindingOverlay = `modeFixture.canvasState()?.scene.getObjectByName('Pathfinding job #101')`
@@ -325,6 +333,7 @@ try {
   await markPathfindingActive(true)
   const editBlocked = 'Pause the active turtle to edit this job.'
   await wait(`${explorationCube}?.disabled && ${explorationCube}.title === ${JSON.stringify(editBlocked)}`)
+  assert.equal(await evaluate(`${geoScanner}.disabled`), true)
   assert.equal(await evaluate(`${pathfindingPanel}.querySelector('header + [role="status"]').textContent`), editBlocked)
   await markPathfindingActive(false)
   await wait(`${explorationCube} && !${explorationCube}.disabled`)
@@ -353,6 +362,7 @@ try {
   })()`)
   await wait(`${pathfindingPanel}?.getClientRects().length && ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
   assert.equal(await mode(), 'pathfinding', 'The persisted Explorer entry reopens the job’s region')
+  assert.equal(await evaluate(`${geoScanner}.checked`), false, 'The Geo Scanner setting survives reload')
   await wait(`${pathfindingJob}?.getAttribute('aria-current') === 'true'`)
   assert.equal(await evaluate(`document.querySelector('.turtle-log-panel header strong').textContent.includes('#8')`), true,
     'Opening a shared job preserves the selected turtle')

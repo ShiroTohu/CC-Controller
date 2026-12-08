@@ -73,6 +73,7 @@ export interface SharedExplorationEditor {
   computers: readonly ComputerData[]
   canControl: (computer: ComputerData) => boolean
   saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<unknown>
+  setGeoScanner: (jobId: number, enabled: boolean) => Promise<unknown>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExactExplorationRegion>
   control: (jobId: number, computerId: number, action: PathfindingAction) => Promise<unknown>
 }
@@ -615,6 +616,23 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
             {job?.survey_mode && !usingFill && surveyMode === 'terrain' && (
               <small>Place the turtle near the ground. It follows terrain and one-block steps without filling the sky with scans.</small>
             )}
+            {shared && job?.use_geo_scanner !== undefined && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={job.use_geo_scanner}
+                  disabled={editingLocked}
+                  onChange={(event) => {
+                    const enabled = event.currentTarget.checked
+                    void run(async () => {
+                      await shared.setGeoScanner(job.id, enabled)
+                      if (mounted.current) setMessage(`Geo Scanner ${enabled ? 'enabled' : 'disabled'}.`)
+                    })
+                  }}
+                />
+                Use Geo Scanner
+              </label>
+            )}
             {shape && box && (
               <fieldset disabled={editingLocked}>
                 <legend>Cube bounds (inclusive)</legend>
@@ -694,7 +712,9 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
               </fieldset>
             )}
             <small>
-              Bounded exploration uses adjacent inspections instead of spherical Geo Scanner sweeps.
+              {job?.use_geo_scanner
+                ? 'Geo Scanner discoveries outside the applied region are discarded. The turtle inspects adjacent blocks when it can’t scan.'
+                : 'Bounded exploration uses adjacent block inspections.'}
               {supportsCubeBounds
                 ? ' Fill and non-cuboid meshes support up to 65,536 cells and 16,384 runs.'
                 : ' Exact regions support up to 65,536 cells and 16,384 runs.'}

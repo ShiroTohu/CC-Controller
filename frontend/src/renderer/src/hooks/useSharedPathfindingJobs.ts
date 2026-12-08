@@ -13,6 +13,7 @@ export interface SharedPathfindingJob extends AppliedExplorationRegion {
   id: number
   name: string
   survey_mode?: PathfindingSurveyMode
+  use_geo_scanner?: boolean
   computer_ids: number[]
   active_computer_id: number | null
   active: boolean
@@ -68,6 +69,7 @@ function reuseJobs(previous: SharedPathfindingJob[], jobs: SharedPathfindingJob[
     const old = byId.get(job.id)
     if (!old || !sameRegion(old.region, job.region)) return job
     if (old.name === job.name && old.survey_mode === job.survey_mode &&
+      old.use_geo_scanner === job.use_geo_scanner &&
       old.supports_cube_bounds === job.supports_cube_bounds && old.active === job.active &&
       old.active_computer_id === job.active_computer_id && old.can_edit === job.can_edit &&
       old.computer_ids.length === job.computer_ids.length &&
@@ -88,6 +90,7 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   rename: (jobId: number, name: string) => Promise<SharedPathfindingJob>
   assign: (computerId: number, jobId: number | null) => Promise<void>
   saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<SharedPathfindingJob>
+  setGeoScanner: (jobId: number, enabled: boolean) => Promise<SharedPathfindingJob>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExactExplorationRegion>
   control: (jobId: number, computerId: number, action: PathfindingAction) => Promise<void>
 } {
@@ -187,6 +190,8 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   const saveRegion = useCallback((
     jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode
   ) => mutate(`${root}/${jobId}`, 'PATCH', { region, survey_mode: surveyMode }, upsert), [mutate, upsert])
+  const setGeoScanner = useCallback((jobId: number, enabled: boolean): Promise<SharedPathfindingJob> =>
+    mutate(`${root}/${jobId}`, 'PATCH', { use_geo_scanner: enabled }, upsert), [mutate, upsert])
   const assign = useCallback(async (computerId: number, jobId: number | null): Promise<void> => {
     await mutate(`/exploration/assignment/${computerId}`, 'PUT', { job_id: jobId })
   }, [mutate])
@@ -207,5 +212,5 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   }, [mutate])
   const ready = snapshot.context === context && snapshot.scope === scope
   return { jobs: ready ? snapshot.jobs : noJobs, error: ready ? snapshot.error : '',
-    pending, create, rename, assign, saveRegion, fillRegion, control }
+    pending, create, rename, assign, saveRegion, setGeoScanner, fillRegion, control }
 }

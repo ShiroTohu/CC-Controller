@@ -1860,6 +1860,7 @@ function Map({
                     canControl: (computer) => world.status === 'live' &&
                       (computer.owner_id === controlUserId || sharedControl),
                     saveRegion: pathfinding.saveRegion,
+                    setGeoScanner: pathfinding.setGeoScanner,
                     fillRegion: pathfinding.fillRegion,
                     control: pathfinding.control
                   }}

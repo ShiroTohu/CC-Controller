@@ -111,7 +111,8 @@
             if (request.method === 'POST') {
               body = {
                 id: 101 + jobs.length, name: request.body.name ?? 'Pathfinding Job',
-                region: null, survey_mode: 'terrain', supports_cube_bounds: true, computer_ids: [],
+                region: null, survey_mode: 'terrain', use_geo_scanner: true,
+                supports_cube_bounds: true, computer_ids: [],
                 active: false, active_computer_id: null, can_edit: true
               }
               jobs.push(body)

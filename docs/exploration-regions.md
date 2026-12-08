@@ -33,6 +33,13 @@ newly inspected ground and can follow one-block rises and drops. It doesn't
 systematically scan open air above the terrain. It stops and returns home when
 there are no reachable terrain frontiers.
 
+**Use Geo Scanner** defaults to on in the Pathfinding panel. An equipped
+scanner surveys from the region or from a neighboring survey point. The
+sweep can cross the edge; only cells inside the applied bounds are used
+for routing or saved to the map. The turtle still checks before moving
+and inspects nearby blocks when a free sweep isn't available or the
+previous one is still uploading. Pause the job before changing the toggle.
+
 Choose **Survey every reachable cell** and apply the region for the previous
 exact behavior. Existing jobs retain their exact policy until explicitly
 changed. **Fill Mode** uses exact surveying for the enclosed gap.
@@ -58,13 +65,12 @@ instruction targets only selected adjacent cells. Unknown cells are never entere
 until an inspection has established air. Unreachable targets do not permit
 digging, blind entry, or exploration of unrelated outside terrain.
 
-Scoped commands carry a finite `scan_targets` list, including an empty list for
-transit/return instructions. The executor inspects only these targets, plus the
-mandatory pre-move collision check. The server validates reported observations
-against that command. Spherical Geo Scanner sweeps/uploads are disabled for exact
-regions because a sweep cannot be clipped to arbitrary authored geometry.
-Controllers must advertise `region_protocol: 1`; older controllers are refused
-before a scoped run can move. No region preserves the original exploration path.
+Scoped direct inspections use a finite `scan_targets` list, plus the mandatory
+pre-move collision check. The server validates these reports and clips authorized
+Geo Scanner sweeps to the exact saved region, including holes. The scanner
+doesn't sweep on the return route. An updated controller is needed to scan in
+bounded jobs; controllers that support only direct bounded inspections continue
+to use them. No region preserves the original exploration path.
 
 Region editing requires the same scoped turtle-control permission as program
 controls. Changing/removing bounds requires a paused or completed planner.
