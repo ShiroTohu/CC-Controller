@@ -71,10 +71,7 @@ async function clickAtCenter(selector, button = 'left') {
   })()`)
   await clickAt(point, button)
 }
-async function renameExplorerRow(selector, name, cancel = false) {
-  const renameItem = `[...document.querySelectorAll('[role="menuitem"]')]
-    .find(item => item.textContent.trim() === 'Rename')`
-  const dialog = `document.querySelector('[role="dialog"]')`
+async function openExplorerRowMenu(selector) {
   await wait(selector)
   const label = `(${selector}.querySelector('.device-tree-name') ?? ${selector})`
   await evaluate(`${label}.scrollIntoView({ block: 'center' })`)
@@ -93,6 +90,12 @@ async function renameExplorerRow(selector, name, cancel = false) {
       clientX: x + width/2, clientY: y + height/2
     }));
   })()`)
+}
+async function renameExplorerRow(selector, name, cancel = false) {
+  const renameItem = `[...document.querySelectorAll('[role="menuitem"]')]
+    .find(item => item.textContent.trim() === 'Rename')`
+  const dialog = `document.querySelector('[role="dialog"]')`
+  await openExplorerRowMenu(selector)
   await wait(renameItem)
   await clickAtCenter(renameItem)
   await wait(`${dialog}?.querySelector('input') === document.activeElement`)
@@ -105,6 +108,18 @@ async function renameExplorerRow(selector, name, cancel = false) {
     await evaluate(`${dialog}.querySelector('form').requestSubmit()`)
     await wait(`!${dialog} && ${selector}?.textContent.includes(${JSON.stringify(name)})`)
   }
+}
+const deleteJobItem = `[...document.querySelectorAll('[role="menuitem"]')]
+  .find(item => item.textContent.trim() === 'Delete job')`
+async function deleteExplorerJob(selector, name, cancel = false) {
+  const dialog = `document.querySelector('[role="alertdialog"]')`
+  await openExplorerRowMenu(selector)
+  await wait(`${deleteJobItem} && !${deleteJobItem}.hasAttribute('data-disabled')`)
+  await clickAtCenter(deleteJobItem)
+  await wait(`${dialog}?.textContent.includes(${JSON.stringify(name)})`)
+  await evaluate(`[...${dialog}.querySelectorAll('button')]
+    .find(button => button.textContent.trim() === '${cancel ? 'Cancel' : 'Delete job'}').click()`)
+  await wait(cancel ? `!${dialog} && ${selector}` : `!${dialog} && !${selector}`)
 }
 async function openMenu() {
   await evaluate(`document.querySelector('.viewport-scene').focus()`)
@@ -145,9 +160,13 @@ try {
   await command('Page.bringToFront')
   await command('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false })
   await reload()
-  await evaluate(`localStorage.clear(); sessionStorage.clear()`)
+  await evaluate(`localStorage.clear(); sessionStorage.clear();
+    localStorage.setItem('mining-drafts:' + JSON.stringify([location.origin, '1', '1', 'minecraft:overworld']) +
+      ':exploration:8', '{}')`)
   await reload()
   assert.equal(await mode(), 'object')
+  assert.equal(await evaluate(`document.querySelectorAll('[data-pathfinding-job-id]').length`), 0,
+    'Exploration status and old local turtle drafts do not create Pathfinding jobs')
   assert.equal(await evaluate(`document.querySelectorAll('.viewport-quick-block-tool').length`), 0)
   const viewportBounds = await evaluate(`document.querySelector('.viewport-scene').getBoundingClientRect().toJSON()`)
   const pointer = {
@@ -758,7 +777,14 @@ try {
   await wait(`document.querySelectorAll('[data-shared-pathfinding-job-id]').length >= 2 &&
     ${pathfindingPanel}?.getClientRects().length`)
   assert.equal(await mode(), 'pathfinding')
-  await renameExplorerRow(`document.querySelector('[data-shared-pathfinding-job-id][aria-current="true"]')`, 'West survey')
+  const westSurvey = `document.querySelector('[data-shared-pathfinding-job-id="102"]')`
+  await renameExplorerRow(westSurvey, 'West survey')
+  await deleteExplorerJob(westSurvey, 'West survey', true)
+  assert.ok(await evaluate(`!modeFixture.requests.some(({method}) => method === 'DELETE')`))
+  await deleteExplorerJob(westSurvey, 'West survey')
+  await wait(`!${pathfindingPanel} && ${pathfindingJob}`)
+  assert.ok(await evaluate(`modeFixture.requests.some(({method, path}) =>
+    method === 'DELETE' && path === '/api/v1/exploration/jobs/102')`))
   await chooseExplorerJob('build')
   const buildDraft = `document.querySelector('[data-build-draft-id][aria-pressed="true"]')`
   await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]')`)

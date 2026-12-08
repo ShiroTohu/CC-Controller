@@ -88,6 +88,7 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   pending: boolean
   create: (name?: string) => Promise<SharedPathfindingJob>
   rename: (jobId: number, name: string) => Promise<SharedPathfindingJob>
+  deleteJob: (jobId: number) => Promise<void>
   assign: (computerId: number, jobId: number | null) => Promise<void>
   saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<SharedPathfindingJob>
   setGeoScanner: (jobId: number, enabled: boolean) => Promise<SharedPathfindingJob>
@@ -187,6 +188,15 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
     mutate(root, 'POST', name ? { name } : {}, upsert), [mutate, upsert])
   const rename = (jobId: number, name: string): Promise<SharedPathfindingJob> =>
     mutate(`${root}/${jobId}`, 'PATCH', { name }, upsert)
+  const deleteJob = (jobId: number): Promise<void> =>
+    mutate(`${root}/${jobId}`, 'DELETE', undefined, (_result, current) => {
+      setSnapshot((previous) => ({
+        context: current.context,
+        scope: current.scope,
+        jobs: previous.jobs.filter(({ id }) => id !== jobId),
+        error: ''
+      }))
+    })
   const saveRegion = useCallback((
     jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode
   ) => mutate(`${root}/${jobId}`, 'PATCH', { region, survey_mode: surveyMode }, upsert), [mutate, upsert])
@@ -212,5 +222,5 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   }, [mutate])
   const ready = snapshot.context === context && snapshot.scope === scope
   return { jobs: ready ? snapshot.jobs : noJobs, error: ready ? snapshot.error : '',
-    pending, create, rename, assign, saveRegion, setGeoScanner, fillRegion, control }
+    pending, create, rename, deleteJob, assign, saveRegion, setGeoScanner, fillRegion, control }
 }

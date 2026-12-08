@@ -32,7 +32,6 @@ import { MiningViewport } from './MiningViewport'
 import { ExplorationWorkflow, SharedPathfindingOverlays } from './ExplorationWorkflow'
 import { pathfindingExplorerKey, usePathfindingExplorerRows } from '../hooks/usePathfindingExplorerRows'
 import { pathfindingJobName, useSharedPathfindingJobs } from '../hooks/useSharedPathfindingJobs'
-import { EXPLORATION_DRAFT_NAMESPACE } from '../lib/explorationRegion'
 import { BuildJobOverlay, BuildViewport } from './BuildViewport'
 import { BuildDraftsExplorer, BuildJobsExplorer, BuildPanel } from './BuildPanel'
 import { buildJobName, useBuildWorkflow } from '../hooks/useBuildWorkflow'
@@ -65,7 +64,6 @@ import { useHiddenMiningJobs } from '../hooks/useHiddenMiningJobs'
 import { canRemoveMiningJob } from '../lib/miningJobActions'
 import {
   draftCubeBoundsError,
-  miningDraftStorageKey,
   MINE_AXES,
   MINE_LIMITS,
   newMineCuboid,
@@ -118,6 +116,8 @@ import { ViewportTurtles } from './ViewportTurtles'
 import { DeviceExplorer } from './DeviceExplorer'
 import { ExplorerRenameDialog } from './ExplorerRenameDialog'
 import type { ExplorerRenameTarget } from './ExplorerRenameDialog'
+import { ExplorerJobDeleteDialog } from './ExplorerJobDeleteDialog'
+import type { ExplorerJobDeleteTarget } from './ExplorerJobDeleteDialog'
 import type { TurtleAssignmentJob } from './TurtleJobAssignment'
 import { deviceName, matchesExplorerName } from '../lib/devicePresentation'
 import type { MiningExplorerRow } from './DeviceTree'
@@ -596,9 +596,8 @@ function Map({
   const [explorationTools, setExplorationTools] = useState<HTMLDivElement | null>(null)
   const [pathfindingPanel, setPathfindingPanel] = useState<HTMLDivElement | null>(null)
   const [pathfindingPanelRequest, setPathfindingPanelRequest] = useState(0)
-  const [pathfindingSelection, setPathfindingSelection] = useState<
-    { kind: 'shared'; id: number; shapeId?: string } | { kind: 'legacy'; id: number } | null
-  >(null)
+  const [pathfindingSelection, setPathfindingSelection] =
+    useState<{ id: number; shapeId?: string } | null>(null)
   const [buildMaterial, setBuildMaterial] = useState('')
   const [buildErase, setBuildErase] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
@@ -814,17 +813,18 @@ function Map({
   const scope = new URLSearchParams({ world_id: String(worldId), dimension }).toString()
   const viewportScope = `${controllerOrigin()}:${controlUserId}:${scope}`
   const [renaming, setRenaming] = useState<ExplorerRenameTarget | null>(null)
-  useLayoutEffect(() => setRenaming(null), [viewportScope])
+  const [deletingJob, setDeletingJob] = useState<ExplorerJobDeleteTarget | null>(null)
+  useLayoutEffect(() => {
+    setRenaming(null)
+    setDeletingJob(null)
+  }, [viewportScope])
   const canManageDevice = useCallback((computerId: number): boolean =>
     canManageAllDevices || world.computers.some(({ id, owner_id }) =>
       id === computerId && owner_id === controlUserId
     ), [canManageAllDevices, world.computers, controlUserId])
   const explorationDraftScope = { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
-  const explorationDraftPrefix = `${miningDraftStorageKey(explorationDraftScope)}:${EXPLORATION_DRAFT_NAMESPACE}:`
   const pathfinding = useSharedPathfindingJobs(viewportScope, worldId > 0 ? scope : '')
-  const pathfindingJob = pathfinding.jobs.find(
-    ({ id }) => pathfindingSelection?.kind === 'shared' && id === pathfindingSelection.id
-  )
+  const pathfindingJob = pathfinding.jobs.find(({ id }) => id === pathfindingSelection?.id)
   const hiddenDrafts = visibility.drafts
   const manual = useManualControl({
     contextKey: `${controlUserId}:${worldId}:${dimension}`,
@@ -858,19 +858,12 @@ function Map({
   const inMiningMode = draft.mode === 'mining'
   const interactionMode: InteractionMode = workflowMode ?? (inMiningMode ? 'mining' : 'object')
   const pathfindingActive = interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
-  const explorationTurtle = pathfindingActive && pathfindingSelection?.kind === 'legacy'
-    ? turtles.find(({ id }) => id === pathfindingSelection.id) : undefined
-  const { rows: pathfindingRows, renameLegacy } = usePathfindingExplorerRows(
-    turtles, pathfinding.jobs, explorationDraftPrefix, explorationTurtle?.id
-  )
-  const activePathfindingVisibilityKey = pathfindingSelection && pathfindingExplorerKey(pathfindingSelection)
-  const pathfindingVisible = !activePathfindingVisibilityKey ||
-    visibility.jobs[activePathfindingVisibilityKey] !== false
+  const pathfindingRows = usePathfindingExplorerRows(world.computers, pathfinding.jobs)
   const visiblePathfindingJobs = useMemo(() =>
-    pathfinding.jobs.filter(({ id }) => visibility.jobs[`pathfinding:shared:${id}`] !== false),
+    pathfinding.jobs.filter(({ id }) => visibility.jobs[pathfindingExplorerKey(id)] !== false),
     [pathfinding.jobs, visibility.jobs])
   const sharedExploration = pathfindingActive && pathfindingJob
-  const showPathfindingTools = !!(sharedExploration || explorationTurtle)
+  const showPathfindingTools = !!sharedExploration
   const buildingActive = interactionMode === 'build' && !manualMode && workspaceView === 'viewport'
   const activeDraft = draft.activeDraft
   const activeVisibility = activeDraft && hiddenDrafts?.get(activeDraft.id)
@@ -1299,11 +1292,9 @@ function Map({
   const startMiningDraft = (): void => {
     createMiningDraft()
   }
-  const openPathfindingJob = (job: { kind: 'shared' | 'legacy'; id: number }): boolean => {
+  const openPathfindingJob = (id: number): boolean => {
     if (!changeInteractionMode('pathfinding')) return false
-    setPathfindingSelection((selection) => selection?.kind === job.kind && selection.id === job.id
-      ? selection : job)
-    if (job.kind === 'legacy') setSelectedId(job.id)
+    setPathfindingSelection((selection) => selection?.id === id ? selection : { id })
     setBlockSelection(null)
     setPathfindingPanelRequest((request) => request + 1)
     return true
@@ -1317,7 +1308,7 @@ function Map({
     } else if (mode === 'pathfinding') {
       void pathfinding.create().then((job) => {
         setSelectedGeometryMode(null)
-        openCurrentPathfindingJob.current({ kind: 'shared', id: job.id })
+        openCurrentPathfindingJob.current(job.id)
       }, (error: unknown) => {
         if (!(error instanceof Error && error.name === 'AbortError'))
           notifications.notify(error instanceof Error ? error.message : 'Could not create Pathfinding job.')
@@ -1833,25 +1824,6 @@ function Map({
                 shadows={shadows}
                 onShadowChange={invalidateShadows}
               />
-              {explorationTurtle && (
-                <ExplorationWorkflow
-                  key={`exploration:${viewportScope}:${explorationTurtle.id}`}
-                  computer={explorationTurtle}
-                  toolbar={{ elements: explorationElements, tools: explorationTools }}
-                  panel={pathfindingPanel}
-                  editing={tool !== 'route'}
-                  visible={pathfindingVisible}
-                  onHide={() => toggleJobVisibility(pathfindingExplorerKey({ kind: 'legacy', id: explorationTurtle.id }))}
-                  onActivate={activateExploration}
-                  available={
-                    world.status === 'live' &&
-                    explorationTurtle.online &&
-                    !!explorationTurtle.program_control &&
-                    (explorationTurtle.owner_id === controlUserId || sharedControl)
-                  }
-                  scope={explorationDraftScope}
-                />
-              )}
               {sharedExploration && (
                 <ExplorationWorkflow
                   shared={{
@@ -1864,13 +1836,12 @@ function Map({
                     fillRegion: pathfinding.fillRegion,
                     control: pathfinding.control
                   }}
-                  selectedShapeId={pathfindingSelection?.kind === 'shared'
-                    ? pathfindingSelection.shapeId : undefined}
+                  selectedShapeId={pathfindingSelection?.shapeId}
                   toolbar={{ elements: explorationElements, tools: explorationTools }}
                   panel={pathfindingPanel}
                   editing={tool !== 'route'}
-                  visible={pathfindingVisible}
-                  onHide={() => toggleJobVisibility(pathfindingExplorerKey({ kind: 'shared', id: sharedExploration.id }))}
+                  visible={visibility.jobs[pathfindingExplorerKey(sharedExploration.id)] !== false}
+                  onHide={() => toggleJobVisibility(pathfindingExplorerKey(sharedExploration.id))}
                   onActivate={activateExploration}
                   scope={explorationDraftScope}
                 />
@@ -1885,7 +1856,7 @@ function Map({
                   competingShapes={authoredShapes}
                   onSelect={(id, shapeId) => {
                     if (!canEditJobs) return false
-                    setPathfindingSelection({ kind: 'shared', id, shapeId })
+                    setPathfindingSelection({ id, shapeId })
                     setSelectedGeometryMode('pathfinding')
                     setBlockSelection(null)
                     return true
@@ -2364,23 +2335,32 @@ function Map({
           pathfindingPanelRequest={pathfindingPanelRequest}
           pathfindingJobs={{
             rows: pathfindingRows,
-            isVisible: (row) => visibility.jobs[pathfindingExplorerKey(row)] !== false,
-            onToggleVisibility: (row) => toggleJobVisibility(pathfindingExplorerKey(row)),
-            activeKey: pathfindingActive && pathfindingSelection
-              ? pathfindingExplorerKey(pathfindingSelection)
+            isVisible: ({ id }) => visibility.jobs[pathfindingExplorerKey(id)] !== false,
+            onToggleVisibility: ({ id }) => toggleJobVisibility(pathfindingExplorerKey(id)),
+            activeKey: sharedExploration
+              ? pathfindingExplorerKey(sharedExploration.id)
               : undefined,
             onOpen: (row) => {
-              if (openPathfindingJob({ kind: row.kind, id: row.id })) setSelectedGeometryMode(null)
+              if (openPathfindingJob(row.id)) setSelectedGeometryMode(null)
             },
             onRename: (row) => setRenaming({
               kind: 'job',
               name: row.name,
               maxLength: 100,
-              save: async (name) => {
-                if (row.kind === 'shared') await pathfinding.rename(row.id, name)
-                else renameLegacy(row.id, name)
-              }
-            })
+              save: async (name) => { await pathfinding.rename(row.id, name) }
+            }),
+            deleteJob: (row) => row.canEdit ? {
+              unavailable: row.active ? 'Pause exploration before deleting this job.'
+                : pathfinding.pending ? 'Wait for the current Pathfinding request.' : undefined,
+              open: () => setDeletingJob({
+                name: row.name,
+                description: 'This clears the job’s bounds and unassigns its turtles. Mapped blocks stay.',
+                remove: async () => {
+                  await pathfinding.deleteJob(row.id)
+                  setPathfindingSelection((selection) => selection?.id === row.id ? null : selection)
+                }
+              })
+            } : undefined
           }}
           buildJobs={
             <>
@@ -2693,6 +2673,7 @@ function Map({
           onWorldChange={onWorldChange}
         />
         {renaming && <ExplorerRenameDialog target={renaming} onClose={() => setRenaming(null)} />}
+        {deletingJob && <ExplorerJobDeleteDialog target={deletingJob} onClose={() => setDeletingJob(null)} />}
         <TurtleLogPanel
           logs={world.logs}
           computers={world.computers}

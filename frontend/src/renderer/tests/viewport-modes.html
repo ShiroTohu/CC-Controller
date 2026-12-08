@@ -26,7 +26,7 @@
         { ...turtle, id: 9, label: 'West offline', x: -49, online: false },
         { ...turtle, id: 10, label: 'East scout', x: 57 },
         { ...turtle, id: 12, label: 'East miner', x: 63 }
-      ] : [turtle, { ...turtle, id: 8, label: 'Other turtle', x: 5,
+      ] : [{ ...turtle, exploration_status: 'paused' }, { ...turtle, id: 8, label: 'Other turtle', x: 5,
         equipped: { right: 'minecraft:diamond_pickaxe' } }]
       const seedMine = { id: 42, computer_id: 7, kind: 'mine', status: 'running',
         reason: '', home: { x: 0, y: 63, z: 0 }, total: 2, mined: 0, skipped: 0 }
@@ -118,6 +118,14 @@
               jobs.push(body)
               save()
             } else body = jobs
+          } else if (request.method === 'DELETE' && /^\/api\/v1\/exploration\/jobs\/\d+$/.test(url.pathname)) {
+            const id = Number(url.pathname.split('/').at(-1))
+            const job = jobs.find(row => row.id === id)
+            if (!job) return Response.json({ detail: 'Pathfinding job not found' }, { status: 404 })
+            if (job.active) return Response.json({ detail: 'Pause exploration first' }, { status: 409 })
+            jobs.splice(jobs.indexOf(job), 1)
+            save()
+            return new Response(null, { status: 204 })
           } else if (request.method === 'PATCH') {
             const id = Number(url.pathname.split('/').at(-1))
             body = Object.assign(jobs.find(row => row.id === id), request.body)

@@ -11,6 +11,7 @@ from app.models.exploration import (
     ExplorationRegion,
     ExplorationScan,
     ExplorationVisit,
+    PathfindingAssignment,
     PathfindingJob,
 )
 from app.schemas.mining_region import MiningRunRegion
@@ -366,6 +367,7 @@ def test_assignment_requires_turtle_control_and_shared_job_visibility(client, se
     assert not client.get(JOBS).json()[0]["can_edit"]
     assert assign(client, 81, job.id).status_code == 403
     assert client.patch(f"{JOBS}/{job.id}", json={"region": None}).status_code == 403
+    assert client.delete(f"{JOBS}/{job.id}").status_code == 403
     org.share_control = True
     session.commit()
     assert assign(client, 81, job.id).status_code == 200
@@ -406,7 +408,12 @@ def test_controller_idle_ack_releases_a_stale_shared_run(client, session, monkey
     assert not client.get(JOBS).json()[0]["active"]
     stopped = call(client, headers, imported)
     assert stopped["status"] == "paused" and stopped["command"] is None
-    assert assign(client, 81, None).status_code == 200
+    assert client.delete(f"{JOBS}/{job_id}").status_code == 204
+    assert client.get(JOBS).json() == []
+    session.expire_all()
+    assert session.get(PathfindingAssignment, 81) is None
+    assert session.get(ExplorationJob, 81).pathfinding_job_id is None
+    assert session.get(Computer, 81) is not None
 
 
 def test_migration_preserves_legacy_region_and_active_run(client, session):

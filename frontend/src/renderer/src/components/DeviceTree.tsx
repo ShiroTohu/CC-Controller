@@ -31,6 +31,8 @@ import { gpsExplorerReady } from '../lib/gpsHealth'
 import { TurtleUpdateButton } from './TurtleUpdateButton'
 import { controllerUpdateBlocker, hasControllerUpdate, useControllerUpdates } from '../hooks/useControllerUpdates'
 import { ExplorerRenameItem } from './ExplorerRenameDialog'
+import { ExplorerJobDeleteItem } from './ExplorerJobDeleteDialog'
+import type { ExplorerJobDeleteAction } from './ExplorerJobDeleteDialog'
 import { pathfindingExplorerKey } from '../hooks/usePathfindingExplorerRows'
 import type { PathfindingExplorerRow } from '../hooks/usePathfindingExplorerRows'
 
@@ -84,6 +86,7 @@ export type MiningExplorerSelection = {
   selectedRemovableRows: readonly MiningExplorerRow[]
   onChange: (keys: string[], deviceIds: number[]) => boolean
   onRemove: (keys: readonly string[]) => void
+  deleteJob?: (row: MiningExplorerRow) => ExplorerJobDeleteAction | undefined
   onToggleVisibility: (row: MiningExplorerRow) => void
   onRename?: (row: MiningExplorerRow) => void
 }
@@ -93,6 +96,7 @@ export type PathfindingExplorerSelection = {
   activeKey?: string
   onOpen: (row: PathfindingExplorerRow) => void
   onRename?: (row: PathfindingExplorerRow) => void
+  deleteJob?: (row: PathfindingExplorerRow) => ExplorerJobDeleteAction | undefined
   isVisible: (row: PathfindingExplorerRow) => boolean
   onToggleVisibility: (row: PathfindingExplorerRow) => void
 }
@@ -131,7 +135,7 @@ function DeviceRow({
 }: RowRendererProps<DeviceNode>): React.JSX.Element {
   const {
     status, onFocus, folderActions, onDeleteComputer, canDeleteComputer, gpsReady, mining,
-    activePathfindingKey, renameTurtle, renamePathfinding, updateAction
+    activePathfindingKey, renameTurtle, renamePathfinding, pathfinding: pathfindingActions, updateAction
   } = useContext(DeviceTreeContext)
   const editingFromMenu = useRef(false)
   const treeAfterMiningRemoval = useRef<HTMLElement | null>(null)
@@ -150,12 +154,14 @@ function DeviceRow({
   const root = !computer && !folder && !row && !pathfinding
   const rename = computer?.type === 'turtle' ? renameTurtle?.(computer)
     : row?.canRename && mining?.onRename ? () => mining.onRename?.(row)
-      : pathfinding?.canRename && renamePathfinding ? () => renamePathfinding(pathfinding) : undefined
+      : pathfinding?.canEdit && renamePathfinding ? () => renamePathfinding(pathfinding) : undefined
+  const deleteJob = pathfinding ? pathfindingActions?.deleteJob?.(pathfinding)
+    : row ? mining?.deleteJob?.(row) : undefined
   const beginRename = (): void => {
     editingFromMenu.current = true
     rename?.()
   }
-  const menuEnabled = !!rename || !!update || !!row?.removable || deletable ||
+  const menuEnabled = !!rename || !!deleteJob || !!update || !!row?.removable || deletable ||
     (!!folder && !!folderActions && !folderActions.editing && !folderActions.busy)
   const miningRemoval =
     row && mining?.selectedKeys.includes(row.key)
@@ -190,8 +196,7 @@ function DeviceRow({
           data-mining-draft-id={draft?.id}
           data-mining-job-id={row?.kind === 'job' ? row.id : undefined}
           data-pathfinding-job-id={pathfinding?.id}
-          data-shared-pathfinding-job-id={pathfinding?.kind === 'shared' ? pathfinding.id : undefined}
-          data-legacy-pathfinding-turtle-id={pathfinding?.kind === 'legacy' ? pathfinding.id : undefined}
+           data-shared-pathfinding-job-id={pathfinding?.id}
           data-interaction-mode={pathfinding ? 'pathfinding' : undefined}
           aria-disabled={draft?.disabled}
           aria-current={pathfinding && activePathfindingKey === node.id ? true : undefined}
@@ -319,7 +324,7 @@ function DeviceRow({
           </ContextMenu.Content>
         </ContextMenu.Portal>
       )}
-      {(row?.removable || rename) && (row || pathfinding) && (
+      {(row?.removable || rename || deleteJob) && (row || pathfinding) && (
         <ContextMenu.Portal>
           <ContextMenu.Content
             className="explorer-view-menu"
@@ -340,6 +345,12 @@ function DeviceRow({
             }}
           >
             {rename && <ExplorerRenameItem onSelect={beginRename} />}
+            {deleteJob && (
+              <ExplorerJobDeleteItem unavailable={deleteJob.unavailable} onSelect={() => {
+                editingFromMenu.current = true
+                deleteJob.open()
+              }} />
+            )}
             {row?.removable && mining && (
               <ContextMenu.Item
                 className="explorer-view-option"
@@ -757,7 +768,7 @@ export function DeviceTree({
     const jobNodes = [
       ...(miningRows ?? []).map((row) => ({ id: row.key, name: row.name, mining: row })),
       ...(pathfindingRows ?? []).map((row) => ({
-        id: pathfindingExplorerKey(row),
+        id: pathfindingExplorerKey(row.id),
         name: row.name,
         pathfinding: row
       }))
