@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode, Ref } from 'react'
+import type { ComponentProps, ReactNode, Ref } from 'react'
 import {
   IconWorld,
   IconFilter,
@@ -237,6 +237,7 @@ export function DeviceExplorer({
   pathfindingJobs,
   miningNotice,
   buildJobs,
+  jobCreation,
   onMiningChange,
   explorerSearch,
   folderControls
@@ -278,6 +279,7 @@ export function DeviceExplorer({
   pathfindingJobs?: ReactNode
   miningNotice?: ReactNode
   buildJobs?: ReactNode
+  jobCreation?: ComponentProps<typeof ExplorerAddMenu>['jobs']
   onMiningChange?: (open: boolean) => void
   explorerSearch?: { value: string; onChange: (value: string) => void }
   folderControls?: FolderControls
@@ -533,6 +535,7 @@ export function DeviceExplorer({
               />
               <ExplorerAddMenu
                 disabled={worldId <= 0 || folders.loading || creatingFolder || !!editingFolder}
+                jobs={jobCreation}
                 onFolder={() => {
                   setSearch('')
                   setFolderError('')

@@ -25,21 +25,22 @@ import {
 } from '../lib/visibilityPreferences'
 import { useStoredPreference } from '../hooks/useStoredPreference'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
-import type { InteractionMode } from '../lib/viewportMode'
+import type { InteractionMode, JobMode } from '../lib/viewportMode'
 import { ViewportModeDropdown, ViewportModeMenu } from './ViewportModeMenu'
+import { JobMenuItems } from './JobMenuItems'
 import { MiningViewport } from './MiningViewport'
 import { ExplorationWorkflow } from './ExplorationWorkflow'
 import { PathfindingJobsExplorer } from './PathfindingJobsExplorer'
 import { EXPLORATION_DRAFT_NAMESPACE } from '../lib/explorationRegion'
 import { BuildViewport } from './BuildViewport'
-import { BuildJobsExplorer, BuildPanel } from './BuildPanel'
+import { BuildDraftsExplorer, BuildJobsExplorer, BuildPanel } from './BuildPanel'
 import { useBuildWorkflow } from '../hooks/useBuildWorkflow'
 import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
 import { BlocksOverlay } from './MiningViewportOverlay'
 import { MiningChunkSelection } from './MiningChunkSelection'
 import type { MiningElementMode, MiningTool, MiningViewportDisplay } from './MiningViewportControls'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { IconCopy, IconCube, IconCubePlus, IconPick, IconRouteSquare2, IconTrash } from '@tabler/icons-react'
+import { IconCopy, IconCubePlus, IconTrash } from '@tabler/icons-react'
 import { MiningDraftPanel } from './MiningDraftPanel'
 import type { MiningBoxEditor } from './MiningDraftPanel'
 import { MiningBlockMenu, MiningBlockPicker, MiningDepositFields } from './TurtleMiningWorkflow'
@@ -1156,16 +1157,38 @@ function Map({
     manual.exit()
     setBlockSelection({ scope: blockScope, block, request: performance.now() })
   }
-  const startMiningDraft = (): void => {
+  const createMiningDraft = (listed: boolean): boolean => {
     if (!manualTurtle || draft.previewOpen || gesturePreview.current || previewOpening.current)
-      return
+      return false
     setArea(null)
     setElementMode('face')
-    draft.createDraft()
+    draft.createDraft(undefined, listed)
     setMiningSelection(null)
     setMiningPanelDismissed(false)
     setWorkflowMode(null)
     setTool('mine')
+    return true
+  }
+  const startMiningDraft = (): void => {
+    createMiningDraft(false)
+  }
+  const openPathfindingJob = (id?: number): boolean => {
+    if (!changeInteractionMode('pathfinding')) return false
+    if (id !== undefined) setSelectedId(id)
+    setBlockSelection(null)
+    setPathfindingPanelRequest((request) => request + 1)
+    return true
+  }
+  const addJob = (mode: JobMode, fromExplorer = false): void => {
+    if (mode === 'mining') {
+      if (!createMiningDraft(fromExplorer)) return
+    } else if (mode === 'pathfinding') {
+      if (!openPathfindingJob()) return
+    } else {
+      if (!changeInteractionMode('build')) return
+      building.createDraft()
+    }
+    if (fromExplorer) setExplorerSearch('')
   }
   const editableDraftId = (keys: string[]): string | null => {
     const selectedDrafts = draftRows.filter((row) => keys.includes(row.key))
@@ -1790,37 +1813,11 @@ function Map({
                     }}
                   >
                     {viewportMenu.kind === 'add-job' ? (
-                      <>
-                        <DropdownMenu.Item
-                          className="explorer-view-option"
-                          data-interaction-mode="mining"
-                          disabled={!canEnterMining}
-                          onSelect={startMiningDraft}
-                        >
-                          <IconPick className="viewport-mode-icon" size={18} aria-hidden="true" />
-                          Add Mining Job
-                        </DropdownMenu.Item>
-                        {interactionMode === 'object' && (
-                          <>
-                            <DropdownMenu.Item
-                              className="explorer-view-option"
-                              data-interaction-mode="pathfinding"
-                              onSelect={() => changeInteractionMode('pathfinding')}
-                            >
-                              <IconRouteSquare2 className="viewport-mode-icon" size={18} aria-hidden="true" />
-                              Add Pathfinding Job
-                            </DropdownMenu.Item>
-                            <DropdownMenu.Item
-                              className="explorer-view-option"
-                              data-interaction-mode="build"
-                              onSelect={() => changeInteractionMode('build')}
-                            >
-                              <IconCube className="viewport-mode-icon" size={18} aria-hidden="true" />
-                              Add Build Job
-                            </DropdownMenu.Item>
-                          </>
-                        )}
-                      </>
+                      <JobMenuItems
+                        miningOnly={interactionMode !== 'object'}
+                        canAdd={(mode) => mode !== 'mining' || canEnterMining}
+                        onAdd={addJob}
+                      />
                     ) : viewportMenu.kind === 'add-cube' ? (
                       <DropdownMenu.Item
                         className="explorer-view-option"
@@ -2091,23 +2088,33 @@ function Map({
               storagePrefix={explorationDraftPrefix}
               activeTurtleId={explorationTurtle?.id}
               search={explorerSearch}
-              onOpen={(id) => {
-                if (!changeInteractionMode('pathfinding')) return
-                setSelectedId(id)
-                setBlockSelection(null)
-                setPathfindingPanelRequest((request) => request + 1)
-              }}
+              onOpen={openPathfindingJob}
             />
           }
           buildJobs={
-            <BuildJobsExplorer
-              service={building}
-              onFocus={(id) => {
-                const computer = turtles.find((row) => row.id === id)
-                if (computer) focusTurtle(computer)
-              }}
-            />
+            <>
+              <BuildDraftsExplorer
+                ids={building.draftTurtleIds}
+                computers={turtles}
+                search={explorerSearch}
+                onOpen={(id) => {
+                  if (changeInteractionMode('build')) setSelectedId(id)
+                }}
+              />
+              <BuildJobsExplorer
+                service={building}
+                onFocus={(id) => {
+                  const computer = turtles.find((row) => row.id === id)
+                  if (computer) focusTurtle(computer)
+                }}
+              />
+            </>
           }
+          jobCreation={{
+            canAdd: (mode) => modeSwitchEnabled && !!manualTurtle &&
+              (mode !== 'mining' || canEnterMining) && !draft.previewOpen,
+            onAdd: (mode) => addJob(mode, true)
+          }}
           explorerSearch={{ value: explorerSearch, onChange: setExplorerSearch }}
           mining={{
             rows: miningRows,

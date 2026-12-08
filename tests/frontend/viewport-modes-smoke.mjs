@@ -398,12 +398,16 @@ try {
       geometry.boundingBox.min.y === 0 && !mesh.material.depthWrite;
   })()`), 'Clouds use a shared four-block-thick tile at the Overworld cloud height')
   const firstCloudX = await evaluate(`${clouds}.position.x`)
-  await wait(`${clouds}.position.x < ${firstCloudX}`)
+  await wait(`((${clouds}.position.x - ${firstCloudX} + 1024) % 1024 + 1024) % 1024 > 1020`)
   assert.ok(await evaluate(`(() => {
     const { gl, scene, camera } = modeFixture.canvasState(), context = gl.getContext();
     const group = ${clouds}, position = camera.position.clone(), rotation = camera.quaternion.clone();
-    camera.position.y = 115;
-    camera.lookAt(camera.position.x, 230, camera.position.z - 7);
+    const tile = group.children[4], vertices = tile.geometry.attributes.position;
+    const cell = tile.localToWorld(camera.position.clone().set(
+      (vertices.getX(4) + vertices.getX(6)) / 2, 0, (vertices.getZ(4) + vertices.getZ(6)) / 2
+    ));
+    camera.position.copy(cell).add(camera.position.clone().set(0, -24, 1));
+    camera.lookAt(cell);
     const pixels = new Uint8Array(context.drawingBufferWidth * context.drawingBufferHeight * 4);
     gl.render(scene, camera);
     context.readPixels(0, 0, context.drawingBufferWidth, context.drawingBufferHeight,
@@ -428,8 +432,45 @@ try {
   await wait(`${cloudToggle}?.checked === true`)
   await evaluate(`${cloudToggle}.click()`)
   await wait(`!${clouds}`)
+
+  const explorerAdd = `document.querySelector('[data-explorer-add-trigger]')`
+  const explorerAddMenu = `document.querySelector('[role="menu"][aria-label="Add to explorer"]')`
+  const chooseExplorerJob = async (kind) => {
+    await clickAtCenter(explorerAdd)
+    await wait(explorerAddMenu)
+    await clickAtCenter(`${explorerAddMenu}.querySelector('[data-interaction-mode="${kind}"]')`)
+    await wait(`!${explorerAddMenu}`)
+  }
+  await clickAtCenter(explorerAdd)
+  await wait(explorerAddMenu)
+  assert.deepEqual(await evaluate(`[...${explorerAddMenu}.querySelectorAll('[role="menuitem"]')]
+    .map(item => item.textContent.trim())`),
+    ['Folder', 'Add turtle', 'GPS', 'Add Mining Job', 'Add Pathfinding Job', 'Add Build Job'])
+  assert.equal(await evaluate(`${explorerAddMenu}.querySelectorAll('[data-interaction-mode][aria-disabled="true"]').length`), 3)
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
+  await wait(`!${explorerAddMenu}`)
+  await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
+  const draftsBefore = await evaluate(`document.querySelectorAll('[data-mining-draft-id]').length`)
+  await chooseExplorerJob('mining')
+  await wait(`document.querySelectorAll('[data-mining-draft-id]').length > ${draftsBefore}`)
+  assert.equal(await mode(), 'mining')
+  await chooseExplorerJob('pathfinding')
+  await wait(`document.querySelector('[data-pathfinding-job-id="8"]') && ${pathfindingPanel}?.getClientRects().length`)
+  assert.equal(await mode(), 'pathfinding')
+  await chooseExplorerJob('build')
+  const buildDraft = `document.querySelector('[data-build-draft-id="8"]')`
+  await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]')`)
+  await choose('object')
+  await evaluate(`${buildDraft}.click()`)
+  await wait(`document.querySelector('[aria-label="Build plan"]')`)
+  assert.equal(await mode(), 'build')
+  await evaluate(`[...document.querySelectorAll('[aria-label="Build plan"] button')].find(button =>
+    button.textContent === 'Clear plan').click()`)
+  await wait(`!${buildDraft}`)
+  assert.ok(await evaluate(`modeFixture.requests.every(request => request.method === 'GET')`),
+    'Adding from Explorer creates drafts without submitting a job')
   assert.deepEqual(errors, [])
-  console.log('PASS: viewport modes, bounded exploration, Build, immediate Mine, visibility persistence, and Overworld clouds')
+  console.log('PASS: viewport modes, Explorer job creation, bounded exploration, Build, immediate Mine, visibility persistence, and Overworld clouds')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

@@ -193,7 +193,7 @@ export interface ScopedMiningDraft {
   areaError: string
   isCurrent: (expected: MiningDraftReference) => boolean
   setMode: (mode: MiningViewportMode) => void
-  createDraft: (proposedName?: string) => void
+  createDraft: (proposedName?: string, listed?: boolean) => void
   selectDraft: (
     id: string | null,
     selection?: MiningEditorSelection,
@@ -543,7 +543,7 @@ export function useScopedMiningDraft(
         ? { ...reset, editorSelection: { shapeId: current.editorSelection.shapeId } }
         : reset
     })
-  const createDraft = (proposedName?: string): void => {
+  const createDraft = (proposedName?: string, listed = false): void => {
     const id = newMiningId()
     update((current) => {
       const drafts = current.store.drafts
@@ -558,7 +558,7 @@ export function useScopedMiningDraft(
         !draft.previousShapes &&
         /^Mining job \d+$/.test(draft.name)
       const active = activeDraftOf(current)
-      const reusable = proposedName
+      const reusable = proposedName || listed
         ? undefined
         : active && untouched(active)
           ? active
@@ -577,7 +577,8 @@ export function useScopedMiningDraft(
         shapes: [],
         painted: [],
         keep: [],
-        include_unmapped: true
+        include_unmapped: true,
+        ...(listed && { listed })
       }
       return resetEditor(
         {

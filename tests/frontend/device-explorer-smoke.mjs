@@ -75,6 +75,8 @@ try {
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Turtle details"]')`), false,
     'The Turtle details icon is hidden without a selected turtle')
   await act(`deviceFixture.onSelect(2)`)
+  assert.equal(await evaluate(`/uses coal|last reported position/i.test(
+    document.querySelector('.selected-device-diagnostics').innerText)`), false)
   await act(`document.querySelector('.device-details-resizer').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))`)
   const railLayout = () => evaluate(`(()=>{const rail=document.querySelector('.device-selector-rail'),r=rail.getBoundingClientRect(),preview=document.querySelector('.device-preview-pane').getBoundingClientRect(),tree=document.querySelector('.device-explorer-pane').getBoundingClientRect(),details=document.querySelector('.selected-device-diagnostics').getBoundingClientRect(),groups=rail.querySelectorAll('[role="group"]'),buttons=[...rail.querySelectorAll('button')].map(button=>button.getBoundingClientRect());return r.width===38 && r.top===preview.top && r.bottom===preview.bottom && r.top>=tree.bottom && r.right===details.left && buttons.every(button=>button.left>=r.left && button.right<=r.right) && buttons[0].top<buttons[1].top && groups[1].getBoundingClientRect().top-groups[0].getBoundingClientRect().bottom>=18 && !rail.querySelector('[role="separator"]')})()`)
   assert.ok(await railLayout(),'Fixed icon-width rail groups World/Filter above Turtle without a resize handle')

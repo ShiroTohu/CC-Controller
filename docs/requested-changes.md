@@ -52,7 +52,8 @@ green for the **Build** toolbar. Match cube, chunk, and placement previews
 to the active workflow’s color.
 
 In **Object Mode**, **Shift+A** opens a dropdown to add a Mining, Pathfinding,
-or Build job.
+or Build job. The Explorer’s **Add** button offers the same three job types
+for the selected turtle and lists the new drafts immediately.
 
 Add a **Show clouds** toggle in **World settings** for Minecraft-style
 Overworld clouds.

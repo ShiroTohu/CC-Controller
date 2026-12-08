@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { IconCube } from '@tabler/icons-react'
 import type { useBuildWorkflow } from '../hooks/useBuildWorkflow'
 import { buildKey, validBuildPoint } from '../lib/buildPlan'
 import type { ComputerData } from '../lib/worldState'
+import { deviceName, matchesExplorerName } from '../lib/devicePresentation'
 
 export type BuildService = ReturnType<typeof useBuildWorkflow>
 
@@ -68,6 +70,31 @@ export function BuildPanel({ service, turtle, live, material, onMaterial, erase,
       <small>Never digs or replaces. Pauses for supplies after feasible placements.
         Live world edits can race native Minecraft placement; keep the area clear.</small>
       {service.error && <p role="alert">{service.error}</p>}
+    </section>
+  )
+}
+
+export function BuildDraftsExplorer({ ids, computers, search, onOpen }: {
+  ids: readonly number[]
+  computers: readonly ComputerData[]
+  search: string
+  onOpen: (id: number) => void
+}): React.JSX.Element | null {
+  const drafts = computers.filter((computer) =>
+    ids.includes(computer.id) &&
+    matchesExplorerName(`Build draft job ${deviceName(computer)} #${computer.id}`, search)
+  )
+  if (!drafts.length) return null
+  return (
+    <section className="explorer-job-plans" data-interaction-mode="build" aria-label="Build drafts">
+      <strong>Build drafts</strong>
+      {drafts.map((computer) => (
+        <button key={computer.id} type="button" data-build-draft-id={computer.id}
+          onClick={() => onOpen(computer.id)}>
+          <IconCube size={18} aria-hidden="true" />
+          <span>{deviceName(computer)}</span>
+        </button>
+      ))}
     </section>
   )
 }

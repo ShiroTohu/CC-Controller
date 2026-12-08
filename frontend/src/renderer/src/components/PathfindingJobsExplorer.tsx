@@ -45,7 +45,7 @@ export function PathfindingJobsExplorer({
   )
   if (!jobs.length) return null
   return (
-    <section className="pathfinding-jobs-explorer" aria-label="Pathfinding jobs">
+    <section className="explorer-job-plans" data-interaction-mode="pathfinding" aria-label="Pathfinding jobs">
       <strong>Pathfinding jobs</strong>
       {jobs.map((computer) => (
         <button
