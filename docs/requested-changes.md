@@ -56,7 +56,7 @@ or Build job. The Explorer’s **Add** button offers the same three job types
 for the selected turtle and lists the new drafts immediately.
 
 Add a **Show clouds** toggle in **World settings** for Minecraft-style
-Overworld clouds.
+Overworld clouds in Time-of-day lighting and Skybox.
 
 ## Define an area for autonomous exploration
 

@@ -148,7 +148,7 @@ export function ViewportLighting({
           celestialSprites={effects.celestialSprites}
         />
       )}
-      {showClouds && <ViewportClouds daylight={dynamic ? preset.daylight : 1} />}
+      {showClouds && <ViewportClouds daylight={preset.daylight} />}
     </>
   )
 }

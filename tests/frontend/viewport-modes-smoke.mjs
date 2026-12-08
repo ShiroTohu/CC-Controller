@@ -389,6 +389,15 @@ try {
   await evaluate(`document.querySelector('.device-selector-rail [aria-label="World settings"]').click()`)
   await wait(`${cloudToggle}?.checked === false && !${clouds}`)
   await evaluate(`${cloudToggle}.click()`)
+  const appearance = (label) =>
+    `document.querySelector('[aria-label="Viewport appearance"] [aria-label="${label}"]')`
+  await frame()
+  assert.equal(await evaluate(`!!${clouds}`), false, 'Textures cannot show clouds')
+  await evaluate(`${appearance('Time-of-day lighting')}.click()`)
+  await wait(clouds)
+  await evaluate(`${appearance('Flat colors')}.click()`)
+  await wait(`!${clouds}`)
+  await evaluate(`${appearance('Skybox')}.click()`)
   await wait(clouds)
   assert.ok(await evaluate(`(() => {
     const group = ${clouds}, mesh = group.children[0], geometry = mesh.geometry;
