@@ -98,8 +98,9 @@ def initialize_schema(target):
     migrate_mine_job_kind(target)
     migrate_mine_job_access(target)
     migrate_mine_protocol_identity(target)
-    migrate_exploration_jobs(target)
+    # The Pathfinding migration loads Computer rows using the current model.
     migrate_explorer_names(target)
+    migrate_exploration_jobs(target)
 
 
 def get_session():

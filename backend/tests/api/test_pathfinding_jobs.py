@@ -173,9 +173,15 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
     call(client, headers, payload(region_protocol=1))
     pending = call(client, headers, payload("import", 1, final=True, region_protocol=1))
 
-    # Model an existing database whose planner table predates the run link.
+    # Model a database from before the run link and Explorer rename columns.
     engine = session.get_bind()
     with engine.begin() as connection:
+        old_label = connection.exec_driver_sql(
+            "SELECT label FROM computer WHERE id = 81"
+        ).scalar_one()
+        connection.exec_driver_sql("ALTER TABLE computer DROP COLUMN label_locked")
+        connection.exec_driver_sql("ALTER TABLE minejob DROP COLUMN name")
+        connection.exec_driver_sql("ALTER TABLE buildjob DROP COLUMN name")
         ddl = connection.exec_driver_sql(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'explorationjob'"
         ).scalar_one()
@@ -193,6 +199,10 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
 
     initialize_schema(engine)
     initialize_schema(engine)
+    with engine.connect() as connection:
+        assert connection.exec_driver_sql(
+            "SELECT label, label_locked FROM computer WHERE id = 81"
+        ).one() == (old_label, False)
     row, = client.get(JOBS).json()
     assert row["region"] == region() and row["computer_ids"] == [81]
     assert row["active_computer_id"] == 81
