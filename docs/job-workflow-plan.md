@@ -1,6 +1,6 @@
 # Job workflow plan
 
-The next version separates three tasks: creating a job, editing its geometry,
+The job workflow separates three tasks: creating a job, editing its geometry,
 and assigning a turtle to do it. Object Mode remains the place for quick actions
 with a selected turtle.
 
@@ -17,9 +17,9 @@ with a selected turtle.
   the Explorer’s **Add** menu and the **Shift+A** shortcut. Drafts from all
   three entry points appear in the Explorer immediately.
 
-**Open:** Decide whether creating a draft places a starter cube or prompts the
-user to place its first cube. Also decide how the mode dropdown should work
-when several cubes from different jobs are selected.
+New drafts open an empty editor so the user can add the first cube or hologram.
+In Object Mode the most recently selected job cube determines which editing
+mode the dropdown enables. The Explorer can also reopen an empty draft.
 
 ## 2. Assign existing jobs from the turtle panel
 
@@ -28,13 +28,16 @@ when several cubes from different jobs are selected.
 - Make Pathfinding jobs independent of any one turtle. List each job once in
   the Explorer, with its assigned turtles visible. Several turtles can be
   assigned to the same job.
-- Preserve existing jobs and their geometry through the transition from
-  turtle-scoped Pathfinding to shared jobs. Define how existing assignments
-  carry over before changing the data model.
-
-**Open:** Decide whether assignment also starts the job, how reassignment
-works for a busy turtle, and how turtles sharing a Pathfinding job divide the
-area and track progress.
+- Existing saved Pathfinding regions become shared jobs assigned to their
+  original turtles. Local legacy drafts stay available in the Explorer or can
+  be copied into the shared editor.
+- **Assign** saves the assignment without starting work. Mine and Build
+  require explicit confirmation; submitted jobs stay with the original turtle.
+  Use the Pathfinding toolbar to start or pause a shared job.
+- A shared Pathfinding job can have several assigned turtles, with one
+  actively exploring at a time. When another turtle takes over, it uses the
+  same region and the map observations it can access. A busy turtle must
+  become idle before changing its assignment.
 
 ## 3. Keep quick turtle actions in Object Mode
 
@@ -43,9 +46,10 @@ area and track progress.
 - Let these actions target the selected turtle directly, without entering a
   job’s cube-editing mode.
 
-**Open:** Decide which quick actions are single-block operations, whether they
-need confirmation, and when a quick action should appear as a job in the
-Explorer.
+Right-click a mapped block with a turtle selected. **Mine** submits work on
+that block. **Build** offers supported materials from the turtle's inventory
+and places one block next to the clicked face. Selecting a material submits
+the Build. Both actions appear in the Explorer as regular jobs.
 
 ## 4. Represent the deposit point with a movable blue cube
 
@@ -55,5 +59,11 @@ Explorer.
   extruded, or otherwise reshaped. Moving it updates the same deposit point
   used by exact XYZ editing and unloading.
 
-**Open:** Decide when moving the marker takes effect if the turtle is already
-travelling to unload.
+Select the blue cube and press **G** or choose **Move**. Lock an axis with
+**X**, **Y**, or **Z**, left-click to apply the move, or press **Esc** or
+right-click to cancel.
+
+Moving the marker or editing XYZ sets the deposit for new jobs. A running job
+continues to use its assigned container, even if it is already travelling to
+unload. To change a job's deposit, pause it, let its outstanding action settle,
+use **Apply deposit coordinates above to this paused job**, and resume it.

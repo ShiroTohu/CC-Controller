@@ -1,5 +1,8 @@
 # Requested changes
 
+The [job workflow plan](job-workflow-plan.md) supersedes the earlier
+turtle-specific job creation and viewport mode-switching requirements below.
+
 ## Restore item visibility across sessions
 
 Remember when a user hides or shows an item. When they reopen the app, each
