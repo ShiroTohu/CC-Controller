@@ -2,7 +2,24 @@
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
-from tests.auth_helpers import Computer, Block
+from tests.auth_helpers import Computer, Block, device_connect
+
+
+def test_explorer_turtle_name_survives_device_reconnect(client):
+    registration = {
+        "message": "register",
+        "data": {"label": "Physical label", "type": "turtle", "x": 3, "y": 63, "z": 2,
+                 "direction": "north", "terminal_control": 1, "terminal_ready": True},
+    }
+    with device_connect(client, 77) as socket:
+        socket.send_json(registration)
+        assert socket.receive_json()["data"]["label"] == "Physical label"
+        response = client.put("/api/v1/computers/77", json={"label": "Explorer label"})
+        assert response.status_code == 200, response.text
+    with device_connect(client, 77) as socket:
+        socket.send_json(registration)
+        assert socket.receive_json()["data"]["label"] == "Explorer label"
+    assert client.get("/api/v1/computers/77").json()["label"] == "Explorer label"
 
 
 def test_create_computer(client: TestClient, session: Session):

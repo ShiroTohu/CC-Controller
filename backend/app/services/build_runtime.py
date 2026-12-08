@@ -69,8 +69,11 @@ def latest_action(session, job):
 
 
 def summarize(job):
-    return {name: getattr(job, name) for name in
-            ("id", "computer_id", "status", "reason", "placed", "total")}
+    result = {name: getattr(job, name) for name in
+              ("id", "computer_id", "status", "reason", "placed", "total")}
+    if job.name is not None:
+        result["name"] = job.name
+    return result
 
 
 def require_build(session, scope, job_id):
@@ -199,6 +202,7 @@ def create_build(session, scope, data: CreateBuild, tick, *, executor_idle):
         protocol_id=data.request_id, computer_id=device.id, owner_id=device.owner_id,
         confirmed_by_id=scope.user.id, org_id=device.org_id, world_id=scope.world_id,
         dimension=scope.dimension, plan_json=plan.model_dump_json(), total=len(plan.blocks),
+        name=data.name,
         runtime_json=BuildRuntime(
             pose=tick.pose, home=tick.pose.cell(), run_id=uuid4().hex,
             observations={key(cell): observed[cell] for cell in nearby[:MAX_SURVEY_CELLS - 1]},

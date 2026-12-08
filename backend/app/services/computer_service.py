@@ -98,6 +98,8 @@ class ComputerService:
             if value is None and key in ("x", "y", "z", "label", "type"):
                 raise HTTPException(422, "Required fields cannot be null")
             setattr(row, key, value)
+        if "label" in values:
+            row.label_locked = row.type == "turtle"
         self.session.add(row)
         try:
             self.session.commit()

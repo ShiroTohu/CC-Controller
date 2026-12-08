@@ -1,6 +1,6 @@
 from datetime import datetime
 from sqlmodel import SQLModel, Field
-from sqlalchemy import Column, JSON, UniqueConstraint
+from sqlalchemy import Column, JSON, UniqueConstraint, false
 
 
 class Computer(SQLModel, table=True):
@@ -26,6 +26,7 @@ class Computer(SQLModel, table=True):
     dimension: str = "minecraft:overworld"
     minecraft_id: int | None = None
     label: str = Field(default="", index=True, max_length=100)
+    label_locked: bool = Field(default=False, sa_column_kwargs={"server_default": false()})
     type: str = Field(default="computer", max_length=50)
     x: int = Field(index=True)
     y: int = Field(index=True)

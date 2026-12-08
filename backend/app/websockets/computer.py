@@ -12,7 +12,7 @@ from fastapi.websockets import WebSocket, WebSocketDisconnect
 from starlette.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, select, update
 
 from app.core.config import get_settings
 from app.core.database import get_engine
@@ -94,6 +94,15 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
             return None
         if data:
             lock_terrain_writes(session, computer.org_id)
+            if "label" in data:
+                label = data.pop("label")
+                # Registration can race an Explorer rename. Only accept the
+                # device label while the database still allows it.
+                session.exec(
+                    update(Computer)
+                    .where(Computer.id == computer_id, Computer.label_locked.is_(False))
+                    .values(label=label)
+                )
             from app.models.gps_host import GPSHost
 
             host = session.get(GPSHost, computer_id) if computer.type == "gps" else None

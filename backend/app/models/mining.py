@@ -42,6 +42,7 @@ class MineJob(SQLModel, table=True):
     kind: str = Field(
         default="mine", max_length=6, sa_column_kwargs={"server_default": "mine"}
     )
+    name: str | None = Field(default=None, max_length=120)
     home_x: int
     home_y: int
     home_z: int

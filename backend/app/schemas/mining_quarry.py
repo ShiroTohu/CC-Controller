@@ -7,6 +7,7 @@ from itertools import accumulate, takewhile
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.job_name import JobName
 from app.schemas.mining import MAX_EXPLICIT_TARGETS, BlockType, Cell, MinePoint
 from app.schemas.mining_region import (
     MAX_REGION_CELLS,
@@ -229,6 +230,7 @@ class CreateQuarry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     computer_id: int = Field(strict=True, gt=0)
+    name: JobName | None = None
     expected_home: MinePoint
     deposit_point: MinePoint | None = None
     plan: QuarryPlan

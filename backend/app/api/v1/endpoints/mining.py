@@ -5,8 +5,10 @@ from sqlmodel import Session
 
 from app.core.database import get_engine
 from app.core.rate_limits import rate_limits
+from app.core.security import audit
 from app.models.computers import Computer
 from app.models.mining import MineJob
+from app.schemas.job_name import RenameJob
 from app.schemas.mining import CreateMine, MineControl, ResolveMineAction, SetMineDeposit
 from app.schemas.mining_access import CreateMineWithAccess, MiningAccessPreview
 from app.schemas.mining_prospecting import CreateProspecting
@@ -19,6 +21,7 @@ from app.services.mine_runtime import (
     control_mine,
     create_mine,
     live_blocker,
+    lock_mining,
     mine_recovery,
     preview_mine_access,
     preview_quarry_entry,
@@ -97,6 +100,18 @@ def job_region(job_id: int, scope: RequestScope):
         if job is None:
             raise HTTPException(404, "Mine job not found")
         return target_region(job)
+
+
+@router.patch("/jobs/{job_id}")
+def rename_job(job_id: int, data: RenameJob, scope: RequestScope):
+    rate_limits.consume(("mine-rename", scope.user.id), 30, burst=8)
+    with Session(get_engine()) as session:
+        lock_mining(session, scope.user.org_id)
+        job = require_mine_job(session, scope, job_id)
+        job.name = data.name
+        result = summarize(job)
+        audit(session, "mine_renamed", scope.user, job_id)
+        return result
 
 
 @router.post("/search")

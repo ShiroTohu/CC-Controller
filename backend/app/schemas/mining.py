@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.block import BlockState
 from app.schemas.exploration import WorldPoint
+from app.schemas.job_name import JobName
 from app.schemas.mining_prospecting import ProspectingPolicy
 from app.schemas.mining_region import (
     MAX_MINING_RUNS,
@@ -250,6 +251,7 @@ class CreateMine(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     computer_id: int = Field(strict=True, gt=0)
+    name: JobName | None = None
     expected_home: MinePoint
     selection: MineSelection
     deposit_point: MinePoint | None = None

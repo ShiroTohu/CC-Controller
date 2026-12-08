@@ -97,6 +97,22 @@ def draft(computer_id=77, target=TARGET):
     }
 
 
+def test_rename_mine_from_explorer_keeps_job_scope_and_state(client, configured):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        created = mine_post(client, executor, socket, JOBS, draft() | {"name": "East seam"})
+        assert created.status_code == 200, created.text
+        job = created.json()
+        assert job["name"] == "East seam"
+        url = f"{JOBS}/{job['id']}"
+        assert client.patch(url + "?world_id=1&dimension=minecraft:the_nether",
+                            json={"name": "Wrong world"}).status_code == 404
+        renamed = client.patch(url + SCOPE, json={"name": " Lower seam "})
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json() == job | {"name": "Lower seam"}
+        assert client.get(JOBS + SCOPE).json() == [renamed.json()]
+
+
 def result(instruction, observed, status="ok"):
     return {
         **receipt(instruction),

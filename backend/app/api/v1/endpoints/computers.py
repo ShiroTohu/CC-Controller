@@ -522,9 +522,10 @@ async def update_computer(
     row = ComputerService(session, scope).update_computer(computer_id, data)
     audit(session, "computer_updated", scope.user, row.id)
     session.refresh(row)
+    from app.services.telemetry_service import serialize_computer
     from app.websockets.events import client_events
 
-    await client_events.publish("computer", row.model_dump(mode="json"))
+    await client_events.publish("computer", serialize_computer(session, row))
     return row
 
 

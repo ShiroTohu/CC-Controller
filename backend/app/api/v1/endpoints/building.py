@@ -4,12 +4,15 @@ from sqlmodel import Session
 
 from app.core.database import get_engine
 from app.core.rate_limits import rate_limits
+from app.core.security import audit
 from app.models.building import BuildJob
 from app.schemas.building import BUILD_TYPES, BuildPlan, CreateBuild
+from app.schemas.job_name import RenameJob
 from app.schemas.mining import MineControl
 from app.services.access import RequestScope
 from app.services.build_runtime import control_build, create_build, require_build, summarize
 from app.services.mining import require_mining_device
+from app.services.mine_runtime import lock_mining
 from app.websockets.manager import computer_manager
 
 router = APIRouter(prefix="/building", tags=["building"])
@@ -34,6 +37,18 @@ def plan(job_id: int, scope: RequestScope):
         if job is None:
             raise HTTPException(404, "Build job not found")
         return BuildPlan.model_validate_json(job.plan_json)
+
+
+@router.patch("/jobs/{job_id}")
+def rename_job(job_id: int, data: RenameJob, scope: RequestScope):
+    rate_limits.consume(("build-rename", scope.user.id), 30, burst=8)
+    with Session(get_engine()) as session:
+        lock_mining(session, scope.user.org_id)
+        job = require_build(session, scope, job_id)
+        job.name = data.name
+        result = summarize(job)
+        audit(session, "build_renamed", scope.user, job_id)
+        return result
 
 
 @router.post("/jobs")

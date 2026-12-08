@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.job_name import JobName
 from app.schemas.mining import MineBlock, MineInstruction, MinePoint, MineTick
 from app.schemas.telemetry import InventoryItem, InventorySlot
 
@@ -43,6 +44,7 @@ class BuildPlan(BaseModel):
 
 class CreateBuild(BuildPlan):
     computer_id: int = Field(strict=True, gt=0)
+    name: JobName | None = None
     expected_home: MinePoint
     # A retry after a lost HTTP response must not create another job.
     request_id: str = Field(pattern=r"^[0-9a-f]{32}$")

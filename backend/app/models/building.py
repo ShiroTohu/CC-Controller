@@ -15,6 +15,7 @@ class BuildJob(SQLModel, table=True):
     org_id: int = Field(foreign_key="organisation.id")
     world_id: int = Field(foreign_key="world.id")
     dimension: str = Field(max_length=100)
+    name: str | None = Field(default=None, max_length=120)
     plan_json: str = Field(sa_type=Text)
     runtime_json: str = Field(sa_type=Text)
     status: str = Field(default="running", max_length=20)

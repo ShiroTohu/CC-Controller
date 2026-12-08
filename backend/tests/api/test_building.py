@@ -106,6 +106,24 @@ def test_confirm_durable_place_duplicate_ack_and_scoped_plan(client, session):
         assert len(client.get(JOBS + SCOPE).json()) == 1
 
 
+def test_rename_running_build_preserves_plan_and_retry_identity(client):
+    with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
+        register(socket)
+        data = draft(name="East wall")
+        created = build_post(client, executor, socket, JOBS, data)
+        assert created.status_code == 200, created.text
+        job = created.json()
+        assert job["name"] == "East wall"
+        url = f"{JOBS}/{job['id']}"
+        assert client.patch(url + SCOPE, json={"name": "  Outer wall  "}).json() == (
+            job | {"name": "Outer wall"}
+        )
+        assert client.patch(url + SCOPE, json={"name": "   "}).status_code == 422
+        assert client.get(url + "/plan" + SCOPE).json()["blocks"] == data["blocks"]
+        retry = build_post(client, executor, socket, JOBS, data)
+        assert retry.json()["name"] == "Outer wall"
+
+
 def test_build_available_materials_before_supply_pause_and_resume(client):
     with device_connect(client, 77) as socket, ThreadPoolExecutor() as executor:
         register(socket)

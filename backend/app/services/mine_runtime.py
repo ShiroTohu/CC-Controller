@@ -303,6 +303,7 @@ def summarize(job: MineJob) -> dict:
         reason += f" — access {charged}/{approval.corridor.dig_budget} digs charged"
     return {
         "id": job.id,
+        **({"name": job.name} if job.name is not None else {}),
         "computer_id": job.computer_id,
         "status": job.status.value,
         "reason": reason,
@@ -554,6 +555,8 @@ def create_mine(
         ),
     ).model_dump_json()
     job.reason = "Confirmed; press Resume to start"
+    if isinstance(data, (CreateMine, CreateQuarry)):
+        job.name = data.name
     session.add(job)
     session.commit()
     return summarize(job)
