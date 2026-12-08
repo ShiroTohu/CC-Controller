@@ -4,20 +4,22 @@ The next version separates three tasks: creating a job, editing its geometry,
 and assigning a turtle to do it. Object Mode remains the place for quick actions
 with a selected turtle.
 
-## 1. Enter editing modes by selecting job geometry
+## 1. Create jobs from the radial menu and edit them by selecting geometry
 
-- Keep **Object Mode** available by default. Keep **Mining**, **Build**, and
-  **Pathfinding** grayed out until a cube belonging to one of those jobs is
-  selected. The selected cube makes its own editing mode available.
-- Apply the same availability rules to the mode dropdown and the **Ctrl+Tab**
-  wheel.
+- In the mode dropdown, keep **Object Mode** available by default. Selecting an
+  existing job's cube enables its **Mining**, **Build**, or **Pathfinding**
+  editing mode.
+- In the **Ctrl+Tab** radial menu, choosing **Mining**, **Build**, or
+  **Pathfinding** creates a new draft of that type, even without a cube selected.
+  **Object** still switches to Object Mode. Left-click confirms the highlighted
+  choice; right-click closes the menu without creating anything.
 - Remove **Add Mining Job** from the viewport toolbar. Keep job creation in
-  the Explorer’s **Add** menu and the **Shift+A** shortcut.
+  the Explorer’s **Add** menu and the **Shift+A** shortcut. Drafts from all
+  three entry points appear in the Explorer immediately.
 
-**Open:** How does a new job get its first cube when its edit mode is grayed
-out? The create flow could place a starter cube or let the user place the first
-cube from Object Mode. Also decide how mode selection should work when several
-cubes from different jobs are selected.
+**Open:** Decide whether creating a draft places a starter cube or prompts the
+user to place its first cube. Also decide how the mode dropdown should work
+when several cubes from different jobs are selected.
 
 ## 2. Assign existing jobs from the turtle panel
 
