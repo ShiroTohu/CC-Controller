@@ -3,6 +3,7 @@
 ## Define an exploration region
 
 - Create a Pathfinding job from Explorer’s **+** menu or the **Ctrl+Tab** wheel.
+  Turtles do not get a job automatically.
   Cube edits, Chunk Select, and Fill Mode appear in the yellow viewport tool rail. Use **Cube
   Select** and **Face Select** beside the mode dropdown, just as in Mining Mode.
   Exact bounds are in the **Pathfinding** side panel alongside Turtle details
@@ -11,6 +12,9 @@
   an idle turtle and choose the job under **Assign to** in Turtle details.
   Reopen the job, choose the assigned turtle, and click **Start / resume**.
   Authoring and assignment do not start movement.
+- Pause exploration before right-clicking the job in Explorer and choosing
+  **Delete job**. Deleting the job clears its assignments and bounds. It does
+  not erase the map.
 - Use the **Route** toolbar button for waypoints. An exploration tool returns
   the viewport to region editing. This does not stop a confirmed route; stop
   it before starting autonomous exploration.
@@ -19,7 +23,7 @@
   duplicate, history, and chunk authoring. It does not publish mining jobs.
 - `useScopedMiningDraft` has an optional third `namespace` argument. Its default
   preserves existing Mining storage keys unchanged. Exploration passes
-  `exploration:{computer_id}` in addition to controller/account/world/dimension
+  `exploration:shared:{job_id}` in addition to controller/account/world/dimension
   scope, so it cannot edit an existing Mining draft.
 - **Ctrl+Shift+R** or the **Loop Cut** toolbar button starts a cut. **Ctrl+Tab**
   opens the radial mode menu where the browser lets the app handle it.

@@ -173,6 +173,7 @@ export function useMiningJobs(
   hiddenRegions: ReadonlySet<number>
   toggleRegion: (id: number) => void
   refresh: () => void
+  deleteJob: (id: number) => Promise<void>
   previewQuarryEntry: (
     review: Extract<MiningConfirmation, { kind: 'quarry' }>,
     isCurrent: () => boolean
@@ -419,6 +420,24 @@ export function useMiningJobs(
     setPending(false)
     setReload((value) => value + 1)
   }
+  const deleteJob = async (id: number): Promise<void> => {
+    const ticket = beginMutation()
+    if (!ticket) throw new Error('Wait for the current Mining request.')
+    const csrfToken = getCsrfToken()
+    try {
+      await api(`/mining/jobs/${id}?${scope}`, 'DELETE', undefined, { csrfToken })
+      if (mutation.current !== ticket || csrfToken !== getCsrfToken())
+        throw new DOMException('The current world or account changed.', 'AbortError')
+      setJobs((current) => current?.filter((job) => job.id !== id) ?? null)
+      setRegions((previous) => {
+        const next = new Map(previous)
+        next.delete(id)
+        return next
+      })
+    } finally {
+      endMutation(ticket)
+    }
+  }
   const start = async (
     confirmation: MiningStart,
     review?: MiningReviewOperation
@@ -631,6 +650,7 @@ export function useMiningJobs(
     hiddenRegions,
     toggleRegion,
     refresh: (): void => setReload((value) => value + 1),
+    deleteJob,
     previewQuarryEntry,
     start,
     startBatch,

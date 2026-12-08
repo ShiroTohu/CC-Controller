@@ -109,13 +109,14 @@ async function renameExplorerRow(selector, name, cancel = false) {
     await wait(`!${dialog} && ${selector}?.textContent.includes(${JSON.stringify(name)})`)
   }
 }
-const deleteJobItem = `[...document.querySelectorAll('[role="menuitem"]')]
-  .find(item => item.textContent.trim() === 'Delete job')`
-async function deleteExplorerJob(selector, name, cancel = false) {
+const deleteJobItem = (label = 'Delete job') => `[...document.querySelectorAll('[role="menuitem"]')]
+  .find(item => item.textContent.trim() === ${JSON.stringify(label)})`
+async function deleteExplorerJob(selector, name, { cancel = false, label } = {}) {
   const dialog = `document.querySelector('[role="alertdialog"]')`
+  const item = deleteJobItem(label)
   await openExplorerRowMenu(selector)
-  await wait(`${deleteJobItem} && !${deleteJobItem}.hasAttribute('data-disabled')`)
-  await clickAtCenter(deleteJobItem)
+  await wait(`${item} && !${item}.hasAttribute('data-disabled')`)
+  await clickAtCenter(item)
   await wait(`${dialog}?.textContent.includes(${JSON.stringify(name)})`)
   await evaluate(`[...${dialog}.querySelectorAll('button')]
     .find(button => button.textContent.trim() === '${cancel ? 'Cancel' : 'Delete job'}').click()`)
@@ -600,6 +601,11 @@ try {
   assert.equal(await evaluate(`${submittedBuildEye}.closest('.build-explorer-row').querySelector('details').open`), false)
   await evaluate(`${submittedBuildEye}.click()`)
   await wait(`${submittedBuildEye}.getAttribute('aria-pressed') === 'false' && !${submittedBuildOverlay}`)
+  const submittedBuild = `document.querySelector('[data-build-job-id="19"]')`
+  await openExplorerRowMenu(submittedBuild)
+  await wait(`${deleteJobItem()}?.hasAttribute('data-disabled')`)
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await wait(`!document.querySelector('[role="menu"]')`)
 
   await choose('object')
   const minePoint = await evaluate(`modeFixture.project(3,62.5,2)`)
@@ -685,6 +691,9 @@ try {
   assert.equal(quickRequest.computer_id, 7)
   assert.deepEqual(quickRequest.blocks, [{ x: 3, y: 62, z: 3, block_type: 'minecraft:stone' }])
   assert.equal(await mode(), 'object')
+  await evaluate(`modeFixture.builds[0] = { ...modeFixture.builds[0], status: 'completed' }`)
+  await wait(`${submittedBuild}.textContent.includes('completed')`)
+  await deleteExplorerJob(submittedBuild, 'Harbor wall')
 
   const clouds = `modeFixture.canvasState()?.scene.getObjectByName('Viewport clouds')`
   const cloudToggle = `[...document.querySelectorAll('.world-settings label')]
@@ -779,8 +788,9 @@ try {
   assert.equal(await mode(), 'pathfinding')
   const westSurvey = `document.querySelector('[data-shared-pathfinding-job-id="102"]')`
   await renameExplorerRow(westSurvey, 'West survey')
-  await deleteExplorerJob(westSurvey, 'West survey', true)
-  assert.ok(await evaluate(`!modeFixture.requests.some(({method}) => method === 'DELETE')`))
+  await deleteExplorerJob(westSurvey, 'West survey', { cancel: true })
+  assert.ok(await evaluate(`!modeFixture.requests.some(({method, path}) =>
+    method === 'DELETE' && path.endsWith('/exploration/jobs/102'))`))
   await deleteExplorerJob(westSurvey, 'West survey')
   await wait(`!${pathfindingPanel} && ${pathfindingJob}`)
   assert.ok(await evaluate(`modeFixture.requests.some(({method, path}) =>
@@ -795,6 +805,18 @@ try {
   await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]').innerText.includes('Unassigned')`)
   assert.equal(await evaluate(`${executions}.length`), 0,
     'Adding from Explorer creates drafts without submitting a job')
+  const draftId = await evaluate(`${buildDraft}.dataset.buildDraftId`)
+  const draftName = (await evaluate(`${buildDraft}.textContent`)).split(' · ')[0]
+  await deleteExplorerJob(`document.querySelector('[data-build-draft-id="${draftId}"]')`,
+    draftName, { label: 'Delete draft' })
+  const finishedMine = `document.querySelector('[data-mining-job-id="42"]')`
+  const minePolls = `modeFixture.requests.filter(r => r.method === 'GET' && r.path.endsWith('/mining/jobs')).length`
+  const previousPolls = await evaluate(minePolls)
+  await evaluate(`modeFixture.seedMine.status = 'completed'`)
+  await wait(`${minePolls} > ${previousPolls}`)
+  await frame()
+  await deleteExplorerJob(finishedMine, 'Mine job #42')
+  await wait(`modeFixture.deletedMines.has(42)`)
 
   const terminalTab = `document.querySelector('.turtle-log-panel [role="tab"][aria-controls$="-terminal-panel"]')`
   const logTab = `document.querySelector('.turtle-log-panel [role="tab"][aria-controls$="-logs-panel"]')`

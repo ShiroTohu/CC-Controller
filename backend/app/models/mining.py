@@ -55,6 +55,9 @@ class MineJob(SQLModel, table=True):
     skipped: int = 0
     status: MineJobStatus = MineJobStatus.PAUSED
     reason: str = Field(default="Not started", max_length=256)
+    # Finished jobs can be deleted from the browser while their action receipts
+    # remain available to acknowledge a turtle's last result after reconnect.
+    deleted: bool = Field(default=False, sa_column_kwargs={"server_default": false()})
 
 
 class MineAction(SQLModel, table=True):

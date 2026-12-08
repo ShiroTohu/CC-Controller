@@ -1,7 +1,7 @@
 """Durable, scoped build plans and at-most-once checked actions."""
 from uuid import uuid4
 
-from sqlalchemy import Index, Text
+from sqlalchemy import Index, Text, false
 from sqlmodel import Field, SQLModel
 
 
@@ -22,6 +22,8 @@ class BuildJob(SQLModel, table=True):
     reason: str = Field(default="Confirmed", max_length=256)
     placed: int = 0
     total: int = 0
+    # Retain receipts and request identity after the browser deletes a finished job.
+    deleted: bool = Field(default=False, sa_column_kwargs={"server_default": false()})
 
 
 class BuildAction(SQLModel, table=True):

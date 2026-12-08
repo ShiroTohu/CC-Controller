@@ -76,7 +76,7 @@ def initialize_schema(target):
         migrate_block_state,
         migrate_manual_block_state,
         migrate_computer_fuel,
-        migrate_explorer_names,
+        migrate_explorer_fields,
         migrate_exploration_jobs,
         migrate_exploration_limits,
         migrate_gps_layout,
@@ -100,7 +100,7 @@ def initialize_schema(target):
     migrate_mine_job_access(target)
     migrate_mine_protocol_identity(target)
     # The Pathfinding migration loads Computer rows using the current model.
-    migrate_explorer_names(target)
+    migrate_explorer_fields(target)
     migrate_exploration_jobs(target)
     migrate_exploration_limits(target)
 

@@ -150,6 +150,8 @@ def test_acknowledged_dig_publishes_terrain_and_never_replays(
             {"computer_id": 77, "ready": True, "reason": None}
         ]
         job, _, inspect = begin(client, executor, socket)
+        url = f"{JOBS}/{job}"
+        assert client.delete(url + SCOPE).status_code == 409
         region = client.get(f"{JOBS}/{job}/region" + SCOPE)
         assert region.status_code == 200
         assert region.json() == {
@@ -186,6 +188,12 @@ def test_acknowledged_dig_publishes_terrain_and_never_replays(
             session.get(MineAction, (job, instruction["sequence"])).status
             == MineActionStatus.SUCCEEDED
         )
+        assert client.delete(url + SCOPE.replace("overworld", "the_nether")).status_code == 404
+        assert client.delete(url + SCOPE).status_code == 204
+        assert client.get(JOBS + SCOPE).json() == []
+        assert client.get(url + "/region" + SCOPE).status_code == 404
+        assert client.post(url + "/control" + SCOPE, json={"action": "resume"}).status_code == 404
+        assert tick(socket, result=ack)["ack"] == completed["ack"]
 
 
 def test_cancel_retains_reservations_and_rejects_unproven_outcome(client, configured):

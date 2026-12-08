@@ -10,7 +10,7 @@ from app.schemas.building import BUILD_TYPES, BuildPlan, CreateBuild
 from app.schemas.job_name import RenameJob
 from app.schemas.mining import MineControl
 from app.services.access import RequestScope
-from app.services.build_runtime import control_build, create_build, require_build, summarize
+from app.services.build_runtime import FINISHED, control_build, create_build, require_build, summarize
 from app.services.mining import require_mining_device
 from app.services.mine_runtime import lock_mining
 from app.websockets.manager import computer_manager
@@ -27,13 +27,15 @@ def materials(scope: RequestScope):
 def jobs(scope: RequestScope):
     with Session(get_engine()) as session:
         return [summarize(job) for job in session.exec(
-            scope.query(BuildJob).order_by(BuildJob.id.desc()))]
+            scope.query(BuildJob).where(BuildJob.deleted.is_(False)).order_by(BuildJob.id.desc()))]
 
 
 @router.get("/jobs/{job_id}/plan")
 def plan(job_id: int, scope: RequestScope):
     with Session(get_engine()) as session:
-        job = session.exec(scope.query(BuildJob).where(BuildJob.id == job_id)).first()
+        job = session.exec(
+            scope.query(BuildJob).where(BuildJob.id == job_id, BuildJob.deleted.is_(False))
+        ).first()
         if job is None:
             raise HTTPException(404, "Build job not found")
         return BuildPlan.model_validate_json(job.plan_json)
@@ -49,6 +51,18 @@ def rename_job(job_id: int, data: RenameJob, scope: RequestScope):
         result = summarize(job)
         audit(session, "build_renamed", scope.user, job_id)
         return result
+
+
+@router.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: int, scope: RequestScope):
+    rate_limits.consume(("build-delete", scope.user.id), 30, burst=8)
+    with Session(get_engine()) as session:
+        lock_mining(session, scope.user.org_id)
+        job = require_build(session, scope, job_id)
+        if job.status not in FINISHED:
+            raise HTTPException(409, "Finish or cancel Build before deleting this job")
+        job.deleted = True
+        audit(session, "build_deleted", scope.user, job_id)
 
 
 @router.post("/jobs")

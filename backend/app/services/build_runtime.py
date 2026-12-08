@@ -78,7 +78,7 @@ def summarize(job):
 
 def require_build(session, scope, job_id):
     job = session.get(BuildJob, job_id)
-    if job is None or (job.org_id, job.world_id, job.dimension) != (
+    if job is None or job.deleted or (job.org_id, job.world_id, job.dimension) != (
             scope.user.org_id, scope.world_id, scope.dimension):
         raise HTTPException(404, "Build job not found")
     device = require_mining_device(session, scope, job.computer_id)
@@ -167,6 +167,8 @@ def create_build(session, scope, data: CreateBuild, tick, *, executor_idle):
                 or (duplicate.org_id, duplicate.world_id, duplicate.dimension) !=
                 (scope.user.org_id, scope.world_id, scope.dimension)):
             raise HTTPException(409, "Build request identity was already used")
+        if duplicate.deleted:
+            raise HTTPException(409, "This Build was deleted; confirm a new draft instead")
         return summarize(duplicate)
     _exclusive(session, device)
     if unfinished_build(session, device.id):

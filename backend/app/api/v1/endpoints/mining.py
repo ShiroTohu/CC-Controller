@@ -17,6 +17,7 @@ from app.schemas.mining_search import SearchPage, SearchSelection
 from app.services.access import RequestScope
 from app.services.build_runtime import unfinished_build
 from app.services.mine_runtime import (
+    FINISHED,
     abandon_uncertain_action,
     control_mine,
     create_mine,
@@ -89,14 +90,18 @@ def jobs(scope: RequestScope):
     with Session(get_engine()) as session:
         return [
             summarize(job)
-            for job in session.exec(scope.query(MineJob).order_by(MineJob.id.desc()))
+            for job in session.exec(
+                scope.query(MineJob).where(MineJob.deleted.is_(False)).order_by(MineJob.id.desc())
+            )
         ]
 
 
 @router.get("/jobs/{job_id}/region")
 def job_region(job_id: int, scope: RequestScope):
     with Session(get_engine()) as session:
-        job = session.exec(scope.query(MineJob).where(MineJob.id == job_id)).first()
+        job = session.exec(
+            scope.query(MineJob).where(MineJob.id == job_id, MineJob.deleted.is_(False))
+        ).first()
         if job is None:
             raise HTTPException(404, "Mine job not found")
         return target_region(job)
@@ -112,6 +117,18 @@ def rename_job(job_id: int, data: RenameJob, scope: RequestScope):
         result = summarize(job)
         audit(session, "mine_renamed", scope.user, job_id)
         return result
+
+
+@router.delete("/jobs/{job_id}", status_code=204)
+def delete_job(job_id: int, scope: RequestScope):
+    rate_limits.consume(("mine-delete", scope.user.id), 30, burst=8)
+    with Session(get_engine()) as session:
+        lock_mining(session, scope.user.org_id)
+        job = require_mine_job(session, scope, job_id)
+        if job.status not in FINISHED:
+            raise HTTPException(409, "Finish or cancel Mine before deleting this job")
+        job.deleted = True
+        audit(session, "mine_deleted", scope.user, job_id)
 
 
 @router.post("/search")

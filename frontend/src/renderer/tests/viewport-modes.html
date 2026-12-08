@@ -35,6 +35,8 @@
       const modeFixture = window.modeFixture = {
         requests: [],
         builds: [],
+        seedMine,
+        deletedMines: new Set(),
         currentScope: { account: 1, world: 1, dimension: 'minecraft:overworld' },
         canvasState() {
           return _roots.get(document.querySelector('.viewport-scene canvas'))?.store.getState()
@@ -77,6 +79,15 @@
             }
             body = modeFixture.mine
           } else body = [seedMine, ...(modeFixture.mine ? [modeFixture.mine] : [])]
+            .filter(job => !modeFixture.deletedMines.has(job.id))
+        }
+        if (request.method === 'DELETE' && /^\/api\/v1\/mining\/jobs\/\d+$/.test(url.pathname)) {
+          const id = Number(url.pathname.split('/').at(-1))
+          const job = id === seedMine.id ? seedMine : modeFixture.mine
+          if (!job || !['completed', 'cancelled'].includes(job.status))
+            return Response.json({ detail: 'Finish or cancel Mine before deleting this job' }, { status: 409 })
+          modeFixture.deletedMines.add(id)
+          return new Response(null, { status: 204 })
         }
         if (request.method === 'PATCH' && /^\/api\/v1\/mining\/jobs\/\d+$/.test(url.pathname)) {
           const id = Number(url.pathname.split('/').at(-1))
@@ -102,6 +113,15 @@
         if (request.method === 'PATCH' && /^\/api\/v1\/building\/jobs\/\d+$/.test(url.pathname)) {
           const id = Number(url.pathname.split('/').at(-1))
           body = Object.assign(modeFixture.builds.find(job => job.id === id), request.body)
+        }
+        if (request.method === 'DELETE' && /^\/api\/v1\/building\/jobs\/\d+$/.test(url.pathname)) {
+          const id = Number(url.pathname.split('/').at(-1))
+          const job = modeFixture.builds.find(row => row.id === id)
+          if (!job || !['completed', 'cancelled'].includes(job.status))
+            return Response.json({ detail: 'Finish or cancel Build before deleting this job' }, { status: 409 })
+          modeFixture.builds = modeFixture.builds.filter(row => row.id !== id)
+          buildPlans.delete(id)
+          return new Response(null, { status: 204 })
         }
         if (url.pathname.startsWith('/api/v1/exploration/')) {
           const key = `fixture-pathfinding:${JSON.stringify(modeFixture.currentScope)}`

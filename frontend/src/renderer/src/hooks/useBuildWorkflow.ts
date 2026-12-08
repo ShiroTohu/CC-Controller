@@ -19,6 +19,10 @@ export function buildJobName(job: BuildJob): string {
   return job.name ?? `Build #${job.id}`
 }
 
+export function buildJobFinished(job: BuildJob): boolean {
+  return job.status === 'completed' || job.status === 'cancelled'
+}
+
 export interface BuildDraft {
   id: string
   name: string
@@ -55,6 +59,8 @@ export interface BuildWorkflow {
   assignDraft: (id: string, computerId?: number) => boolean
   renameDraft: (id: string, name: string) => void
   renameJob: (id: number, name: string) => Promise<void>
+  deleteDraft: (id: string) => void
+  deleteJob: (id: number) => Promise<void>
   clear: () => void
   confirm: () => Promise<void>
   control: (job: BuildJob, action: 'resume' | 'pause' | 'cancel') => Promise<void>
@@ -143,12 +149,13 @@ export function useBuildWorkflow(
       }
     })
   }, [canChange, changeDrafts, materials, selectedId])
-  const removeDraft = (expected: Draft): void => {
+  const removeDraft = (id: string, expected?: Draft): void => {
     changeDrafts((state) => {
-      if (!state.drafts.includes(expected)) return state
-      const selection = state.selectedId === expected.id
+      const draft = state.drafts.find((row) => row.id === id)
+      if (!draft || (expected && expected !== draft)) return state
+      const selection = state.selectedId === id
         ? { selectedId: null, selectedBlockKey: null } : {}
-      return { ...state, ...selection, drafts: state.drafts.filter((draft) => draft !== expected) }
+      return { ...state, ...selection, drafts: state.drafts.filter((row) => row !== draft) }
     })
   }
   const clear = (): void => {
@@ -240,6 +247,19 @@ export function useBuildWorkflow(
       await api(`/building/jobs/${id}?${scope}`, 'PATCH', { name }, undefined, signal)
       await refresh(signal)
     },
+    deleteDraft: (id): void => {
+      if (!canChange()) throw new Error('This Build draft is unavailable.')
+      removeDraft(id)
+    },
+    deleteJob: async (id): Promise<void> => {
+      const signal = lease.current?.signal
+      if (!canChange() || !signal || signal.aborted) throw new Error('Wait for the current Build request.')
+      await api(`/building/jobs/${id}?${scope}`, 'DELETE', undefined, undefined, signal)
+      signal.throwIfAborted()
+      refreshVersion.current++
+      setSnapshot((state) => state.context === context
+        ? { ...state, jobs: state.jobs.filter((job) => job.id !== id) } : state)
+    },
     confirm: async (): Promise<void> => {
       if (!assignedTurtle || !draft?.blocks.length) return
       const { id, x, y, z } = assignedTurtle
@@ -249,7 +269,7 @@ export function useBuildWorkflow(
           request_id: draft.requestId, blocks: draft.blocks, name: draft.name
         }, undefined, signal)
         if (signal.aborted || current.current !== context) return
-        removeDraft(draft)
+        removeDraft(draft.id, draft)
       })
     },
     control: (job: BuildJob, action: 'resume' | 'pause' | 'cancel'): Promise<void> =>

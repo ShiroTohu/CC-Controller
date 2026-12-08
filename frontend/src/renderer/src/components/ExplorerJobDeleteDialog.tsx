@@ -59,7 +59,7 @@ export function ExplorerJobDeleteDialog({
         >
           <AlertDialog.Title>Delete job?</AlertDialog.Title>
           <AlertDialog.Description>
-            Delete <strong>{target.name}</strong> from Explorer? {target.description}
+            <strong>{target.name}</strong> will be deleted. {target.description}
           </AlertDialog.Description>
           {request.error && <p role="alert">{request.error}</p>}
           <div className="enrollment-modal-actions">

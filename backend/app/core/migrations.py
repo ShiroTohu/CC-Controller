@@ -221,17 +221,25 @@ def migrate_computer_fuel(engine):
             connection.execute(text("ALTER TABLE computer ADD COLUMN fuel JSON"))
 
 
-def migrate_explorer_names(engine):
-    """Preserve existing labels and add optional names to saved jobs."""
+def migrate_explorer_fields(engine):
+    """Preserve existing labels and make older saved jobs visible by default."""
     with engine.begin() as connection:
+        sqlite = engine.dialect.name == "sqlite"
+        if sqlite:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
         inspector = inspect(connection)
         for table, column, declaration in (
             ("computer", "label_locked", "BOOLEAN NOT NULL DEFAULT FALSE"),
             ("minejob", "name", "VARCHAR(120)"),
             ("buildjob", "name", "VARCHAR(120)"),
+            ("minejob", "deleted", "BOOLEAN NOT NULL DEFAULT FALSE"),
+            ("buildjob", "deleted", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ):
             if column not in {item["name"] for item in inspector.get_columns(table)}:
-                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}"))
+                if_missing = "" if sqlite else " IF NOT EXISTS"
+                connection.exec_driver_sql(
+                    f"ALTER TABLE {table} ADD COLUMN{if_missing} {column} {declaration}"
+                )
 
 
 def migrate_world_server(engine):

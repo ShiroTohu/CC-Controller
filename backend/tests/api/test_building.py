@@ -91,6 +91,8 @@ def test_confirm_durable_place_duplicate_ack_and_scoped_plan(client, session):
         register(socket)
         data = draft()
         job, place = begin(client, executor, socket, data)
+        url = f"{JOBS}/{job}"
+        assert client.delete(url + SCOPE).status_code == 409
         assert raw_tick(socket, bound_job=job)["action"] is None, "Never replay an armed action"
         response = tick(socket, bound_job=job, result=outcome(place, "minecraft:stone"))
         assert response["ack"] == receipt(place) and not response["active"]
@@ -104,6 +106,15 @@ def test_confirm_durable_place_duplicate_ack_and_scoped_plan(client, session):
         retry = build_post(client, executor, socket, JOBS, data)
         assert retry.status_code == 200 and retry.json()["id"] == job
         assert len(client.get(JOBS + SCOPE).json()) == 1
+
+        assert client.delete(url + "?world_id=1&dimension=minecraft:the_nether").status_code == 404
+        assert client.delete(url + SCOPE).status_code == 204
+        assert client.get(JOBS + SCOPE).json() == []
+        assert client.get(url + "/plan" + SCOPE).status_code == 404
+        assert client.patch(url + SCOPE, json={"name": "Saved again"}).status_code == 404
+        assert tick(socket, result=outcome(place, "minecraft:stone"))["ack"] == receipt(place)
+        assert build_post(client, executor, socket, JOBS, data).status_code == 409
+        assert client.get(JOBS + SCOPE).json() == []
 
 
 def test_rename_running_build_preserves_plan_and_retry_identity(client):

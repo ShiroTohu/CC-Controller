@@ -34,7 +34,7 @@ import { pathfindingExplorerKey, usePathfindingExplorerRows } from '../hooks/use
 import { pathfindingJobName, useSharedPathfindingJobs } from '../hooks/useSharedPathfindingJobs'
 import { BuildJobOverlay, BuildViewport } from './BuildViewport'
 import { BuildDraftsExplorer, BuildJobsExplorer, BuildPanel } from './BuildPanel'
-import { buildJobName, useBuildWorkflow } from '../hooks/useBuildWorkflow'
+import { buildJobFinished, buildJobName, useBuildWorkflow } from '../hooks/useBuildWorkflow'
 import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
 import { BlocksOverlay } from './MiningViewportOverlay'
 import { MiningChunkSelection } from './MiningChunkSelection'
@@ -2371,10 +2371,18 @@ function Map({
                 search={explorerSearch}
                 isVisible={buildDraftVisible}
                 onToggleVisibility={(id) => toggleJobVisibility(`build-draft:${id}`)}
-                rename={(row) => building.pending ? undefined : () => setRenaming({
-                  kind: 'job', name: row.name, maxLength: 120,
-                  save: (name) => building.renameDraft(row.id, name)
-                })}
+                 rename={(row) => building.pending ? undefined : () => setRenaming({
+                   kind: 'job', name: row.name, maxLength: 120,
+                   save: (name) => building.renameDraft(row.id, name)
+                 })}
+                 deleteDraft={(row) => ({
+                   unavailable: building.pending ? 'Wait for the current Build request.' : undefined,
+                   open: () => setDeletingJob({
+                     name: row.name,
+                     description: 'The planned holograms will be removed.',
+                     remove: () => building.deleteDraft(row.id)
+                   })
+                 })}
                 onOpen={(id) => {
                   if (!changeInteractionMode('build')) return
                   building.selectDraft(id)
@@ -2387,10 +2395,19 @@ function Map({
                 search={explorerSearch}
                 isVisible={buildJobVisible}
                 onToggleVisibility={(id) => toggleJobVisibility(`build-job:${id}`, false)}
-                rename={(job) => canManageDevice(job.computer_id) ? () => setRenaming({
-                  kind: 'job', name: buildJobName(job), maxLength: 120,
-                  save: (name) => building.renameJob(job.id, name)
-                }) : undefined}
+                 rename={(job) => canManageDevice(job.computer_id) ? () => setRenaming({
+                   kind: 'job', name: buildJobName(job), maxLength: 120,
+                   save: (name) => building.renameJob(job.id, name)
+                 }) : undefined}
+                 deleteJob={(job) => canManageDevice(job.computer_id) ? {
+                   unavailable: !buildJobFinished(job) ? 'Finish or cancel Build before deleting this job.'
+                     : building.pending ? 'Wait for the current Build request.' : undefined,
+                   open: () => setDeletingJob({
+                     name: buildJobName(job),
+                     description: 'Blocks the turtle placed will stay.',
+                     remove: () => building.deleteJob(job.id)
+                   })
+                 } : undefined}
                 onFocus={(id) => {
                   const computer = turtles.find((row) => row.id === id)
                   if (computer) focusTurtle(computer)
@@ -2449,7 +2466,19 @@ function Map({
               } else if (!inMiningMode && miningTool) setTool('cursor')
               return true
             },
-            onRemove: removeMiningRows,
+             onRemove: removeMiningRows,
+             deleteJob: (row) => row.kind === 'job' && row.canRename ? {
+               unavailable: !row.removable ? 'Finish or cancel Mine before deleting this job.'
+                 : mining.pending ? 'Wait for the current Mining request.' : undefined,
+               open: () => setDeletingJob({
+                 name: row.name,
+                 description: 'Mapped blocks and completed mining work are unaffected.',
+                 remove: async () => {
+                   await mining.deleteJob(row.id)
+                   setMiningSelection((keys) => keys?.filter((key) => key !== row.key) ?? null)
+                 }
+               })
+             } : undefined,
             onRename: (row) => setRenaming({
               kind: 'job',
               name: row.name,

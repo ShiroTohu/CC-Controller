@@ -573,7 +573,7 @@ def _refresh_scope(session: Session, scope: Scope) -> Scope:
 
 def require_mine_job(session: Session, scope: Scope, job_id: int) -> MineJob:
     job = session.get(MineJob, job_id)
-    if job is None or (job.org_id, job.world_id, job.dimension) != (
+    if job is None or job.deleted or (job.org_id, job.world_id, job.dimension) != (
         scope.user.org_id,
         scope.world_id,
         scope.dimension,
