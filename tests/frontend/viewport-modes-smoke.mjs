@@ -201,8 +201,9 @@ try {
   const pathfindingPanel = `document.querySelector('#device-explorer [aria-label="Exploration region"]')`
   const explorationCube = `document.querySelector('.viewport-icon-menu-left [aria-label="Exploration edit tools"] [aria-label="Add cube"]')`
   const deviceTab = (label) => `document.querySelector('.device-selector-rail [aria-label="${label}"]')`
+  const pathfindingJob = `document.querySelector('#device-explorer [data-pathfinding-job-id="7"]')`
   await wait(`${pathfindingPanel}?.getClientRects().length && ${explorationCube} &&
-    document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]')`)
+    document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]') && ${pathfindingJob}`)
   assert.equal(await evaluate(`!!document.querySelector('.viewport-mode-toolbar button')`), false)
   assert.equal(await evaluate(`!!document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]') &&
     !${pathfindingPanel}.querySelector('button')`), true)
@@ -221,6 +222,12 @@ try {
   await clickAtCenter(explorationCube)
   await wait(`!document.querySelector('[aria-label="Turtle route"]') &&
     ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
+  await choose('object')
+  await reload()
+  await wait(pathfindingJob)
+  await evaluate(`${pathfindingJob}.click()`)
+  await wait(`${pathfindingPanel}?.getClientRects().length && ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
+  assert.equal(await mode(), 'pathfinding', 'The persisted Explorer entry reopens the turtle’s region')
   await choose('mining')
   assert.equal(await mode(), 'mining', 'Entering mining works directly from Pathfinding')
   await wait(`!${pathfindingPanel} && !${explorationCube} && !${deviceTab('Pathfinding')}`)
@@ -322,6 +329,7 @@ try {
     await frame()
     await wait(`${eye('[data-device-id="7"]')} && document.querySelector('[data-explorer-folder-id="10"]')`)
     assert.match(await evaluate(`${eye('[data-device-id="7"]')}.getAttribute('aria-label')`), /^Hide/)
+    assert.equal(await evaluate(`!!${pathfindingJob}`), false, 'Pathfinding entries stay scoped')
   }
   await evaluate(`modeFixture.setScope({account:1,world:1,dimension:'minecraft:overworld'})`)
   await frame()
@@ -350,8 +358,9 @@ try {
   await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 })
   await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 })
   await wait(`document.querySelector('[aria-label="Build plan"]').textContent.includes('1/256 planned blocks')`)
-  assert.equal(await evaluate(`modeFixture.canvasState().scene.getObjectByName('Build holograms — not terrain')
-    .children[0].material.color.getHexString()`), '65cb82')
+  const buildHologram = `modeFixture.canvasState().scene.getObjectByName('Build holograms — not terrain')?.children[0]`
+  await wait(buildHologram)
+  assert.equal(await evaluate(`${buildHologram}.material.color.getHexString()`), '65cb82')
   assert.equal(await evaluate(`modeFixture.requests.some(r=>r.method==='POST')`), false)
   await evaluate(`[...document.querySelectorAll('[aria-label="Build plan"] button')].find(b=>b.textContent==='Confirm Build').click()`)
   await wait(`document.querySelector('[aria-label="Submitted build jobs"]')?.textContent.includes('Build #19')`)

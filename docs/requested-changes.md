@@ -64,7 +64,8 @@ chunk, Fill, and exploration action buttons in one column in the yellow left
 viewport toolbar. Omit Undo, Redo, and Delete shape buttons. Use the same
 **Cube Select** and **Face Select** buttons as Mining Mode, beside the mode
 dropdown. Put exact coordinates in a **Pathfinding** side panel beside Turtle
-details and Turtle inventory. The turtle explores only within the defined
+details and Turtle inventory. Show saved drafts and running or completed
+Pathfinding jobs in the Explorer. The turtle explores only within the defined
 area. It can cross outside that area to reach it or return home.
 
 ### Fill Mode

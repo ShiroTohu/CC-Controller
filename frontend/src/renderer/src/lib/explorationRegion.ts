@@ -14,6 +14,7 @@ import type { MinePoint } from './mineSelection.ts'
 import type { ViewportMeshSurface } from './miningViewport'
 
 export type ExplorationRegion = { runs: MiningRun[] }
+export const EXPLORATION_DRAFT_NAMESPACE = 'exploration'
 
 export function explorationSurface(geometry: MiningGeometry): ViewportMeshSurface {
   const mesh = geometry.kind === 'box' ? boxToMesh(geometry) : geometry

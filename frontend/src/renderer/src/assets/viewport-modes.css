@@ -135,6 +135,32 @@
 .device-selector-rail [aria-label='Pathfinding'] > svg {
   color: var(--warning);
 }
+.pathfinding-jobs-explorer {
+  display: grid;
+  flex-shrink: 0;
+  gap: 4px;
+  margin-inline: 12px;
+  max-height: 100px;
+  overflow: auto;
+}
+.pathfinding-jobs-explorer button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+.pathfinding-jobs-explorer button svg {
+  flex-shrink: 0;
+  color: var(--warning);
+}
+.pathfinding-jobs-explorer button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pathfinding-jobs-explorer button small {
+  margin-inline-start: auto;
+}
 .exploration-region-panel p {
   margin: 0;
 }

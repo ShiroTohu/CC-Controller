@@ -28,7 +28,12 @@ import type { ChunkBrushMode, ChunkCoordinate } from '../lib/chunkSelection'
 import { geometryFromChunks } from '../lib/miningChunks'
 import { loopCutLimit, miningRunVolume } from '../lib/miningGeometry'
 import { createBlockPicker } from '../lib/blockPicking'
-import { editExplorationGeometry, explorationSurface, fillBounds } from '../lib/explorationRegion'
+import {
+  editExplorationGeometry,
+  EXPLORATION_DRAFT_NAMESPACE,
+  explorationSurface,
+  fillBounds
+} from '../lib/explorationRegion'
 import type { ExplorationRegion } from '../lib/explorationRegion'
 import { PATHFINDING_COLOR } from '../lib/viewportMode'
 
@@ -44,7 +49,7 @@ export function ExplorationWorkflow({
   toolbar: { elements: HTMLDivElement | null; tools: HTMLDivElement | null }
   panel: HTMLDivElement | null
 }): React.JSX.Element {
-  const draft = useScopedMiningDraft(scope, true, `exploration:${computer.id}`)
+  const draft = useScopedMiningDraft(scope, true, `${EXPLORATION_DRAFT_NAMESPACE}:${computer.id}`)
   const anchor = useRef<(() => MinePoint) | null>(null)
   const [elementMode, setElementMode] = useState<MiningElementMode>('cube')
   const [requestedTool, setRequestedTool] = useState<{ tool: MiningTool } | null>(null)

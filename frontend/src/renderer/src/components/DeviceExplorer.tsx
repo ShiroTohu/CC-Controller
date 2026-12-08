@@ -233,6 +233,8 @@ export function DeviceExplorer({
   miningIcon = false,
   miningPanel,
   pathfindingPanelRef,
+  pathfindingPanelRequest,
+  pathfindingJobs,
   miningNotice,
   buildJobs,
   onMiningChange,
@@ -272,6 +274,8 @@ export function DeviceExplorer({
   miningIcon?: boolean
   miningPanel?: ReactNode
   pathfindingPanelRef?: Ref<HTMLDivElement>
+  pathfindingPanelRequest?: number
+  pathfindingJobs?: ReactNode
   miningNotice?: ReactNode
   buildJobs?: ReactNode
   onMiningChange?: (open: boolean) => void
@@ -344,7 +348,7 @@ export function DeviceExplorer({
       if (pathfindingAvailable) return 'pathfinding'
       return current === 'pathfinding' ? 'device' : current
     })
-  }, [worldId, dimension, pathfindingAvailable])
+  }, [worldId, dimension, pathfindingAvailable, pathfindingPanelRequest])
   const pathfindingOpen = !miningOpen && pathfindingAvailable && detailsView === 'pathfinding'
   const localFolders = useExplorerFolders(worldId, dimension, !folderControls)
   const folders = folderControls ?? localFolders
@@ -648,6 +652,7 @@ export function DeviceExplorer({
                 }
               }}
             />
+            {pathfindingJobs}
             {buildJobs}
           </>
         }

@@ -29,6 +29,8 @@ import type { InteractionMode } from '../lib/viewportMode'
 import { ViewportModeDropdown, ViewportModeMenu } from './ViewportModeMenu'
 import { MiningViewport } from './MiningViewport'
 import { ExplorationWorkflow } from './ExplorationWorkflow'
+import { PathfindingJobsExplorer } from './PathfindingJobsExplorer'
+import { EXPLORATION_DRAFT_NAMESPACE } from '../lib/explorationRegion'
 import { BuildViewport } from './BuildViewport'
 import { BuildJobsExplorer, BuildPanel } from './BuildPanel'
 import { useBuildWorkflow } from '../hooks/useBuildWorkflow'
@@ -58,6 +60,7 @@ import { useHiddenMiningJobs } from '../hooks/useHiddenMiningJobs'
 import { canRemoveMiningJob } from '../lib/miningJobActions'
 import {
   draftCubeBoundsError,
+  miningDraftStorageKey,
   MINE_AXES,
   MINE_LIMITS,
   newMineCuboid,
@@ -579,6 +582,7 @@ function Map({
   const [explorationElements, setExplorationElements] = useState<HTMLDivElement | null>(null)
   const [explorationTools, setExplorationTools] = useState<HTMLDivElement | null>(null)
   const [pathfindingPanel, setPathfindingPanel] = useState<HTMLDivElement | null>(null)
+  const [pathfindingPanelRequest, setPathfindingPanelRequest] = useState(0)
   const [buildMaterial, setBuildMaterial] = useState('')
   const [buildErase, setBuildErase] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
@@ -778,6 +782,8 @@ function Map({
   )
   const scope = new URLSearchParams({ world_id: String(worldId), dimension }).toString()
   const viewportScope = `${controllerOrigin()}:${controlUserId}:${scope}`
+  const explorationDraftScope = { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
+  const explorationDraftPrefix = `${miningDraftStorageKey(explorationDraftScope)}:${EXPLORATION_DRAFT_NAMESPACE}:`
   const hiddenDrafts = visibility.drafts
   const manual = useManualControl({
     contextKey: `${controlUserId}:${worldId}:${dimension}`,
@@ -1628,12 +1634,7 @@ function Map({
                     !!explorationTurtle.program_control &&
                     (explorationTurtle.owner_id === controlUserId || sharedControl)
                   }
-                  scope={{
-                    controller: controllerOrigin(),
-                    accountId: controlUserId,
-                    worldId,
-                    dimension
-                  }}
+                  scope={explorationDraftScope}
                 />
               )}
               <DeviceRectangleSelection
@@ -2082,6 +2083,22 @@ function Map({
         <DeviceExplorer
           folderControls={folders}
           pathfindingPanelRef={explorationTurtle ? setPathfindingPanel : undefined}
+          pathfindingPanelRequest={pathfindingPanelRequest}
+          pathfindingJobs={
+            <PathfindingJobsExplorer
+              key={explorationDraftPrefix}
+              computers={turtles}
+              storagePrefix={explorationDraftPrefix}
+              activeTurtleId={explorationTurtle?.id}
+              search={explorerSearch}
+              onOpen={(id) => {
+                if (!changeInteractionMode('pathfinding')) return
+                setSelectedId(id)
+                setBlockSelection(null)
+                setPathfindingPanelRequest((request) => request + 1)
+              }}
+            />
+          }
           buildJobs={
             <BuildJobsExplorer
               service={building}
