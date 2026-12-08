@@ -2831,7 +2831,8 @@ canvas[data-mining-gesture] {
 .device-tree-row:hover {
   background: var(--hover-bg);
 }
-.device-tree-row[aria-selected='true'] {
+.device-tree-row[aria-selected='true'],
+.device-tree-row[aria-current='true'] {
   background: var(--selection);
   border-left-color: var(--accent);
 }
@@ -2942,6 +2943,17 @@ canvas[data-mining-gesture] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.device-tree-job-detail {
+  max-width: 45%;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-tree-row[data-pathfinding-job-id] .device-icon {
+  color: var(--interaction-color, var(--fg));
 }
 .device-icon-label {
   display: inline-flex;

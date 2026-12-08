@@ -30,7 +30,7 @@ import { ViewportModeDropdown, ViewportModeMenu } from './ViewportModeMenu'
 import { JobMenuItems } from './JobMenuItems'
 import { MiningViewport } from './MiningViewport'
 import { ExplorationWorkflow, SharedPathfindingOverlays } from './ExplorationWorkflow'
-import { PathfindingJobsExplorer } from './PathfindingJobsExplorer'
+import { pathfindingExplorerKey, usePathfindingExplorerRows } from '../hooks/usePathfindingExplorerRows'
 import { pathfindingJobName, useSharedPathfindingJobs } from '../hooks/useSharedPathfindingJobs'
 import { EXPLORATION_DRAFT_NAMESPACE } from '../lib/explorationRegion'
 import { BuildViewport } from './BuildViewport'
@@ -835,6 +835,9 @@ function Map({
   const pathfindingActive = interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
   const explorationTurtle = pathfindingActive && pathfindingSelection?.kind === 'legacy'
     ? turtles.find(({ id }) => id === pathfindingSelection.id) : undefined
+  const pathfindingRows = usePathfindingExplorerRows(
+    turtles, pathfinding.jobs, explorationDraftPrefix, explorationTurtle?.id
+  )
   const sharedExploration = pathfindingActive && pathfindingJob
   const showPathfindingTools = !!(sharedExploration || explorationTurtle)
   const buildingActive = interactionMode === 'build' && !manualMode && workspaceView === 'viewport'
@@ -2258,23 +2261,15 @@ function Map({
           folderControls={folders}
           pathfindingPanelRef={showPathfindingTools ? setPathfindingPanel : undefined}
           pathfindingPanelRequest={pathfindingPanelRequest}
-          pathfindingJobs={
-            <PathfindingJobsExplorer
-              key={explorationDraftPrefix}
-              computers={turtles}
-              sharedJobs={pathfinding.jobs}
-              selectedJobId={pathfindingActive ? pathfindingJob?.id : null}
-              storagePrefix={explorationDraftPrefix}
-              activeTurtleId={explorationTurtle?.id}
-              search={explorerSearch}
-              onOpen={(id) => {
-                if (openPathfindingJob({ kind: 'legacy', id })) setSelectedGeometryMode(null)
-              }}
-              onOpenShared={(id) => {
-                if (openPathfindingJob({ kind: 'shared', id })) setSelectedGeometryMode(null)
-              }}
-            />
-          }
+          pathfindingJobs={{
+            rows: pathfindingRows,
+            activeKey: pathfindingActive && pathfindingSelection
+              ? pathfindingExplorerKey(pathfindingSelection)
+              : undefined,
+            onOpen: (row) => {
+              if (openPathfindingJob({ kind: row.kind, id: row.id })) setSelectedGeometryMode(null)
+            }
+          }}
           buildJobs={
             <>
               <BuildDraftsExplorer

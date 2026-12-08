@@ -25,9 +25,9 @@ mode the dropdown enables. The Explorer can also reopen an empty draft.
 
 - Replace **Run Program** in Turtle details with **Assign to**. With a turtle
   selected, let the user choose an existing Mine, Build, or Pathfinding job.
-- Make Pathfinding jobs independent of any one turtle. List each job once in
-  the Explorer, with its assigned turtles visible. Several turtles can be
-  assigned to the same job.
+- Make Pathfinding jobs independent of any one turtle. Each job is a top-level
+  item in the Explorer tree with its assigned turtles shown on the row.
+  Several turtles can be assigned to the same job.
 - Existing saved Pathfinding regions become shared jobs assigned to their
   original turtles. Local legacy drafts stay available in the Explorer or can
   be copied into the shared editor.

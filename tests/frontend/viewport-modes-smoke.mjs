@@ -214,6 +214,10 @@ try {
   const pathfindingJob = `document.querySelector('#device-explorer [data-pathfinding-job-id]')`
   await wait(`${pathfindingPanel}?.getClientRects().length && ${explorationCube} &&
     document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]') && ${pathfindingJob}`)
+  assert.equal(await evaluate(`${pathfindingJob}.matches('[role="treeitem"][aria-level="1"]') &&
+    !!${pathfindingJob}.closest('[role="tree"]') &&
+    !document.querySelector('section[aria-label="Pathfinding jobs"]')`), true,
+    'Pathfinding jobs are individual top-level Explorer items')
   assert.equal(await evaluate(`!!document.querySelector('.viewport-mode-toolbar button')`), false)
   assert.equal(await evaluate(`!!document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]') &&
     !${pathfindingPanel}.querySelector('button')`), true)
@@ -248,9 +252,18 @@ try {
   await choose('object')
   await reload()
   await wait(pathfindingJob)
-  await evaluate(`${pathfindingJob}.click()`)
+  await wait(`document.querySelector('[data-device-id="8"]')`)
+  await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
+  await evaluate(`(() => {
+    const job = ${pathfindingJob};
+    job.focus();
+    job.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  })()`)
   await wait(`${pathfindingPanel}?.getClientRects().length && ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
   assert.equal(await mode(), 'pathfinding', 'The persisted Explorer entry reopens the job’s region')
+  await wait(`${pathfindingJob}?.getAttribute('aria-current') === 'true'`)
+  assert.equal(await evaluate(`document.querySelector('.turtle-log-panel header strong').textContent.includes('#8')`), true,
+    'Opening a shared job preserves the selected turtle')
   await choose('mining')
   assert.equal(await mode(), 'mining', 'The radial action creates a Mining draft directly from Pathfinding')
   await wait(`!${pathfindingPanel} && !${explorationCube} && !${deviceTab('Pathfinding')}`)

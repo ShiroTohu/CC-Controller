@@ -17,7 +17,7 @@ import { TurtlePreview } from './TurtlePreview'
 import { TurtleInventory } from './TurtleInventory'
 import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
-import type { MiningExplorerSelection } from './DeviceTree'
+import type { MiningExplorerSelection, PathfindingExplorerSelection } from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
 import { TurtleJobAssignmentPanel } from './TurtleJobAssignment'
 import type { TurtleJobAssignment } from './TurtleJobAssignment'
@@ -286,7 +286,7 @@ export function DeviceExplorer({
   miningPanel?: ReactNode
   pathfindingPanelRef?: Ref<HTMLDivElement>
   pathfindingPanelRequest?: number
-  pathfindingJobs?: ReactNode
+  pathfindingJobs?: PathfindingExplorerSelection
   miningNotice?: ReactNode
   buildJobs?: ReactNode
   jobCreation?: ComponentProps<typeof ExplorerAddMenu>['jobs']
@@ -640,6 +640,7 @@ export function DeviceExplorer({
               }
               search={search}
               mining={mining}
+              pathfinding={pathfindingJobs}
               folders={[
                 ...folders.folders,
                 ...(editingFolder?.id === -1 ? [{ id: -1, name: editingFolder.name }] : [])
@@ -669,7 +670,6 @@ export function DeviceExplorer({
                 }
               }}
             />
-            {pathfindingJobs}
             {buildJobs}
           </>
         }

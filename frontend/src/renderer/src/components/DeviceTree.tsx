@@ -19,6 +19,7 @@ import {
   IconTerminal2,
   IconPencil,
   IconPick,
+  IconRouteSquare2,
   IconTrash,
   IconDownload,
   IconEye,
@@ -29,6 +30,8 @@ import { matchesKeybind } from '../lib/keybinds'
 import { ViewportVisibilityContext } from '../lib/viewportVisibility'
 import { gpsExplorerReady } from '../lib/gpsHealth'
 import { TurtleUpdateButton } from './TurtleUpdateButton'
+import { pathfindingExplorerKey } from '../hooks/usePathfindingExplorerRows'
+import type { PathfindingExplorerRow } from '../hooks/usePathfindingExplorerRows'
 
 import {
   EXPLORER_ROW_HEIGHT,
@@ -46,6 +49,7 @@ type DeviceNode = {
   computer?: ComputerData
   folder?: ExplorerFolder
   mining?: MiningExplorerRow
+  pathfinding?: PathfindingExplorerRow
   deviceCount?: number
   gpsGroup?: boolean
   children?: DeviceNode[]
@@ -80,6 +84,13 @@ export type MiningExplorerSelection = {
   onRemove: (keys: readonly string[]) => void
   onToggleVisibility: (row: MiningExplorerRow) => void
 }
+
+export type PathfindingExplorerSelection = {
+  rows: readonly PathfindingExplorerRow[]
+  activeKey?: string
+  onOpen: (row: PathfindingExplorerRow) => void
+}
+
 const DeviceTreeContext = createContext<{
   updateScope?: { worldId: number; dimension: string; ownerId?: number }
   gpsReady?: boolean
@@ -89,6 +100,7 @@ const DeviceTreeContext = createContext<{
   onDeleteComputer?: (computer: ComputerData) => void
   canDeleteComputer?: (computer: ComputerData) => boolean
   mining?: MiningExplorerSelection
+  activePathfindingKey?: string
 }>({ status: 'connecting', onFocus: () => {} })
 
 function DeviceRow({
@@ -97,8 +109,10 @@ function DeviceRow({
   innerRef,
   children
 }: RowRendererProps<DeviceNode>): React.JSX.Element {
-  const { status, onFocus, folderActions, onDeleteComputer, canDeleteComputer, gpsReady, mining } =
-    useContext(DeviceTreeContext)
+  const {
+    status, onFocus, folderActions, onDeleteComputer, canDeleteComputer, gpsReady, mining,
+    activePathfindingKey
+  } = useContext(DeviceTreeContext)
   const editingFromMenu = useRef(false)
   const treeAfterMiningRemoval = useRef<HTMLElement | null>(null)
   const computer = node.data.computer
@@ -109,8 +123,10 @@ function DeviceRow({
     !!onDeleteComputer &&
     !!canDeleteComputer?.(computer)
   const row = node.data.mining
+  const pathfinding = node.data.pathfinding
+  const pathfindingLabel = pathfinding && `${pathfinding.name} — ${pathfinding.detail}`
   const draft = row?.kind === 'draft' ? row : undefined
-  const root = !computer && !folder && !row
+  const root = !computer && !folder && !row && !pathfinding
   const menuEnabled = row
     ? row.removable
     : deletable || (!!folder && !!folderActions && !folderActions.editing && !folderActions.busy)
@@ -146,7 +162,13 @@ function DeviceRow({
           data-explorer-folder-id={folder?.id}
           data-mining-draft-id={draft?.id}
           data-mining-job-id={row?.kind === 'job' ? row.id : undefined}
+          data-pathfinding-job-id={pathfinding?.id}
+          data-shared-pathfinding-job-id={pathfinding?.kind === 'shared' ? pathfinding.id : undefined}
+          data-legacy-pathfinding-turtle-id={pathfinding?.kind === 'legacy' ? pathfinding.id : undefined}
+          data-interaction-mode={pathfinding ? 'pathfinding' : undefined}
           aria-disabled={draft?.disabled}
+          aria-current={pathfinding && activePathfindingKey === node.id ? true : undefined}
+          aria-selected={pathfinding ? undefined : attrs['aria-selected']}
           aria-label={
             computer
               ? `${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connectionDescription(computer, status)}`
@@ -154,7 +176,7 @@ function DeviceRow({
                 ? `Folder ${folder.name}`
                 : draft
                   ? `${node.data.name}, mining draft`
-                  : node.data.name
+                  : (pathfindingLabel ?? node.data.name)
           }
           aria-expanded={node.isInternal ? node.isOpen : undefined}
           title={
@@ -164,7 +186,7 @@ function DeviceRow({
                 ? `${folder.name} — Folder`
                 : draft
                   ? `${node.data.name} — Mining draft`
-                  : (row?.name ?? 'Expand or collapse devices')
+                  : (pathfindingLabel ?? row?.name ?? 'Expand or collapse devices')
           }
           onFocus={(event) => {
             event.stopPropagation()
@@ -174,7 +196,10 @@ function DeviceRow({
           }}
           onClick={(event) => {
             if ((event.target as HTMLElement).closest('input')) return
-            if (computer || row) {
+            if (pathfinding) {
+              node.focus()
+              node.activate()
+            } else if (computer || row) {
               if (draft?.disabled) return
               if (row && event.shiftKey && !node.tree.mostRecentNode) node.select()
               else node.handleClick(event)
@@ -410,10 +435,21 @@ function DeviceNodeContent({
       : !!node.data.folder && !!hiddenFolderIds?.includes(node.data.folder.id)
   const computer = node.data.computer
   const row = node.data.mining
+  const pathfinding = node.data.pathfinding
   // Keep content aligned with the padded sidebar while row backgrounds run edge-to-edge.
   const indent =
     typeof style.paddingLeft === 'number' ? `${style.paddingLeft}px` : style.paddingLeft || '0px'
   const contentStyle = { ...style, paddingLeft: `calc(${indent} + 12px)` }
+  if (pathfinding)
+    return (
+      <div className="device-tree-item" style={contentStyle}>
+        <span className="device-icon-label">
+          <IconRouteSquare2 className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+        </span>
+        <span className="device-tree-name">{pathfinding.name}</span>
+        <small className="device-tree-job-detail">{pathfinding.detail}</small>
+      </div>
+    )
   if (row && mining) {
     const hiddenShapeCount = row.kind === 'draft' ? row.hiddenShapeCount : 0
     const mixed = row.visible && hiddenShapeCount > 0
@@ -556,6 +592,7 @@ export function DeviceTree({
   search = '',
   folders = [],
   mining,
+  pathfinding,
   folderActions,
   onMove,
   view = 'tree',
@@ -573,6 +610,7 @@ export function DeviceTree({
   search?: string
   folders?: ExplorerFolder[]
   mining?: MiningExplorerSelection
+  pathfinding?: PathfindingExplorerSelection
   folderActions?: FolderActions
   onMove?: (computerIds: number[], folderId: number | null) => Promise<void>
   view?: 'tree' | 'type'
@@ -614,6 +652,10 @@ export function DeviceTree({
     }
   })
   const editingFolderId = folderActions?.editing?.id
+  const activePathfindingKey = pathfinding?.activeKey
+  useLayoutEffect(() => {
+    if (activePathfindingKey) void tree.current?.scrollTo(activePathfindingKey)
+  }, [activePathfindingKey])
   useLayoutEffect(() => {
     if (editingFolderId !== undefined) {
       tree.current?.open('devices')
@@ -629,6 +671,7 @@ export function DeviceTree({
     return () => observer.disconnect()
   }, [])
   const miningRows = mining?.rows
+  const pathfindingRows = pathfinding?.rows
   const data = useMemo<DeviceNode[]>(() => {
     const assigned = new Map<number, number>()
     for (const folder of folders)
@@ -647,11 +690,14 @@ export function DeviceTree({
       children: gps
     }
     const regular = devices.filter((node) => node.computer.type !== 'gps')
-    const miningNodes = (miningRows ?? []).map((row) => ({
-      id: row.key,
-      name: row.name,
-      mining: row
-    }))
+    const jobNodes = [
+      ...(miningRows ?? []).map((row) => ({ id: row.key, name: row.name, mining: row })),
+      ...(pathfindingRows ?? []).map((row) => ({
+        id: pathfindingExplorerKey(row),
+        name: row.name,
+        pathfinding: row
+      }))
+    ]
     if (view === 'type')
       return [
         {
@@ -667,7 +713,7 @@ export function DeviceTree({
           children: regular.filter((node) => node.computer.type !== 'turtle')
         },
         ...(gps.length ? [gpsGroup] : []),
-        ...miningNodes
+        ...jobNodes
       ]
     return [
       {
@@ -685,9 +731,9 @@ export function DeviceTree({
           ...regular.filter((node) => !assigned.has(node.computer.id))
         ]
       },
-      ...miningNodes
+      ...jobNodes
     ]
-  }, [computers, folders, miningRows, view])
+  }, [computers, folders, miningRows, pathfindingRows, view])
   const context = useMemo(
     () => ({
       status,
@@ -697,6 +743,7 @@ export function DeviceTree({
       canDeleteComputer,
       updateScope,
       mining,
+      activePathfindingKey,
       gpsReady: gpsExplorerReady(computers, status === 'live')
     }),
     [
@@ -707,20 +754,22 @@ export function DeviceTree({
       canDeleteComputer,
       computers,
       updateScope,
-      mining
+      mining,
+      activePathfindingKey
     ]
   )
   const hasMatches =
     computers.some((computer) => deviceMatchesSearch(computer, search)) ||
     (view === 'tree' && folders.some((folder) => matchesExplorerName(folder.name, search))) ||
-    miningRows?.some((row) => matchesExplorerName(row.name, search))
-  const hasMining = !!miningRows?.length
+    miningRows?.some((row) => matchesExplorerName(row.name, search)) ||
+    pathfindingRows?.some((row) => matchesExplorerName(row.searchText, search))
+  const hasJobs = !!(miningRows?.length || pathfindingRows?.length)
   return (
     <DeviceTreeContext.Provider value={context}>
-      {(computers.length > 0 || folders.length > 0 || hasMining) && !hasMatches && (
+      {(computers.length > 0 || folders.length > 0 || hasJobs) && !hasMatches && (
         <p className="device-tree-empty" role="status">
-          {hasMining
-            ? 'No devices or mining jobs match your search.'
+          {hasJobs
+            ? 'No devices or jobs match your search.'
             : 'No devices match your search.'}
         </p>
       )}
@@ -739,14 +788,22 @@ export function DeviceTree({
         }}
         onKeyDownCapture={(event) => {
           previousKeyboardFocus.current = tree.current?.focusedNode?.id ?? null
-          if ((event.target as HTMLElement).closest('input, .device-visibility-toggle')) return
+          const target = event.target as HTMLElement
+          if (target.closest('input, .device-visibility-toggle')) return
+          const jobRow = target.closest<HTMLElement>('[data-pathfinding-job-id]')
+          if (jobRow && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!event.repeat) jobRow.click()
+            return
+          }
           // Keep Enter as selection/toggle, never rename or move the map camera.
           if (
             event.key !== 'Enter' &&
             !(event.key === ' ' && (event.ctrlKey || event.metaKey || event.shiftKey))
           )
             return
-          const row = (event.target as HTMLElement).closest<HTMLElement>(
+          const row = target.closest<HTMLElement>(
             '[data-device-id], [data-device-root], [data-explorer-folder-id], [data-mining-draft-id], [data-mining-job-id]'
           )
           if (row) {
@@ -763,9 +820,8 @@ export function DeviceTree({
           }
         }}
         onKeyDown={(event) => {
-          // Preserve device selection on keyboard navigation. Mining rows can be
-          // focused without changing selection so their context menus remain usable.
-          if (!hasMining || event.shiftKey || event.metaKey || event.ctrlKey) return
+          // Job rows can be focused without changing the selected devices.
+          if (!hasJobs || event.shiftKey || event.metaKey || event.ctrlKey) return
           const next = tree.current?.focusedNode
           if (next?.data.computer && next.id !== previousKeyboardFocus.current)
             next.tree.select(next, { focus: false })
@@ -780,15 +836,15 @@ export function DeviceTree({
           indent={18}
           overscanCount={4}
           className="device-tree"
-          aria-label={hasMining ? 'Devices and mining jobs' : 'Enrolled devices'}
+          aria-label={hasJobs ? 'Devices and jobs' : 'Enrolled devices'}
           searchTerm={search.trim()}
           searchMatch={(node, term) =>
             node.data.computer
               ? deviceMatchesSearch(node.data.computer, term)
-              : !!(node.data.folder || node.data.mining) &&
-                matchesExplorerName(node.data.name, term)
+               : !!(node.data.folder || node.data.mining || node.data.pathfinding) &&
+                 matchesExplorerName(node.data.pathfinding?.searchText ?? node.data.name, term)
           }
-          selectionFollowsFocus={!hasMining}
+          selectionFollowsFocus={!hasJobs}
           disableMultiSelection={!onSelectionChange && !mining}
           disableDeselectOnClick
           disableSelect={(node) =>
@@ -828,6 +884,9 @@ export function DeviceTree({
             await onMove(computerIds, parentNode.data.folder?.id ?? null)
           }}
           renderRow={DeviceRow}
+          onActivate={(node) => {
+            if (node.data.pathfinding) pathfinding?.onOpen(node.data.pathfinding)
+          }}
           onSelect={(nodes) => {
             if (!ready.current || syncing.current) return
             const selected = tree.current?.selectedIds
@@ -848,7 +907,7 @@ export function DeviceTree({
           {DeviceNodeContent}
         </Tree>
       </div>
-      {!computers.length && !folders.length && (
+      {!computers.length && !folders.length && !hasJobs && (
         <p className="device-tree-empty">No devices registered in this view.</p>
       )}
     </DeviceTreeContext.Provider>
