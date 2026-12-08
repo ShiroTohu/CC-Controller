@@ -1,49 +1,59 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { IconCube } from '@tabler/icons-react'
-import type { useBuildWorkflow } from '../hooks/useBuildWorkflow'
+import type { BuildDraft, BuildWorkflow } from '../hooks/useBuildWorkflow'
 import { buildKey, validBuildPoint } from '../lib/buildPlan'
 import type { ComputerData } from '../lib/worldState'
-import { deviceName, matchesExplorerName } from '../lib/devicePresentation'
+import { matchesExplorerName } from '../lib/devicePresentation'
 
-export type BuildService = ReturnType<typeof useBuildWorkflow>
+export type BuildService = BuildWorkflow
 
-export function BuildPanel({ service, turtle, live, material, onMaterial, erase, onErase }: {
+export function BuildPanel({ service, live, material, onMaterial, erase, onErase }: {
   service: BuildService
-  turtle?: ComputerData
   live: boolean
   material: string
   onMaterial: (value: string) => void
   erase: boolean
   onErase: (value: boolean) => void
 }): React.JSX.Element {
-  const [point, setPoint] = useState({ x: 0, y: 64, z: 0 })
+  const { selectedDraft: draft, selectedBlock, assignedTurtle: turtle } = service
+  const [point, setPoint] = useState(() => selectedBlock ?? { x: 0, y: 64, z: 0 })
+  useEffect(() => {
+    if (selectedBlock) setPoint(selectedBlock)
+  }, [selectedBlock])
+  const assigned = draft?.computerId !== undefined
   const counts = new Map<string, number>()
   for (const item of Object.values(turtle?.inventory ?? {}))
     counts.set(item.name, (counts.get(item.name) ?? 0) + item.count)
   const supported = new Set(service.materials)
-  const canEdit = !!turtle && live && turtle.online && !service.pending
+  const canEdit = !!draft && !service.pending
+  const canSetMaterial = supported.has(material) && (!assigned || counts.has(material))
   const busy = service.jobs.some((job) => job.computer_id === turtle?.id &&
     !['completed', 'cancelled'].includes(job.status))
+  const missingSupplies = !!turtle && service.blocks.some((block) => !counts.get(block.block_type))
   return (
     <section className="build-panel" aria-label="Build plan" style={{
       position: 'absolute', top: 70, left: 68, zIndex: 25, width: 300,
       maxHeight: '65%', overflow: 'auto', padding: 12,
       background: 'var(--panel-bg, #17251f)', border: '1px solid #49cd91', borderRadius: 8
     }}>
-      <strong>Build · {turtle ? `${turtle.label || 'Turtle'} #${turtle.id}` : 'Select one turtle'}</strong>
+      <strong>{draft?.name ?? 'Build'} · {turtle
+        ? `${turtle.label || 'Turtle'} #${turtle.id}`
+        : assigned ? `Turtle #${draft.computerId} unavailable` : 'Unassigned'}</strong>
       {turtle && !turtle.build_control && <p role="status">Update the connected turtle controller to enable Build.</p>}
       <p>Click an exact terrain or hologram face to add. Shift-click a hologram to erase.
         Middle/right drag moves the camera.</p>
-      <label>Inventory material
-        <select aria-label="Build inventory material" value={material}
+      <label>{assigned ? 'Inventory material' : 'Material catalog'}
+        <select aria-label={assigned ? 'Build inventory material' : 'Build material'} value={material}
           disabled={!canEdit} onChange={(event) => { onMaterial(event.target.value); onErase(false) }}>
-          <option value="">Choose a block in this turtle&apos;s inventory</option>
-          {[...counts].map(([name, count]) => <option key={name} value={name}
-            disabled={!supported.has(name)}>{name} ×{count}{supported.has(name) ? '' : ' (unsupported)'}</option>)}
+          <option value="">{assigned ? 'Choose a block in this turtle’s inventory' : 'Choose a block'}</option>
+          {assigned
+            ? [...counts].map(([name, count]) => <option key={name} value={name}
+                disabled={!supported.has(name)}>{name} ×{count}{supported.has(name) ? '' : ' (unsupported)'}</option>)
+            : service.materials.map((name) => <option key={name} value={name}>{name}</option>)}
         </select>
       </label>
       <small>Inert single-cell blocks only; no buckets, falling or multi-block items.</small>
-      <button type="button" aria-pressed={erase} onClick={() => onErase(!erase)}>Erase holograms</button>
+      <button type="button" disabled={!canEdit} aria-pressed={erase} onClick={() => onErase(!erase)}>Erase holograms</button>
       <fieldset disabled={!canEdit}>
         <legend>Exact position / replace planned material</legend>
         {(['x', 'y', 'z'] as const).map((axis) => <label key={axis}>{axis.toUpperCase()}
@@ -51,22 +61,29 @@ export function BuildPanel({ service, turtle, live, material, onMaterial, erase,
             aria-label={`Build ${axis.toUpperCase()}`}
             onChange={(event) => setPoint({ ...point, [axis]: event.currentTarget.valueAsNumber })} />
         </label>)}
-        <button type="button" disabled={!material || !counts.has(material) || !supported.has(material) || !validBuildPoint(point)}
+        <button type="button" disabled={!canSetMaterial || !validBuildPoint(point)}
           onClick={() => service.update(point, material)}>Set hologram</button>
-        <button type="button" onClick={() => service.update(point)}>Erase position</button>
+        <button type="button" disabled={!validBuildPoint(point)} onClick={() => service.update(point)}>Erase position</button>
       </fieldset>
-      <p>{service.blocks.length}/256 planned blocks. Confirm submits to this turtle only.</p>
+      <p>{service.blocks.length}/256 planned blocks. {assigned
+        ? 'Confirm submits to the assigned turtle only.'
+        : 'Assign a turtle in Turtle details to confirm this plan.'}</p>
       <ul>{service.blocks.map((block) => <li key={buildKey(block)}>
-        <button type="button" onClick={() => setPoint({ x: block.x, y: block.y, z: block.z })}>
+        <button type="button" onClick={() => {
+          setPoint(block)
+          if (draft) service.selectDraft(draft.id, block)
+        }}>
           {block.x}, {block.y}, {block.z} · {block.block_type}
         </button>
         <button type="button" disabled={!canEdit} aria-label={`Remove planned block ${buildKey(block)}`}
           onClick={() => service.update(block)}>×</button>
       </li>)}</ul>
-      <button type="button" disabled={!canEdit || !turtle?.build_control || !service.blocks.length || busy}
+      <button type="button"
+        disabled={!canEdit || !live || !turtle?.online || !turtle.build_control || !service.blocks.length || busy}
         onClick={() => void service.confirm()}>Confirm Build</button>
-      <button type="button" disabled={service.pending} onClick={service.clear}>Clear plan</button>
+      <button type="button" disabled={!canEdit || !service.blocks.length} onClick={service.clear}>Clear plan</button>
       {busy && <p>This turtle already has an unfinished Build. Use its Explorer controls.</p>}
+      {missingSupplies && <p>Some planned materials are missing from this turtle’s inventory.</p>}
       <small>Never digs or replaces. Pauses for supplies after feasible placements.
         Live world edits can race native Minecraft placement; keep the area clear.</small>
       {service.error && <p role="alert">{service.error}</p>}
@@ -74,25 +91,29 @@ export function BuildPanel({ service, turtle, live, material, onMaterial, erase,
   )
 }
 
-export function BuildDraftsExplorer({ ids, computers, search, onOpen }: {
-  ids: readonly number[]
+export function BuildDraftsExplorer({ drafts, selectedId, computers, search, onOpen }: {
+  drafts: readonly BuildDraft[]
+  selectedId?: string | null
   computers: readonly ComputerData[]
   search: string
-  onOpen: (id: number) => void
+  onOpen: (id: string) => void
 }): React.JSX.Element | null {
-  const drafts = computers.filter((computer) =>
-    ids.includes(computer.id) &&
-    matchesExplorerName(`Build draft job ${deviceName(computer)} #${computer.id}`, search)
-  )
-  if (!drafts.length) return null
+  const rows = drafts.flatMap((draft) => {
+    const computer = computers.find(({ id }) => id === draft.computerId)
+    const assignee = draft.computerId === undefined ? 'Unassigned'
+      : `${computer?.label || 'Turtle'} #${draft.computerId}`
+    return matchesExplorerName(`${draft.name} draft job ${assignee}`, search)
+      ? [{ draft, assignee }] : []
+  })
+  if (!rows.length) return null
   return (
     <section className="explorer-job-plans" data-interaction-mode="build" aria-label="Build drafts">
       <strong>Build drafts</strong>
-      {drafts.map((computer) => (
-        <button key={computer.id} type="button" data-build-draft-id={computer.id}
-          onClick={() => onOpen(computer.id)}>
+      {rows.map(({ draft, assignee }) => (
+        <button key={draft.id} type="button" data-build-draft-id={draft.id}
+          aria-pressed={selectedId === draft.id} onClick={() => onOpen(draft.id)}>
           <IconCube size={18} aria-hidden="true" />
-          <span>{deviceName(computer)}</span>
+          <span>{draft.name} · {assignee}</span>
         </button>
       ))}
     </section>

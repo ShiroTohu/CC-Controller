@@ -88,6 +88,20 @@ async function choose(next) {
   await wait(`!${radialMenu}`)
   await frame()
 }
+const assignment = `document.querySelector('[aria-label="Job assignments"]')`
+async function assignTo(kind, id) {
+  const value = JSON.stringify(JSON.stringify([kind, id]))
+  await wait(`${assignment}?.querySelector('select:not(:disabled)')`)
+  await evaluate(`(() => {
+    const select = ${assignment}.querySelector('select');
+    select.value = ${value};
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`)
+  await wait(`${assignment}.querySelector('button:not(:disabled)')`)
+  await evaluate(`${assignment}.querySelector('button').click()`)
+}
+const executions = `modeFixture.requests.filter(r => r.method === 'POST' &&
+  /\\/(building\\/jobs|program|routes|mine|mining\\/jobs(?:\\/\\d+\\/control)?)$/.test(r.path))`
 const eye = selector => `[...document.querySelectorAll('${selector} button')].find(b=>b.classList.contains('device-visibility-toggle'))`
 const jobEye = `document.querySelector('[data-mining-job-id="42"] [aria-label$="in viewport"]')`
 try {
@@ -95,7 +109,7 @@ try {
   await command('Page.bringToFront')
   await command('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false })
   await reload()
-  await evaluate(`localStorage.clear()`)
+  await evaluate(`localStorage.clear(); sessionStorage.clear()`)
   await reload()
   assert.equal(await mode(), 'object')
   const viewportBounds = await evaluate(`document.querySelector('.viewport-scene').getBoundingClientRect().toJSON()`)
@@ -137,6 +151,7 @@ try {
   await clickAt(towardBuild, 'right')
   await wait(`!${radialMenu} && document.activeElement.className === 'viewport-scene'`)
   assert.equal(await mode(), 'object', 'Right-clicking cancels the pointed mode')
+  assert.equal(await evaluate(`!!document.querySelector('[data-build-draft-id]')`), false)
 
   await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pointer })
   await openMenu()
@@ -144,7 +159,8 @@ try {
   await wait(`${radialMenu}.querySelector('[data-pointed][data-interaction-mode="build"]')`)
   await clickAt(towardBuild)
   await wait(`!${radialMenu}`)
-  assert.equal(await mode(), 'build', 'Clicking along the blue arc commits its mode')
+  await wait(`document.querySelector('[data-build-draft-id]')`)
+  assert.equal(await mode(), 'build', 'Clicking along the blue arc creates an unassigned Build draft')
   await choose('object')
 
   await command('Input.dispatchMouseEvent', {
@@ -169,45 +185,40 @@ try {
   assert.equal(await evaluate(`${dropdownButton}.offsetHeight`), 24)
   assert.equal(await evaluate(`(() => {
     const mode = ${dropdownButton}.getBoundingClientRect();
-    const mine = document.querySelector('.viewport-mine-button').getBoundingClientRect();
-    return mode.left === mine.left && mode.bottom <= mine.top;
+    const cursor = document.querySelector('.viewport-icon-menu-left [aria-label="Cursor"]').getBoundingClientRect();
+    return mode.left === cursor.left && mode.bottom <= cursor.top;
   })()`), true, 'The compact dropdown sits above the top-left tool rail')
+  assert.equal(await evaluate(`!!document.querySelector('.viewport-mine-button')`), false)
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Open radial mode menu"]')`), false)
   await clickAtCenter(dropdownButton)
   await wait(dropdown)
   assert.deepEqual(await evaluate(`[...${dropdown}.querySelectorAll('[role="menuitemradio"]')]
     .map(item => item.textContent.trim())`), ['Object Mode', 'Mining Mode', 'Build Mode', 'Pathfinding Mode'])
   assert.equal(await evaluate(`${dropdown}.querySelector('[aria-checked="true"]').textContent`), 'Object Mode')
-  assert.equal(await evaluate(`${dropdown}.querySelector('[data-interaction-mode="mining"]').getAttribute('aria-disabled')`), 'true')
-  await clickAtCenter(`${dropdown}.querySelector('[data-interaction-mode="build"]')`)
+  assert.deepEqual(await evaluate(`[...${dropdown}.querySelectorAll('[aria-disabled="true"]')]
+    .map(item => item.dataset.interactionMode)`), ['mining', 'build', 'pathfinding'])
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
   await wait(`!${dropdown}`)
-  assert.equal(await mode(), 'build')
-  assert.match(await evaluate(`${dropdownButton}.textContent`), /Build Mode/)
-  assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(101, 203, 130)')
-  await choose('mining')
-  assert.equal(await mode(), 'build', 'Entering Mining requires selecting a turtle')
-  await choose('object')
   assert.equal(await mode(), 'object')
   await openAddJobs()
   assert.deepEqual(await evaluate(`[...${addJobs}.querySelectorAll('[role="menuitem"]')]
     .map(item => item.textContent.trim())`), ['Add Mining Job', 'Add Pathfinding Job', 'Add Build Job'])
-  assert.equal(await evaluate(`${addJobs}.querySelector('[data-interaction-mode="mining"]').getAttribute('aria-disabled')`), 'true')
+  assert.equal(await evaluate(`${addJobs}.querySelectorAll('[aria-disabled="true"]').length`), 0)
   await clickAtCenter(`${addJobs}.querySelector('[data-interaction-mode="pathfinding"]')`)
   await wait(`!${addJobs}`)
-  assert.equal(await mode(), 'pathfinding')
+  await wait(`document.querySelector('.viewport-scene').dataset.interactionMode === 'pathfinding'`)
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(242, 207, 84)')
-  assert.match(await evaluate(`document.querySelector('.viewport-mode-toolbar').innerText`), /Select one turtle/)
-  await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   const pathfindingPanel = `document.querySelector('#device-explorer [aria-label="Exploration region"]')`
   const explorationCube = `document.querySelector('.viewport-icon-menu-left [aria-label="Exploration edit tools"] [aria-label="Add cube"]')`
   const deviceTab = (label) => `document.querySelector('.device-selector-rail [aria-label="${label}"]')`
-  const pathfindingJob = `document.querySelector('#device-explorer [data-pathfinding-job-id="7"]')`
+  const pathfindingJob = `document.querySelector('#device-explorer [data-pathfinding-job-id]')`
   await wait(`${pathfindingPanel}?.getClientRects().length && ${explorationCube} &&
     document.querySelector('.viewport-mode-row [aria-label="Exploration element selection"]') && ${pathfindingJob}`)
   assert.equal(await evaluate(`!!document.querySelector('.viewport-mode-toolbar button')`), false)
   assert.equal(await evaluate(`!!document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]') &&
     !${pathfindingPanel}.querySelector('button')`), true)
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Turtle route"]')`), false)
+  await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   await clickAtCenter(deviceTab('Turtle inventory'))
   await wait(`document.querySelector('.selected-device-diagnostics .turtle-inventory') &&
     !${pathfindingPanel}.getClientRects().length && ${explorationCube}.getClientRects().length`)
@@ -222,17 +233,30 @@ try {
   await clickAtCenter(explorationCube)
   await wait(`!document.querySelector('[aria-label="Turtle route"]') &&
     ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
+  await evaluate(`document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]').click()`)
+  await wait(`${pathfindingPanel}.textContent.includes('cells applied to this job')`)
+  const pathfindingId = await evaluate(`Number(${pathfindingJob}.dataset.pathfindingJobId)`)
+  await clickAtCenter(deviceTab('Turtle details'))
+  await assignTo('pathfinding', pathfindingId)
+  await wait(`${pathfindingJob}.textContent.includes('Fixture turtle')`)
+  await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
+  await wait(`document.querySelector('[data-device-id="8"][aria-selected="true"]')`)
+  await assignTo('pathfinding', pathfindingId)
+  await wait(`${pathfindingJob}.textContent.includes('Other turtle')`)
+  assert.equal(await evaluate(`document.querySelectorAll('[data-shared-pathfinding-job-id="${pathfindingId}"]').length`), 1)
+  assert.equal(await evaluate(`${executions}.length`), 0, 'Assigning both turtles does not start exploration')
   await choose('object')
   await reload()
   await wait(pathfindingJob)
   await evaluate(`${pathfindingJob}.click()`)
   await wait(`${pathfindingPanel}?.getClientRects().length && ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
-  assert.equal(await mode(), 'pathfinding', 'The persisted Explorer entry reopens the turtle’s region')
+  assert.equal(await mode(), 'pathfinding', 'The persisted Explorer entry reopens the job’s region')
   await choose('mining')
-  assert.equal(await mode(), 'mining', 'Entering mining works directly from Pathfinding')
+  assert.equal(await mode(), 'mining', 'The radial action creates a Mining draft directly from Pathfinding')
   await wait(`!${pathfindingPanel} && !${explorationCube} && !${deviceTab('Pathfinding')}`)
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(239, 102, 102)')
   assert.equal(await evaluate(`${dropdownButton}.nextElementSibling?.getAttribute('aria-label')`), 'Mining element selection')
+  await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   const depositButton = `document.querySelector('.viewport-mining-tools [aria-label="Set deposit point"]')`
   assert.equal(await evaluate(`!!${depositButton}.querySelector('svg.tabler-icon-archive')`), true)
   assert.equal(await evaluate(`${depositButton}.title`), 'Set deposit point')
@@ -240,10 +264,49 @@ try {
   await wait(`${depositButton}.getAttribute('aria-pressed') === 'true'`)
   await clickAtCenter(depositButton)
   await wait(`${depositButton}.getAttribute('aria-pressed') === 'false'`)
-  // Existing Mine button still creates a draft; geometry previews cannot be abandoned.
-  await evaluate(`document.querySelector('.viewport-mine-button').click()`)
-  await frame()
-  // The unlisted empty draft becomes an Explorer item when its first cube is added.
+  await wait(`modeFixture.canvasState()?.scene.children.some(object => object.userData.terrainChunk)`)
+  const depositMarker = `modeFixture.canvasState().scene.getObjectByName('Deposit point')`
+  const depositFields = `[...document.querySelectorAll('fieldset')].find(
+    fieldset => fieldset.querySelector('legend')?.textContent === 'Deposit container')`
+  const depositX = `${depositFields}?.querySelector('input[type="number"]')`
+  const gesture = `modeFixture.canvasState().gl.domElement.getAttribute('data-mining-gesture')`
+  const depositKey = key => evaluate(`modeFixture.canvasState().gl.domElement.dispatchEvent(
+    new KeyboardEvent('keydown', {key: ${JSON.stringify(key)}, bubbles: true, cancelable: true}))`)
+  const jobWrites = () => evaluate(`modeFixture.requests.filter(
+    ({path,method}) => path.startsWith('/api/v1/mining/jobs') && method !== 'GET').length`)
+  const writesBeforeMoving = await jobWrites()
+  await clickAtCenter(depositButton)
+  await clickAt(await evaluate(`modeFixture.project(3, 62.5, 2)`))
+  await wait(`${depositMarker} && ${depositX}?.value === '3'`)
+  assert.deepEqual(await evaluate(`(() => {
+    const marker = ${depositMarker}, mesh = marker.children[0]
+    const {width, height, depth} = mesh.geometry.parameters
+    return [marker.position.toArray(), [width, height, depth], mesh.material.color.getHexString()]
+  })()`), [[3, 62, 2], [1, 1, 1], '339dff'])
+  await depositKey('s')
+  await depositKey('e')
+  assert.equal(await evaluate(gesture), null, 'The deposit marker cannot be scaled or extruded')
+  await depositKey('g')
+  await wait(`${gesture} === 'move-deposit'`)
+  const moveMarker = await evaluate(`modeFixture.project(5, 62, 2)`)
+  await depositKey('x')
+  await command('Input.dispatchMouseEvent', {type: 'mouseMoved', ...moveMarker})
+  await wait(`${depositMarker}.position.x > 3`)
+  assert.equal(await evaluate(`${depositX}.value`), '3', 'A preview leaves the exact coordinates alone')
+  await depositKey('Escape')
+  await wait(`!${gesture} && ${depositMarker}.position.x === 3`)
+  await clickAtCenter(`document.querySelector('.viewport-mining-tools [aria-label="Move"]')`)
+  await wait(`${gesture} === 'move-deposit'`)
+  await depositKey('x')
+  await clickAt(moveMarker)
+  await wait(`!${gesture} && Number(${depositX}.value) > 3`)
+  const x = Number(await evaluate(`${depositX}.value`))
+  assert.deepEqual(await evaluate(`${depositMarker}.position.toArray()`), [x, 62, 2])
+  assert.equal(await jobWrites(), writesBeforeMoving, 'Moving the marker never retargets an existing job')
+  await evaluate(`${depositFields}.querySelector('input[type="checkbox"]').click()`)
+  await wait(`!${depositMarker}`)
+  await wait(`document.querySelector('[data-mining-draft-id]')`)
+  // Geometry previews cannot be abandoned by opening another job.
   await evaluate(`document.querySelector('[aria-label="Add cube"]').click()`)
   await wait(`document.querySelector('[data-mining-draft-id]')`)
   await evaluate(`document.querySelector('[aria-label="Edit cube 1"]').click()`)
@@ -256,6 +319,12 @@ try {
   await frame()
   await choose('object')
   assert.equal(await mode(), 'object')
+  await clickAtCenter(dropdownButton)
+  await wait(dropdown)
+  assert.equal(await evaluate(`${dropdown}.querySelector('[data-interaction-mode="mining"]').hasAttribute('aria-disabled')`),
+    false, 'A selected mining cube enables its edit mode')
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
+  await wait(`!${dropdown}`)
   // Outside the viewport and in text fields, the app leaves Ctrl+Tab alone.
   for (const target of [`document.querySelector('input[aria-label="Search devices"]')`, `document.body`]) {
     assert.equal(await evaluate(`(() => {
@@ -292,12 +361,13 @@ try {
   await reload()
   assert.match(await evaluate(`${jobEye}.getAttribute('aria-label')`), /^Hide/)
   const draftEye = `document.querySelector('[data-mining-draft-id] [aria-label$="in viewport"]')`
+  await wait(draftEye)
   await evaluate(`${draftEye}.click()`)
   await reload()
-  assert.match(await evaluate(`${draftEye}.getAttribute('aria-label')`), /^Show/)
+  await wait(`${draftEye}?.getAttribute('aria-label').startsWith('Show')`)
   await evaluate(`${draftEye}.click()`)
   await reload()
-  assert.match(await evaluate(`${draftEye}.getAttribute('aria-label')`), /^Hide/)
+  await wait(`${draftEye}?.getAttribute('aria-label').startsWith('Hide')`)
   await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   await evaluate(`document.querySelector('[data-mining-draft-id]').click()`)
   await wait(`document.querySelector('[aria-label="Cube Select"]')`)
@@ -310,12 +380,10 @@ try {
   })()`)
   await frame()
   await reload()
-  assert.match(await evaluate(`${draftEye}.getAttribute('aria-label')`), /^Show/,
-    'Viewport Hide persists individual mining geometry')
+  await wait(`${draftEye}?.getAttribute('aria-label').startsWith('Show')`)
   await evaluate(`${draftEye}.click()`)
   await reload()
-  assert.match(await evaluate(`${draftEye}.getAttribute('aria-label')`), /^Hide/,
-    'Explorer Show clears viewport geometry hiding durably')
+  await wait(`${draftEye}?.getAttribute('aria-label').startsWith('Hide')`)
   // Empty folder identity and world/account/dimension isolation.
   await evaluate(`${eye('[data-explorer-folder-id="11"]')}.click(); ${eye('[data-device-id="7"]')}.click()`)
   await reload()
@@ -342,7 +410,7 @@ try {
   await frame()
   assert.match(await evaluate(`${eye('[data-device-id="7"]')}.getAttribute('aria-label')`), /^Hide/)
   await evaluate(`Storage.prototype.setItem=window.savedSetItem`)
-  assert.ok(await evaluate(`modeFixture.requests.every(request=>request.method==='GET')`),
+  assert.equal(await evaluate(`${executions}.length`), 0,
     'Mode changes never submit mining/build/route jobs')
 
   // Place an actual hologram through the App canvas, then submit exactly once.
@@ -350,6 +418,9 @@ try {
   await openAddJobs()
   await clickAtCenter(`${addJobs}.querySelector('[data-interaction-mode="build"]')`)
   await wait(`!${addJobs}`)
+  const buildId = await evaluate(`document.querySelector('[data-build-draft-id][aria-pressed="true"]').dataset.buildDraftId`)
+  await clickAtCenter(deviceTab('Turtle details'))
+  await assignTo('build', buildId)
   const material = `document.querySelector('[aria-label="Build inventory material"]')`
   await wait(`${material}?.querySelector('option[value="minecraft:stone"]:not(:disabled)')`)
   await evaluate(`${material}.value='minecraft:stone'; ${material}.dispatchEvent(new Event('change',{bubbles:true}))`)
@@ -361,7 +432,16 @@ try {
   const buildHologram = `modeFixture.canvasState().scene.getObjectByName('Build holograms — not terrain')?.children[0]`
   await wait(buildHologram)
   assert.equal(await evaluate(`${buildHologram}.material.color.getHexString()`), '65cb82')
-  assert.equal(await evaluate(`modeFixture.requests.some(r=>r.method==='POST')`), false)
+  assert.equal(await evaluate(`${executions}.length`), 0)
+  await choose('object')
+  await clickAt(await evaluate(`modeFixture.project(3,63,2)`))
+  assert.equal(await mode(), 'object', 'Selecting a hologram does not switch modes')
+  await clickAtCenter(dropdownButton)
+  await wait(dropdown)
+  const editBuild = `${dropdown}.querySelector('[data-interaction-mode="build"]:not([aria-disabled="true"])')`
+  await wait(editBuild)
+  await clickAtCenter(editBuild)
+  await wait(`!${dropdown} && document.querySelector('.viewport-scene').dataset.interactionMode === 'build'`)
   await evaluate(`[...document.querySelectorAll('[aria-label="Build plan"] button')].find(b=>b.textContent==='Confirm Build').click()`)
   await wait(`document.querySelector('[aria-label="Submitted build jobs"]')?.textContent.includes('Build #19')`)
   const build = await evaluate(`modeFixture.requests.find(r=>r.path.endsWith('/building/jobs')&&r.method==='POST').body`)
@@ -378,10 +458,25 @@ try {
   await wait(`[...document.querySelectorAll('[role="menuitem"]')].some(item=>item.textContent.trim()==='Mine')`)
   await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find(item=>item.textContent.trim()==='Mine').click()`)
   await wait(`document.querySelector('[data-mining-job-id="43"]')`)
-  assert.deepEqual(await evaluate(`modeFixture.requests.filter(r=>r.method==='POST').map(r=>r.path)`), [
+  assert.deepEqual(await evaluate(`${executions}.map(r=>r.path)`), [
     '/api/v1/building/jobs', '/api/v1/mining/jobs', '/api/v1/mining/jobs/43/control'
   ])
   assert.equal(await evaluate(`modeFixture.mine.computer_id`), 8)
+
+  await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
+  await wait(`document.querySelector('[data-device-id="7"][aria-selected="true"]')`)
+  await clickAt(await evaluate(`modeFixture.project(3,62,2.5)`), 'right')
+  const quickBuild = `[...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Build')`
+  await wait(quickBuild)
+  await evaluate(`${quickBuild}.focus()`)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+  const quickMaterial = `document.querySelector('[role="menu"][aria-label="Build inventory material"] [role="menuitem"]')`
+  await wait(quickMaterial)
+  await clickAtCenter(quickMaterial)
+  await wait(`modeFixture.builds.length === 2`)
+  const quickRequest = await evaluate(`${executions}.filter(r => r.path.endsWith('/building/jobs')).at(-1).body`)
+  assert.equal(quickRequest.computer_id, 7)
+  assert.deepEqual(quickRequest.blocks, [{ x: 3, y: 62, z: 3, block_type: 'minecraft:stone' }])
 
   const clouds = `modeFixture.canvasState()?.scene.getObjectByName('Viewport clouds')`
   const cloudToggle = `[...document.querySelectorAll('.world-settings label')]
@@ -460,7 +555,7 @@ try {
   assert.deepEqual(await evaluate(`[...${explorerAddMenu}.querySelectorAll('[role="menuitem"]')]
     .map(item => item.textContent.trim())`),
     ['Folder', 'Add turtle', 'GPS', 'Add Mining Job', 'Add Pathfinding Job', 'Add Build Job'])
-  assert.equal(await evaluate(`${explorerAddMenu}.querySelectorAll('[data-interaction-mode][aria-disabled="true"]').length`), 3)
+  assert.equal(await evaluate(`${explorerAddMenu}.querySelectorAll('[data-interaction-mode][aria-disabled="true"]').length`), 0)
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`)
   await wait(`!${explorerAddMenu}`)
   await wait(`document.querySelector('[data-device-id="8"]')`)
@@ -470,19 +565,18 @@ try {
   await wait(`document.querySelectorAll('[data-mining-draft-id]').length > ${draftsBefore}`)
   assert.equal(await mode(), 'mining')
   await chooseExplorerJob('pathfinding')
-  await wait(`document.querySelector('[data-pathfinding-job-id="8"]') && ${pathfindingPanel}?.getClientRects().length`)
+  await wait(`document.querySelectorAll('[data-shared-pathfinding-job-id]').length >= 2 &&
+    ${pathfindingPanel}?.getClientRects().length`)
   assert.equal(await mode(), 'pathfinding')
   await chooseExplorerJob('build')
-  const buildDraft = `document.querySelector('[data-build-draft-id="8"]')`
+  const buildDraft = `document.querySelector('[data-build-draft-id][aria-pressed="true"]')`
   await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]')`)
   await choose('object')
   await evaluate(`${buildDraft}.click()`)
   await wait(`document.querySelector('[aria-label="Build plan"]')`)
   assert.equal(await mode(), 'build')
-  await evaluate(`[...document.querySelectorAll('[aria-label="Build plan"] button')].find(button =>
-    button.textContent === 'Clear plan').click()`)
-  await wait(`!${buildDraft}`)
-  assert.ok(await evaluate(`modeFixture.requests.every(request => request.method === 'GET')`),
+  await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]').innerText.includes('Unassigned')`)
+  assert.equal(await evaluate(`${executions}.length`), 0,
     'Adding from Explorer creates drafts without submitting a job')
 
   const terminalTab = `document.querySelector('.turtle-log-panel [role="tab"][aria-controls$="-terminal-panel"]')`

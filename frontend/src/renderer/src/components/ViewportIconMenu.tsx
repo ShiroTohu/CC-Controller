@@ -2,8 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ReactNode, Ref } from 'react'
 import {
   IconPointer2,
-  IconPick,
-  IconPlus,
   IconZoomIn,
   IconArrowsMove,
   IconPerspective,
@@ -84,10 +82,7 @@ export function ViewportIconMenu({
   }, [enabled, finishDrag])
   const tools =
     placement === 'left'
-      ? [
-          { label: 'Cursor', icon: IconPointer2 },
-          { label: 'Mine', icon: IconPick }
-        ]
+      ? [{ label: 'Cursor', icon: IconPointer2 }]
       : [
           { label: 'Zoom', icon: IconZoomIn },
           { label: 'Pan', icon: IconArrowsMove },
@@ -165,21 +160,12 @@ export function ViewportIconMenu({
         <button
           key={index}
           type="button"
-          className={label === 'Mine' ? 'viewport-mine-button' : undefined}
           aria-label={label}
           disabled={label === 'Fly camera' && !onFlyToggle}
-          aria-disabled={
-            placement === 'left'
-              ? index === 0 || (onToolChange && !manualActive)
-                ? undefined
-                : true
-              : !enabled || undefined
-          }
+          aria-disabled={placement === 'gizmo' && !enabled ? true : undefined}
           aria-pressed={
             placement === 'left'
-              ? label === 'Cursor'
-                ? !explorationToolbar && !manualActive && tool === 'cursor'
-                : undefined
+              ? !explorationToolbar && !manualActive && tool === 'cursor'
               : index === 2
                 ? orthographic
                 : index === 3
@@ -199,9 +185,7 @@ export function ViewportIconMenu({
                     ? 'Fly camera — WASD to move, Space/Shift to rise or descend, click to look, Esc to exit'
                     : 'Use Cursor mode outside mining or manual turtle control to fly'
                 ][index]
-              : index === 0
-                ? `Cursor (${bindingLabel(getBinding('tool.cursor'))}) — click to select; drag a rectangle; Shift-drag to add; double-click a block to focus`
-                : 'Mine — add a new mining area'
+              : `Cursor (${bindingLabel(getBinding('tool.cursor'))}) — click to select; drag a rectangle; Shift-drag to add; double-click a block to focus`
           }
           tabIndex={(focused === 3 && !onFlyToggle ? 0 : focused) === index ? 0 : -1}
           onFocus={() => setFocused(index)}
@@ -238,8 +222,7 @@ export function ViewportIconMenu({
           onLostPointerCapture={finishDrag}
           onClick={(event) => {
             if (placement === 'left') {
-              if (label === 'Cursor' || !manualActive)
-                onToolChange?.(label === 'Cursor' ? 'cursor' : 'mine')
+              onToolChange?.('cursor')
               return
             }
             if (!enabled) return
@@ -268,11 +251,6 @@ export function ViewportIconMenu({
           }}
         >
           <Icon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
-          {label === 'Mine' && (
-            <span className="viewport-mine-add" aria-hidden="true">
-              <IconPlus stroke={2.5} focusable="false" />
-            </span>
-          )}
         </button>
       ))}
       {placement === 'left' &&

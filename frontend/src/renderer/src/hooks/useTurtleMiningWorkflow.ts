@@ -6,8 +6,19 @@ import { validMinePoint } from '../lib/mineSelection'
 import { immediateMineRequest } from '../lib/turtleMining'
 import type { useMiningJobs } from './useMiningJobs'
 
+export type MiningDepositMarker = {
+  point?: MinePoint
+  selected: boolean
+  picking: boolean
+  setPicking: (picking: boolean) => void
+  select: (selected: boolean) => void
+  place: (point: MinePoint) => void
+  move: (point: MinePoint) => void
+}
+
 export interface TurtleMiningWorkflow {
   point: MinePoint | undefined
+  getPoint: (turtleId: number) => MinePoint | undefined
   setPoint: (point: MinePoint | undefined) => void
   error: string
   picking: boolean
@@ -16,7 +27,7 @@ export interface TurtleMiningWorkflow {
   setMenu: (menu: { block: BlockData; x: number; y: number } | undefined) => void
   message: string
   mine: (block: BlockData) => Promise<void>
-  pick: (block: BlockData) => void
+  depositMarker?: MiningDepositMarker
 }
 
 export function useTurtleMiningWorkflow(
@@ -30,11 +41,13 @@ export function useTurtleMiningWorkflow(
   current.current = key
   const [deposits, setDeposits] = useState<Record<string, MinePoint | undefined>>({})
   const [picking, setPicking] = useState(false)
+  const [selectedMarkerKey, setSelectedMarkerKey] = useState<string>()
   const [menu, setMenu] = useState<{ block: BlockData; x: number; y: number }>()
   const [message, setMessage] = useState('')
   useLayoutEffect(() => {
     current.current = key
     setPicking(false)
+    setSelectedMarkerKey(undefined)
     setMenu(undefined)
     setMessage('')
     return () => {
@@ -44,8 +57,17 @@ export function useTurtleMiningWorkflow(
   const point = deposits[key]
   const error =
     point && !validMinePoint(point) ? 'Enter valid integer deposit X, Y and Z coordinates.' : ''
-  const setPoint = (point: MinePoint | undefined): void =>
+  const setPoint = (point: MinePoint | undefined): void => {
     setDeposits((previous) => ({ ...previous, [key]: point }))
+    if (!point) setSelectedMarkerKey(undefined)
+    setPicking(false)
+  }
+  const updateMarker = (point: MinePoint, message: string): void => {
+    if (!validMinePoint(point)) return
+    setPoint(point)
+    setSelectedMarkerKey(key)
+    setMessage(message)
+  }
   const mine = async (block: BlockData): Promise<void> => {
     setMenu(undefined)
     if (!turtle || error) return
@@ -65,6 +87,7 @@ export function useTurtleMiningWorkflow(
   }
   return {
     point,
+    getPoint: (turtleId) => deposits[`${scope}:${turtleId}`],
     setPoint,
     error,
     picking,
@@ -73,10 +96,18 @@ export function useTurtleMiningWorkflow(
     setMenu,
     message,
     mine,
-    pick: (block: BlockData): void => {
-      setPoint({ x: block.x, y: block.y, z: block.z })
-      setPicking(false)
-      setMessage('Deposit point selected. The container will be verified before unloading.')
+    depositMarker: turtle && {
+      point: error ? undefined : point,
+      selected: !!point && !error && selectedMarkerKey === key,
+      picking,
+      setPicking,
+      select: (selected) => setSelectedMarkerKey(selected ? key : undefined),
+      place: (point) =>
+        updateMarker(
+          point,
+          'Deposit point selected. The container will be verified before unloading.'
+        ),
+      move: (point) => updateMarker(point, 'Deposit point moved for new jobs.')
     }
   }
 }

@@ -1,7 +1,15 @@
 /* eslint react/no-unknown-property: off -- React Three Fiber scene properties. */
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Vector3 } from 'three'
+import {
+  BoxGeometry,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  EdgesGeometry,
+  Float32BufferAttribute,
+  Vector3
+} from 'three'
 import type { Group } from 'three'
 import { ViewportAppearanceContext } from '../hooks/useViewportAppearance'
 import type { MinePoint } from '../lib/mineSelection'
@@ -11,8 +19,51 @@ import type { MiningAxisGuide } from './useMiningViewportGestures'
 import { selectWebGPUMaterials } from '../lib/viewportRenderer'
 
 export const MINING_OVERLAY_COLOR = '#ff525f'
+export const DEPOSIT_MARKER_COLOR = '#339dff'
 const previewColor = '#ffb780'
 const ignoreRaycast = (): void => {}
+
+export function DepositMarker({
+  point: { x, y, z },
+  selected,
+  hovered
+}: {
+  point: MinePoint
+  selected: boolean
+  hovered: boolean
+}): React.JSX.Element {
+  const edges = useMemo(() => {
+    const box = new BoxGeometry(1, 1, 1)
+    const edges = new EdgesGeometry(box)
+    box.dispose()
+    return edges
+  }, [])
+  useEffect(() => () => edges.dispose(), [edges])
+  return (
+    <group position={[x, y, z]} name="Deposit point">
+      <mesh renderOrder={15} raycast={ignoreRaycast}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshBasicMaterial
+          color={DEPOSIT_MARKER_COLOR}
+          opacity={selected ? 0.48 : hovered ? 0.38 : 0.26}
+          transparent
+          depthTest={false}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <lineSegments geometry={edges} renderOrder={16} raycast={ignoreRaycast}>
+        <lineBasicMaterial
+          color={selected || hovered ? '#82c8ff' : DEPOSIT_MARKER_COLOR}
+          transparent
+          depthTest={false}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </lineSegments>
+    </group>
+  )
+}
 
 type LineBuffer = { origin: MinePoint; positions: number[]; from?: number[] }
 

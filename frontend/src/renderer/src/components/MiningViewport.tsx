@@ -13,7 +13,14 @@ import { areaVolumeError } from '../lib/miningArea'
 import type { MiningAreaVolume } from '../lib/miningArea'
 import { chunkKey } from '../lib/chunkSelection'
 import { miningOpenEdges } from '../lib/miningGeometry'
-import { AuthoredOverlay, AxisGuide, BlocksOverlay, SelectedFaces } from './MiningViewportOverlay'
+import {
+  AuthoredOverlay,
+  AxisGuide,
+  BlocksOverlay,
+  DEPOSIT_MARKER_COLOR,
+  DepositMarker,
+  SelectedFaces
+} from './MiningViewportOverlay'
 import { useMiningViewportGestures } from './useMiningViewportGestures'
 import type { MiningViewportDraft } from './useMiningViewportGestures'
 
@@ -196,7 +203,7 @@ function DraftViewport({
   const activeShape = draft.shapes.find(
     ({ id, draftId }) => id === draft.activeShapeId && draftId === draft.draftId
   )
-  const { preview, hover, axisGuide } = useMiningViewportGestures(
+  const { preview, hover, axisGuide, depositPreview, depositHovered } = useMiningViewportGestures(
     canvas,
     getScene,
     draft,
@@ -204,6 +211,8 @@ function DraftViewport({
     pickBlock
   )
   const edit = draft.mode === 'mining'
+  const depositPoint = depositPreview ?? draft.depositMarker?.point
+  const depositSelected = !!draft.depositMarker?.selected
   const replacedShapeId = draft.boxPreview?.replacesShapeId ?? preview?.replacesShapeId
   const selectedCube =
     activeShape && replacedShapeId === activeShape.id
@@ -223,9 +232,9 @@ function DraftViewport({
         return (
           <AuthoredOverlay
             key={`${shape.draftId}:${shape.id}`}
-             surface={shape.surface}
-             color={color}
-            active={shape === activeShape}
+            surface={shape.surface}
+            color={color}
+            active={!depositSelected && shape === activeShape}
             hovered={
               edit
                 ? draft.elementMode === 'cube' && shape === hover?.shape
@@ -249,10 +258,19 @@ function DraftViewport({
             />
           )
         })}
-      {edit && draft.boxPreview && <AuthoredOverlay surface={draft.boxPreview.surface} color={color} preview />}
+      {edit && draft.boxPreview && (
+        <AuthoredOverlay surface={draft.boxPreview.surface} color={color} preview />
+      )}
       {preview && <AuthoredOverlay surface={preview} color={color} from={smoothFrom} preview />}
-      {axisGuide && <AxisGuide guide={axisGuide} color={color} />}
-      {(!edit || draft.elementMode === 'cube') && selectedCube?.faces?.length ? (
+      {axisGuide && (
+        <AxisGuide guide={axisGuide} color={depositSelected ? DEPOSIT_MARKER_COLOR : color} />
+      )}
+      {depositPoint && (
+        <DepositMarker point={depositPoint} selected={depositSelected} hovered={depositHovered} />
+      )}
+      {!depositSelected &&
+      (!edit || draft.elementMode === 'cube') &&
+      selectedCube?.faces?.length ? (
         <SelectedFaces
           key={smoothFrom ? 'transform' : 'selected'}
           surface={selectedCube}
@@ -262,14 +280,15 @@ function DraftViewport({
         />
       ) : null}
       {edit &&
+        !depositSelected &&
         selectedCube &&
         draft.selectedFace !== undefined &&
         draft.elementMode === 'face' &&
         (!preview || smoothFrom) && (
           <SelectedFaces
             key={smoothFrom ? 'face-transform' : 'selected-face'}
-             surface={selectedCube}
-             color={color}
+            surface={selectedCube}
+            color={color}
             from={smoothFrom}
             index={draft.selectedFace}
             selected
@@ -279,7 +298,7 @@ function DraftViewport({
         hover &&
         draft.elementMode === 'face' &&
         (hover.shape !== activeShape || hover.face !== draft.selectedFace) && (
-           <SelectedFaces surface={hover.shape.surface} color={color} index={hover.face} />
+          <SelectedFaces surface={hover.shape.surface} color={color} index={hover.face} />
         )}
     </>
   )

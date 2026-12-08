@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
-import { editBuild } from '../lib/buildPlan'
+import { buildKey, editBuild, validBuildPoint } from '../lib/buildPlan'
 import type { BuildBlock } from '../lib/buildPlan'
 import type { MinePoint } from '../lib/mineSelection'
 import type { ComputerData } from '../lib/worldState'
@@ -14,30 +14,51 @@ export interface BuildJob {
   total: number
 }
 
-type Draft = { blocks: BuildBlock[]; requestId: string }
+export interface BuildDraft {
+  id: string
+  name: string
+  computerId?: number
+  blocks: BuildBlock[]
+}
+
+type Draft = BuildDraft & { requestId: string }
+type DraftState = {
+  drafts: Draft[]
+  selectedId: string | null
+  selectedBlockKey: string | null
+  nextNumber: number
+}
+const emptyDrafts: DraftState = {
+  drafts: [], selectedId: null, selectedBlockKey: null, nextNumber: 1
+}
+const noMaterials: readonly string[] = []
+
 export interface BuildWorkflow {
   blocks: BuildBlock[]
-  draftTurtleIds: number[]
+  drafts: readonly BuildDraft[]
+  selectedId: string | null
+  selectedDraft?: BuildDraft
+  selectedBlock?: BuildBlock
+  assignedTurtle?: ComputerData
   jobs: BuildJob[]
-  materials: string[]
+  materials: readonly string[]
   error: string
   pending: boolean
   update: (point: MinePoint, type?: string) => void
-  createDraft: () => void
+  createDraft: () => string | null
+  selectDraft: (id: string | null, block?: MinePoint) => void
+  assignDraft: (id: string, computerId?: number) => boolean
   clear: () => void
   confirm: () => Promise<void>
   control: (job: BuildJob, action: 'resume' | 'pause' | 'cancel') => Promise<void>
 }
-const newDraft = (blocks: BuildBlock[] = []): Draft => ({
-  blocks, requestId: crypto.randomUUID().replaceAll('-', '')
-})
+const newRequestId = (): string => crypto.randomUUID().replaceAll('-', '')
 
 export function useBuildWorkflow(
-  context: string, scope: string, turtle?: ComputerData
+  context: string, scope: string, turtles: readonly ComputerData[]
 ): BuildWorkflow {
-  const [drafts, setDrafts] = useState<{ context: string; byId: Record<number, Draft> }>({
-    context, byId: {}
-  })
+  const [draftsByScope, setDraftsByScope] = useState(new Map<string, DraftState>())
+  const { drafts, selectedId, selectedBlockKey } = draftsByScope.get(context) ?? emptyDrafts
   const [snapshot, setSnapshot] = useState<{
     context: string; jobs: BuildJob[]; materials: string[]; error: string
   }>({ context, jobs: [], materials: [], error: '' })
@@ -47,33 +68,90 @@ export function useBuildWorkflow(
   current.current = context
   const lease = useRef<AbortController | null>(null)
   const busy = useRef(false)
-  const draft = turtle && drafts.context === context ? drafts.byId[turtle.id] : undefined
-  const createDraft = (): void => {
-    if (!turtle || busy.current || current.current !== context) return
-    setDrafts((state) => {
-      const byId = state.context === context ? state.byId : {}
-      return byId[turtle.id] ? state : { context, byId: { ...byId, [turtle.id]: newDraft() } }
+  const draft = drafts.find(({ id }) => id === selectedId)
+  const selectedBlock = draft?.blocks.find((block) => buildKey(block) === selectedBlockKey)
+  const assignedTurtle = turtles.find(({ id }) => id === draft?.computerId)
+  const materials = snapshot.context === context ? snapshot.materials : noMaterials
+
+  const changeDrafts = useCallback((change: (state: DraftState) => DraftState): void => {
+    setDraftsByScope((states) => {
+      const state = states.get(context) ?? emptyDrafts
+      const next = change(state)
+      return next === state ? states : new Map(states).set(context, next)
+    })
+  }, [context])
+  const canChange = useCallback(
+    (): boolean => !!scope && !busy.current && current.current === context,
+    [context, scope]
+  )
+  const createDraft = (): string | null => {
+    if (!canChange()) return null
+    const id = crypto.randomUUID()
+    const requestId = newRequestId()
+    changeDrafts((state) => ({
+      drafts: [...state.drafts, { id, name: `Build ${state.nextNumber}`, blocks: [], requestId }],
+      selectedId: id, selectedBlockKey: null, nextNumber: state.nextNumber + 1
+    }))
+    return id
+  }
+  const selectDraft = (id: string | null, block?: MinePoint): void => {
+    if (current.current !== context) return
+    changeDrafts((state) => {
+      if (id !== null && !state.drafts.some((draft) => draft.id === id)) return state
+      return { ...state, selectedId: id, selectedBlockKey: block && id ? buildKey(block) : null }
     })
   }
-  const update = useCallback((point: MinePoint, type?: string) => {
-    if (!turtle || busy.current || current.current !== context) return
-    setDrafts((state) => {
-      const byId = state.context === context ? state.byId : {}
-      return { context, byId: { ...byId,
-        [turtle.id]: newDraft(editBuild(byId[turtle.id]?.blocks ?? [], point, type)) } }
+  const assignDraft = (id: string, computerId?: number): boolean => {
+    if (!canChange() || !drafts.some((draft) => draft.id === id) ||
+        (computerId !== undefined && !turtles.some((turtle) => turtle.id === computerId)))
+      return false
+    const requestId = newRequestId()
+    changeDrafts((state) => ({
+      ...state,
+      drafts: state.drafts.map((draft) =>
+        draft.id === id && draft.computerId !== computerId
+          ? { ...draft, computerId, requestId } : draft
+      )
+    }))
+    return true
+  }
+  const update = useCallback((point: MinePoint, type?: string): void => {
+    if (!selectedId || !canChange() || !validBuildPoint(point) ||
+        (type && !materials.includes(type))) return
+    const key = buildKey(point)
+    const requestId = newRequestId()
+    changeDrafts((state) => {
+      const draft = state.drafts.find(({ id }) => id === selectedId)
+      if (!draft) return state
+      const existing = draft.blocks.find((block) => buildKey(block) === key)
+      if (existing?.block_type === type || (type && !existing && draft.blocks.length >= 256))
+        return state
+      return {
+        ...state,
+        selectedBlockKey: !type && state.selectedId === selectedId && state.selectedBlockKey === key
+          ? null : state.selectedBlockKey,
+        drafts: state.drafts.map((row) => row === draft
+          ? { ...row, blocks: editBuild(row.blocks, point, type), requestId } : row)
+      }
     })
-  }, [context, turtle])
-  const removeDraft = (id: number, expected?: Draft): void => {
-    setDrafts((state) => {
-      if (state.context !== context || (expected && state.byId[id] !== expected)) return state
-      const byId = { ...state.byId }
-      delete byId[id]
-      return { context, byId }
+  }, [canChange, changeDrafts, materials, selectedId])
+  const removeDraft = (expected: Draft): void => {
+    changeDrafts((state) => {
+      if (!state.drafts.includes(expected)) return state
+      const selection = state.selectedId === expected.id
+        ? { selectedId: null, selectedBlockKey: null } : {}
+      return { ...state, ...selection, drafts: state.drafts.filter((draft) => draft !== expected) }
     })
   }
   const clear = (): void => {
-    if (!turtle || busy.current || current.current !== context) return
-    removeDraft(turtle.id)
+    if (!draft?.blocks.length || !canChange()) return
+    const requestId = newRequestId()
+    changeDrafts((state) => ({
+      ...state,
+      selectedBlockKey: state.selectedId === draft.id ? null : state.selectedBlockKey,
+      drafts: state.drafts.map((row) => row.id === draft.id
+        ? { ...row, blocks: [], requestId } : row)
+    }))
   }
   const refresh = useCallback(async (signal?: AbortSignal) => {
     if (!scope) return
@@ -94,13 +172,13 @@ export function useBuildWorkflow(
     }
   }, [context, scope])
   useLayoutEffect(() => {
-    lease.current?.abort()
-    lease.current = new AbortController()
+    const controller = new AbortController()
+    lease.current = controller
     busy.current = false
     setPending(false)
     setActionError('')
-    return () => { lease.current?.abort() }
-  }, [context])
+    return () => { controller.abort() }
+  }, [context, scope])
   useEffect(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
@@ -112,7 +190,7 @@ export function useBuildWorkflow(
     return () => { controller.abort(); clearTimeout(timer) }
   }, [refresh])
   const run = async (action: (signal: AbortSignal) => Promise<void>): Promise<void> => {
-    if (busy.current || !lease.current || current.current !== context) return
+    if (!canChange() || !lease.current || lease.current.signal.aborted) return
     const controller = lease.current
     busy.current = true
     setPending(true)
@@ -131,21 +209,24 @@ export function useBuildWorkflow(
     }
   }
   return {
-    blocks: draft?.blocks ?? [],
-    draftTurtleIds: drafts.context === context ? Object.keys(drafts.byId).map(Number) : [],
+    blocks: draft?.blocks ?? [], drafts, selectedId, selectedDraft: draft, selectedBlock,
+    assignedTurtle,
     jobs: snapshot.context === context ? snapshot.jobs : [],
-    materials: snapshot.context === context ? snapshot.materials : [],
+    materials,
     error: actionError || (snapshot.context === context ? snapshot.error : ''),
-    pending, update, createDraft, clear,
-    confirm: (): Promise<void> => run(async (signal) => {
-      if (!turtle || !draft?.blocks.length) return
-      await api(`/building/jobs?${scope}`, 'POST', {
-        computer_id: turtle.id, expected_home: { x: turtle.x, y: turtle.y, z: turtle.z },
-        request_id: draft.requestId, blocks: draft.blocks
-      }, undefined, signal)
-      if (signal.aborted || current.current !== context) return
-      removeDraft(turtle.id, draft)
-    }),
+    pending, update, createDraft, selectDraft, assignDraft, clear,
+    confirm: async (): Promise<void> => {
+      if (!assignedTurtle || !draft?.blocks.length) return
+      const { id, x, y, z } = assignedTurtle
+      await run(async (signal) => {
+        await api(`/building/jobs?${scope}`, 'POST', {
+          computer_id: id, expected_home: { x, y, z },
+          request_id: draft.requestId, blocks: draft.blocks
+        }, undefined, signal)
+        if (signal.aborted || current.current !== context) return
+        removeDraft(draft)
+      })
+    },
     control: (job: BuildJob, action: 'resume' | 'pause' | 'cancel'): Promise<void> =>
       run(async (signal) => {
         await api(`/building/jobs/${job.id}/control?${scope}`, 'POST', { action }, undefined, signal)

@@ -29,6 +29,7 @@
       const modeFixture = window.modeFixture = {
         requests: [],
         builds: [],
+        currentScope: { account: 1, world: 1, dimension: 'minecraft:overworld' },
         canvasState() {
           return _roots.get(document.querySelector('.viewport-scene canvas'))?.store.getState()
         },
@@ -77,12 +78,38 @@
         if (url.pathname === '/api/v1/building/materials') body = ['minecraft:stone']
         if (url.pathname === '/api/v1/building/jobs') {
           if (request.method === 'POST') {
-            body = { id: 19, computer_id: request.body.computer_id, status: 'running',
+            body = { id: 19 + modeFixture.builds.length, computer_id: request.body.computer_id, status: 'running',
               reason: '', placed: 0, total: request.body.blocks.length }
             modeFixture.builds.push(body)
           } else body = modeFixture.builds
         }
-        if (url.pathname.endsWith('/exploration/region')) body = { region: null }
+        if (url.pathname.startsWith('/api/v1/exploration/')) {
+          const key = `fixture-pathfinding:${JSON.stringify(modeFixture.currentScope)}`
+          const jobs = JSON.parse(sessionStorage.getItem(key) ?? '[]')
+          const save = () => sessionStorage.setItem(key, JSON.stringify(jobs))
+          if (url.pathname === '/api/v1/exploration/jobs') {
+            if (request.method === 'POST') {
+              body = {
+                id: 101 + jobs.length, name: request.body.name ?? 'Pathfinding Job',
+                region: null, computer_ids: [], active: false, active_computer_id: null, can_edit: true
+              }
+              jobs.push(body)
+              save()
+            } else body = jobs
+          } else if (request.method === 'PATCH') {
+            const id = Number(url.pathname.split('/').at(-1))
+            body = Object.assign(jobs.find(row => row.id === id), request.body)
+            save()
+          } else if (url.pathname.includes('/assignment/')) {
+            const id = Number(url.pathname.split('/').at(-1))
+            for (const job of jobs) {
+              job.computer_ids = job.computer_ids.filter(turtle => turtle !== id)
+              if (job.id === request.body.job_id) job.computer_ids.push(id)
+            }
+            body = request.body
+            save()
+          } else if (url.pathname.endsWith('/region')) body = { region: null }
+        }
         if (url.pathname.endsWith('/terminal')) {
           if (modeFixture.holdTerminal)
             await new Promise(resolve => { modeFixture.finishTerminal = resolve })
@@ -116,6 +143,7 @@
       }
       function Fixture() {
         const [scope, setScope] = useState({ account: 1, world: 1, dimension: 'minecraft:overworld' })
+        modeFixture.currentScope = scope
         window.modeFixture.setScope = setScope
         return React.createElement(Map, {
           key: JSON.stringify(scope), worldId: scope.world, dimension: scope.dimension,

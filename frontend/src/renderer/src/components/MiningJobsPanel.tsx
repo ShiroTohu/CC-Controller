@@ -66,6 +66,7 @@ export function MiningJobsPanel({
   turtles,
   live,
   selectedId,
+  requireAssignment = false,
   depositPoint,
   depositError,
   world,
@@ -81,6 +82,7 @@ export function MiningJobsPanel({
   turtles: ComputerData[]
   live: boolean
   selectedId: number | null
+  requireAssignment?: boolean
   depositPoint?: MinePoint
   depositError?: string
   world: string
@@ -201,14 +203,20 @@ export function MiningJobsPanel({
       {draft && (
         <>
           <header>
-            <strong>Selected turtle</strong>
+            <strong>{requireAssignment ? 'Assigned turtle' : 'Selected turtle'}</strong>
           </header>
           {candidateError && (
             <p role="alert">Could not check turtle eligibility: {candidateError}</p>
           )}
           {!candidates && !candidateError && <p>Checking turtle eligibility…</p>}
           {candidates?.length === 0 && <p>No mining candidates in this world and dimension.</p>}
-          <p>{assignedId ? turtleName(turtle, assignedId) : 'Select a turtle to mine.'}</p>
+          <p>
+            {assignedId
+              ? turtleName(turtle, assignedId)
+              : requireAssignment
+                ? 'Choose a turtle and use Assign to in Turtle details.'
+                : 'Select a turtle to mine.'}
+          </p>
           {candidate && (
             <>
               <p>

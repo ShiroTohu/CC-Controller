@@ -19,7 +19,8 @@ import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
 import type { MiningExplorerSelection } from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
-import { ProgramControls } from './ProgramControls'
+import { TurtleJobAssignmentPanel } from './TurtleJobAssignment'
+import type { TurtleJobAssignment } from './TurtleJobAssignment'
 import { TurtlePositionEditor } from './TurtlePositionEditor'
 import { ExplorerViewMenu } from './ExplorerViewMenu'
 import { ExplorerAddMenu } from './ExplorerAddMenu'
@@ -54,7 +55,8 @@ function SelectedDeviceDiagnostics({
   canControl,
   canConfigureFuel,
   worldId,
-  dimension
+  dimension,
+  jobAssignment
 }: {
   computer: ComputerData
   status: StreamStatus
@@ -63,6 +65,7 @@ function SelectedDeviceDiagnostics({
   canConfigureFuel: boolean
   worldId: number
   dimension: string
+  jobAssignment?: TurtleJobAssignment
 }): React.JSX.Element {
   const [now, setNow] = useState(Date.now())
   const refuelRequest = useAuthRequest()
@@ -78,6 +81,13 @@ function SelectedDeviceDiagnostics({
     return () => clearInterval(timer)
   }, [])
   const age = Math.max(0, Math.floor((now - Date.parse(computer.last_online)) / 1000))
+  const assignmentUnavailable = !canControl
+    ? 'You do not have permission to change this turtle’s job assignments.'
+    : online && computer.program_status === 'manual'
+      ? 'Exit manual control before changing job assignments.'
+      : online && ['busy', 'exploring', 'pausing'].includes(computer.program_status ?? '')
+        ? 'This turtle is busy. Wait until it is idle to change job assignments.'
+        : undefined
   return (
     <>
       <header>
@@ -106,6 +116,8 @@ function SelectedDeviceDiagnostics({
           <dd>{Number.isFinite(age) ? `${age}s ago` : 'Unknown'}</dd>
           {computer.type === 'turtle' && (
             <>
+              <dt>Program</dt>
+              <dd>{computer.program_status || 'Unknown state'}</dd>
               <dt>Fuel</dt>
               <dd>
                 {computer.fuel === 'unlimited'
@@ -186,13 +198,10 @@ function SelectedDeviceDiagnostics({
         />
       )}
       {computer.type === 'turtle' && (
-        <ProgramControls
-          key={`program:${computer.id}`}
-          computer={computer}
-          status={status}
-          canControl={canControl}
-          worldId={worldId}
-          dimension={dimension}
+        <TurtleJobAssignmentPanel
+          turtleId={computer.id}
+          assignment={jobAssignment}
+          unavailable={assignmentUnavailable}
         />
       )}
     </>
@@ -238,6 +247,7 @@ export function DeviceExplorer({
   miningNotice,
   buildJobs,
   jobCreation,
+  jobAssignment,
   onMiningChange,
   explorerSearch,
   folderControls
@@ -280,6 +290,7 @@ export function DeviceExplorer({
   miningNotice?: ReactNode
   buildJobs?: ReactNode
   jobCreation?: ComponentProps<typeof ExplorerAddMenu>['jobs']
+  jobAssignment?: TurtleJobAssignment
   onMiningChange?: (open: boolean) => void
   explorerSearch?: { value: string; onChange: (value: string) => void }
   folderControls?: FolderControls
@@ -298,7 +309,7 @@ export function DeviceExplorer({
   const search = explorerSearch?.value ?? localSearch
   const setSearch = explorerSearch?.onChange ?? setLocalSearch
   const [explorerView, setExplorerView] = useState<'tree' | 'type'>('tree')
-  const pathfindingAvailable = turtleSelected && !!pathfindingPanelRef
+  const pathfindingAvailable = !!pathfindingPanelRef
   const [detailsView, setDetailsView] = useState<'device' | 'inventory' | 'pathfinding' | 'world' | 'filter'>(
     'device'
   )
@@ -470,7 +481,10 @@ export function DeviceExplorer({
                 <IconFilter size={18} aria-hidden="true" />
               </button>
             </div>
-            {(hasSelectedTurtle || gpsSelected || (miningIcon && onMiningChange)) && (
+            {(hasSelectedTurtle ||
+              gpsSelected ||
+              pathfindingAvailable ||
+              (miningIcon && onMiningChange)) && (
               <div role="group" aria-label="Device details">
                 {(hasSelectedTurtle || gpsSelected) && (
                   <button
@@ -782,7 +796,7 @@ export function DeviceExplorer({
               ) : selected ? (
                 <>
                   <SelectedDeviceDiagnostics
-                    key={selected.id}
+                    key={`${ownerId}:${worldId}:${dimension}:${selected.id}`}
                     computer={selected}
                     status={status}
                     onFocus={onFocus}
@@ -794,6 +808,7 @@ export function DeviceExplorer({
                     }
                     worldId={worldId}
                     dimension={dimension}
+                    jobAssignment={jobAssignment}
                   />
                   {canDeleteTurtle(selected) && (
                     <button

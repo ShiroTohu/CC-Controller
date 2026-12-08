@@ -8,6 +8,7 @@
     <div id="root"></div>
     <script type="module">
       import React from 'react'
+      import { createPortal } from 'react-dom'
       import { createRoot } from 'react-dom/client'
       import { DeviceExplorer } from '../src/components/DeviceExplorer'
       import { DeviceRectangleSelection } from '../src/components/DeviceRectangleSelection'
@@ -24,6 +25,8 @@
       import { useDeviceSelection } from '../src/hooks/useDeviceSelection'
       import '../src/assets/app.css'
       window.programRequests = []
+      window.assignmentRequests = []
+      window.assignmentReplies = []
       window.positionRequests = []
       window.positionReplies = []
       window.folderRequests = []
@@ -170,15 +173,9 @@
         }
         if (!String(url).includes('/program?')) return originalFetch(url, options)
         window.programRequests.push({ url, body: JSON.parse(options.body) })
-        return new Promise((resolve) => {
-          window.programReply = (body, status = 200) =>
-            resolve(
-              new Response(JSON.stringify(body), {
-                status,
-                headers: { 'Content-Type': 'application/json' }
-              })
-            )
-        })
+        return Promise.resolve(
+          Response.json({ detail: 'Unexpected single-turtle program request' }, { status: 500 })
+        )
       }
       const base = {
         x: 1,
@@ -203,6 +200,19 @@
           exploration_reason: 'Exploring'
         }
       ]
+      const initialJobs = [
+        { id: 1, kind: 'mining', name: 'Quarry', assignedTurtleIds: [] },
+        { id: 1, kind: 'build', name: 'Bridge', assignedTurtleIds: [2] },
+        { id: 2, kind: 'build', name: 'Footbridge', assignedTurtleIds: [] },
+        { id: 1, kind: 'pathfinding', name: 'Valley', assignedTurtleIds: [11] },
+        {
+          id: 2,
+          kind: 'pathfinding',
+          name: 'Ridge',
+          assignedTurtleIds: [],
+          unavailable: 'This job is unavailable in this dimension.'
+        }
+      ]
       const logs = [
         { id: 1, computer_id: 2, level: 'info', message: 'Scout log', timestamp: base.last_online },
         {
@@ -220,6 +230,7 @@
       }
       function Fixture() {
         const [computers, setComputers] = React.useState(initial)
+        const [jobs, setJobs] = React.useState(initialJobs)
         const [status, setStatus] = React.useState('live')
         const [accountOpen, setAccountOpen] = React.useState(false)
         const [controlAllowed, setControlAllowed] = React.useState(true)
@@ -227,6 +238,8 @@
         const [blocks, setBlocks] = React.useState([])
         const [selectedBlockTypes, setSelectedBlockTypes] = React.useState([])
         const [rectangleEnabled, setRectangleEnabled] = React.useState(true)
+        const [showPathfinding, setShowPathfinding] = React.useState(false)
+        const [pathfindingPanel, setPathfindingPanel] = React.useState(null)
         const deviceRectangle = React.useRef(null)
         const selection = useDeviceSelection(computers)
         const selectedId = selection.singleId
@@ -238,8 +251,31 @@
           window.deviceFocusPoint = { x: computer.x, y: computer.y, z: computer.z }
           setFocus({ ...window.deviceFocusPoint, request: Date.now() })
         }
+        const changeAssignment = (job, turtleId, action) => {
+          window.assignmentRequests.push({ kind: job.kind, id: job.id, turtleId, action })
+          return new Promise((resolve, reject) => {
+            window.assignmentReplies.push((error) => {
+              if (error) {
+                reject(new Error(error))
+                return
+              }
+              setJobs((current) =>
+                current.map((row) => {
+                  if (row.kind !== job.kind || row.id !== job.id) return row
+                  const assigned = row.assignedTurtleIds.filter((id) => id !== turtleId)
+                  return {
+                    ...row,
+                    assignedTurtleIds: action === 'assign' ? [...assigned, turtleId] : assigned
+                  }
+                })
+              )
+              resolve()
+            })
+          })
+        }
         window.deviceFixture = {
           setRectangleEnabled,
+          setShowPathfinding,
           setBlocks,
           selectedBlockTypes,
           pickFilterBlock: () => {
@@ -334,6 +370,12 @@
             onSelectionChange: selection.selectMany,
             onSelect,
             canControl: () => controlAllowed,
+            jobAssignment: {
+              jobs,
+              onAssign: (job, turtleId) => changeAssignment(job, turtleId, 'assign'),
+              onUnassign: (job, turtleId) => changeAssignment(job, turtleId, 'unassign')
+            },
+            pathfindingPanelRef: showPathfinding ? setPathfindingPanel : undefined,
             worldId: 1,
             worlds: [
               { id: 1, name: 'Fixture world' },
@@ -345,6 +387,16 @@
             dimension: 'minecraft:overworld',
             onFocus: focusTurtle
           }),
+          showPathfinding &&
+            pathfindingPanel &&
+            createPortal(
+              React.createElement(
+                'section',
+                { 'aria-label': 'Unassigned Pathfinding job' },
+                'Unassigned Pathfinding job'
+              ),
+              pathfindingPanel
+            ),
           React.createElement(TurtleLogPanel, {
             logs,
             computers,

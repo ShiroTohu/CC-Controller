@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useThree } from '@react-three/fiber'
-import { Vector2 } from 'three'
+import { Vector2, Vector3 } from 'three'
 import type { BlockData } from './BlockData'
 import { createViewportPicker } from '../lib/blockPicking'
+import { buildAdjacent } from '../lib/buildPlan'
 import { VIEW_DISTANCE } from './WorldGrid'
 import { MINE_AXES, MINE_BOUNDS } from '../lib/mineSelection'
 import type { MinePoint } from '../lib/mineSelection'
+import type { QuickBlockTarget } from '../hooks/useQuickBuild'
 import type { useTurtleMiningWorkflow } from '../hooks/useTurtleMiningWorkflow'
 
 type Workflow = ReturnType<typeof useTurtleMiningWorkflow>
@@ -13,24 +15,27 @@ type Workflow = ReturnType<typeof useTurtleMiningWorkflow>
 /** Capture only a mapped-block click. Empty-space/shape menus still belong to the viewport. */
 export function MiningBlockPicker({
   enabled,
-  workflow
+  workflow,
+  onQuickTarget
 }: {
   enabled: boolean
   workflow: Workflow
+  onQuickTarget?: (target: QuickBlockTarget) => void
 }): null {
   const canvas = useThree((state) => state.gl.domElement)
   const get = useThree((state) => state.get)
-  const latest = useRef(workflow)
+  const latest = useRef({ workflow, onQuickTarget })
   useLayoutEffect(() => {
-    latest.current = workflow
+    latest.current = { workflow, onQuickTarget }
   })
   useLayoutEffect(() => {
     if (!enabled) return
     const picker = createViewportPicker(VIEW_DISTANCE)
     const container = canvas.closest('.viewport-scene')?.parentElement ?? canvas
     const normalized = new Vector2()
-    let rightStart: { x: number; y: number } | undefined
-    const pick = (event: MouseEvent): BlockData | undefined => {
+    const normal = new Vector3()
+    let rightStart: { x: number; y: number; blocked: boolean } | undefined
+    const pick = (event: MouseEvent, faceNormal?: Vector3): BlockData | undefined => {
       const bounds = canvas.getBoundingClientRect()
       if (!bounds.width || !bounds.height) return
       normalized.set(
@@ -38,34 +43,42 @@ export function MiningBlockPicker({
         1 - ((event.clientY - bounds.top) / bounds.height) * 2
       )
       const { scene, camera } = get()
-      const hit = picker(scene, camera, normalized)
+      const hit = picker(scene, camera, normalized, faceNormal)
       return hit?.kind === 'block' ? hit.block : undefined
     }
     const context = (event: MouseEvent): void => {
-      if (event.target !== canvas || canvas.hasAttribute('data-mining-gesture')) return
-      if (rightStart && Math.hypot(event.clientX - rightStart.x, event.clientY - rightStart.y) > 4)
+      const start = rightStart
+      rightStart = undefined
+      const { workflow, onQuickTarget } = latest.current
+      if (event.target !== canvas || workflow.picking || canvas.hasAttribute('data-mining-gesture'))
         return
-      const block = pick(event)
+      if (
+        start &&
+        (start.blocked || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4)
+      )
+        return
+      const block = pick(event, onQuickTarget ? normal.set(0, 0, 0) : undefined)
       if (!block) return
       event.preventDefault()
       event.stopImmediatePropagation()
-      latest.current.setMenu({ block, x: event.clientX, y: event.clientY })
+      const target = { block, x: event.clientX, y: event.clientY }
+      if (onQuickTarget)
+        onQuickTarget({ ...target, adjacent: buildAdjacent(block, normal), canvas })
+      else workflow.setMenu(target)
     }
-    const click = (event: PointerEvent): void => {
-      if (event.target !== canvas) return
-      if (event.button === 2) rightStart = { x: event.clientX, y: event.clientY }
-      if (!latest.current.picking || event.button !== 0) return
-      const block = pick(event)
-      if (!block) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      latest.current.pick(block)
+    const down = (event: PointerEvent): void => {
+      if (event.target !== canvas || event.button !== 2) return
+      rightStart = {
+        x: event.clientX,
+        y: event.clientY,
+        blocked: latest.current.workflow.picking || canvas.hasAttribute('data-mining-gesture')
+      }
     }
     container.addEventListener('contextmenu', context, true)
-    container.addEventListener('pointerdown', click, true)
+    container.addEventListener('pointerdown', down, true)
     return () => {
       container.removeEventListener('contextmenu', context, true)
-      container.removeEventListener('pointerdown', click, true)
+      container.removeEventListener('pointerdown', down, true)
     }
   }, [canvas, enabled, get])
   return null
@@ -122,9 +135,10 @@ export function MiningDepositFields({
       )}
       {error && <p role="alert">{error}</p>}
       <small>
-        Coordinates may be unmapped. Unload on completion and for inventory space. Used for new
-        jobs; apply explicitly below to change a paused job. Original supplies, including fuel and
-        gear, stay on board. Inaccessible or full containers pause the job.
+        Click the blue cube and press G to move the deposit point. Coordinates may be unmapped.
+        Moving the cube or editing XYZ sets the deposit for new jobs. A running job keeps its
+        assigned deposit; pause it and apply explicitly below to change it. Original supplies,
+        including fuel and gear, stay on board. Inaccessible or full containers pause the job.
       </small>
     </fieldset>
   )

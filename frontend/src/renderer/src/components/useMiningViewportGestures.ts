@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Vector2 } from 'three'
-import type { Camera, Object3D, Vector3 } from 'three'
+import { Vector2, Vector3 } from 'three'
+import type { Camera, Object3D } from 'three'
 import type { createBlockPicker } from '../lib/blockPicking'
 import {
   createMiningProjection,
@@ -9,6 +9,7 @@ import {
   extrusionGuide,
   gridToWorld,
   pickMiningElement,
+  pickMiningRegion,
   pickMiningShape,
   snappedExtrusion,
   snappedShapeMove,
@@ -23,12 +24,15 @@ import type {
   ViewportRun
 } from '../lib/miningViewport'
 import type { MinePoint } from '../lib/mineSelection'
+import { validMinePoint } from '../lib/mineSelection'
 import type { MiningViewportMode } from '../hooks/useMiningDraft'
+import type { MiningDepositMarker } from '../hooks/useTurtleMiningWorkflow'
 import type { MiningElementMode, MiningTool, MiningViewportDisplay } from './MiningViewportControls'
 
 type TransformTarget =
   | { kind: 'move' | 'extrude'; face: number }
   | { kind: 'move-shape' | 'scale-shape' }
+  | { kind: 'move-deposit'; point: MinePoint }
 
 type ScaleConstraint = { axis?: ViewportAxis; excludeAxis?: boolean }
 
@@ -54,6 +58,7 @@ type Outline = Pick<ViewportMeshSurface, 'mesh' | 'edges'> &
   Partial<Pick<ViewportMeshSurface, 'faces'>>
 type GesturePreview = Outline & { replacesShapeId?: string; smooth?: boolean }
 type FacePick = { shape: MiningViewportShape; face: number }
+type ViewportPick = FacePick | 'deposit'
 export type MiningAxisGuide = {
   center: Vector3
   directions: { vector: Vector3; axis?: ViewportAxis }[]
@@ -71,6 +76,7 @@ export type MiningViewportDraft = {
   activeShapeId: string | null
   selectedFace?: number
   requestedTool: { tool: MiningTool } | null
+  depositMarker?: MiningDepositMarker
   showOpenBoundaries: boolean
   onSelect: (draftId: string, shapeId: string, face?: number) => void
   onClearSelection: () => void
@@ -99,7 +105,9 @@ export type MiningViewportDraft = {
 type Transform = TransformTarget & {
   start: Point
   guide: ReturnType<typeof extrusionGuide>
-  command?: MiningTransform
+  command?:
+    | MiningTransform
+    | { kind: 'move-deposit'; displacement: MinePoint; destination?: MinePoint }
 } & ScaleConstraint
 
 function scaleFromPointer(center: Point, start: Point, cursor: Point): number {
@@ -120,18 +128,27 @@ export function useMiningViewportGestures(
   draft: MiningViewportDraft,
   shape: MiningViewportShape | undefined,
   pickBlock: ReturnType<typeof createBlockPicker>
-): { preview?: GesturePreview; hover?: FacePick; axisGuide?: MiningAxisGuide } {
+): {
+  preview?: GesturePreview
+  hover?: FacePick
+  axisGuide?: MiningAxisGuide
+  depositPreview?: MinePoint
+  depositHovered: boolean
+} {
   const { scopeKey, draftId, mode, elementMode, brushActive, chunkActive, loopCutActive } = draft
   const shapeId = shape?.id
   const geometry = shape?.geometry
   const hasBoxPreview = !!draft.boxPreview
+  const depositPoint = draft.depositMarker?.point
+  const depositPicking = !!draft.depositMarker?.picking
   const latest = useRef({ draft, shape })
   const syncTool = useRef<((active: boolean) => void) | null>(null)
   const startTool = useRef<((tool: MiningTool) => boolean) | null>(null)
   const suppressContext = useRef(false)
   const [preview, setPreview] = useState<GesturePreview>()
-  const [hover, setHover] = useState<FacePick>()
+  const [hover, setHover] = useState<ViewportPick>()
   const [axisGuide, setAxisGuide] = useState<MiningAxisGuide>()
+  const [depositPreview, setDepositPreview] = useState<MinePoint>()
   useLayoutEffect(() => {
     latest.current = { draft, shape }
   })
@@ -153,11 +170,14 @@ export function useMiningViewportGestures(
     const container = canvas.parentElement
     if (!container) return
     const edit = mode === 'mining'
-    const otherTool = hasBoxPreview || brushActive || chunkActive
+    const otherTool = hasBoxPreview || brushActive || chunkActive || depositPicking
     const hoverAttribute = edit ? 'data-mining-face-hover' : 'data-mining-job-hover'
+    const depositRuns = depositPoint && [
+      [{ y: depositPoint.y, z: depositPoint.z, min_x: depositPoint.x, max_x: depositPoint.x }]
+    ]
     let cursor: Point | undefined
     let clickStart: Point | undefined
-    let hovered: FacePick | undefined
+    let hovered: ViewportPick | undefined
     let frame = 0
     let loop = false
     let cuts = 1
@@ -172,10 +192,20 @@ export function useMiningViewportGestures(
       status = message
       latest.current.draft.onStatusChange(message)
     }
-    const showHover = (hit?: FacePick): void => {
-      if (hit?.shape === hovered?.shape && (!edit || hit?.face === hovered?.face)) return
+    const showHover = (hit?: ViewportPick): void => {
+      if (hit === hovered) return
+      if (
+        hit &&
+        hit !== 'deposit' &&
+        hovered &&
+        hovered !== 'deposit' &&
+        hit.shape === hovered.shape &&
+        (!edit || hit.face === hovered.face)
+      )
+        return
       hovered = hit
-      canvas.toggleAttribute(hoverAttribute, !!hit)
+      canvas.toggleAttribute(hoverAttribute, !!hit && hit !== 'deposit')
+      canvas.toggleAttribute('data-deposit-hover', hit === 'deposit')
       setHover(hit)
     }
     const projection = (): ReturnType<typeof createMiningProjection> =>
@@ -183,6 +213,13 @@ export function useMiningViewportGestures(
     const position = (event: MouseEvent): Point => {
       const bounds = canvas.getBoundingClientRect()
       return { x: event.clientX - bounds.left, y: event.clientY - bounds.top }
+    }
+    const blockAt = (point: Point): ReturnType<typeof pickBlock> => {
+      const { width, height } = canvas.getBoundingClientRect()
+      if (!width || !height) return null
+      const pointer = new Vector2((2 * point.x) / width - 1, 1 - (2 * point.y) / height)
+      const { scene, camera } = getScene()
+      return pickBlock(scene, camera, pointer)
     }
     const pick = (
       point: Point,
@@ -197,14 +234,16 @@ export function useMiningViewportGestures(
     const pickSelectable = (
       point: Point,
       checkTurtlesOnMiss = false
-    ): FacePick | 'turtle' | undefined => {
+    ): ViewportPick | 'turtle' | undefined => {
       const view = projection()
       const hit = pick(point, view)
-      if (edit || (!hit && !checkTurtlesOnMiss)) return hit
+      const deposit = depositRuns && pickMiningRegion(depositRuns, view, point)
+      const depositFirst = deposit && deposit.distance <= (hit?.distance ?? Infinity)
+      const nearest = depositFirst ? 'deposit' : hit
+      if (edit || (!nearest && !checkTurtlesOnMiss)) return nearest
       const { scene, camera } = getScene()
-      return turtlePrecedesMiningShape(scene, camera, view, point, hit?.distance ?? Infinity)
-        ? 'turtle'
-        : hit
+      const distance = depositFirst ? deposit.distance : (hit?.distance ?? Infinity)
+      return turtlePrecedesMiningShape(scene, camera, view, point, distance) ? 'turtle' : nearest
     }
     const clearHover = (): void => {
       if (!loop && !transform) {
@@ -230,6 +269,7 @@ export function useMiningViewportGestures(
       outline = undefined
       canvas.removeAttribute('data-mining-gesture')
       setPreview(undefined)
+      setDepositPreview(undefined)
       setAxisGuide(undefined)
       clearHover()
       setOpen(false)
@@ -266,12 +306,15 @@ export function useMiningViewportGestures(
       )
       return candidate
     }
-    const transformHint = (kind: TransformTarget['kind']): string =>
-      kind === 'scale-shape'
-        ? 'Move to scale · X/Y/Z locks axis · Shift+axis excludes it'
-        : `${kind === 'extrude' ? 'Move to extrude' : 'Move to grab'} · X/Y/Z locks axis`
+    const transformHint = {
+      'scale-shape': 'Move to scale · X/Y/Z locks axis · Shift+axis excludes it',
+      'move-shape': 'Move to grab · X/Y/Z locks axis',
+      'move-deposit': 'Move the deposit point · X/Y/Z locks axis',
+      move: 'Move to grab · X/Y/Z locks axis',
+      extrude: 'Move to extrude · X/Y/Z locks axis'
+    }
     const updateTransform = (): void => {
-      if (!transform || !geometry || !cursor) return
+      if (!transform || !cursor) return
       const view = projection()
       const previous = transform.command
       const { kind, start, guide, axis, excludeAxis } = transform
@@ -287,7 +330,7 @@ export function useMiningViewportGestures(
         description = `Scale ${factor.toFixed(2)}×${axes ? ` on ${axes.toUpperCase()}` : ''}`
       } else {
         const displacement =
-          kind === 'move-shape' && !axis
+          (kind === 'move-shape' || kind === 'move-deposit') && !axis
             ? snappedShapeMove(view, getScene().camera, guide.center, start, cursor)
             : snappedExtrusion(view, guide, { x: cursor.x - start.x, y: cursor.y - start.y }, axis)
         if (
@@ -296,14 +339,33 @@ export function useMiningViewportGestures(
           viewportAxes.every((axis) => displacement[axis] === previous.displacement[axis])
         )
           return
+        changed = viewportAxes.some((axis) => displacement[axis] !== 0)
+        if (transform.kind === 'move-deposit') {
+          const point = {
+            x: transform.point.x + displacement.x,
+            y: transform.point.y + displacement.y,
+            z: transform.point.z + displacement.z
+          }
+          const destination = changed && validMinePoint(point) ? point : undefined
+          transform.command = { kind: 'move-deposit', displacement, destination }
+          setDepositPreview(destination)
+          report(
+            destination
+              ? `Deposit: ${destination.x}, ${destination.y}, ${destination.z} · Click to apply`
+              : changed
+                ? 'The deposit point is outside the coordinate bounds.'
+                : transformHint['move-deposit']
+          )
+          return
+        }
         command =
           transform.kind === 'move' || transform.kind === 'extrude'
             ? { kind: transform.kind, face: transform.face, displacement }
             : { kind: 'move-shape', displacement }
-        changed = viewportAxes.some((axis) => displacement[axis] !== 0)
         description = `Grid move: ${displacement.x}, ${displacement.y}, ${displacement.z}`
       }
       transform.command = command
+      if (!geometry) return
       outline = changed ? latest.current.draft.previewTransform(geometry, command) : undefined
       const smooth = kind !== 'extrude'
       setPreview(outline && { ...outline, smooth, replacesShapeId: smooth ? shapeId : undefined })
@@ -312,7 +374,7 @@ export function useMiningViewportGestures(
           ? `${description} · Click to apply`
           : changed
             ? 'No valid grid change at this position.'
-            : transformHint(kind)
+            : transformHint[kind]
       )
     }
     const updateGuide = (transform: Transform): void => {
@@ -338,10 +400,10 @@ export function useMiningViewportGestures(
       transform = { ...target, start: cursor ?? view.screen(view.clip(guide.center)), guide }
       canvas.focus({ preventScroll: true })
       showHover()
-      setOpen(true)
+      if (target.kind !== 'move-deposit') setOpen(true)
       canvas.setAttribute('data-mining-gesture', target.kind)
       updateGuide(transform)
-      report(transformHint(target.kind))
+      report(transformHint[target.kind])
     }
     const update = (): void => {
       frame = 0
@@ -387,10 +449,11 @@ export function useMiningViewportGestures(
       if (event.button === 2) {
         clearHover()
         const navigating = !!(event.buttons & 4)
-        suppressContext.current = navigating || loop || !!transform
-        if (loop || transform) {
+        suppressContext.current = navigating || loop || !!transform || depositPicking
+        if (loop || transform || depositPicking) {
           if (!navigating) stop(event)
           cancel()
+          if (depositPicking) latest.current.draft.depositMarker?.setPicking(false)
         }
         return
       }
@@ -404,11 +467,22 @@ export function useMiningViewportGestures(
         stop(event)
         const target = updateCut()
         if (target) commit({ kind: 'loop-cut', shapeId, axis: target.axis, cuts: target.cuts })
-      } else if (transform && shapeId) {
+      } else if (transform) {
         stop(event)
         updateTransform()
-        if (outline && transform.command) commit({ ...transform.command, shapeId })
-      } else if (!otherTool) clickStart = cursor
+        const command = transform.command
+        if (command?.kind === 'move-deposit') {
+          if (command.destination) {
+            cancel()
+            latest.current.draft.depositMarker?.move(command.destination)
+          }
+        } else if (shapeId && outline && command) {
+          commit({ ...command, shapeId })
+        }
+      } else if (depositPicking || !otherTool) {
+        if (depositPicking) stop(event)
+        clickStart = cursor
+      }
     }
     const click = (event: MouseEvent): void => {
       if (event.target !== canvas || !clickStart || event.button !== 0) return
@@ -416,22 +490,28 @@ export function useMiningViewportGestures(
       const start = clickStart
       clickStart = undefined
       if (Math.hypot(point.x - start.x, point.y - start.y) > 4) return
+      const state = latest.current.draft
+      if (depositPicking) {
+        stop(event)
+        const block = blockAt(point)
+        if (block) state.depositMarker?.place({ x: block.x, y: block.y, z: block.z })
+        return
+      }
       const hit = pickSelectable(point, true)
+      if (hit === 'deposit') {
+        stop(event)
+        state.depositMarker?.select(true)
+        return
+      }
+      if (state.depositMarker?.selected) state.depositMarker.select(false)
       if (hit === 'turtle') return
       if (!hit) {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-        const { width, height } = canvas.getBoundingClientRect()
-        const pointer = new Vector2((2 * point.x) / width - 1, 1 - (2 * point.y) / height)
-        const { scene, camera } = getScene()
-        if (!pickBlock(scene, camera, pointer)) latest.current.draft.onClearSelection()
+        if (!state.depositMarker?.selected && !blockAt(point)) state.onClearSelection()
         return
       }
       stop(event)
-      latest.current.draft.onSelect(
-        hit.shape.draftId,
-        hit.shape.id,
-        elementMode === 'face' ? hit.face : undefined
-      )
+      state.onSelect(hit.shape.draftId, hit.shape.id, elementMode === 'face' ? hit.face : undefined)
     }
     const move = (event: PointerEvent): void => {
       if (event.target !== canvas) return
@@ -488,6 +568,14 @@ export function useMiningViewportGestures(
       if (event.target !== canvas || document.activeElement !== canvas || event.isComposing) return
       const key = event.key.toLowerCase()
       const state = latest.current.draft
+      if (depositPicking) {
+        if (key === 'escape') {
+          stop(event)
+          state.depositMarker?.setPicking(false)
+        }
+        return
+      }
+      const depositSelected = state.depositMarker?.selected
       if (key === 'a' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
         if (hasBoxPreview || loop || transform) return
         stop(event)
@@ -514,12 +602,13 @@ export function useMiningViewportGestures(
       }
       if (draftId && key === 'z' && (event.ctrlKey || event.metaKey) && !event.altKey) {
         stop(event)
-        if (!event.repeat && !open && !hasBoxPreview)
+        if (!event.repeat && !open && !transform && !hasBoxPreview)
           state.onHistory(event.shiftKey ? 'redo' : 'undo')
         return
       }
       if (
         edit &&
+        !depositSelected &&
         key === 'r' &&
         event.ctrlKey &&
         !event.metaKey &&
@@ -550,19 +639,30 @@ export function useMiningViewportGestures(
         state.onElementModeChange(key === '1' ? 'cube' : 'face')
         return
       }
-      if (edit && key === 'h' && !event.shiftKey && !hasBoxPreview && !loop && !transform) {
+      if (
+        edit &&
+        !depositSelected &&
+        key === 'h' &&
+        !event.shiftKey &&
+        !hasBoxPreview &&
+        !loop &&
+        !transform
+      ) {
         stop(event)
         state.onHideSelection()
         return
       }
-      if (key === 'escape' && (loop || transform || (edit && state.selectedFace !== undefined))) {
+      if (
+        key === 'escape' &&
+        (loop || transform || depositSelected || (edit && state.selectedFace !== undefined))
+      ) {
         stop(event)
         if (loop || transform) cancel()
+        else if (depositSelected) state.depositMarker?.select(false)
         else state.onClearFace()
         return
       }
-      const surface = latest.current.shape?.surface
-      if (!surface || otherTool || loop) return
+      if (otherTool || loop) return
       if (transform) {
         if (key === 'x' || key === 'y' || key === 'z') {
           if (event.shiftKey && transform.kind !== 'scale-shape') return
@@ -580,7 +680,7 @@ export function useMiningViewportGestures(
       if (!event.shiftKey && (key === 'e' || key === 'g' || key === 's')) {
         if (startTool.current?.(key === 'e' ? 'extrude' : key === 'g' ? 'move' : 'scale'))
           stop(event)
-      } else if (key === 'contextmenu' || (key === 'f10' && event.shiftKey)) {
+      } else if (!depositSelected && (key === 'contextmenu' || (key === 'f10' && event.shiftKey))) {
         const shape = latest.current.shape
         if (!shape) return
         stop(event)
@@ -598,7 +698,17 @@ export function useMiningViewportGestures(
     }
     startTool.current = (tool) => {
       const { draft, shape } = latest.current
-      if (!shape || otherTool || loop || transform) return false
+      if (otherTool || loop || transform) return false
+      if (depositPoint && draft.depositMarker?.selected) {
+        if (tool !== 'move') return false
+        const { x, y, z } = depositPoint
+        beginTransform(
+          { kind: 'move-deposit', point: depositPoint },
+          { center: new Vector3(x, y, z) }
+        )
+        return true
+      }
+      if (!shape) return false
       const face = draft.selectedFace
       if (edit && elementMode === 'face') {
         if (face === undefined || tool === 'scale') return false
@@ -624,6 +734,10 @@ export function useMiningViewportGestures(
     }
     setHover(undefined)
     reset()
+    if (depositPicking) {
+      canvas.focus({ preventScroll: true })
+      report('Click the mapped container · Esc to cancel.')
+    }
     container.addEventListener('pointerdown', down, true)
     container.addEventListener('click', click, true)
     container.addEventListener('pointermove', move, true)
@@ -641,6 +755,7 @@ export function useMiningViewportGestures(
       setOpen(false)
       canvas.removeAttribute('data-mining-gesture')
       canvas.removeAttribute(hoverAttribute)
+      canvas.removeAttribute('data-deposit-hover')
       if (status) latest.current.draft.onStatusChange('')
       container.removeEventListener('pointerdown', down, true)
       container.removeEventListener('click', click, true)
@@ -656,6 +771,8 @@ export function useMiningViewportGestures(
     brushActive,
     canvas,
     chunkActive,
+    depositPicking,
+    depositPoint,
     draftId,
     elementMode,
     geometry,
@@ -672,5 +789,11 @@ export function useMiningViewportGestures(
   useLayoutEffect(() => {
     if (draft.requestedTool) startTool.current?.(draft.requestedTool.tool)
   }, [draft.requestedTool])
-  return { preview, hover, axisGuide }
+  return {
+    preview,
+    hover: hover === 'deposit' ? undefined : hover,
+    axisGuide,
+    depositPreview,
+    depositHovered: hover === 'deposit'
+  }
 }

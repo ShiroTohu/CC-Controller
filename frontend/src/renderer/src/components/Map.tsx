@@ -29,8 +29,9 @@ import type { InteractionMode, JobMode } from '../lib/viewportMode'
 import { ViewportModeDropdown, ViewportModeMenu } from './ViewportModeMenu'
 import { JobMenuItems } from './JobMenuItems'
 import { MiningViewport } from './MiningViewport'
-import { ExplorationWorkflow } from './ExplorationWorkflow'
+import { ExplorationWorkflow, SharedPathfindingOverlays } from './ExplorationWorkflow'
 import { PathfindingJobsExplorer } from './PathfindingJobsExplorer'
+import { pathfindingJobName, useSharedPathfindingJobs } from '../hooks/useSharedPathfindingJobs'
 import { EXPLORATION_DRAFT_NAMESPACE } from '../lib/explorationRegion'
 import { BuildViewport } from './BuildViewport'
 import { BuildDraftsExplorer, BuildJobsExplorer, BuildPanel } from './BuildPanel'
@@ -44,6 +45,8 @@ import { IconCopy, IconCubePlus, IconTrash } from '@tabler/icons-react'
 import { MiningDraftPanel } from './MiningDraftPanel'
 import type { MiningBoxEditor } from './MiningDraftPanel'
 import { MiningBlockMenu, MiningBlockPicker, MiningDepositFields } from './TurtleMiningWorkflow'
+import { ObjectBlockActions } from './ObjectBlockActions'
+import { useQuickBuild } from '../hooks/useQuickBuild'
 import { useTurtleMiningWorkflow } from '../hooks/useTurtleMiningWorkflow'
 import { MiningJobsPanel } from './MiningJobsPanel'
 import { MiningSearchPanel } from './MiningSearchPanel'
@@ -65,7 +68,8 @@ import {
   MINE_AXES,
   MINE_LIMITS,
   newMineCuboid,
-  validBlockId
+  validBlockId,
+  validMinePoint
 } from '../lib/mineSelection'
 import type { MineBrush, MineCuboid, MinePoint } from '../lib/mineSelection'
 import type { ExactQuarryPlan, PinnedMiningArea } from '../lib/miningArea'
@@ -111,6 +115,7 @@ import {
 import { controllerOrigin } from '../lib/apiServer'
 import { ViewportTurtles } from './ViewportTurtles'
 import { DeviceExplorer } from './DeviceExplorer'
+import type { TurtleAssignmentJob } from './TurtleJobAssignment'
 import { matchesExplorerName } from '../lib/devicePresentation'
 import type { MiningExplorerRow } from './DeviceTree'
 import { TurtleLogPanel } from './TurtleLogPanel'
@@ -580,10 +585,14 @@ function Map({
   const stopFlying = useCallback(() => setFlyCamera(false), [])
   const [tool, setTool] = useState<ViewportTool>('cursor')
   const [workflowMode, setWorkflowMode] = useState<'build' | 'pathfinding' | null>(null)
+  const [selectedGeometryMode, setSelectedGeometryMode] = useState<JobMode | null>(null)
   const [explorationElements, setExplorationElements] = useState<HTMLDivElement | null>(null)
   const [explorationTools, setExplorationTools] = useState<HTMLDivElement | null>(null)
   const [pathfindingPanel, setPathfindingPanel] = useState<HTMLDivElement | null>(null)
   const [pathfindingPanelRequest, setPathfindingPanelRequest] = useState(0)
+  const [pathfindingSelection, setPathfindingSelection] = useState<
+    { kind: 'shared'; id: number; shapeId?: string } | { kind: 'legacy'; id: number } | null
+  >(null)
   const [buildMaterial, setBuildMaterial] = useState('')
   const [buildErase, setBuildErase] = useState(false)
   const [backgroundColor, setBackgroundColor] = useState<string | null>(null)
@@ -652,6 +661,8 @@ function Map({
   useEffect(() => {
     setTool('cursor')
     setWorkflowMode(null)
+    setSelectedGeometryMode(null)
+    setPathfindingSelection(null)
     setSelectedBlockTypes([])
     setArea(null)
   }, [controlUserId, worldId, dimension])
@@ -785,6 +796,10 @@ function Map({
   const viewportScope = `${controllerOrigin()}:${controlUserId}:${scope}`
   const explorationDraftScope = { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
   const explorationDraftPrefix = `${miningDraftStorageKey(explorationDraftScope)}:${EXPLORATION_DRAFT_NAMESPACE}:`
+  const pathfinding = useSharedPathfindingJobs(viewportScope, worldId > 0 ? scope : '')
+  const pathfindingJob = pathfinding.jobs.find(
+    ({ id }) => pathfindingSelection?.kind === 'shared' && id === pathfindingSelection.id
+  )
   const hiddenDrafts = visibility.drafts
   const manual = useManualControl({
     contextKey: `${controlUserId}:${worldId}:${dimension}`,
@@ -795,19 +810,20 @@ function Map({
   })
   const manualMode = manual.phase !== 'off'
   const miningTool = !manualMode && !workflowMode && tool === 'mine'
-  const miningActive = miningTool && !!manualTurtle && workspaceView === 'viewport'
+  const miningActive = miningTool && workspaceView === 'viewport'
   const draftViewportActive =
     !manualMode && !workflowMode && workspaceView === 'viewport' && tool !== 'route'
-  const building = useBuildWorkflow(viewportScope, worldId > 0 ? scope : '', manualTurtle)
+  const building = useBuildWorkflow(viewportScope, worldId > 0 ? scope : '', turtles)
+  const buildTurtle = building.assignedTurtle
   const currentBuildMaterial =
     building.materials.includes(buildMaterial) &&
-    Object.values(manualTurtle?.inventory ?? {}).some((item) => item.name === buildMaterial)
+    (!buildTurtle || Object.values(buildTurtle.inventory ?? {}).some((item) => item.name === buildMaterial))
       ? buildMaterial
       : ''
   useEffect(() => {
     setBuildMaterial('')
     setBuildErase(false)
-  }, [blockScope, selectedId])
+  }, [blockScope, building.selectedId, buildTurtle?.id])
   const draft = useScopedMiningDraft(
     worldId
       ? { controller: controllerOrigin(), accountId: controlUserId, worldId, dimension }
@@ -815,12 +831,12 @@ function Map({
     !manualMode && workspaceView === 'viewport'
   )
   const inMiningMode = draft.mode === 'mining'
-  const interactionMode: InteractionMode =
-    workflowMode ?? (tool === 'route' ? 'pathfinding' : inMiningMode ? 'mining' : 'object')
-  const explorationTurtle =
-    interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
-      ? manualTurtle
-      : undefined
+  const interactionMode: InteractionMode = workflowMode ?? (inMiningMode ? 'mining' : 'object')
+  const pathfindingActive = interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
+  const explorationTurtle = pathfindingActive && pathfindingSelection?.kind === 'legacy'
+    ? turtles.find(({ id }) => id === pathfindingSelection.id) : undefined
+  const sharedExploration = pathfindingActive && pathfindingJob
+  const showPathfindingTools = !!(sharedExploration || explorationTurtle)
   const buildingActive = interactionMode === 'build' && !manualMode && workspaceView === 'viewport'
   const activeDraft = draft.activeDraft
   const activeVisibility = activeDraft && hiddenDrafts?.get(activeDraft.id)
@@ -845,6 +861,9 @@ function Map({
   const turtleMining = useTurtleMiningWorkflow(viewportScope, manualTurtle, mining, (id) => {
     setMiningSelection([`mining-job:${id}`])
   })
+  const depositSelected = !!turtleMining.depositMarker?.selected
+  const miningDeposit = activeDraft?.computerId === undefined
+    ? undefined : turtleMining.getPoint(activeDraft.computerId)
   const draftRowsEditable = draftViewportActive && !draft.previewOpen && !area
   const draftRows = useMemo<Extract<MiningExplorerRow, { kind: 'draft' }>[]>(
     () =>
@@ -908,6 +927,61 @@ function Map({
     .filter(({ id }) => selectedMining.some((row) => row.kind === 'job' && row.id === id))
     .sort((a, b) => a.id - b.id)
   const selectedDraftCount = selectedMining.filter(({ kind }) => kind === 'draft').length
+  const assignmentJobs: TurtleAssignmentJob[] = [
+    ...draft.drafts.filter(({ listed, shapes }) => listed || shapes.length).map((job) => ({
+      id: job.id,
+      kind: 'mining' as const,
+      name: job.name,
+      assignedTurtleIds: job.computerId === undefined ? [] : [job.computerId]
+    })),
+    ...building.drafts.map((job) => ({
+      id: job.id,
+      kind: 'build' as const,
+      name: job.name,
+      assignedTurtleIds: job.computerId === undefined ? [] : [job.computerId]
+    })),
+    ...pathfinding.jobs.map((job) => ({
+      id: job.id,
+      kind: 'pathfinding' as const,
+      name: pathfindingJobName(job),
+      assignedTurtleIds: job.computer_ids
+    })),
+    ...(mining.jobs ?? []).filter((job) => !canRemoveMiningJob(job.status)).map((job) => ({
+      id: job.id,
+      kind: 'mining' as const,
+      name: `${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job #${job.id}`,
+      assignedTurtleIds: [job.computer_id],
+      unavailable: 'Submitted jobs stay with their assigned turtle.'
+    })),
+    ...building.jobs.filter((job) => !['completed', 'cancelled', 'failed'].includes(job.status))
+      .map((job) => ({
+        id: job.id,
+        kind: 'build' as const,
+        name: `Build #${job.id}`,
+        assignedTurtleIds: [job.computer_id],
+        unavailable: 'Submitted jobs stay with their assigned turtle.'
+      }))
+  ]
+  const updateAssignment = (
+    job: TurtleAssignmentJob, turtleId: number, assign: boolean
+  ): void | Promise<void> => {
+    const turtle = turtles.find(({ id }) => id === turtleId)
+    if (!turtle || (turtle.owner_id !== controlUserId && !sharedControl))
+      throw new Error('You do not have permission to assign this turtle.')
+    if (!canEditJobs || job.unavailable)
+      throw new Error(job.unavailable ?? 'This job is no longer available to assign.')
+    if (job.kind === 'pathfinding' && typeof job.id === 'number')
+      return pathfinding.assign(turtleId, assign ? job.id : null)
+    if (typeof job.id !== 'string') throw new Error('This job is no longer available to assign.')
+    const nextId = assign ? turtleId : undefined
+    if (job.kind === 'build') {
+      if (!building.assignDraft(job.id, nextId)) throw new Error('The Build draft is unavailable.')
+    } else if (job.kind === 'mining') {
+      if (mining.pending || draft.previewOpen || gesturePreview.current || previewOpening.current)
+        throw new Error('Finish the current Mining action or preview before changing assignments.')
+      draft.assignDraft(job.id, nextId)
+    }
+  }
   useLayoutEffect(() => {
     previewOpening.current = false
   }, [draftReference, draft.previewOpen])
@@ -975,19 +1049,23 @@ function Map({
       : undefined)
   const selectedElement = draft.editorSelection.element
   const selectedFace = selectedElement?.kind === 'face' ? selectedElement.index : undefined
+  const canEditJobs = !manualMode && workspaceView === 'viewport' && worldId > 0 && !accountOpen
   const canEnterMining =
-    !manualMode && !!manualTurtle && workspaceView === 'viewport' && worldId > 0 && !area
+    canEditJobs && !area && !depositSelected && selectedGeometryMode === 'mining' && showActiveDraft &&
+    !!draft.editorSelection.shapeId && !!activeShape
   const canEditGeometry = miningActive && !area && inMiningMode && !!activeDraft
   const canTransformGeometry = draftViewportActive && !area && showActiveDraft && !!activeShape
   const faceTools = inMiningMode && elementMode === 'face'
   const canUseTransform =
     canTransformGeometry &&
+    !depositSelected &&
     !draft.previewOpen &&
     !brushActive &&
     !chunkActive &&
     (!faceTools || selectedFace !== undefined)
   const canDuplicate =
     canTransformGeometry &&
+    !depositSelected &&
     !!activeDraft &&
     !draft.previewOpen &&
     activeDraft.shapes.length < MINE_LIMITS.cubes
@@ -1044,6 +1122,7 @@ function Map({
     setBrushActive(false)
     setChunkActive(false)
     draft.addBox(defaultCubeAnchor())
+    setSelectedGeometryMode('mining')
   }
   const changeBox = (cube: MineCuboid): void => {
     if (!draft.preview?.shapes || !boxCandidate) return
@@ -1067,6 +1146,7 @@ function Map({
           save: () => {
             setBrushActive(false)
             draft.commitPreview()
+            setSelectedGeometryMode('mining')
           },
           close: () => {
             setBrushActive(false)
@@ -1127,11 +1207,12 @@ function Map({
     return true
   }
   const changeTool = (next: ViewportTool): boolean => {
+    const keepExploration = next === 'route' && workflowMode === 'pathfinding'
     if (next !== 'mine') {
       if (!changeMode('object')) return false
       setArea(null)
     }
-    setWorkflowMode(null)
+    setWorkflowMode(keepExploration ? 'pathfinding' : null)
     setTool(next)
     return true
   }
@@ -1144,7 +1225,6 @@ function Map({
     return true
   }
   const activateExploration = (): void => {
-    setWorkflowMode('pathfinding')
     setTool('cursor')
   }
   const routeTurtleId = tool === 'route' ? manualTurtle?.id : undefined
@@ -1155,14 +1235,22 @@ function Map({
   const selectBlock = (block: BlockData): void => {
     if (!changeTool('cursor')) return
     manual.exit()
+    setSelectedGeometryMode(null)
     setBlockSelection({ scope: blockScope, block, request: performance.now() })
   }
-  const createMiningDraft = (listed: boolean): boolean => {
-    if (!manualTurtle || draft.previewOpen || gesturePreview.current || previewOpening.current)
-      return false
+  const canAddJob = (mode: JobMode): boolean =>
+    canEditJobs && !flying && !draft.previewOpen && !gesturePreview.current &&
+    !previewOpening.current && !draft.hasOpenBoundaries &&
+    (mode !== 'build' || !building.pending) && (mode !== 'pathfinding' || !pathfinding.pending)
+  const createMiningDraft = (): boolean => {
+    if (!canAddJob('mining')) return false
+    stopFlying()
     setArea(null)
+    setBlockSelection(null)
+    setSelectedGeometryMode(null)
     setElementMode('face')
-    draft.createDraft(undefined, listed)
+    turtleMining.depositMarker?.select(false)
+    draft.createDraft(undefined, true)
     setMiningSelection(null)
     setMiningPanelDismissed(false)
     setWorkflowMode(null)
@@ -1170,25 +1258,37 @@ function Map({
     return true
   }
   const startMiningDraft = (): void => {
-    createMiningDraft(false)
+    createMiningDraft()
   }
-  const openPathfindingJob = (id?: number): boolean => {
+  const openPathfindingJob = (job: { kind: 'shared' | 'legacy'; id: number }): boolean => {
     if (!changeInteractionMode('pathfinding')) return false
-    if (id !== undefined) setSelectedId(id)
+    setPathfindingSelection((selection) => selection?.kind === job.kind && selection.id === job.id
+      ? selection : job)
+    if (job.kind === 'legacy') setSelectedId(job.id)
     setBlockSelection(null)
     setPathfindingPanelRequest((request) => request + 1)
     return true
   }
-  const addJob = (mode: JobMode, fromExplorer = false): void => {
+  const openCurrentPathfindingJob = useRef(openPathfindingJob)
+  openCurrentPathfindingJob.current = openPathfindingJob
+  const addJob = (mode: JobMode): void => {
+    if (!canAddJob(mode)) return
     if (mode === 'mining') {
-      if (!createMiningDraft(fromExplorer)) return
+      if (!createMiningDraft()) return
     } else if (mode === 'pathfinding') {
-      if (!openPathfindingJob()) return
+      void pathfinding.create().then((job) => {
+        setSelectedGeometryMode(null)
+        openCurrentPathfindingJob.current({ kind: 'shared', id: job.id })
+      }, (error: unknown) => {
+        if (!(error instanceof Error && error.name === 'AbortError'))
+          notifications.notify(error instanceof Error ? error.message : 'Could not create Pathfinding job.')
+      })
     } else {
       if (!changeInteractionMode('build')) return
       building.createDraft()
+      setSelectedGeometryMode(null)
     }
-    if (fromExplorer) setExplorerSearch('')
+    setExplorerSearch('')
   }
   const editableDraftId = (keys: string[]): string | null => {
     const selectedDrafts = draftRows.filter((row) => keys.includes(row.key))
@@ -1273,6 +1373,7 @@ function Map({
     }))
     setChunkCommit({ draftId: activeDraft.id, shapeId: shapes[0].id })
     draft.addShapes(shapes)
+    setSelectedGeometryMode('mining')
   }
   useLayoutEffect(() => {
     if (!chunkCommit) return
@@ -1359,7 +1460,7 @@ function Map({
     }
   }, [boxCandidate])
   const miningViewport: MiningViewportDraft = {
-    scopeKey: draftReference?.scopeKey ?? `${controlUserId}:${scope}`,
+    scopeKey: `${viewportScope}:${manualTurtle?.id ?? ''}`,
     draftId: draft.selectedId,
     mode: draft.mode,
     canEnterMining,
@@ -1369,24 +1470,28 @@ function Map({
     activeShapeId: area || !showActiveDraft ? null : (activeShape?.id ?? null),
     selectedFace,
     requestedTool,
+    depositMarker: turtleMining.depositMarker,
     showOpenBoundaries: draft.showOpenBoundaries,
     onSelect: (draftId, shapeId, face) => {
-      if (!canEnterMining || draft.previewOpen || previewOpening.current || gesturePreview.current)
+      if (!canEditJobs || draft.previewOpen || previewOpening.current || gesturePreview.current)
         return
       const picked: MiningEditorSelection = {
         shapeId,
         element: face === undefined ? undefined : { kind: 'face', index: face }
       }
-      draft.selectDraft(draftId, picked, 'mining')
+      turtleMining.depositMarker?.select(false)
+      draft.selectDraft(draftId, picked, draft.mode)
+      setSelectedGeometryMode('mining')
       setMiningSelection(null)
       setMiningPanelDismissed(false)
-      setTool('mine')
+      if (inMiningMode) setTool('mine')
     },
     onClearSelection: () => {
       if (draft.previewOpen || previewOpening.current || gesturePreview.current) return
       if (inMiningMode && !canLeaveMining()) return
       if (!inMiningMode && selection.ids.length) selection.selectMany([])
       setBlockSelection(null)
+      setSelectedGeometryMode((mode) => mode === 'mining' ? null : mode)
       if (activeDraft || selectedMining.length) {
         selectMiningRows([])
         if (!inMiningMode && miningTool) setTool('cursor')
@@ -1513,6 +1618,18 @@ function Map({
   useEffect(stopFlying, [blockScope, stopFlying])
   const objectCursor =
     !flying && !manualMode && interactionMode === 'object' && (tool === 'cursor' || tool === 'mine')
+  const canControlSelectedTurtle = !!manualTurtle &&
+    (manualTurtle.owner_id === controlUserId || sharedControl)
+  const quickBuild = useQuickBuild({
+    enabled: objectCursor && workspaceView === 'viewport' && !accountOpen,
+    context: viewportScope,
+    scope,
+    turtle: manualTurtle,
+    live: world.status === 'live',
+    canControl: canControlSelectedTurtle,
+    blocks: world.blocks,
+    building
+  })
   const modeSwitchEnabled = workspaceView === 'viewport' && !manualMode && !accountOpen && !flying
   const content = (
     <ViewportVisibilityContext.Provider value={viewportVisibility}>
@@ -1561,8 +1678,10 @@ function Map({
               viewport={viewportScene}
               interactionMode={interactionMode}
               onModeChange={changeInteractionMode}
+              onAddJob={addJob}
+              canAddJob={canAddJob}
               enabled={modeSwitchEnabled}
-              selectedTurtle={manualTurtle?.id}
+              showPathfindingTools={showPathfindingTools}
             />
             <ViewportCanvas
               key={blockScope}
@@ -1586,6 +1705,7 @@ function Map({
                   !draft.previewOpen
                 }
                 workflow={turtleMining}
+                onQuickTarget={objectCursor ? quickBuild.open : undefined}
               />
               <GpsHosts
                 computers={visibleComputers}
@@ -1593,6 +1713,7 @@ function Map({
                 onSelect={(id) => {
                   if (objectCursor) {
                     setBlockSelection(null)
+                    setSelectedGeometryMode(null)
                     setSelectedId(id)
                   }
                 }}
@@ -1660,6 +1781,45 @@ function Map({
                   scope={explorationDraftScope}
                 />
               )}
+              {sharedExploration && (
+                <ExplorationWorkflow
+                  shared={{
+                    job: sharedExploration,
+                    computers: turtles,
+                    canControl: (computer) => world.status === 'live' &&
+                      (computer.owner_id === controlUserId || sharedControl),
+                    saveRegion: pathfinding.saveRegion,
+                    fillRegion: pathfinding.fillRegion,
+                    control: pathfinding.control
+                  }}
+                  selectedShapeId={pathfindingSelection?.kind === 'shared'
+                    ? pathfindingSelection.shapeId : undefined}
+                  toolbar={{ elements: explorationElements, tools: explorationTools }}
+                  panel={pathfindingPanel}
+                  editing={tool !== 'route'}
+                  onActivate={activateExploration}
+                  scope={explorationDraftScope}
+                />
+              )}
+              {(objectCursor || pathfindingActive) && (
+                <SharedPathfindingOverlays
+                  scope={explorationDraftScope}
+                  jobs={pathfinding.jobs}
+                  editingJobId={sharedExploration ? sharedExploration.id : null}
+                  selectedJobId={selectedGeometryMode === 'pathfinding' ? pathfindingJob?.id : null}
+                  picking={objectCursor && !draft.previewOpen}
+                  competingShapes={authoredShapes}
+                  onSelect={(id, shapeId) => {
+                    if (!canEditJobs) return false
+                    setPathfindingSelection({ kind: 'shared', id, shapeId })
+                    setSelectedGeometryMode('pathfinding')
+                    setBlockSelection(null)
+                    return true
+                  }}
+                  onClearSelection={() => setSelectedGeometryMode((mode) =>
+                    mode === 'pathfinding' ? null : mode)}
+                />
+              )}
               <DeviceRectangleSelection
                 key={`${controlUserId}:${worldId}:${dimension}`}
                 enabled={objectCursor && workspaceView === 'viewport'}
@@ -1703,13 +1863,20 @@ function Map({
                 anchor={cubeAnchor}
                 draft={miningViewport}
               />
-              {buildingActive && (
+              {(buildingActive || objectCursor) && (
                 <BuildViewport
-                  enabled={!building.pending && !!manualTurtle?.online && world.status === 'live'}
-                  blocks={building.blocks}
+                  enabled={buildingActive && !!building.selectedDraft && !building.pending}
+                  drafts={building.drafts}
+                  selectedId={building.selectedId}
+                  selectedBlock={selectedGeometryMode === 'build' ? building.selectedBlock : undefined}
                   material={currentBuildMaterial}
                   erase={buildErase}
                   onEdit={building.update}
+                  onSelect={objectCursor ? (id, block) => {
+                    building.selectDraft(id, block)
+                    setBlockSelection(null)
+                    setSelectedGeometryMode('build')
+                  } : undefined}
                 />
               )}
               {canEditGeometry && showActiveDraft && (
@@ -1739,6 +1906,7 @@ function Map({
                 onShadowChange={invalidateShadows}
                 onSelect={(id, modifiers) => {
                   setBlockSelection(null)
+                  setSelectedGeometryMode(null)
                   selection.selectFromMap(id, modifiers)
                 }}
                 onFocus={focusTurtle}
@@ -1784,11 +1952,17 @@ function Map({
               <ViewportStatisticsSampler onChange={setStatistics} />
               {showFps && <ViewportFpsSampler label={fpsLabel} />}
             </ViewportCanvas>
-            <MiningBlockMenu
+            {inMiningMode && <MiningBlockMenu
               workflow={turtleMining}
-              disabled={mining.pending || world.status !== 'live'}
+              disabled={mining.pending || world.status !== 'live' || !canControlSelectedTurtle}
+            />}
+            <ObjectBlockActions
+              quickBuild={quickBuild}
+              mineDisabled={mining.pending || world.status !== 'live' || !manualTurtle?.online ||
+                !canControlSelectedTurtle || !!turtleMining.error}
+              onMine={turtleMining.mine}
             />
-            {turtleMining.message && (
+            {turtleMining.message && !quickBuild.status && (
               <p role="status" className="manual-control-status">
                 {turtleMining.message}
               </p>
@@ -1819,7 +1993,7 @@ function Map({
                     {viewportMenu.kind === 'add-job' ? (
                       <JobMenuItems
                         miningOnly={interactionMode !== 'object'}
-                        canAdd={(mode) => mode !== 'mining' || canEnterMining}
+                        canAdd={canAddJob}
                         onAdd={addJob}
                       />
                     ) : viewportMenu.kind === 'add-cube' ? (
@@ -1867,9 +2041,8 @@ function Map({
             <div ref={blockTooltip} className="block-tooltip" role="tooltip" hidden />
             {buildingActive && (
               <BuildPanel
-                key={`${viewportScope}:${selectedId}`}
+                key={`${viewportScope}:${building.selectedId}`}
                 service={building}
-                turtle={manualTurtle}
                 live={world.status === 'live'}
                 material={buildMaterial}
                 onMaterial={setBuildMaterial}
@@ -1887,7 +2060,7 @@ function Map({
               onNavigate={navigate}
               frameHovered={frameHovered}
               explorationToolbar={
-                explorationTurtle
+                showPathfindingTools
                   ? { elements: setExplorationElements, tools: setExplorationTools }
                   : undefined
               }
@@ -1896,34 +2069,34 @@ function Map({
                   interactionMode={interactionMode}
                   onModeChange={changeInteractionMode}
                   enabled={modeSwitchEnabled}
-                  canEnterMining={canEnterMining}
+                  canEnter={(mode) => mode === 'object' || (canEditJobs && (
+                    (mode === 'mining' && canEnterMining) ||
+                    (mode === 'build' && selectedGeometryMode === 'build' && !!building.selectedBlock) ||
+                    (mode === 'pathfinding' && selectedGeometryMode === 'pathfinding' && !!pathfindingJob)
+                  ))}
                 />
               }
               tool={inMiningMode ? 'mine' : tool === 'mine' ? 'cursor' : tool}
               onToolChange={(next) => {
-                if (next === 'mine') {
-                  startMiningDraft()
-                  return
-                }
                 if (!changeTool(next)) return
                 manual.exit()
               }}
               mining={
-                draftViewportActive && !!manualTurtle
+                draftViewportActive
                   ? {
                       mode: draft.mode,
-                      onSetDepositPoint: () => {
+                      onSetDepositPoint: manualTurtle ? () => {
                         turtleMining.setPicking(!turtleMining.picking)
                         setMiningPanelDismissed(false)
-                      },
+                      } : undefined,
                       depositPicking: turtleMining.picking,
                       display,
                       onDisplayChange: setDisplay,
                       elementMode,
                       onElementModeChange: changeElementMode,
                       onAddCube: canAddCube ? addCube : undefined,
-                      hasSelection: canTransformGeometry,
-                      onMove: canUseTransform
+                      hasSelection: canTransformGeometry || depositSelected,
+                      onMove: canUseTransform || (depositSelected && !draft.previewOpen && !brushActive && !chunkActive)
                         ? () => setRequestedTool({ tool: 'move' })
                         : undefined,
                       onScale:
@@ -1951,7 +2124,7 @@ function Map({
                       chunkCount: chunks.length,
                       chunkError,
                       onLoopCut:
-                        canEditGeometry && loopAvailable && (!draft.previewOpen || loopCutActive)
+                         canEditGeometry && !depositSelected && loopAvailable && (!draft.previewOpen || loopCutActive)
                           ? () => {
                               setBrushActive(false)
                               setChunkActive(false)
@@ -2083,26 +2256,37 @@ function Map({
         </div>
         <DeviceExplorer
           folderControls={folders}
-          pathfindingPanelRef={explorationTurtle ? setPathfindingPanel : undefined}
+          pathfindingPanelRef={showPathfindingTools ? setPathfindingPanel : undefined}
           pathfindingPanelRequest={pathfindingPanelRequest}
           pathfindingJobs={
             <PathfindingJobsExplorer
               key={explorationDraftPrefix}
               computers={turtles}
+              sharedJobs={pathfinding.jobs}
+              selectedJobId={pathfindingActive ? pathfindingJob?.id : null}
               storagePrefix={explorationDraftPrefix}
               activeTurtleId={explorationTurtle?.id}
               search={explorerSearch}
-              onOpen={openPathfindingJob}
+              onOpen={(id) => {
+                if (openPathfindingJob({ kind: 'legacy', id })) setSelectedGeometryMode(null)
+              }}
+              onOpenShared={(id) => {
+                if (openPathfindingJob({ kind: 'shared', id })) setSelectedGeometryMode(null)
+              }}
             />
           }
           buildJobs={
             <>
               <BuildDraftsExplorer
-                ids={building.draftTurtleIds}
+                drafts={building.drafts}
+                selectedId={building.selectedId}
                 computers={turtles}
                 search={explorerSearch}
                 onOpen={(id) => {
-                  if (changeInteractionMode('build')) setSelectedId(id)
+                  if (!changeInteractionMode('build')) return
+                  building.selectDraft(id)
+                  setBlockSelection(null)
+                  setSelectedGeometryMode(null)
                 }}
               />
               <BuildJobsExplorer
@@ -2115,9 +2299,15 @@ function Map({
             </>
           }
           jobCreation={{
-            canAdd: (mode) => modeSwitchEnabled && !!manualTurtle &&
-              (mode !== 'mining' || canEnterMining) && !draft.previewOpen,
-            onAdd: (mode) => addJob(mode, true)
+            canAdd: canAddJob,
+            onAdd: addJob
+          }}
+          jobAssignment={{
+            jobs: assignmentJobs,
+            pending: pathfinding.pending,
+            unavailable: manualMode ? 'Exit manual control before changing job assignments.' : undefined,
+            onAssign: (job, id) => updateAssignment(job, id, true),
+            onUnassign: (job, id) => updateAssignment(job, id, false)
           }}
           explorerSearch={{ value: explorerSearch, onChange: setExplorerSearch }}
           mining={{
@@ -2132,7 +2322,7 @@ function Map({
                   ? [activeDraftKey]
                   : pickedKeys
               const nextDraft = editableDraftId(keys)
-              const enterMining = !!nextDraft && keys.length === 1 && canEnterMining
+              const enterMining = !!nextDraft && keys.length === 1 && canEditJobs
               const devicesChanged =
                 deviceIds.length !== selection.ids.length ||
                 deviceIds.some((id) => !selection.ids.includes(id))
@@ -2148,12 +2338,14 @@ function Map({
                 nextDraft && manualTurtle && !deviceIds.length ? [manualTurtle.id] : deviceIds
               )
               setBlockSelection(null)
+              turtleMining.depositMarker?.select(false)
               selectMiningRows(keys, enterMining)
               if (keys.length) {
                 manual.exit()
                 setMiningPanelDismissed(false)
                 setWorkflowMode(null)
                 setTool('mine')
+                setSelectedGeometryMode(null)
               } else if (!inMiningMode && miningTool) setTool('cursor')
               return true
             },
@@ -2313,9 +2505,11 @@ function Map({
                   blocks={world.blocks}
                   turtles={turtles}
                   live={world.status === 'live'}
-                  selectedId={selectedId}
-                  depositPoint={turtleMining.point}
-                  depositError={turtleMining.error}
+                  selectedId={activeDraft?.computerId ?? null}
+                  requireAssignment
+                  depositPoint={miningDeposit}
+                  depositError={miningDeposit && !validMinePoint(miningDeposit)
+                    ? 'Enter valid integer deposit X, Y and Z coordinates.' : undefined}
                   world={worldName}
                   dimension={dimension}
                   scope={scope}

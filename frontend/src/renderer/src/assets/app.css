@@ -1701,24 +1701,6 @@ button.turtle-file-row {
   width: 28px;
   height: 28px;
 }
-.viewport-mine-button {
-  position: relative;
-}
-.viewport-mine-add {
-  position: absolute;
-  right: 3px;
-  bottom: 3px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  background: var(--button-bg);
-  pointer-events: none;
-}
-.viewport-icon-menu.viewport-icon-menu-left .viewport-mine-add svg {
-  width: 12px;
-  height: 12px;
-}
 .viewport-icon-menu button:hover {
   background: var(--hover-bg);
 }
@@ -1908,7 +1890,8 @@ canvas[data-mining-canvas]:focus-visible {
   outline-offset: -3px;
 }
 canvas[data-mining-job-hover],
-canvas[data-mining-face-hover] {
+canvas[data-mining-face-hover],
+canvas[data-deposit-hover] {
   cursor: pointer;
 }
 canvas[data-mining-gesture] {

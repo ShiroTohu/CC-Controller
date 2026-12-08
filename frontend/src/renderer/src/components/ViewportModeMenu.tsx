@@ -13,7 +13,7 @@ import {
 } from '@tabler/icons-react'
 import { DropdownSurface } from './DropdownSurface'
 import { MODE_LABELS, VIEWPORT_MODES, viewportModeShortcut } from '../lib/viewportMode'
-import type { InteractionMode } from '../lib/viewportMode'
+import type { InteractionMode, JobMode } from '../lib/viewportMode'
 import '../assets/viewport-modes.css'
 
 const modeIcons = {
@@ -54,8 +54,8 @@ export function ViewportModeDropdown({
   interactionMode,
   onModeChange,
   enabled,
-  canEnterMining
-}: ViewportModeProps & { canEnterMining: boolean }): React.JSX.Element {
+  canEnter
+}: ViewportModeProps & { canEnter: (mode: InteractionMode) => boolean }): React.JSX.Element {
   const ActiveIcon = dropdownIcons[interactionMode]
   return (
     <DropdownMenu.Root>
@@ -87,7 +87,7 @@ export function ViewportModeDropdown({
                   key={mode}
                   value={mode}
                   data-interaction-mode={mode}
-                  disabled={mode === 'mining' && !canEnterMining}
+                  disabled={!canEnter(mode)}
                   onSelect={() => onModeChange(mode)}
                 >
                   <Icon className="viewport-mode-icon" size={18} aria-hidden="true" />
@@ -109,11 +109,15 @@ export function ViewportModeMenu({
   viewport,
   interactionMode,
   onModeChange,
+  onAddJob,
+  canAddJob,
   enabled,
-  selectedTurtle
+  showPathfindingTools
 }: ViewportModeProps & {
   viewport: RefObject<HTMLDivElement | null>
-  selectedTurtle?: number
+  onAddJob: (mode: JobMode) => void
+  canAddJob: (mode: JobMode) => boolean
+  showPathfindingTools: boolean
 }): React.JSX.Element {
   const [position, setPosition] = useState<Point | null>(null)
   const [aim, setAim] = useState<WheelAim | null>(null)
@@ -126,7 +130,8 @@ export function ViewportModeMenu({
     restore.current?.focus({ preventScroll: true })
   }, [])
   const selectMode = (mode: InteractionMode): void => {
-    onModeChange(mode)
+    if (mode === 'object') onModeChange(mode)
+    else if (canAddJob(mode)) onAddJob(mode)
     close()
   }
   useEffect(() => {
@@ -206,7 +211,7 @@ export function ViewportModeMenu({
   }, [open])
   return (
     <>
-      {(interactionMode === 'build' || (interactionMode === 'pathfinding' && selectedTurtle === undefined)) && (
+      {(interactionMode === 'build' || (interactionMode === 'pathfinding' && !showPathfindingTools)) && (
         <div
           className="viewport-mode-toolbar"
           data-interaction-mode={interactionMode}
@@ -215,7 +220,7 @@ export function ViewportModeMenu({
         >
           {interactionMode === 'pathfinding' ? (
             <span className="viewport-mode-note">
-              Select one turtle to edit an exploration region or plan a route.
+              Select a Pathfinding job to edit its region, or select a turtle to plan a route.
             </span>
           ) : (
             <span className="viewport-mode-note">Build planning tools</span>
@@ -253,7 +258,7 @@ export function ViewportModeMenu({
             className="viewport-mode-radial"
             ref={menu}
             role="menu"
-            aria-label="Viewport modes"
+            aria-label="Viewport actions"
             tabIndex={-1}
             data-viewport-mode-menu
             style={
@@ -304,18 +309,19 @@ export function ViewportModeMenu({
                   className="viewport-mode-choice"
                   key={mode}
                   type="button"
-                  role="menuitemradio"
-                  aria-checked={interactionMode === mode}
+                  role="menuitem"
+                  aria-disabled={mode !== 'object' && !canAddJob(mode)}
+                  aria-label={mode === 'object' ? 'Object Mode' : `New ${MODE_LABELS[mode]} Job`}
                   data-interaction-mode={mode}
                   data-pointed={aim?.mode === mode || undefined}
-                  tabIndex={interactionMode === mode ? 0 : -1}
+                  tabIndex={mode === 'object' ? 0 : -1}
                   onClick={(event) => {
                     event.stopPropagation()
                     selectMode(mode)
                   }}
                 >
                   <Icon className="viewport-mode-icon" size={16} stroke={1.5} aria-hidden="true" />
-                  <span>{MODE_LABELS[mode]}</span>
+                  <span>{mode === 'object' ? 'Object' : `New ${MODE_LABELS[mode]}`}</span>
                 </button>
               )
             })}
