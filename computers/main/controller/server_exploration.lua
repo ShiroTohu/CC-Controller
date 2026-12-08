@@ -131,6 +131,14 @@ function executor.run(stopping, services, set_home)
         end
         return true, rows
     end
+    local function sweep(command, current)
+        if last.status ~= "running" or type(command.geo_fuel) ~= "number"
+            or covers_neighbors(geo_coverage, current) or not alive() then return nil end
+        -- Keep movement fuel for the route; direct inspections don't need a sweep.
+        return scan(current, bot.getFuelLevel(), 0, epoch(), nil, function()
+            if not alive() then return "stopped" end
+        end)
+    end
     local function execute(command)
         if command.id ~= last.sequence or command.id <= executed or not point(command.expected)
             or not same(command.expected, pose.get()) then error("Instruction does not match current pose/sequence; paused", 0) end
@@ -173,9 +181,8 @@ function executor.run(stopping, services, set_home)
             end
             if not moved then logger.warning("Step obstructed; reporting to server for rerouting") end
         end
-        -- Exact scoped inspections also fence transit/return moves: an empty
-        -- list means no autonomous survey here. The pre-move safety inspection
-        -- above is still mandatory. Never use an unclippable Geo Scanner sweep.
+        -- The server chooses scoped inspections and explicitly authorizes sweeps.
+        -- Pre-move inspection and fallback surveys work without a Geo Scanner.
         if command.scan_targets ~= nil then
             if type(command.scan_targets) ~= "table" then error("Invalid scoped scan targets", 0) end
             if not moved then
@@ -191,18 +198,16 @@ function executor.run(stopping, services, set_home)
                 candidates[cell_key(target.x, target.y, target.z)] = true
             end
             local scanned, rows = survey(candidates, obstruction)
-            return moved and scanned, rows, false, nil
+            local snapshot
+            if scanned and command.scoped_geo
+                and (not network.geoscan_pending or not network.geoscan_pending()) then
+                -- Finish uploading the previous scoped sweep before replacing it.
+                snapshot = sweep(command, pose.get())
+            end
+            return scanned, rows, false, snapshot
         end
-        local snapshot
         local current = pose.get()
-        if last.status == "running" and type(command.geo_fuel) == "number" and moved
-            and not covers_neighbors(geo_coverage, current) and alive() then
-            -- A sweep is for finding new terrain. Keep movement fuel for the
-            -- route, and use direct inspections when a free sweep is unavailable.
-            snapshot = scan(current, bot.getFuelLevel(), 0, epoch(), nil, function()
-                if not alive() then return "stopped" end
-            end)
-        end
+        local snapshot = moved and sweep(command, current)
         if command.geo_route and snapshot and snapshot.occupied then
             geo_coverage = { center = snapshot.center, radius = snapshot.radius }
             geo_candidates = {}
@@ -282,7 +287,7 @@ function executor.run(stopping, services, set_home)
                 executed = command.id
                 pending = { command_id = executed, success = success }
                 if #rows > 0 then pending.observations = rows end
-                if command.geo_route and snapshot and snapshot.occupied then
+                if command.geo_route and snapshot and (snapshot.occupied or command.scoped_geo) then
                     pending.geo = { radius = snapshot.radius, occupied = snapshot.occupied }
                 end
                 if not alive() then break end
@@ -292,6 +297,14 @@ function executor.run(stopping, services, set_home)
                 response = request(body)
                 if response then
                     pending = nil
+                    if snapshot and command.scoped_geo then
+                        if geoscanner.clip(snapshot, response.geo_coverage) then
+                            snapshot.command_id = executed
+                            snapshot.occupied = nil
+                        else
+                            snapshot = nil
+                        end
+                    end
                     if snapshot and #snapshot.rows > 0 and network.queue_geoscan and alive() then
                         network.queue_geoscan(run, snapshot)
                         logger.info(string.format("Geo Scanner radius %d: %d blocks found",

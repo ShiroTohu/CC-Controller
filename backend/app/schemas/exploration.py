@@ -19,12 +19,15 @@ class GeoSweep(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     radius: int = Field(strict=True, ge=1, le=16)
-    occupied: str = Field(min_length=8, max_length=8986, pattern=r"^[0-9a-f]+$")
+    # Scoped scanners without a reliable occupancy mask can still report blocks.
+    occupied: str | None = Field(
+        default=None, min_length=8, max_length=8986, pattern=r"^[0-9a-f]+$"
+    )
 
     @model_validator(mode="after")
     def check_volume(self):
         side = self.radius * 2 + 1
-        if len(self.occupied) != 2 * ((side**3 + 7) // 8):
+        if self.occupied is not None and len(self.occupied) != 2 * ((side**3 + 7) // 8):
             raise ValueError("Geo Scanner occupancy size does not match its radius")
         return self
 
@@ -42,6 +45,7 @@ class GeoScanBatch(BaseModel):
     run: str = Field(min_length=1, max_length=100, pattern=r"^[a-zA-Z0-9:._-]+$")
     center: WorldPoint
     radius: int = Field(strict=True, ge=1, le=16)
+    command_id: int | None = Field(default=None, strict=True, ge=0, le=2147483647)
     observations: list[BlockCreate] = Field(min_length=1, max_length=64)
 
 

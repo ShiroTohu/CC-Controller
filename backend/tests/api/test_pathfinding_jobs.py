@@ -1,4 +1,5 @@
 import pytest
+from sqlmodel import select
 
 from app.core.database import initialize_schema
 from app.core.security import digest
@@ -8,6 +9,7 @@ from app.models.computers import Computer
 from app.models.exploration import (
     ExplorationJob,
     ExplorationRegion,
+    ExplorationScan,
     ExplorationVisit,
     PathfindingJob,
 )
@@ -230,6 +232,122 @@ def test_default_terrain_job_follows_ground_and_returns_without_scanning_the_sky
     assert done["status"] == "completed" and done["command"] is None
 
 
+@pytest.mark.parametrize("complete", [True, False])
+def test_scoped_geo_sweep_and_upload_keep_the_original_region(client, session, complete):
+    headers = device(session)
+    bounds = {
+        "boxes": [
+            {"lower": {"x": 0, "y": 63, "z": 0}, "upper": {"x": 2, "y": 63, "z": 0}}
+        ],
+        "mesh": {"runs": [{"y": 63, "z": 1, "min_x": 1, "max_x": 1}]},
+    }
+    job = add_job(client, bounds, survey_mode="exact")
+    path = f"{JOBS}/{job['id']}"
+    assert job["use_geo_scanner"] is True
+    assert assign(client, 81, job["id"]).status_code == 200
+    call(client, headers, payload(region_protocol=1))
+    command = call(client, headers, payload("import", 1, final=True, region_protocol=1))["command"]
+    assert command["scoped_geo"] is True
+    assert command["scan_targets"] == [{"x": 1, "y": 63, "z": 0}]
+    assert client.patch(path, json={"use_geo_scanner": False}).status_code == 409
+
+    # A radius-two sweep around home sees two selected blocks and one outside the mask.
+    radius, side = 2, 5
+    occupied = bytearray((side**3 + 7) // 8)
+    for x, z in ((2, 0), (1, 1), (-1, 0)):
+        index = ((x + radius) * side + radius) * side + z + radius
+        occupied[index // 8] |= 1 << (index % 8)
+    sweep = {"radius": radius}
+    if complete:
+        sweep["occupied"] = occupied.hex()
+    report = payload(
+        "step",
+        2,
+        region_protocol=1,
+        result={"command_id": command["id"], "success": True, "geo": sweep},
+    )
+    reply = call(client, headers, report)
+    assert call(client, headers, report) == reply
+    scan = session.get(ExplorationScan, (81, command["id"]))
+    assert scan.coverage.hex() == reply["geo_coverage"]
+    assert scan.includes((2, 63, 0)) and scan.includes((1, 63, 1))
+    assert not scan.includes((-1, 63, 0)) and not scan.includes((0, 63, 1))
+    assert not scan.covers((0, 63, 1)), "Out-of-region air must remain unknown"
+    if complete:
+        assert scan.covers((1, 63, 0)) and not scan.blocks((1, 63, 0))
+        assert not scan.blocks((-1, 63, 0)), "Discard outside occupancy before persisting"
+        assert reply["status"] == "completed"
+    else:
+        assert not scan.covers((1, 63, 0)), "Incomplete sweeps must not imply air"
+        assert reply["command"]["scan_targets"] == command["scan_targets"]
+        call(client, headers, payload("pause", 3, region_protocol=1))
+
+    # A late upload still uses the old sweep mask even after editing the job.
+    updated_bounds = {"boxes": [
+        {"lower": {"x": -1, "y": 63, "z": 0}, "upper": {"x": 2, "y": 63, "z": 1}}
+    ]}
+    updated = client.patch(path, json={"region": updated_bounds, "use_geo_scanner": False})
+    assert updated.status_code == 200 and updated.json()["use_geo_scanner"] is False
+    upload = {
+        "run": "run-1",
+        "center": {"x": 0, "y": 63, "z": 0},
+        "radius": radius,
+        "observations": [
+            {"x": -1, "y": 63, "z": 0, "name": "minecraft:stone"},
+            {"x": 1, "y": 63, "z": 1, "name": "minecraft:dirt"},
+            {"x": 2, "y": 63, "z": 0, "name": "minecraft:stone"},
+        ],
+    }
+    assert client.post(DEVICE + "/scan", headers=headers, json=upload).status_code == 409
+    uploaded = client.post(
+        DEVICE + "/scan", headers=headers, json=upload | {"command_id": command["id"]}
+    )
+    assert uploaded.json() == {"accepted": 3}
+    assert session.exec(select(Block.x, Block.z).order_by(Block.x)).all() == [(1, 1), (2, 0)]
+
+    resuming = call(client, headers, payload(run="scanner-off", region_protocol=1))
+    assert "scoped_geo" not in resuming["command"]
+    report = payload(
+        "step",
+        1,
+        run="scanner-off",
+        region_protocol=1,
+        result={"command_id": 0, "success": True, "geo": sweep},
+    )
+    assert client.post(DEVICE, headers=headers, json=report).status_code == 422
+
+
+def test_terrain_sweeps_route_to_surface_frontiers_without_surveying_sky(client, session):
+    headers = device(session)
+    job = add_job(client, {"boxes": [
+        {"lower": {"x": 0, "y": 62, "z": 0}, "upper": {"x": 4, "y": 70, "z": 0}}
+    ]})
+    assert assign(client, 81, job["id"]).status_code == 200
+    call(client, headers, payload(region_protocol=1))
+    survey = call(client, headers, payload("import", 1, final=True, region_protocol=1))
+    assert survey["command"]["scoped_geo"]
+    radius, side = 2, 5
+    occupied = bytearray((side**3 + 7) // 8)
+    for x in range(3):
+        index = ((x + radius) * side + radius - 1) * side + radius
+        occupied[index // 8] |= 1 << (index % 8)
+    command = call(client, headers, payload(
+        "step", 2, region_protocol=1, result={
+            "command_id": 1, "success": True,
+            "geo": {"radius": radius, "occupied": occupied.hex()},
+            "observations": [{"x": 0, "y": 62, "z": 0, "name": "minecraft:stone"}],
+        },
+    ))["command"]
+    assert command["target"] == {"x": 1, "y": 63, "z": 0}
+    assert command["scan_targets"] == []
+    edge = call(client, headers, payload(
+        "step", 3, region_protocol=1, pose=POSE | {"x": 1},
+        result={"command_id": 2, "success": True},
+    ))["command"]
+    assert edge["target"] == {"x": 2, "y": 63, "z": 0}
+    assert edge["scan_targets"] == [{"x": 3, "y": 63, "z": 0}]
+
+
 def test_assignment_requires_turtle_control_and_shared_job_visibility(client, session):
     device(session)
     user = session.get(User, 1)
@@ -311,6 +429,8 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
         connection.exec_driver_sql("ALTER TABLE minejob DROP COLUMN name")
         connection.exec_driver_sql("ALTER TABLE buildjob DROP COLUMN name")
         connection.exec_driver_sql("ALTER TABLE pathfindingjob DROP COLUMN survey_mode")
+        connection.exec_driver_sql("ALTER TABLE pathfindingjob DROP COLUMN use_geo_scanner")
+        connection.exec_driver_sql("ALTER TABLE explorationscan DROP COLUMN coverage")
         connection.exec_driver_sql("ALTER TABLE serverpolicy DROP COLUMN exploration_run_minutes")
         connection.exec_driver_sql("ALTER TABLE serverpolicy DROP COLUMN exploration_cube_cells")
         ddl = connection.exec_driver_sql(
@@ -340,6 +460,7 @@ def test_migration_preserves_legacy_region_and_active_run(client, session):
     jobs = client.get(JOBS).json()
     existing, row = jobs
     assert existing["id"] == existing_job["id"] and existing["survey_mode"] == "exact"
+    assert existing["use_geo_scanner"] is True
     assert existing["region"] == existing_job["region"]
     assert row["region"] == region() and row["computer_ids"] == [81]
     assert row["survey_mode"] == "exact"

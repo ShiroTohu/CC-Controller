@@ -101,6 +101,10 @@ function network.queue_geoscan(run, snapshot)
     geo_scan = snapshot
 end
 
+function network.geoscan_pending()
+    return geo_scan ~= nil
+end
+
 local function upload_geoscans()
     local batch_size = 64
     while true do
@@ -115,7 +119,8 @@ local function upload_geoscans()
                     batch[#batch + 1] = scan.rows[index]
                 end
                 local response, failure = planner_request({
-                    run = scan.run, center = scan.center, radius = scan.radius, observations = batch,
+                    run = scan.run, center = scan.center, radius = scan.radius,
+                    command_id = scan.command_id, observations = batch,
                 }, "/scan")
                 if failure and failure.status == 429 and scan.scope == network.identity() then
                     local retry_after = math.max(1, math.min(3600, tonumber(failure.retry_after) or 2))

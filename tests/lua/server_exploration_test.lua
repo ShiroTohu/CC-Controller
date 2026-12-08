@@ -65,6 +65,7 @@ local function simulation(options)
     services.network = {
         identity=function() return "device:81" end, connected=function() return connected end,
         set_server_exploration=function(active) suppressed = active end,
+        geoscan_pending=function() return options.geo_upload_pending end,
         queue_geoscan=function(run, snapshot)
             assert(calls[#calls].run == run)
             scans[#scans + 1] = snapshot
@@ -83,6 +84,7 @@ local function simulation(options)
             if request.op == "import" and not request.final then return reply end
             if request.op == "step" then
                 assert(request.result.command_id == request.sequence - 1)
+                if request.result.geo then reply.geo_coverage = options.geo_coverage end
                 if options.planner_stop then
                     reply.status, reply.reason = "completed", options.planner_stop
                     return reply
@@ -99,7 +101,7 @@ local function simulation(options)
             if options.invalid then kind="lua" end
             if options.nonadjacent then target.x=10 end
             reply.command={id=request.sequence,kind=kind,expected=copy(current),target=target,
-                geo_fuel=options.geo_fuel,geo_route=options.geo_route}
+                geo_fuel=options.geo_fuel,geo_route=options.geo_route,scoped_geo=options.scoped_geo}
             if options.scoped then reply.command.scan_targets = options.scoped(copy(current), kind, target) end
             return reply
         end,
@@ -160,7 +162,39 @@ assert(not scanning.calls[3].result.geo and not scanning.calls[3].result.observa
 local scoped_with_scanner = simulation({geo_fuel=999,geo_route=true,scoped=function() return {} end})
 executor.run(function() return false end, scoped_with_scanner.services)
 assert(scoped_with_scanner.moves() == 1 and #scoped_with_scanner.scans == 0,
-    "Exact regions suppress even an equipped free Geo Scanner")
+    "Scoped jobs without scan authorization suppress even an equipped free Geo Scanner")
+local original_scanner = peripheral.wrap
+for _, complete in ipairs({true, false}) do
+    peripheral.wrap = function() return {
+        cost = function() return 0 end,
+        scan = function()
+            local blocks = {
+                {x=1,y=0,z=0,name="minecraft:iron_ore"},
+                {x=-1,y=0,z=0,name="minecraft:stone"},
+            }
+            if complete then blocks[#blocks+1] = {x=0,y=0,z=0,name="computercraft:turtle_advanced"} end
+            return blocks
+        end,
+    } end
+    local bounded = simulation({
+        geo_fuel=0, geo_route=true, scoped_geo=true, geo_radius=1,
+        geo_coverage="00004000", -- Radius-one bit 22: x=1, y=63, z=0.
+        scoped=function() return {} end,
+    })
+    executor.run(function() return false end, bounded.services)
+    assert(bounded.calls[2].result.geo.radius == 1)
+    assert((bounded.calls[2].result.geo.occupied ~= nil) == complete)
+    assert(#bounded.scans == 1 and bounded.scans[1].command_id == 0)
+    assert(#bounded.scans[1].rows == 1 and bounded.scans[1].rows[1].name == "minecraft:iron_ore",
+        "Queue only the Geo Scanner blocks inside the server's acknowledged scope")
+end
+peripheral.wrap = original_scanner
+local uploading = simulation({geo_fuel=0, geo_route=true, scoped_geo=true, geo_upload_pending=true,
+    scoped=function(current) return {{x=current.x+1,y=current.y,z=current.z}} end})
+executor.run(function() return false end, uploading.services)
+assert(uploading.moves() == 1 and #uploading.scans == 0)
+assert(not uploading.calls[2].result.geo and #uploading.calls[2].result.observations == 1,
+    "Use direct inspection while the previous scoped sweep is uploading")
 local resurvey = simulation({geo_fuel=0,geo_route=true,extra_survey=true})
 executor.run(function() return false end,resurvey.services)
 assert(#resurvey.calls[3].result.observations == 6,

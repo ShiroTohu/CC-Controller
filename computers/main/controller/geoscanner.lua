@@ -45,6 +45,33 @@ local function offset(value, radius)
     return type(value) == "number" and value == math.floor(value) and math.abs(value) <= radius
 end
 
+local function voxel_index(dx, dy, dz, radius)
+    local side = radius * 2 + 1
+    return ((dx + radius) * side + dy + radius) * side + dz + radius
+end
+
+function geoscanner.clip(snapshot, coverage)
+    local radius, center = snapshot.radius, snapshot.center
+    if type(coverage) ~= "string" or #coverage ~= 2 * math.ceil((radius * 2 + 1) ^ 3 / 8) then
+        return false
+    end
+    local bytes, rows = {}, {}
+    for pair in coverage:gmatch("..") do
+        local byte = tonumber(pair, 16)
+        if not byte then return false end
+        bytes[#bytes + 1] = byte
+    end
+    for _, row in ipairs(snapshot.rows) do
+        local index = voxel_index(row.x - center.x, row.y - center.y, row.z - center.z, radius)
+        local byte = bytes[math.floor(index / 8) + 1]
+        if math.floor(byte / 2 ^ (index % 8)) % 2 == 1 then
+            rows[#rows + 1] = row
+        end
+    end
+    snapshot.rows = rows
+    return true
+end
+
 function geoscanner.new(configured_radius, stationary)
     local cap = math.max(1, math.min(maximum_radius, math.floor(tonumber(configured_radius) or maximum_radius)))
     local last, next_attempt = nil, 0
@@ -110,7 +137,7 @@ function geoscanner.new(configured_radius, stationary)
                 if dx == 0 and dy == 0 and dz == 0 then
                     origin_found = true -- Exclude the turtle's own cell from the obstacle mask.
                 else
-                    local voxel = ((dx + radius) * side + dy + radius) * side + dz + radius
+                    local voxel = voxel_index(dx, dy, dz, radius)
                     if not seen[voxel] then
                         seen[voxel] = true
                         if not stationary then

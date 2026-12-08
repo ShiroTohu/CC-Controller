@@ -1,5 +1,7 @@
 """Scoped region policy and bounded, server-authoritative gap selection."""
 
+from itertools import product
+
 from fastapi import HTTPException
 from sqlmodel import Session
 
@@ -10,11 +12,12 @@ from app.schemas.exploration_region import (
     ExplorationBounds,
     ExplorationRegionData,
 )
-from app.schemas.mining_region import MiningRunRegion
+from app.schemas.mining_region import Cell, MiningRunRegion
 from app.services.exploration_planner import adjacent
 
 SCOPE_KEYS = ("org_id", "owner_id", "world_id", "dimension")
-NOT_GROUND = {None, "air", "computer", "occupied", "minecraft:water", "minecraft:lava"}
+# A scanner obstacle can indicate a floor before its block ID is uploaded.
+NOT_GROUND = {None, "air", "computer", "minecraft:water", "minecraft:lava"}
 
 
 def load_region(session, computer):
@@ -35,6 +38,17 @@ def serialize_region(session: Session, region: ExplorationRegionData | None) -> 
                 422, f"Pathfinding cubes may contain at most {limit:,} blocks each"
             )
     return region.model_dump_json(exclude_none=True) if region is not None else None
+
+
+def geo_coverage(region: ExplorationRegionData, center: Cell, radius: int) -> bytes:
+    """Clip a scan's small local grid without expanding the authored region."""
+    side = radius * 2 + 1
+    mask = bytearray((side**3 + 7) // 8)
+    axes = (range(value - radius, value + radius + 1) for value in center)
+    for index, cell in enumerate(product(*axes)):
+        if region.contains(cell):
+            mask[index // 8] |= 1 << (index % 8)
+    return bytes(mask)
 
 
 def scan_targets(world, cell, region):

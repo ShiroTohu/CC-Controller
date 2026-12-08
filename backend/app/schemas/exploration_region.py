@@ -79,6 +79,7 @@ class CreatePathfindingJob(BaseModel):
     name: JobName = "Pathfinding Job"
     region: ExplorationRegionData | None = None
     survey_mode: SurveyMode = "terrain"
+    use_geo_scanner: bool = Field(default=True, strict=True)
 
 
 class UpdatePathfindingJob(BaseModel):
@@ -87,6 +88,7 @@ class UpdatePathfindingJob(BaseModel):
     name: JobName = "Pathfinding Job"
     region: ExplorationRegionData | None = None
     survey_mode: SurveyMode = "terrain"
+    use_geo_scanner: bool = Field(default=True, strict=True)
 
 
 class SetPathfindingAssignment(BaseModel):
@@ -99,6 +101,7 @@ class PathfindingJobResponse(BaseModel):
     name: str
     region: ExplorationRegionData | None
     survey_mode: SurveyMode
+    use_geo_scanner: bool
     supports_cube_bounds: bool = True
     computer_ids: list[int]
     active_computer_id: int | None

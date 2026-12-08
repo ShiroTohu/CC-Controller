@@ -91,6 +91,7 @@ def responses(session, scope, jobs):
             name=job.name,
             region=job_region(job),
             survey_mode=job.survey_mode,
+            use_geo_scanner=job.use_geo_scanner,
             computer_ids=assignments[job.id],
             active_computer_id=(
                 active[job.id] if active.get(job.id) in assignments[job.id] else None

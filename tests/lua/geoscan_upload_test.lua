@@ -107,10 +107,12 @@ local function fixture()
         end
         error("Upload did not run")
     end
-    function f.queue(run,center,count)
+    function f.queue(run,center,count,command_id)
         local rows={}
         for i=1,count or 2 do rows[i]={x=center+i,y=63,z=0,name="minecraft:stone"} end
-        f.network.queue_geoscan(run,{center={x=center,y=63,z=0},radius=16,rows=rows})
+        f.network.queue_geoscan(run,{
+            center={x=center,y=63,z=0},radius=16,rows=rows,command_id=command_id,
+        })
     end
     function f.has(level,text)
         for _,entry in ipairs(f.logs) do
@@ -162,12 +164,14 @@ local limited=fixture()
 limited.upload=function(index) return index==1 and {status=429,body={detail="Limited"},retry_after=6}
     or {body={accepted=1}} end
 limited.queue("run",0,3); limited.until_count(1)
-limited.queue("run",16,2)
+limited.queue("run",16,2,0)
 limited.tick(20)
 assert(#limited.uploads==1 and limited.has("info","Geo Scanner upload waiting: HTTP 429"))
 limited.until_count(3); limited.tick(10)
 assert(#limited.uploads==3 and limited.uploads[2].at>=limited.uploads[1].at+6000)
 assert(limited.uploads[2].body.observations[1].x==17 and limited.uploads[3].body.observations[1].x==18)
+assert(limited.uploads[1].body.command_id == nil)
+assert(limited.uploads[2].body.command_id == 0 and limited.uploads[3].body.command_id == 0)
 assert(not limited.has("warning","Geo Scanner upload stopped"),"429 must not consume failure attempts")
 for _,outcome in ipairs({
     {status=429,read_error="Connection closed during rate-limit response"},

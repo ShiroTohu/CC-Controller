@@ -122,7 +122,12 @@ def migrate_exploration_jobs(engine):
     from sqlmodel import Session, select
 
     from app.models.computers import Computer
-    from app.models.exploration import ExplorationJob, ExplorationRegion, PathfindingAssignment
+    from app.models.exploration import (
+        ExplorationJob,
+        ExplorationRegion,
+        ExplorationScan,
+        PathfindingAssignment,
+    )
     from app.services.exploration_region import SCOPE_KEYS
     from app.services.pathfinding_jobs import legacy_job
 
@@ -131,11 +136,25 @@ def migrate_exploration_jobs(engine):
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         else:
             connection.exec_driver_sql("LOCK TABLE explorationregion IN EXCLUSIVE MODE")
-        if "survey_mode" not in {
+        job_columns = {
             column["name"] for column in inspect(connection).get_columns("pathfindingjob")
-        }:
+        }
+        if "survey_mode" not in job_columns:
             connection.exec_driver_sql(
                 "ALTER TABLE pathfindingjob ADD COLUMN survey_mode VARCHAR(7) NOT NULL DEFAULT 'exact'"
+            )
+        if "use_geo_scanner" not in job_columns:
+            connection.exec_driver_sql(
+                "ALTER TABLE pathfindingjob ADD COLUMN use_geo_scanner BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        if "coverage" not in {
+            column["name"] for column in inspect(connection).get_columns("explorationscan")
+        }:
+            coverage_type = ExplorationScan.__table__.c.coverage.type.compile(
+                dialect=connection.dialect
+            )
+            connection.exec_driver_sql(
+                f"ALTER TABLE explorationscan ADD COLUMN coverage {coverage_type}"
             )
         run_columns = {
             column["name"] for column in inspect(connection).get_columns("explorationjob")

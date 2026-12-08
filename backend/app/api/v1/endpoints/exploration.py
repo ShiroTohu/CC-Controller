@@ -97,6 +97,7 @@ def create_pathfinding_job(data: CreatePathfindingJob, scope: RequestScope):
             name=data.name,
             region_json=serialize_region(session, data.region),
             survey_mode=data.survey_mode,
+            use_geo_scanner=data.use_geo_scanner,
             **scope.owned(),
         )
         session.add(job)
@@ -112,12 +113,14 @@ def update_pathfinding_job(job_id: int, data: UpdatePathfindingJob, scope: Reque
     with Session(get_engine()) as session:
         lock_mining(session, scope.org.id)
         job = require_job(session, scope, job_id, edit=True)
-        if {"region", "survey_mode"} & data.model_fields_set:
+        if {"region", "survey_mode", "use_geo_scanner"} & data.model_fields_set:
             require_inactive(session, job.id)
         if "region" in data.model_fields_set:
             job.region_json = serialize_region(session, data.region)
         if "survey_mode" in data.model_fields_set:
             job.survey_mode = data.survey_mode
+        if "use_geo_scanner" in data.model_fields_set:
+            job.use_geo_scanner = data.use_geo_scanner
         if "name" in data.model_fields_set:
             job.name = data.name
         session.add(job)

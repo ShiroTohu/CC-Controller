@@ -1,6 +1,6 @@
 """Durable planning state. No growing world map is kept on a turtle."""
 
-from sqlalchemy import Index, Text
+from sqlalchemy import Index, Text, true
 from sqlmodel import Field, SQLModel
 
 
@@ -35,6 +35,7 @@ class PathfindingJob(SQLModel, table=True):
     survey_mode: str = Field(
         default="terrain", max_length=7, sa_column_kwargs={"server_default": "exact"}
     )
+    use_geo_scanner: bool = Field(default=True, sa_column_kwargs={"server_default": true()})
     legacy: bool = False
 
 
@@ -107,9 +108,27 @@ class ExplorationScan(SQLModel, table=True):
     y: int
     z: int
     radius: int
+    # An incomplete sweep can upload block IDs, but cannot establish air.
     occupied: bytes
+    # None for legacy/unbounded sweeps. A scoped mask marks cells inside the
+    # applied region at acknowledgement, even if those bounds are edited later.
+    coverage: bytes | None = None
 
     def covers(self, point, margin=0):
+        if not self.occupied:
+            return False
+        if self.coverage is not None:
+            # Scoped coverage can have holes. It does not imply a full survey
+            # of a cell and its neighbors.
+            return margin == 0 and self.includes(point)
+        return self._in_radius(point, margin)
+
+    def includes(self, point):
+        return self._in_radius(point) and (
+            self.coverage is None or self._has_bit(self.coverage, point)
+        )
+
+    def _in_radius(self, point, margin=0):
         x, y, z = point
         return (
             max(abs(x - self.x), abs(y - self.y), abs(z - self.z)) + margin
@@ -117,6 +136,9 @@ class ExplorationScan(SQLModel, table=True):
         )
 
     def blocks(self, point):
+        return self._has_bit(self.occupied, point)
+
+    def _has_bit(self, mask, point):
         x, y, z = point
         side = self.radius * 2 + 1
         offset = (
@@ -125,4 +147,4 @@ class ExplorationScan(SQLModel, table=True):
             - self.z
             + self.radius
         )
-        return bool(self.occupied[offset // 8] & (1 << (offset % 8)))
+        return bool(mask[offset // 8] & (1 << (offset % 8)))
