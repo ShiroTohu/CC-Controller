@@ -2982,6 +2982,7 @@ canvas[data-mining-gesture] {
   display: inline-flex;
   flex-shrink: 0;
 }
+.device-job-completed { color: var(--success); }
 .device-running-job,
 .device-connection {
   display: inline-grid;

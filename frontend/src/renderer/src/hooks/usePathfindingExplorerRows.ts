@@ -11,6 +11,7 @@ export type PathfindingExplorerRow = {
   searchText: string
   canEdit: boolean
   active: boolean
+  completed: boolean
 }
 
 export function pathfindingExplorerKey(id: number): string {
@@ -36,6 +37,7 @@ export function usePathfindingExplorerRows(
         detail,
         canEdit: job.can_edit,
         active: job.active,
+        completed: job.completed === true,
         searchText: `Pathfinding ${name} #${job.id} ${detail} ${job.computer_ids.map((id) => `#${id}`).join(' ')}`
       }
     })

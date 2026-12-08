@@ -14,6 +14,7 @@ import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import type { ExplorerFolder } from '../hooks/useExplorerFolders'
 import {
+  IconCheck,
   IconCube,
   IconFolder,
   IconSatellite,
@@ -157,7 +158,8 @@ function DeviceRow({
     !!canDeleteComputer?.(computer)
   const row = node.data.mining
   const pathfinding = node.data.pathfinding
-  const pathfindingLabel = pathfinding && `${pathfinding.name} — ${pathfinding.detail}`
+  const pathfindingLabel = pathfinding &&
+    `${pathfinding.name} — ${pathfinding.detail}${pathfinding.completed ? ' — Completed' : ''}`
   const draft = row?.kind === 'draft' ? row : undefined
   const root = !computer && !folder && !row && !pathfinding
   const rename = computer?.type === 'turtle' ? renameTurtle?.(computer)
@@ -506,6 +508,11 @@ function DeviceNodeContent({
         </span>
         <span className="device-tree-name">{pathfinding.name}</span>
         <small className="device-tree-job-detail">{pathfinding.detail}</small>
+        {pathfinding.completed && (
+          <span className="device-icon-label device-job-completed" title="Completed">
+            <IconCheck size={18} aria-hidden="true" />
+          </span>
+        )}
         {pathfindingActions && (
           <ExplorerVisibilityButton
             name={pathfinding.name}

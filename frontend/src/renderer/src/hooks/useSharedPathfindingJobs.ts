@@ -17,6 +17,7 @@ export interface SharedPathfindingJob extends AppliedExplorationRegion {
   computer_ids: number[]
   active_computer_id: number | null
   active: boolean
+  completed?: boolean
   can_edit: boolean
 }
 
@@ -71,6 +72,7 @@ function reuseJobs(previous: SharedPathfindingJob[], jobs: SharedPathfindingJob[
     if (old.name === job.name && old.survey_mode === job.survey_mode &&
       old.use_geo_scanner === job.use_geo_scanner &&
       old.supports_cube_bounds === job.supports_cube_bounds && old.active === job.active &&
+      old.completed === job.completed &&
       old.active_computer_id === job.active_computer_id && old.can_edit === job.can_edit &&
       old.computer_ids.length === job.computer_ids.length &&
       job.computer_ids.every((id, index) => old.computer_ids[index] === id)) return old

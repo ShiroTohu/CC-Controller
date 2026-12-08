@@ -383,24 +383,36 @@ try {
   await clickAtCenter(deviceTab('Turtle details'))
   await assignTo('pathfinding', pathfindingId)
   await wait(`${pathfindingJob}.textContent.includes('Fixture turtle')`)
-  const markPathfindingActive = (active) => evaluate(`(() => {
+  const completionTick = `${pathfindingJob}?.querySelector('.device-job-completed')`
+  const setPathfindingStatus = (status) => evaluate(`(() => {
     const key = 'fixture-pathfinding:' + JSON.stringify(modeFixture.currentScope);
     const jobs = JSON.parse(sessionStorage.getItem(key));
     const job = jobs.find(job => job.id === ${pathfindingId});
-    job.active = ${active};
-    job.active_computer_id = ${active ? 7 : 'null'};
+    job.active = ${status === 'running'};
+    job.active_computer_id = ${status === 'running' ? 7 : 'null'};
+    job.completed = ${status === 'completed'};
     sessionStorage.setItem(key, JSON.stringify(jobs));
   })()`)
   await clickAtCenter(deviceTab('Pathfinding'))
   await evaluate(`modeFixture.seedMine.status = 'paused'`)
-  await markPathfindingActive(true)
+  await setPathfindingStatus('running')
   const editBlocked = 'Pause the active turtle to edit this job.'
   await wait(`${explorationCube}?.disabled && ${explorationCube}.title === ${JSON.stringify(editBlocked)}`)
   assert.equal(await evaluate(`${geoScanner}.disabled`), true)
   assert.equal(await evaluate(`${pathfindingPanel}.querySelector('header + [role="status"]').textContent`), editBlocked)
   await expectRunningJob(7, 'pathfinding', 'Pathfinding job #101')
-  await markPathfindingActive(false)
+  await setPathfindingStatus('paused')
   await wait(`${explorationCube} && !${explorationCube}.disabled && !${runningJobIcon(7)}`)
+  assert.equal(await evaluate(`!!${completionTick}`), false, 'A paused Pathfinding job is unfinished')
+  await setPathfindingStatus('completed')
+  await wait(completionTick)
+  assert.ok(await evaluate(`(() => {
+    const tick = ${completionTick}, eye = ${pathfindingEye}, row = ${pathfindingJob};
+    return tick.nextElementSibling === eye &&
+      tick.getBoundingClientRect().right <= eye.getBoundingClientRect().left &&
+      row.querySelector('svg.tabler-icon-route-square-2') &&
+      row.getAttribute('aria-label').endsWith('Completed');
+  })()`), 'A separate completion tick sits just left of the eye, with the Pathfinding icon still present')
   await clickAtCenter(deviceTab('Turtle details'))
   await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
   await wait(`document.querySelector('[data-device-id="8"][aria-selected="true"]')`)
@@ -413,7 +425,7 @@ try {
   await evaluate(`${pathfindingEye}.click()`)
   await wait(`!${pathfindingOverlay} && ${pathfindingEye}?.getAttribute('aria-pressed') === 'false'`)
   await reload()
-  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${pathfindingOverlay}`)
+  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${pathfindingOverlay} && ${completionTick}`)
   await evaluate(`${pathfindingEye}.click()`)
   await wait(pathfindingOverlay)
   assert.equal(await mode(), 'object', 'Showing a job does not switch the viewport mode')
