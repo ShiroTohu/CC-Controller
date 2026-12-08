@@ -484,7 +484,9 @@ try {
 
   await selectViewportTurtle(7)
   await wait(`${mineTool} && ${buildTool}`)
-  assert.deepEqual(await evaluate(`[${mineTool}.textContent, ${buildTool}.textContent]`), ['Mine', 'Build'])
+  assert.deepEqual(await evaluate(`[${mineTool}, ${buildTool}].map(
+    button => [button.getAttribute('aria-label'), button.textContent.trim()])`),
+    [['Mine', ''], ['Build', '']])
   await clickAtCenter(mineTool)
   await wait(`${pickTool} === 'mine'`)
   assert.equal(await evaluate(`${executions}.length`), 1, 'Arming Mine does not submit a job')

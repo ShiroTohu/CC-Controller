@@ -1722,18 +1722,9 @@ button.turtle-file-row {
 }
 .viewport-icon-menu-left .viewport-turtle-tools button.viewport-quick-block-tool {
   color: var(--interaction-color, var(--fg));
-  align-content: center;
-  gap: 2px;
-  font: inherit;
-  font-size: 11px;
-  line-height: 1;
 }
 .viewport-quick-block-tool:not(:disabled) {
   cursor: pointer;
-}
-.viewport-icon-menu.viewport-icon-menu-left .viewport-quick-block-tool svg {
-  width: 19px;
-  height: 19px;
 }
 .viewport-scene[data-quick-block-tool] canvas {
   cursor: crosshair;

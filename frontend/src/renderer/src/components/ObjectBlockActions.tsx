@@ -27,13 +27,13 @@ export function ObjectBlockTools({
           type="button"
           className="viewport-quick-block-tool"
           data-interaction-mode={mode}
+          aria-label={label}
           title={unavailable[action] || hint}
           disabled={!!unavailable[action]}
           aria-pressed={activeTool === action}
           onClick={() => onChoose(action)}
         >
           <Icon aria-hidden="true" />
-          <span>{label}</span>
         </button>
       ))}
     </>
