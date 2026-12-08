@@ -3,8 +3,10 @@
 Left navigation switches between **Settings** (world/device/admin controls),
 **Account** (identity details, logout/OIDC linking and Minecraft appearance),
 and **Keybinds** (editable application keyboard shortcuts and a reference
-for fixed controls). The main content appears on the right, including on mobile. Switching
-views preserves settings drafts and does not reload account data or issue keys.
+for fixed controls). Server administrators also see **Admin** for
+[exploration limits](exploration-regions.md#survey-style). The main content
+appears on the right, including on mobile. Switching views preserves account
+and access settings drafts and does not reload account data or issue keys.
 
 The Settings dialog uses Radix primitives: Dialog for the modal, Collapsible for
 sections, Form for labelled fields and validation, and AlertDialog for credential

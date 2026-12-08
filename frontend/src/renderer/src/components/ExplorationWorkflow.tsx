@@ -55,10 +55,16 @@ import { createBlockPicker } from '../lib/blockPicking'
 import {
   editExplorationGeometry,
   EXPLORATION_DRAFT_NAMESPACE,
+  explorationDraftRegion,
+  explorationRuns,
   explorationSurface,
   fillBounds
 } from '../lib/explorationRegion'
-import type { ExplorationRegion } from '../lib/explorationRegion'
+import type {
+  AppliedExplorationRegion,
+  ExactExplorationRegion,
+  ExplorationRegion
+} from '../lib/explorationRegion'
 import { PATHFINDING_COLOR } from '../lib/viewportMode'
 import { SEA_LEVEL } from './WorldGrid'
 
@@ -67,7 +73,7 @@ export interface SharedExplorationEditor {
   computers: readonly ComputerData[]
   canControl: (computer: ComputerData) => boolean
   saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<unknown>
-  fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExplorationRegion>
+  fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExactExplorationRegion>
   control: (jobId: number, computerId: number, action: PathfindingAction) => Promise<unknown>
 }
 
@@ -97,6 +103,7 @@ type ExplorationWorkflowProps = {
 )
 
 const defaultSeed = { x: 0, y: SEA_LEVEL, z: 0 }
+const emptyShapes: readonly MiningShape[] = []
 const sharedNamespace = (id: number): string => `${EXPLORATION_DRAFT_NAMESPACE}:shared:${id}`
 const legacyNamespace = (id: number): string => `${EXPLORATION_DRAFT_NAMESPACE}:${id}`
 
@@ -134,11 +141,10 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const [fillActive, setFillActive] = useState(false)
   const [fillLayer, setFillLayer] = useState(false)
   const [fill, setFill] = useState(() => fillBounds(computer ?? defaultSeed))
-  const [gap, setGap] = useState<ExplorationRegion | null>(null)
+  const [gap, setGap] = useState<ExactExplorationRegion | null>(null)
   const [selectionSource, setSelectionSource] = useState<'geometry' | 'fill'>('geometry')
   const [surveyOverride, setSurveyOverride] = useState<PathfindingSurveyMode>()
-  const [legacySaved, setLegacySaved] = useState<ExplorationRegion | null>(null)
-  const [legacyLoaded, setLegacyLoaded] = useState(false)
+  const [legacyApplied, setLegacyApplied] = useState<AppliedExplorationRegion>()
   const [selectedTurtle, setSelectedTurtle] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
@@ -165,8 +171,9 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     !active ? 'Waiting for the cube draft to load.'
       : !canAddShape ? `This draft already has ${MINE_LIMITS.cubes} shapes.` : ''
   )
-  const saved = job ? job.region : legacySaved
-  const loaded = !!job || legacyLoaded
+  const saved = job ? job.region : legacyApplied?.region ?? null
+  const loaded = !!(job || legacyApplied)
+  const supportsCubeBounds = job?.supports_cube_bounds ?? legacyApplied?.supports_cube_bounds
   const query = new URLSearchParams({ world_id: String(scope.worldId), dimension: scope.dimension })
   const endpoint = computer && `/exploration/${computer.id}`
   const path = endpoint && `${endpoint}/region?${query}`
@@ -194,7 +201,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       draft.setEditorSelection({ shapeId: requestedShapeId })
     }
   }, [active, draft, editing, requestedShapeId])
-  const hasGeometry = !!(active?.shapes.length || saved?.runs.length || gap?.runs.length)
+  const hasGeometry = !!(active?.shapes.length || saved || gap)
   useEffect(() => {
     if (jobId !== undefined)
       onGeometryChange?.({ jobId, hasGeometry, selectedShapeId: shape?.id ?? null })
@@ -213,11 +220,10 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   useEffect(() => {
     if (!path) return
     const abort = new AbortController()
-    void api<{ region: ExplorationRegion | null }>(path, 'GET', undefined, undefined, abort.signal)
-      .then(({ region }) => {
+    void api<AppliedExplorationRegion>(path, 'GET', undefined, undefined, abort.signal)
+      .then((applied) => {
         if (abort.signal.aborted) return
-        setLegacySaved(region)
-        setLegacyLoaded(true)
+        setLegacyApplied(applied)
       })
       .catch((error) => { if (!abort.signal.aborted) setMessage(error.message) })
     return () => abort.abort()
@@ -251,7 +257,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     setChunks([])
     setChunkActive(false)
     selectCubeRegion()
-    setMessage('Chunks added. Scale tall chunks down to at most 65,536 cells before applying.')
+    setMessage('Chunks added to the Pathfinding draft.')
   }
   const addCube = (): void => {
     if (!canAddShape || editingLocked) return
@@ -328,7 +334,14 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   }
   const usingFill = selectionSource === 'fill'
   const surveyMode = surveyOverride ?? job?.survey_mode ?? 'exact'
-  const region = usingFill ? gap : (draft.areaRuns ? { runs: draft.areaRuns } : null)
+  const draftShapes = active?.shapes ?? emptyShapes
+  const authored = useMemo(
+    () => supportsCubeBounds
+      ? explorationDraftRegion(draftShapes)
+      : { region: draft.areaRuns ? { runs: draft.areaRuns } : null, error: draft.areaError },
+    [draftShapes, draft.areaRuns, draft.areaError, supportsCubeBounds]
+  )
+  const region = usingFill ? gap : authored.region
   const run = async (action: () => Promise<void>): Promise<void> => {
     if (inFlight.current) return
     inFlight.current = true
@@ -355,7 +368,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     void run(async () => {
       const region = shared
         ? await shared.fillRegion(shared.job.id, bounds)
-        : (await api<{ region: ExplorationRegion }>(`${endpoint}/fill?${query}`, 'POST', bounds)).region
+        : (await api<{ region: ExactExplorationRegion }>(`${endpoint}/fill?${query}`, 'POST', bounds)).region
       if (!mounted.current) return
       setGap(region); setFillActive(false)
       setMessage('Enclosed unknown gap selected. Apply region to save it.')
@@ -379,7 +392,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     (!loaded && 'Wait for the applied region to load.') ||
     ((chunkActive || chunks.length > 0) && 'Add or clear selected chunks before applying.') ||
     (!usingFill && !updatingSavedStyle &&
-      (draft.areaError || (draft.hasOpenBoundaries && 'Close the open geometry before applying.'))) ||
+      (authored.error || (draft.hasOpenBoundaries && 'Close the open geometry before applying.'))) ||
     (!regionToApply && (usingFill ? 'Select an enclosed gap before applying.' : 'Add a cube before applying.')) ||
     ''
   const targetId = job?.active
@@ -429,8 +442,8 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       if (mounted.current) setSurveyOverride(undefined)
     }
     else if (path) {
-      const result = await api<{ region: ExplorationRegion | null }>(path, 'PUT', { region: next })
-      if (mounted.current) setLegacySaved(result.region)
+      const { region } = await api<{ region: ExplorationRegion | null }>(path, 'PUT', { region: next })
+      if (mounted.current) setLegacyApplied({ ...legacyApplied, region })
     }
     if (mounted.current) setMessage(next
       ? 'Region applied. Start/resume exploration when ready.'
@@ -491,7 +504,9 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
           onPaint={paintChunks} dimension={scope.dimension} color={PATHFINDING_COLOR} />
       )}
       {visible && gap && <BlocksOverlay runs={gap.runs} color={PATHFINDING_COLOR} name="Unknown exploration gap preview" />}
-      {visible && !gap && saved && <BlocksOverlay runs={saved.runs} color={PATHFINDING_COLOR} name="Applied exploration region" />}
+      {visible && !gap && saved && (
+        <AppliedRegionOverlay region={saved} name="Applied exploration region" />
+      )}
       <FillGapPicker enabled={visible && editing && fillActive && !editingLocked} onPick={(seed) => {
         setFill(fillBounds(seed))
         setGap(null)
@@ -642,16 +657,16 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
               </fieldset>
             )}
             <p role="status">{message || draft.storageError || draft.error ||
-              (active?.shapes.length ? draft.areaError : '')}</p>
+              (active?.shapes.length ? authored.error : '')}</p>
             {region && (
               <p>
-                {miningRunVolume(region.runs).toLocaleString()}{!usingFill && surveyMode === 'terrain' ? ' cells inside the bounds' : ' selected cells'}
+                {regionSummary(region, !usingFill && surveyMode === 'terrain' ? 'cells inside the bounds' : 'selected cells')}
                 {gap ? ' · Fill preview' : ' · Cube preview'}
               </p>
             )}
             <p>
               {!loaded ? 'Loading applied region…' : saved
-                ? `${miningRunVolume(saved.runs).toLocaleString()} cells applied to ${shared ? 'this job' : 'this turtle'}${job?.survey_mode === 'terrain' ? ' as terrain bounds' : ''}`
+                ? `${regionSummary(saved)} applied to ${shared ? 'this job' : 'this turtle'}${job?.survey_mode === 'terrain' ? ' as terrain bounds' : ''}`
                 : 'Apply a region before starting exploration from this tool.'}
             </p>
             {shared && (
@@ -679,8 +694,10 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
               </fieldset>
             )}
             <small>
-              Exact regions disable spherical Geo Scanner
-              sweeps and require an updated controller. Up to 65,536 cells / 16,384 runs.
+              Bounded exploration uses adjacent inspections instead of spherical Geo Scanner sweeps.
+              {supportsCubeBounds
+                ? ' Fill and non-cuboid meshes support up to 65,536 cells and 16,384 runs.'
+                : ' Exact regions support up to 65,536 cells and 16,384 runs.'}
             </small>
           </section>,
           panel
@@ -691,10 +708,11 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
 }
 
 /** Reconstruct exact boxes from saved runs without filling holes or expanding individual cells. */
-function regionBoxes({ runs }: ExplorationRegion): MiningBox[] {
+function regionBoxes(region: ExplorationRegion): MiningBox[] {
+  const boxes = authoredBoxes(region)
   const slabs: MiningBox[] = []
   const byRun = new Map<string, MiningBox>()
-  for (const { y, z, min_x, max_x } of runs) {
+  for (const { y, z, min_x, max_x } of explorationRuns(region) ?? []) {
     const key = `${y}:${min_x}:${max_x}`
     const previous = byRun.get(key)
     if (previous?.upper.z === z - 1) {
@@ -709,7 +727,6 @@ function regionBoxes({ runs }: ExplorationRegion): MiningBox[] {
       byRun.set(key, slab)
     }
   }
-  const boxes: MiningBox[] = []
   const bySlab = new Map<string, MiningBox>()
   for (const slab of slabs) {
     const { lower, upper } = slab
@@ -724,6 +741,34 @@ function regionBoxes({ runs }: ExplorationRegion): MiningBox[] {
     }
   }
   return boxes
+}
+
+function regionSummary(region: ExplorationRegion, cellLabel = 'cells'): string {
+  if ('boxes' in region) {
+    const cubes = `${region.boxes.length} ${region.boxes.length === 1 ? 'cube' : 'cubes'}`
+    return region.mesh ? `${cubes} and ${miningRunVolume(region.mesh.runs).toLocaleString()} exact cells` : cubes
+  }
+  return `${miningRunVolume(region.runs).toLocaleString()} ${cellLabel}`
+}
+
+function authoredBoxes(region: ExplorationRegion | null): MiningBox[] {
+  return region && 'boxes' in region ? region.boxes.map((box) => ({ ...box, kind: 'box' })) : []
+}
+
+function AppliedRegionOverlay({ region, name }: {
+  region: ExplorationRegion
+  name: string
+}): React.JSX.Element {
+  const surfaces = useMemo(() => authoredBoxes(region).map(explorationSurface), [region])
+  const runs = explorationRuns(region)
+  return (
+    <group name={name}>
+      {surfaces.map((surface, index) => (
+        <AuthoredOverlay key={index} surface={surface} color={PATHFINDING_COLOR} />
+      ))}
+      {runs && <BlocksOverlay runs={runs} color={PATHFINDING_COLOR} />}
+    </group>
+  )
 }
 
 /** Yellow overlays are passive unless an Object Mode click hits a job's exact geometry. */
@@ -751,6 +796,8 @@ export function SharedPathfindingOverlays({
   const storageKey = miningDraftStorageKey(scope)
   const overlays = useMemo(() => jobs.filter(({ id }) => id !== editingJobId).map((job) => ({
     job,
+    boxes: authoredBoxes(job.region).map((box) => ({ surface: explorationSurface(box) })),
+    runs: explorationRuns(job.region),
     shapes: storedShapes(storageKey, sharedNamespace(job.id)).map(({ id, geometry }) => ({
       id, surface: explorationSurface(geometry)
     }))
@@ -783,10 +830,11 @@ export function SharedPathfindingOverlays({
       const current = latest.current
       let distance = pickMiningShape(current.competingShapes ?? [], projection, point)?.distance ?? Infinity
       let selected: { id: number; shapeId?: string } | undefined
-      for (const { job, shapes } of current.overlays) {
+      for (const { job, shapes, boxes, runs } of current.overlays) {
         const shape = pickMiningShape(shapes, projection, point)
-        const region = job.region && pickMiningRegion([job.region.runs], projection, point)
-        const nearest = Math.min(shape?.distance ?? Infinity, region ? region.distance : Infinity)
+        const box = pickMiningShape(boxes, projection, point)
+        const exact = runs ? pickMiningRegion([runs], projection, point) : undefined
+        const nearest = Math.min(shape?.distance ?? Infinity, box?.distance ?? Infinity, exact?.distance ?? Infinity)
         if (nearest < distance ||
           (Number.isFinite(nearest) && nearest === distance && selected && job.id === current.selectedJobId)) {
           distance = nearest
@@ -815,13 +863,17 @@ export function SharedPathfindingOverlays({
   }, [canvas, get, picking])
   return (
     <>
-      {overlays.map(({ job, shapes }) => (
+      {overlays.map(({ job, shapes, boxes, runs }) => (
         <group key={job.id} name={pathfindingJobName(job)}>
           {shapes.map(({ id, surface }) => (
             <AuthoredOverlay key={id} surface={surface} color={PATHFINDING_COLOR}
               active={job.id === selectedJobId} />
           ))}
-          {job.region && <BlocksOverlay runs={job.region.runs} color={PATHFINDING_COLOR} />}
+          {boxes.map(({ surface }, index) => (
+            <AuthoredOverlay key={index} surface={surface} color={PATHFINDING_COLOR}
+              active={job.id === selectedJobId} />
+          ))}
+          {runs && <BlocksOverlay runs={runs} color={PATHFINDING_COLOR} />}
         </group>
       ))}
     </>

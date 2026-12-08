@@ -112,7 +112,7 @@ try {
   const addPoint = await evaluate(`(()=>{const r=${button('Add cube')}.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   await clickAt(addPoint)
   await wait(`document.querySelector('[aria-label="lower X"]') && !${button('Apply region')}.disabled`)
-  assert.equal(await evaluate(`document.body.innerText.includes('selected cells')`), true)
+  assert.equal(await evaluate(`document.body.innerText.includes('1 cube · Cube preview')`), true)
   assert.equal(await evaluate(`!${button('Scale')}.disabled && !${button('Loop Cut')}.disabled`), true)
   await click('Face Select')
   assert.equal(await evaluate(`${button('Face Select')}.dataset.state === 'on' && ${button('Scale')}.disabled &&
@@ -155,7 +155,7 @@ try {
   })()`)
   await click('Apply region')
   await wait(`window.appliedRegion && document.body.innerText.includes('Region applied.')`)
-  assert.equal(await evaluate(`Math.max(...window.appliedRegion.runs.map(r => r.max_x))`), newUpperX)
+  assert.equal(await evaluate(`window.appliedRegion.boxes[0].upper.x`), newUpperX)
   await click('Chunk Select')
   assert.equal(await evaluate(`${button('Chunk Select')}.getAttribute('aria-pressed')`), 'true')
   const addChunks = button('Add Chunks as Shapes')

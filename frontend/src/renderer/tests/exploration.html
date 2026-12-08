@@ -25,7 +25,7 @@
     }
     if (url.pathname.endsWith('/program')) return Response.json({ status: 'accepted' })
     if (options?.method === 'PUT') window.appliedRegion = body.region
-    return Response.json({ region: window.appliedRegion })
+    return Response.json({ region: window.appliedRegion, supports_cube_bounds: true })
   }
   const computer = { id: 81, type: 'turtle', x: 0, y: 63, z: 0, online: true }
   const terrain = {
@@ -49,7 +49,7 @@
             h('mesh', { position: [0, 63, 0], userData: terrain },
               h('boxGeometry'), h('meshBasicMaterial')),
             pathfinding && h(ExplorationWorkflow, {
-              computer, available: true, editing: true, onActivate: () => {},
+              computer, available: true, editing: true, visible: true, onActivate: () => {}, onHide: () => {},
               toolbar: { elements, tools }, panel,
               scope: { controller: location.origin, accountId: 1, worldId: 1, dimension: 'minecraft:overworld' }
             })),

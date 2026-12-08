@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { editExplorationGeometry, fillBounds } from '../../frontend/src/renderer/src/lib/explorationRegion.ts'
+import { editExplorationGeometry, explorationDraftRegion, fillBounds } from '../../frontend/src/renderer/src/lib/explorationRegion.ts'
 import { geometryFromChunks } from '../../frontend/src/renderer/src/lib/miningChunks.ts'
 import { boxToMesh, miningRunVolume, validateMiningGeometry } from '../../frontend/src/renderer/src/lib/miningGeometry.ts'
 
 const box = { kind: 'box', lower: { x: -4, y: 60, z: -4 }, upper: { x: 3, y: 67, z: 3 } }
-const validate = (geometry) => validateMiningGeometry([{ id: 'exploration', geometry, block_types: null }])
+const shape = (geometry) => [{ id: 'exploration', geometry, block_types: null }]
+const validate = (geometry) => validateMiningGeometry(shape(geometry))
 
 test('exploration reuses exact Loop Cut and Scale operations, including negative coordinates', () => {
   const cut = editExplorationGeometry(box, { shapeId: 'region', kind: 'loop-cut', axis: 'x', cuts: 2 })
@@ -23,19 +24,22 @@ test('nonclosed exploration meshes never produce an applicable region', () => {
   const result = validate(open)
   assert.equal(result.status, 'incomplete')
   assert.equal(result.areaRuns, undefined)
+  assert.equal(explorationDraftRegion(shape(open)).region, null)
   assert.equal(validate(mesh).status, 'valid')
 })
 
-test('Chunk Select preserves its exact footprint and requires scaling oversized regions', () => {
+test('full-height Pathfinding chunks save as one compact box', () => {
   const created = geometryFromChunks([{ x: -1, z: -1 }], 'minecraft:overworld')
   assert.equal(created.ok, true)
   const [geometry] = created.geometries
   assert.equal(validate(geometry).status, 'oversized')
-  const scaled = editExplorationGeometry(geometry, { shapeId: 'region', kind: 'scale-shape', factor: 1 / 384, axis: 'y' })
-  const result = validate(scaled)
-  assert.equal(result.status, 'valid')
-  assert.equal(miningRunVolume(result.areaRuns), 256)
-  assert.ok(result.areaRuns.every((run) => run.min_x === -16 && run.max_x === -1 && run.z < 0))
+  const result = explorationDraftRegion(shape(geometry))
+  assert.equal(result.error, '')
+  assert.deepEqual(result.region, { boxes: [
+    { lower: { x: -16, y: -64, z: -16 }, upper: { x: -1, y: 319, z: -1 } }
+  ] })
+  const cut = editExplorationGeometry(geometry, { shapeId: 'region', kind: 'loop-cut', axis: 'y', cuts: 1 })
+  assert.deepEqual(explorationDraftRegion(shape(cut)), result)
 })
 
 test('Fill defaults are explicit, bounded and clamped to world height', () => {

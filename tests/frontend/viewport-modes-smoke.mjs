@@ -277,10 +277,23 @@ try {
   await clickAtCenter(explorationCube)
   await wait(`!document.querySelector('[aria-label="Turtle route"]') &&
     ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
+  const upperInput = `${pathfindingPanel}.querySelector('[aria-label="upper X"]')`
+  const upperX = await evaluate(`${pathfindingPanel}.querySelector('[aria-label="lower X"]').valueAsNumber + 8191`)
+  await evaluate(`${upperInput}.focus()`)
+  await wait(`document.activeElement === ${upperInput}`)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 })
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 2 })
+  await command('Input.insertText', { text: String(upperX) })
+  await wait(`${upperInput}.valueAsNumber === ${upperX}`)
   await evaluate(`document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]').click()`)
-  await wait(`${pathfindingPanel}.textContent.includes('cells applied to this job')`)
-  assert.equal(await evaluate(`modeFixture.requests.find(r => r.method === 'PATCH' &&
-    r.path === '/api/v1/exploration/jobs/101').body.survey_mode`), 'terrain')
+  await wait(`${pathfindingPanel}.textContent.includes('1 cube applied to this job')`)
+  const applied = await evaluate(`modeFixture.requests.find(r => r.method === 'PATCH' &&
+    r.path === '/api/v1/exploration/jobs/101').body`)
+  assert.equal(applied.survey_mode, 'terrain')
+  assert.equal(applied.region.boxes.length, 1)
+  assert.equal(applied.region.boxes[0].upper.x, upperX)
+  const { lower, upper } = applied.region.boxes[0]
+  assert.ok((upper.x - lower.x + 1) * (upper.y - lower.y + 1) * (upper.z - lower.z + 1) > 65_536)
   const pathfindingEye = eye('[data-shared-pathfinding-job-id="101"]')
   const appliedRegion = `modeFixture.canvasState()?.scene.getObjectByName('Applied exploration region')`
   const pathfindingOverlay = `modeFixture.canvasState()?.scene.getObjectByName('Pathfinding job #101')`
@@ -343,6 +356,8 @@ try {
   await wait(`${pathfindingJob}?.getAttribute('aria-current') === 'true'`)
   assert.equal(await evaluate(`document.querySelector('.turtle-log-panel header strong').textContent.includes('#8')`), true,
     'Opening a shared job preserves the selected turtle')
+  await evaluate(`${pathfindingEye}.click()`)
+  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${appliedRegion}`)
   await choose('mining')
   assert.equal(await mode(), 'mining', 'The radial action creates a Mining draft directly from Pathfinding')
   await wait(`!${pathfindingPanel} && !${explorationCube} && !${deviceTab('Pathfinding')}`)

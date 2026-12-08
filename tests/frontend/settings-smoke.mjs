@@ -12,7 +12,8 @@ async function evaluate(expression){const result=await command('Runtime.evaluate
 const frame=()=>evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`)
 const wait=condition=>evaluate(`new Promise((resolve,reject)=>{const end=performance.now()+15000;function check(){if(${condition})return resolve(true);if(performance.now()>end)return reject(new Error(${JSON.stringify(condition)}+' : '+document.body.innerText));requestAnimationFrame(check)}check()})`)
 async function openSettings(){
- await evaluate(`document.querySelector('[data-viewport-file-menu]').focus()`)
+  await wait(`!document.querySelector('.settings-modal') && document.querySelector('[data-viewport-file-menu]')`)
+  await evaluate(`document.querySelector('[data-viewport-file-menu]').focus()`)
  await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
  await command('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
  await wait(`document.querySelector('[role="menu"]')`)
@@ -39,10 +40,11 @@ try{
  await evaluate(`[...document.querySelectorAll('.settings-navigation button')].find(button=>button.textContent==='Settings').click()`);await frame()
  assert.equal(await evaluate(`document.querySelectorAll('#access-settings .lil-gui').length`),0)
  assert.ok(await evaluate(`!!document.querySelector('#access-settings form') && !!document.querySelector('.settings-section h3 button[data-state]')`))
- assert.ok(await evaluate(`![...document.querySelectorAll('.settings-section h3 button')].some(button=>button.textContent==='Server policy' || button.textContent==='Organisation sharing')`),'Members do not see administration forms')
- await evaluate(`document.querySelector('[aria-label="Close settings"]').click();accountFixture.account.role='owner';accountFixture.account.is_server_admin=true;accountFixture.options.oidc_available=true;accountFixture.settingsDevices=[{id:77,label:'Test turtle'}];window.dispatchEvent(new Event('cc-auth-refresh'))`)
- await wait(`accountFixture.requests.filter(request=>request.url==='/api/v1/auth/me').length>=2`);await frame()
- await openSettings()
+  assert.ok(await evaluate(`![...document.querySelectorAll('.settings-section h3 button')].some(button=>button.textContent==='Server policy' || button.textContent==='Organisation sharing')`),'Members do not see administration forms')
+  const adminTab = `document.querySelector('.settings-navigation button[aria-controls="admin-main-view"]')`
+  assert.equal(await evaluate(`!!${adminTab}`), false)
+  await evaluate(`accountFixture.account.role='owner';accountFixture.account.is_server_admin=true;accountFixture.options.oidc_available=true;accountFixture.settingsDevices=[{id:77,label:'Test turtle'}];window.dispatchEvent(new Event('cc-auth-refresh'))`)
+  await wait(`${adminTab} && !document.querySelector('#access-settings').textContent.includes('Loading settings…')`)
  await section('Organisation sharing')
  await submit('Save sharing settings',{share_map:true,share_turtles:true,share_control:false})
  assert.deepEqual(JSON.parse((await requests()).findLast(row=>row.url==='/api/v1/auth/organisation').body),{share_map:true,share_turtles:true,share_control:false})
@@ -66,8 +68,20 @@ try{
  assert.equal(await evaluate(`document.querySelector('input[name="password"]').value`),'','Passwords are cleared after submission')
  await section('Bind an OIDC subject to user');await submit('Bind identity',{user:'2',subject:'synthetic-subject'})
  assert.equal(JSON.parse((await requests()).findLast(row=>row.url==='/api/v1/auth/oidc/users/2').body).subject,'synthetic-subject')
- await section('Server policy');await submit('Save server policy',{blocks_per_minute:'40000'})
- assert.equal(JSON.parse((await requests()).findLast(row=>row.url==='/api/v1/auth/server'&&row.method==='PUT').body).blocks_per_minute,40000)
+  await section('Server policy');await submit('Save server policy',{blocks_per_minute:'40000'})
+  assert.equal(JSON.parse((await requests()).findLast(row=>row.url==='/api/v1/auth/server'&&row.method==='PUT').body).blocks_per_minute,40000)
+  await evaluate(`${adminTab}.click()`)
+  const limitsForm = `document.querySelector('#admin-main-view form')`
+  await wait(limitsForm)
+  assert.deepEqual(await evaluate(`[...${limitsForm}.querySelectorAll('input')].map(input=>input.valueAsNumber)`),[0,0])
+  await evaluate(`${limitsForm}.elements.exploration_run_minutes.value='20';
+    ${limitsForm}.elements.exploration_cube_cells.value='200000';
+    ${limitsForm}.requestSubmit()`)
+  await wait(`document.querySelector('#admin-main-view [role="status"]')?.textContent==='Exploration limits saved.'`)
+  assert.deepEqual(JSON.parse((await requests()).findLast(row=>
+    row.url==='/api/v1/exploration/settings'&&row.method==='PUT').body),
+    {exploration_run_minutes:20,exploration_cube_cells:200000})
+  await evaluate(`[...document.querySelectorAll('.settings-navigation button')].find(button=>button.textContent==='Settings').click()`)
  await section('Turtle credentials')
  await evaluate(`[...document.querySelectorAll('#access-settings button')].find(button=>button.textContent==='Revoke credential').click()`)
  await wait(`document.querySelector('[role="alertdialog"]')`)
@@ -77,19 +91,25 @@ try{
  await wait(`document.querySelector('[role="alertdialog"]')`)
  await evaluate(`[...document.querySelectorAll('[role="alertdialog"] button')].find(button=>button.textContent==='Confirm revocation').click()`)
  await wait(`accountFixture.requests.some(row=>row.url==='/api/v1/devices/77/revoke')`)
- const beforeViews=(await requests()).length
+  const accountReads=async()=>(await requests()).filter(({url,method})=>
+    method==='GET' && (url.startsWith('/api/v1/auth/') || url.startsWith('/api/v1/computers/?'))).length
+  const beforeViews=await accountReads()
  await evaluate(`[...document.querySelectorAll('.settings-navigation button')].find(button=>button.textContent==='Keybinds').click()`);await frame()
  assert.ok(await evaluate(`document.querySelector('#settings-main-view').hidden && !document.querySelector('#keybinds-main-view').hidden && document.querySelector('.keybind-settings').textContent.includes('Regular cursor')`),'Navigation switches from settings to keybinds')
  assert.ok(await evaluate(`(()=>{const nav=document.querySelector('.settings-navigation').getBoundingClientRect(),main=document.querySelector('.settings-modal-body').getBoundingClientRect();return nav.right<=main.left && nav.top===main.top})()`),'Navigation is left of the main settings panel')
- assert.equal((await requests()).length,beforeViews,'Switching settings views does not reload account data')
+  assert.equal(await accountReads(),beforeViews,'Switching settings views does not reload account data')
  await command('Emulation.setDeviceMetricsOverride',{width:390,height:800,deviceScaleFactor:1,mobile:false});await frame()
  assert.ok(await evaluate(`document.querySelector('.settings-modal-body').scrollWidth<=document.querySelector('.settings-modal-body').clientWidth`),'Keybinds fit the mobile main panel')
  await evaluate(`[...document.querySelectorAll('.settings-navigation button')].find(button=>button.textContent==='Settings').click()`);await frame()
  assert.ok(await evaluate(`document.documentElement.scrollWidth<=390 && document.querySelector('.settings-modal').scrollWidth<=document.querySelector('.settings-modal').clientWidth`),'Expanded settings fit mobile without horizontal overflow')
  for(const width of [390,1200]){
   await command('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:false});await frame()
-  for(const view of ['Settings','Account','Keybinds']){
-   await evaluate(`[...document.querySelectorAll('.settings-navigation button')].find(button=>button.textContent===${JSON.stringify(view)}).click()`);await frame()
+   for(const view of ['Settings','Account','Keybinds','Admin']){
+    await evaluate(`[...document.querySelectorAll('.settings-navigation button')].find(button=>button.textContent===${JSON.stringify(view)}).click()`);await frame()
+    if(view==='Admin'){
+     await wait(limitsForm)
+     assert.deepEqual(await evaluate(`[...${limitsForm}.querySelectorAll('input')].map(input=>input.valueAsNumber)`),[20,200000])
+    }
    assert.ok(await evaluate(`(()=>{const body=document.querySelector('.settings-modal-body');return body.scrollWidth<=body.clientWidth && getComputedStyle(body).overflowX==='hidden' && getComputedStyle(body).overflowY==='auto'})()`),`${view} has no horizontal overflow at ${width}px`)
   }
  }
@@ -108,5 +128,5 @@ try{
  assert.ok(await evaluate(`!document.querySelector('[aria-label="Generated single-use key"]')`),'Late key responses do not leak into a reopened settings dialog')
  await evaluate(`document.querySelector('[aria-label="Close settings"]').click()`)
  assert.deepEqual(errors,[])
- console.log('Radix settings passed: member/admin gating, sharing, invitations, reset keys, member management, error drafts, world/user creation, policy, revocation confirmation and mobile layout')
+  console.log('Radix settings passed: member/admin gating, exploration limits, account policy, revocation confirmation and mobile layout')
 }finally{socket.close();await fetch(`${debug}/json/close/${tab.id}`)}

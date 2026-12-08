@@ -359,6 +359,7 @@ function cuboidGrid(geometry: MiningGeometry): BoxGrid | undefined {
   for (const { vertices } of mesh.faces) {
     if (vertices.length !== 4) return undefined
     const points = vertices.map((id) => mesh.vertices[id])
+    if (points.some((point) => !point)) return undefined
     const fixed = MINE_AXES.find((axis) => points.every((point) => point[axis] === points[0][axis]))
     if (!fixed) return undefined
     const level = points[0][fixed]
@@ -376,6 +377,18 @@ function cuboidGrid(geometry: MiningGeometry): BoxGrid | undefined {
     tiles.add(key)
   }
   return grid
+}
+
+/** Recover a cuboid's exact voxel bounds after edits that leave its shell rectangular. */
+export function miningMeshCuboid(mesh: MiningMesh): MiningBox | undefined {
+  const grid = cuboidGrid(mesh)
+  if (!grid || prepareMiningMesh(mesh).status !== 'valid') return undefined
+  const { x, y, z } = grid
+  return {
+    kind: 'box',
+    lower: { x: x[0], y: y[0], z: z[0] },
+    upper: { x: x.at(-1)! - 1, y: y.at(-1)! - 1, z: z.at(-1)! - 1 }
+  }
 }
 
 function availableGridCuts(grid: BoxGrid, axis: MiningAxis): number {

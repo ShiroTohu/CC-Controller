@@ -135,7 +135,11 @@
             blocks_per_user: 100000,
             blocks_per_org: 1000000
           }
-        else if (url === '/api/v1/auth/organisation') {
+        else if (url === '/api/v1/exploration/settings') {
+          if (init.method === 'PUT') window.accountFixture.explorationLimits = JSON.parse(init.body)
+          body = window.accountFixture.explorationLimits ||
+            { exploration_run_minutes: 0, exploration_cube_cells: 0 }
+        } else if (url === '/api/v1/auth/organisation') {
           Object.assign(account.organisation, JSON.parse(init.body))
           body = account.organisation
         } else if (url === '/api/v1/auth/invitations' || /\/auth\/password-reset\/\d+$/.test(url))
@@ -149,6 +153,8 @@
           body = { ok: true }
         else if (url.startsWith('/api/v1/computers/'))
           body = window.accountFixture.settingsDevices || []
+        else if (/^\/api\/v1\/(building|mining|exploration)\/jobs\?/.test(url))
+          body = []
         else if (url.startsWith('/api/v1/explorer/folders?')) {
           const world = new URL(url, location.origin).searchParams.get('world_id')
           body =

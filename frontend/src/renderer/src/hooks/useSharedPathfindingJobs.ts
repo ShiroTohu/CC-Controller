@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
-import type { ExplorationRegion } from '../lib/explorationRegion'
+import { explorationRuns } from '../lib/explorationRegion'
+import type {
+  AppliedExplorationRegion,
+  ExactExplorationRegion,
+  ExplorationRegion
+} from '../lib/explorationRegion'
+import { MINE_AXES } from '../lib/mineSelection'
 import type { MinePoint } from '../lib/mineSelection'
 
-export interface SharedPathfindingJob {
+export interface SharedPathfindingJob extends AppliedExplorationRegion {
   id: number
   name: string
-  region: ExplorationRegion | null
   survey_mode?: PathfindingSurveyMode
   computer_ids: number[]
   active_computer_id: number | null
@@ -38,11 +43,23 @@ type ScopeRequest = {
 const noJobs: SharedPathfindingJob[] = []
 
 function sameRegion(left: ExplorationRegion | null, right: ExplorationRegion | null): boolean {
-  return left === right || (!!left && !!right && left.runs.length === right.runs.length &&
-    right.runs.every(({ y, z, min_x, max_x }, index) => {
-      const previous = left.runs[index]
+  if (left === right) return true
+  if (!left || !right || ('boxes' in left) !== ('boxes' in right)) return false
+  if ('boxes' in left && 'boxes' in right) {
+    if (left.boxes.length !== right.boxes.length) return false
+    if (!left.boxes.every(({ lower, upper }, index) => {
+      const other = right.boxes[index]
+      return MINE_AXES.every((axis) => lower[axis] === other.lower[axis] && upper[axis] === other.upper[axis])
+    })) return false
+  }
+  const oldRuns = explorationRuns(left)
+  const newRuns = explorationRuns(right)
+  if (!oldRuns || !newRuns) return oldRuns === newRuns
+  return oldRuns.length === newRuns.length &&
+    newRuns.every(({ y, z, min_x, max_x }, index) => {
+      const previous = oldRuns[index]
       return y === previous.y && z === previous.z && min_x === previous.min_x && max_x === previous.max_x
-    }))
+    })
 }
 
 function reuseJobs(previous: SharedPathfindingJob[], jobs: SharedPathfindingJob[]): SharedPathfindingJob[] {
@@ -50,7 +67,8 @@ function reuseJobs(previous: SharedPathfindingJob[], jobs: SharedPathfindingJob[
   const next = jobs.map((job) => {
     const old = byId.get(job.id)
     if (!old || !sameRegion(old.region, job.region)) return job
-    if (old.name === job.name && old.survey_mode === job.survey_mode && old.active === job.active &&
+    if (old.name === job.name && old.survey_mode === job.survey_mode &&
+      old.supports_cube_bounds === job.supports_cube_bounds && old.active === job.active &&
       old.active_computer_id === job.active_computer_id && old.can_edit === job.can_edit &&
       old.computer_ids.length === job.computer_ids.length &&
       job.computer_ids.every((id, index) => old.computer_ids[index] === id)) return old
@@ -70,7 +88,7 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   rename: (jobId: number, name: string) => Promise<SharedPathfindingJob>
   assign: (computerId: number, jobId: number | null) => Promise<void>
   saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<SharedPathfindingJob>
-  fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExplorationRegion>
+  fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExactExplorationRegion>
   control: (jobId: number, computerId: number, action: PathfindingAction) => Promise<void>
 } {
   const root = '/exploration/jobs'
@@ -172,9 +190,9 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   const assign = useCallback(async (computerId: number, jobId: number | null): Promise<void> => {
     await mutate(`/exploration/assignment/${computerId}`, 'PUT', { job_id: jobId })
   }, [mutate])
-  const fillRegion = useCallback(async (jobId: number, bounds: PathfindingFillBounds): Promise<ExplorationRegion> => {
+  const fillRegion = useCallback(async (jobId: number, bounds: PathfindingFillBounds): Promise<ExactExplorationRegion> => {
     const { controller } = currentRequest()
-    const { region } = await api<{ region: ExplorationRegion }>(
+    const { region } = await api<{ region: ExactExplorationRegion }>(
       `${root}/${jobId}/fill?${scope}`, 'POST', bounds, undefined, controller.signal
     )
     controller.signal.throwIfAborted()

@@ -37,13 +37,19 @@ Choose **Survey every reachable cell** and apply the region for the previous
 exact behavior. Existing jobs retain their exact policy until explicitly
 changed. **Fill Mode** uses exact surveying for the enclosed gap.
 
-The browser submits canonical inclusive X runs using the existing
-`MiningRunRegion` schema. Limits are 65,536 cells and 16,384 runs. Closed geometry
-is required to apply a cube region; unclosed and oversized drafts remain editable.
-Full-height chunks may need Scale before review. Applied bounds are durable in
-the new optional `ExplorationRegion` table (registered with the existing
-exploration models). Existing schema initialization creates this new table;
-there is no rewrite of legacy jobs or maps.
+Pathfinding cubes and rectangular chunk selections save as two inclusive
+corners, with no default volume limit beyond Minecraft's coordinates. The cube
+editor supports up to 32 shapes per job. Fill and non-cuboid meshes still use
+canonical X runs to represent an exact set of cells; those are limited to 65,536
+cells and 16,384 runs. Existing saved regions keep their geometry.
+
+Server administrators can set **Maximum exploration time** and **Maximum blocks
+per Pathfinding cube** in **Settings → Admin**. Both default to `0` (unlimited).
+A time limit applies to elapsed time per run. On expiry the turtle finishes its
+current step and starts returning through known air. A cube limit applies when
+saving bounds; it doesn't resize previously saved regions. Fuel reserves,
+coverage exhaustion, explicit pauses, and individual planning budgets still
+apply.
 
 Routes may traverse known air outside the region to reach it or return home.
 Survey targets must be inside the region in either style. A known-air

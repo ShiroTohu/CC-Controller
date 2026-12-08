@@ -1,20 +1,66 @@
 import {
   boxToMesh,
   extrudeMiningElement,
+  miningMeshCuboid,
   miningMeshEdges,
   moveMiningFace,
   moveMiningShape,
   scaleMiningShape,
   subdivideMiningCuboid,
-  triangulateMiningFaces
+  triangulateMiningFaces,
+  validateMiningGeometry
 } from './miningGeometry.ts'
-import type { MiningGeometry, MiningRun } from './miningGeometry.ts'
+import type { MiningBox, MiningGeometry, MiningRun, MiningShape } from './miningGeometry.ts'
 import type { MiningViewportEdit } from '../components/MiningViewport'
+import { draftCubeBoundsError } from './mineSelection.ts'
 import type { MinePoint } from './mineSelection.ts'
 import type { ViewportMeshSurface } from './miningViewport'
 
-export type ExplorationRegion = { runs: MiningRun[] }
+export type ExactExplorationRegion = { runs: readonly MiningRun[] }
+export type ExplorationCube = Pick<MiningBox, 'lower' | 'upper'>
+export type ExplorationRegion = ExactExplorationRegion | {
+  boxes: readonly ExplorationCube[]
+  mesh?: ExactExplorationRegion | null
+}
+export type AppliedExplorationRegion = {
+  region: ExplorationRegion | null
+  supports_cube_bounds?: boolean
+}
+
 export const EXPLORATION_DRAFT_NAMESPACE = 'exploration'
+
+export function explorationRuns(region: ExplorationRegion | null): readonly MiningRun[] | undefined {
+  if (!region) return undefined
+  return 'runs' in region ? region.runs : region.mesh?.runs
+}
+
+export function explorationDraftRegion(shapes: readonly MiningShape[]): {
+  region: ExplorationRegion | null
+  error: string
+} {
+  const boxes: ExplorationCube[] = []
+  const meshes: MiningShape[] = []
+  for (const shape of shapes) {
+    const { geometry } = shape
+    const cube = geometry.kind === 'box' ? geometry : miningMeshCuboid(geometry)
+    if (!cube) {
+      meshes.push(shape)
+      continue
+    }
+    const error = draftCubeBoundsError(cube)
+    if (error) return { region: null, error }
+    boxes.push({ lower: cube.lower, upper: cube.upper })
+  }
+  let mesh: ExactExplorationRegion | undefined
+  if (meshes.length) {
+    const exact = validateMiningGeometry(meshes)
+    if (exact.status !== 'valid') return { region: null, error: exact.error }
+    if (exact.areaError)
+      return { region: null, error: 'Pathfinding custom shapes support at most 16,384 runs.' }
+    mesh = { runs: exact.areaRuns }
+  }
+  return { region: boxes.length ? { boxes, ...(mesh && { mesh }) } : mesh ?? null, error: '' }
+}
 
 export function explorationSurface(geometry: MiningGeometry): ViewportMeshSurface {
   const mesh = geometry.kind === 'box' ? boxToMesh(geometry) : geometry

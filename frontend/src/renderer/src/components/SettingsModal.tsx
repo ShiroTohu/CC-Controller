@@ -4,6 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { IconX } from '@tabler/icons-react'
 import * as ToggleGroup from '@radix-ui/react-toggle-group'
 import { AccessSettings } from './AccessSettings'
+import { ExplorationAdminSettings } from './ExplorationAdminSettings'
 import { KeybindSettings } from './KeybindSettings'
 import { ResourcePackSettings } from './ResourcePackSettings'
 
@@ -11,9 +12,11 @@ import { ResourcePackSettings } from './ResourcePackSettings'
 export function SettingsModal(props: ComponentProps<typeof AccessSettings>): React.JSX.Element {
   const outside = useRef(false)
   const body = useRef<HTMLDivElement>(null)
-  const [view, setView] = useState<'settings' | 'account' | 'keybinds'>(() =>
+  const [selected, setView] = useState<'settings' | 'account' | 'keybinds' | 'admin'>(() =>
     document.activeElement?.matches('[data-minecraft-profile-trigger]') ? 'account' : 'settings'
   )
+  const view = selected === 'admin' && !props.user.is_server_admin ? 'settings' : selected
+  const mainVisible = view === 'settings' || view === 'account'
   const returnFocus = useRef(
     document.activeElement instanceof HTMLElement &&
       document.activeElement.matches(
@@ -60,7 +63,12 @@ export function SettingsModal(props: ComponentProps<typeof AccessSettings>): Rea
                 orientation="vertical"
                 value={view}
                 onValueChange={(value) => {
-                  if (value === 'settings' || value === 'account' || value === 'keybinds') {
+                  if (
+                    value === 'settings' ||
+                    value === 'account' ||
+                    value === 'keybinds' ||
+                    (value === 'admin' && props.user.is_server_admin)
+                  ) {
                     setView(value)
                     body.current?.scrollTo({ top: 0 })
                   }
@@ -76,10 +84,15 @@ export function SettingsModal(props: ComponentProps<typeof AccessSettings>): Rea
                 <ToggleGroup.Item value="keybinds" aria-controls="keybinds-main-view">
                   Keybinds
                 </ToggleGroup.Item>
+                {props.user.is_server_admin && (
+                  <ToggleGroup.Item value="admin" aria-controls="admin-main-view">
+                    Admin
+                  </ToggleGroup.Item>
+                )}
               </ToggleGroup.Root>
             </nav>
             <div className="settings-modal-body" ref={body}>
-              <div id="settings-main-view" hidden={view === 'keybinds'} inert={view === 'keybinds'}>
+              <div id="settings-main-view" hidden={!mainVisible} inert={!mainVisible}>
                 {view === 'settings' && <ResourcePackSettings />}
                 <AccessSettings
                   key={`${props.user.id}:${props.worldId}:${props.dimension}`}
@@ -91,6 +104,11 @@ export function SettingsModal(props: ComponentProps<typeof AccessSettings>): Rea
               <div id="keybinds-main-view" hidden={view !== 'keybinds'} inert={view !== 'keybinds'}>
                 {view === 'keybinds' && <KeybindSettings />}
               </div>
+              {props.user.is_server_admin && (
+                <div id="admin-main-view" hidden={view !== 'admin'} inert={view !== 'admin'}>
+                  {view === 'admin' && <ExplorationAdminSettings />}
+                </div>
+              )}
             </div>
           </div>
         </Dialog.Content>

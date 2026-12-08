@@ -103,8 +103,12 @@ Server environment settings (restart the backend after changing them):
 | `EXPLORATION_PARALLEL_PLANS` | 2 | Concurrent CPU/SQL planners |
 | `EXPLORATION_SEARCH_NODES` | 50000 | Maximum expanded nodes per search |
 | `EXPLORATION_SEARCH_SECONDS` | 3 | Planning time budget per request |
-| `EXPLORATION_VISITS_PER_DEVICE` | 1000000 | Durable known-air visit quota |
+| `EXPLORATION_VISITS_PER_DEVICE` | 0 | Optional durable known-air visit quota (`0` is unlimited) |
 | `EXPLORATION_FUEL_RESERVE` | 20 | Fuel kept beyond the known return route |
+
+**Settings → Admin → Maximum exploration time** is unlimited by default. When
+configured, the limit applies per run after legacy trail import, and the turtle
+begins returning home after its current step.
 
 The existing **Server policy → blocks per user/org** settings still limit terrain
 storage. Resource exhaustion is **not unlimited growth**: the job pauses with an
