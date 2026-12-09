@@ -226,6 +226,7 @@ def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(clie
     assert survey["command"]["scan_targets"] == [{"x": 1, "y": 63, "z": 0}]
     row = client.get(JOBS).json()[0]
     assert row["active"] and row["active_computer_id"] == 81
+    assert row["paused_computer_ids"] == []
     assert client.patch(path, json={"region": None}).status_code == 409
     assert client.patch(path, json={"survey_mode": "terrain"}).status_code == 409
     assert client.delete(path).status_code == 409
@@ -249,7 +250,9 @@ def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(clie
     assert paused["command"] is None
     row = client.get(JOBS).json()[0]
     assert row["active_computer_id"] is None and not row["completed"]
+    assert row["paused_computer_ids"] == [81]
     assert assign(client, 81, None).status_code == 200
+    assert client.get(JOBS).json()[0]["paused_computer_ids"] == []
     assert client.get("/api/v1/exploration/81").json()["status"] == "paused"
     call(client, second_headers, second_start)
     imported = call(client, second_headers, second_start | {"op": "import", "sequence": 1, "final": True})

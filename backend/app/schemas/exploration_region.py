@@ -128,6 +128,7 @@ class PathfindingJobResponse(BaseModel):
     supports_cube_bounds: bool = True
     computer_ids: list[int]
     active_computer_id: int | None
+    paused_computer_ids: list[int]
     active: bool
     completed: bool
     can_edit: bool

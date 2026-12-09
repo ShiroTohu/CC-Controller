@@ -98,10 +98,16 @@ def responses(session, scope, jobs):
         .order_by(PathfindingAssignment.computer_id)
     ):
         assignments[job_id].append(computer_id)
-    active = {
-        run.pathfinding_job_id: run.computer_id
-        for run in session.exec(active_runs().where(ExplorationJob.pathfinding_job_id.in_(ids)))
-    }
+    active = {}
+    paused = {}
+    for job_id, computer_id, status in session.exec(
+        select(ExplorationJob.pathfinding_job_id, ExplorationJob.computer_id, ExplorationJob.status)
+        .where(ExplorationJob.pathfinding_job_id.in_(ids), ExplorationJob.status != "completed")
+    ):
+        if status == "paused":
+            paused.setdefault(job_id, set()).add(computer_id)
+        else:
+            active[job_id] = computer_id
     return [
         PathfindingJobResponse(
             id=job.id,
@@ -113,6 +119,10 @@ def responses(session, scope, jobs):
             active_computer_id=(
                 active[job.id] if active.get(job.id) in assignments[job.id] else None
             ),
+            paused_computer_ids=[
+                computer_id for computer_id in assignments[job.id]
+                if computer_id in paused.get(job.id, ())
+            ],
             active=job.id in active,
             completed=job.completed and job.id not in active,
             can_edit=can_edit(scope, job),

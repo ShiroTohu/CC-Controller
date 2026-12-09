@@ -17,6 +17,7 @@ export interface SharedPathfindingJob extends AppliedExplorationRegion {
   use_geo_scanner?: boolean
   computer_ids: number[]
   active_computer_id: number | null
+  paused_computer_ids?: number[]
   active: boolean
   completed?: boolean
   can_edit: boolean
@@ -44,6 +45,10 @@ type ScopeRequest = {
 }
 
 const noJobs: SharedPathfindingJob[] = []
+
+function sameIds(left: readonly number[] = [], right: readonly number[] = []): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index])
+}
 
 function sameRegion(left: ExplorationRegion | null, right: ExplorationRegion | null): boolean {
   if (left === right) return true
@@ -75,8 +80,8 @@ function reuseJobs(previous: SharedPathfindingJob[], jobs: SharedPathfindingJob[
       old.supports_cube_bounds === job.supports_cube_bounds && old.active === job.active &&
       old.completed === job.completed &&
       old.active_computer_id === job.active_computer_id && old.can_edit === job.can_edit &&
-      old.computer_ids.length === job.computer_ids.length &&
-      job.computer_ids.every((id, index) => old.computer_ids[index] === id)) return old
+      sameIds(old.computer_ids, job.computer_ids) &&
+      sameIds(old.paused_computer_ids, job.paused_computer_ids)) return old
     return { ...job, region: old.region }
   })
   return previous.length === next.length && next.every((job, index) => previous[index] === job)
