@@ -173,6 +173,15 @@
             const id = Number(url.pathname.split('/').at(-1))
             body = Object.assign(jobs.find(row => row.id === id), request.body)
             save()
+          } else if (request.method === 'PUT' && url.pathname.endsWith('/assignments')) {
+            const id = Number(url.pathname.split('/').at(-2))
+            const turtles = request.body.computer_ids
+            for (const job of jobs) {
+              job.computer_ids = job.computer_ids.filter(turtle => !turtles.includes(turtle))
+              if (job.id === id) job.computer_ids.push(...turtles)
+            }
+            save()
+            return new Response(null, { status: 204 })
           } else if (url.pathname.includes('/assignment/')) {
             const id = Number(url.pathname.split('/').at(-1))
             for (const job of jobs) {

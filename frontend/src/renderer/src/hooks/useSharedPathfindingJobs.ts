@@ -92,6 +92,7 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   rename: (jobId: number, name: string) => Promise<SharedPathfindingJob>
   deleteJob: (jobId: number) => Promise<void>
   assign: (computerId: number, jobId: number | null) => Promise<void>
+  assignMany: (jobId: number, computerIds: readonly number[]) => Promise<void>
   saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<SharedPathfindingJob>
   setGeoScanner: (jobId: number, enabled: boolean) => Promise<SharedPathfindingJob>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExactExplorationRegion>
@@ -207,6 +208,8 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   const assign = useCallback(async (computerId: number, jobId: number | null): Promise<void> => {
     await mutate(`/exploration/assignment/${computerId}`, 'PUT', { job_id: jobId })
   }, [mutate])
+  const assignMany = (jobId: number, computerIds: readonly number[]): Promise<void> =>
+    mutate(`${root}/${jobId}/assignments`, 'PUT', { computer_ids: computerIds })
   const fillRegion = useCallback(async (jobId: number, bounds: PathfindingFillBounds): Promise<ExactExplorationRegion> => {
     const { controller } = currentRequest()
     const { region } = await api<{ region: ExactExplorationRegion }>(
@@ -224,5 +227,5 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   }, [mutate])
   const ready = snapshot.context === context && snapshot.scope === scope
   return { jobs: ready ? snapshot.jobs : noJobs, error: ready ? snapshot.error : '',
-    pending, create, rename, deleteJob, assign, saveRegion, setGeoScanner, fillRegion, control }
+    pending, create, rename, deleteJob, assign, assignMany, saveRegion, setGeoScanner, fillRegion, control }
 }

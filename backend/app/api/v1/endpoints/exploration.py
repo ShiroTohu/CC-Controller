@@ -1,5 +1,7 @@
 """Device-scoped planning RPC. Never accepts executable code or arbitrary actions."""
 
+from contextlib import ExitStack
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
@@ -25,6 +27,7 @@ from app.schemas.exploration_region import (
     SetPathfindingAssignment,
     UpdatePathfindingJob,
 )
+from app.schemas.program import ComputerSelection
 from app.services.access import RequestScope
 from app.services.build_runtime import unfinished_build
 from app.services.mine_runtime import lock_mining, unfinished_mine
@@ -142,40 +145,68 @@ def remove_pathfinding_job(job_id: int, scope: RequestScope):
         session.commit()
 
 
+def require_assignable_job(session, scope, job_id):
+    job = require_job(session, scope, job_id)
+    if not can_edit(scope, job) and not scope.org.share_control:
+        raise HTTPException(403, "Pathfinding job assignment is not shared")
+
+
+def change_assignment(session, computer_id, job_id):
+    assignment = session.get(PathfindingAssignment, computer_id)
+    previous = assignment.job_id if assignment else None
+    if job_id == previous:
+        return
+    run = session.get(ExplorationJob, computer_id)
+    connected_and_busy = (
+        computer_manager.get_connection(computer_id) is not None
+        and not computer_manager.mining_executor_idle(computer_id)
+    )
+    if (
+        (run is not None and run.status not in STOPPED)
+        or connected_and_busy
+        or unfinished_mine(session, computer_id)
+        or unfinished_build(session, computer_id)
+    ):
+        raise HTTPException(409, "Turtle must be idle before changing its assignment")
+    if job_id is None:
+        session.delete(assignment)
+    elif assignment is None:
+        session.add(PathfindingAssignment(computer_id=computer_id, job_id=job_id))
+    else:
+        assignment.job_id = job_id
+
+
 @router.put("/exploration/assignment/{computer_id}", response_model=SetPathfindingAssignment)
 def set_assignment(computer_id: int, data: SetPathfindingAssignment, scope: RequestScope):
     rate_limits.consume(("pathfinding-assignment", scope.user.id), 30, burst=8)
     with device_lock(computer_id), Session(get_engine()) as session:
         lock_mining(session, scope.org.id)
-        computer = region_turtle(session, scope, computer_id, edit=True)
-        assignment = session.get(PathfindingAssignment, computer.id)
+        region_turtle(session, scope, computer_id, edit=True)
         if data.job_id is not None:
-            job = require_job(session, scope, data.job_id)
-            if not can_edit(scope, job) and not scope.org.share_control:
-                raise HTTPException(403, "Pathfinding job assignment is not shared")
-        previous = assignment.job_id if assignment else None
-        if data.job_id == previous:
-            return data
-        run = session.get(ExplorationJob, computer.id)
-        connected_and_busy = (
-            computer_manager.get_connection(computer.id) is not None
-            and not computer_manager.mining_executor_idle(computer.id)
-        )
-        if (
-            (run is not None and run.status not in STOPPED)
-            or connected_and_busy
-            or unfinished_mine(session, computer.id)
-            or unfinished_build(session, computer.id)
-        ):
-            raise HTTPException(409, "Turtle must be idle before changing its assignment")
-        if data.job_id is None:
-            session.delete(assignment)
-        elif assignment is None:
-            session.add(PathfindingAssignment(computer_id=computer.id, job_id=data.job_id))
-        else:
-            assignment.job_id = data.job_id
+            require_assignable_job(session, scope, data.job_id)
+        change_assignment(session, computer_id, data.job_id)
         session.commit()
         return data
+
+
+@router.put("/exploration/jobs/{job_id}/assignments", status_code=204)
+def assign_pathfinding_turtles(job_id: int, data: ComputerSelection, scope: RequestScope):
+    rate_limits.consume(("pathfinding-assignment", scope.user.id), 30, burst=8)
+    with ExitStack() as locks, Session(get_engine()) as session:
+        # Take device locks in a fixed order before the organisation's job lock.
+        for computer_id in sorted(data.computer_ids):
+            locks.enter_context(device_lock(computer_id))
+        lock_mining(session, scope.org.id)
+        require_assignable_job(session, scope, job_id)
+        for computer_id in data.computer_ids:
+            try:
+                region_turtle(session, scope, computer_id, edit=True)
+                change_assignment(session, computer_id, job_id)
+            except HTTPException as error:
+                raise HTTPException(
+                    error.status_code, f"Turtle #{computer_id}: {error.detail}"
+                ) from error
+        session.commit()
 
 
 @router.post("/exploration/jobs/{job_id}/fill")

@@ -199,7 +199,7 @@ function SelectedDeviceDiagnostics({
       )}
       {computer.type === 'turtle' && (
         <TurtleJobAssignmentPanel
-          turtleId={computer.id}
+          turtleIds={[computer.id]}
           assignment={jobAssignment}
           unavailable={assignmentUnavailable}
         />
@@ -801,15 +801,29 @@ export function DeviceExplorer({
                       ? 'Select a single GPS host for individual diagnostics.'
                       : 'Select a single turtle for teleport, file browsing, and individual diagnostics.'}
                   </p>
-                  {selectedDevices.every((row) => row.type === 'turtle') ? (
-                    <GroupProgramControls
-                      key={`${worldId}:${dimension}:${selectedDevices.map((row) => row.id).join(',')}`}
-                      computers={selectedDevices}
-                      status={status}
-                      canControl={(row) => canControl?.(row) || false}
-                      worldId={worldId}
-                      dimension={dimension}
-                    />
+                   {selectedDevices.every((row) => row.type === 'turtle') ? (
+                     <>
+                       {jobAssignment?.onAssignMany && (
+                         <TurtleJobAssignmentPanel
+                           key={`${ownerId}:${worldId}:${dimension}:${selectionKey}`}
+                           turtleIds={selectedDevices.map(({ id }) => id)}
+                           assignment={jobAssignment}
+                           unavailable={selectedDevices.length > 50
+                             ? 'Select at most 50 turtles for one assignment.'
+                             : selectedDevices.some((row) => !canControl?.(row))
+                               ? 'You need control permission for every selected turtle.'
+                               : undefined}
+                         />
+                       )}
+                       <GroupProgramControls
+                         key={`${worldId}:${dimension}:${selectionKey}`}
+                         computers={selectedDevices}
+                         status={status}
+                         canControl={(row) => canControl?.(row) || false}
+                         worldId={worldId}
+                         dimension={dimension}
+                       />
+                     </>
                   ) : !gpsSelected ? (
                     <p>No shared program controls for this mixed device selection.</p>
                   ) : null}

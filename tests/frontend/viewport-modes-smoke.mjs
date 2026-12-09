@@ -547,10 +547,13 @@ try {
       row.getAttribute('aria-label').endsWith('Completed');
   })()`), 'A separate completion tick sits just left of the eye, with the Pathfinding icon still present')
   await clickAtCenter(deviceTab('Turtle details'))
-  await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
-  await wait(`document.querySelector('[data-device-id="8"][aria-selected="true"]')`)
+  await evaluate(`document.querySelector('[data-device-id="8"]').dispatchEvent(
+    new MouseEvent('click', { bubbles: true, ctrlKey: true }))`)
+  await wait(`${assignment}?.querySelector('button').textContent === 'Assign all'`)
   await assignTo('pathfinding', pathfindingId)
   await wait(`${pathfindingJob}.textContent.includes('Other turtle')`)
+  assert.deepEqual(await evaluate(`modeFixture.requests.find(r =>
+    r.path === '/api/v1/exploration/jobs/${pathfindingId}/assignments').body`), { computer_ids: [7, 8] })
   assert.equal(await evaluate(`document.querySelectorAll('[data-shared-pathfinding-job-id="${pathfindingId}"]').length`), 1)
   assert.equal(await evaluate(`${executions}.length`), 0, 'Assigning both turtles does not start exploration')
   const fixtureFolder = `document.querySelector('[data-explorer-folder-id="10"]')`
@@ -1009,15 +1012,17 @@ try {
   const buildDraft = `document.querySelector('[data-build-draft-id][aria-current="true"]')`
   await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]')`)
   const westMine = `document.querySelector('[data-mining-draft-id][aria-label="West seam, mining draft"]')`
-  await evaluate(`${westMine}.click()`)
-  await wait(`${westMine}.getAttribute('aria-selected') === 'true'`)
+  await evaluate(`${westSurvey}.click()`)
+  await wait(`${pathfindingPanel}?.getClientRects().length &&
+    ${westSurvey}.getAttribute('aria-selected') === 'true'`)
   await evaluate(`${buildDraft}.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`)
   await wait(`${buildDraft}.getAttribute('aria-selected') === 'true' &&
+    ${westSurvey}.getAttribute('aria-selected') === 'true'`)
+  assert.equal(await mode(), 'pathfinding', 'A job range is selected without opening its endpoint')
+  await evaluate(`${westMine}.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`)
+  await wait(`${westMine}.getAttribute('aria-selected') === 'true' &&
     ${westSurvey}.getAttribute('aria-selected') === 'true' &&
-    ${westMine}.getAttribute('aria-selected') === 'true'`)
-  assert.equal(await mode(), 'mining', 'A job range is selected without opening its endpoint')
-  await evaluate(`${westSurvey}.click()`)
-  await wait(`${pathfindingPanel}?.getClientRects().length`)
+    ${buildDraft}.getAttribute('aria-selected') === 'false'`)
   await deleteExplorerJob(westSurvey, 'West survey')
   await wait(`!${pathfindingPanel} && ${pathfindingJob}`)
   assert.ok(await evaluate(`modeFixture.requests.some(({method, path}) =>

@@ -18,6 +18,7 @@ export type TurtleJobAssignment = {
   unavailable?: string
   /** Records an assignment. Starting the job is a separate action. */
   onAssign: (job: TurtleAssignmentJob, turtleId: number) => void | Promise<void>
+  onAssignMany?: (job: TurtleAssignmentJob, turtleIds: readonly number[]) => Promise<void>
   onUnassign?: (job: TurtleAssignmentJob, turtleId: number) => void | Promise<void>
 }
 
@@ -36,11 +37,11 @@ function jobLabel(job: TurtleAssignmentJob): string {
 }
 
 export function TurtleJobAssignmentPanel({
-  turtleId,
+  turtleIds,
   assignment,
   unavailable
 }: {
-  turtleId: number
+  turtleIds: readonly number[]
   assignment?: TurtleJobAssignment
   unavailable?: string
 }): React.JSX.Element {
@@ -48,9 +49,12 @@ export function TurtleJobAssignmentPanel({
   const noticeId = useId()
   const [choice, setChoice] = useState('')
   const request = useAuthRequest()
-  const jobs = assignment?.jobs ?? []
-  const assigned = jobs.filter((job) => job.assignedTurtleIds.includes(turtleId))
-  const candidates = jobs.filter((job) => !job.assignedTurtleIds.includes(turtleId))
+  const multiple = turtleIds.length > 1
+  const jobs = (assignment?.jobs ?? []).filter((job) => !multiple || job.kind === 'pathfinding')
+  const assignedToSelection = (job: TurtleAssignmentJob): boolean =>
+    turtleIds.every((id) => job.assignedTurtleIds.includes(id))
+  const assigned = jobs.filter(assignedToSelection)
+  const candidates = jobs.filter((job) => !assignedToSelection(job))
   const selected = candidates.find((job) => jobKey(job) === choice)
   const blocked = unavailable || assignment?.unavailable
   const pending = request.pending || assignment?.pending
@@ -60,15 +64,18 @@ export function TurtleJobAssignmentPanel({
     (choice && !selected && 'The chosen job is no longer available to assign in this view.') ||
     selected?.unavailable ||
     (!selected && request.message) ||
-    (!jobs.length && 'No Mine, Build, or Pathfinding jobs in this world and dimension.') ||
-    (!candidates.length && 'This turtle is assigned to every job in this world and dimension.')
+    (!jobs.length && (multiple ? 'No shared Pathfinding jobs in this world and dimension.'
+      : 'No Mine, Build, or Pathfinding jobs in this world and dimension.')) ||
+    (!candidates.length && (multiple ? 'These turtles are already assigned to every available Pathfinding job.'
+      : 'This turtle is assigned to every job in this world and dimension.'))
 
   const changeAssignment = (job: TurtleAssignmentJob, action: 'assign' | 'unassign'): void => {
-    const callback = action === 'assign' ? assignment?.onAssign : assignment?.onUnassign
-    if (!callback || blocked || pending || job.unavailable) return
+    if (!assignment || !turtleIds.length || blocked || pending || job.unavailable) return
     void request.run(
       async () => {
-        await callback(job, turtleId)
+        if (action === 'unassign') await assignment.onUnassign?.(job, turtleIds[0])
+        else if (multiple) await assignment.onAssignMany?.(job, turtleIds)
+        else await assignment.onAssign(job, turtleIds[0])
         if (action === 'assign' && request.active()) setChoice('')
       },
       action === 'assign' ? `Assigned to ${job.name}.` : `Unassigned from ${job.name}.`
@@ -86,7 +93,7 @@ export function TurtleJobAssignmentPanel({
           disabled={!!blocked || !!pending || !candidates.length}
           onChange={(event) => setChoice(event.currentTarget.value)}
         >
-          <option value="">Choose an existing job</option>
+          <option value="">{multiple ? 'Choose a shared Pathfinding job' : 'Choose an existing job'}</option>
           {candidates.map((job) => (
             <option key={jobKey(job)} value={jobKey(job)}>
               {jobLabel(job)}
@@ -101,7 +108,7 @@ export function TurtleJobAssignmentPanel({
             if (selected) changeAssignment(selected, 'assign')
           }}
         >
-          Assign
+          {multiple ? 'Assign all' : 'Assign'}
         </button>
       </div>
       {notice && (
@@ -121,7 +128,7 @@ export function TurtleJobAssignmentPanel({
             {assigned.map((job) => (
               <li key={jobKey(job)}>
                 <span>{jobLabel(job)}</span>
-                {assignment?.onUnassign && (
+                {!multiple && assignment?.onUnassign && (
                   <button
                     type="button"
                     aria-label={`Unassign from ${jobLabel(job)}`}
@@ -131,7 +138,7 @@ export function TurtleJobAssignmentPanel({
                     Unassign
                   </button>
                 )}
-                {assignment?.onUnassign && job.unavailable && <small>{job.unavailable}</small>}
+                {!multiple && assignment?.onUnassign && job.unavailable && <small>{job.unavailable}</small>}
               </li>
             ))}
           </ul>

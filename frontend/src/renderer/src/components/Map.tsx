@@ -950,7 +950,9 @@ function Map({
   const depositSelected = !!turtleMining.depositMarker?.selected
   const miningDeposit = activeDraft?.computerId === undefined
     ? undefined : turtleMining.getPoint(activeDraft.computerId)
-  const draftRowsEditable = draftViewportActive && !draft.previewOpen && !area
+  const draftRowsSelectable = !manualMode && workspaceView === 'viewport' &&
+    tool !== 'route' && !draft.previewOpen && !area
+  const draftRowsEditable = draftRowsSelectable && !workflowMode
   const draftRows = useMemo<Extract<MiningExplorerRow, { kind: 'draft' }>[]>(
     () =>
       draft.drafts.flatMap((job) => {
@@ -970,14 +972,14 @@ function Map({
               visibility !== 'all' && (!hiddenShapeCount || hiddenShapeCount < job.shapes.length),
             hiddenShapeCount,
             visibilityDisabled: job.id === draft.selectedId && draft.previewOpen,
-            disabled: !draftRowsEditable,
+            disabled: !draftRowsSelectable,
             canRename: !manualMode && workspaceView === 'viewport' && !mining.pending &&
               !(draft.previewOpen && draft.selectedId === job.id),
             removable: draftRowsEditable
           }
         ]
       }),
-    [draft.drafts, draft.previewOpen, draft.selectedId, draftRowsEditable, hiddenDrafts,
+    [draft.drafts, draft.previewOpen, draft.selectedId, draftRowsEditable, draftRowsSelectable, hiddenDrafts,
       manualMode, mining.pending, workspaceView]
   )
   const jobRows = useMemo<Extract<MiningExplorerRow, { kind: 'job' }>[]>(
@@ -2602,6 +2604,11 @@ function Map({
             pending: pathfinding.pending,
             unavailable: manualMode ? 'Exit manual control before changing job assignments.' : undefined,
             onAssign: (job, id) => updateAssignment(job, id, true),
+            onAssignMany: async (job, ids) => {
+              if (!canEditJobs || job.kind !== 'pathfinding' || typeof job.id !== 'number')
+                throw new Error('This job is no longer available for group assignment.')
+              await pathfinding.assignMany(job.id, ids)
+            },
             onUnassign: (job, id) => updateAssignment(job, id, false)
           }}
           explorerSearch={{ value: explorerSearch, onChange: setExplorerSearch }}

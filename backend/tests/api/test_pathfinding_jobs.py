@@ -165,8 +165,8 @@ def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(clie
     second_headers = {"Authorization": "Bearer second-turtle"}
     job_id = add_job(client, survey_mode="exact")["id"]
     path = f"{JOBS}/{job_id}"
-    assert assign(client, 81, job_id).status_code == 200
-    assert assign(client, 82, job_id).status_code == 200
+    for ids in ([81, 82], [82, 81]):
+        assert client.put(path + "/assignments", json={"computer_ids": ids}).status_code == 204
     assert client.get(JOBS).json()[0]["computer_ids"] == [81, 82]
     assert session.get(ExplorationJob, 81) is None
     browser_start = {"program": "explorer", "action": "start", "pathfinding_job_id": job_id}
@@ -211,6 +211,27 @@ def test_shared_assignment_starts_one_bounded_runner_and_hands_off_coverage(clie
     imported = call(client, second_headers, second_start | {"op": "import", "sequence": 1, "final": True})
     assert imported["command"]["scan_targets"] == [{"x": 2, "y": 63, "z": 0}]
     assert client.get(JOBS).json()[0]["active_computer_id"] == 82
+
+
+def test_batch_assignment_rolls_back_when_a_selected_turtle_cannot_move(client, session):
+    device(session)
+    session.add(Computer(id=82, org_id=1, owner_id=1, world_id=1, type="turtle", **(POSE | {"x": 2})))
+    session.add(ExplorationJob(
+        computer_id=82, org_id=1, owner_id=1, world_id=1, dimension="minecraft:overworld",
+        home_x=2, home_y=63, home_z=0, status="running",
+    ))
+    session.commit()
+    previous = add_job(client)
+    destination = add_job(client)
+    assert assign(client, 81, previous["id"]).status_code == 200
+    path = f"{JOBS}/{destination['id']}/assignments"
+
+    busy = client.put(path, json={"computer_ids": [81, 82]})
+    assert busy.status_code == 409
+    assert "Turtle #82" in busy.json()["error"]["message"]
+    assert client.put(path, json={"computer_ids": [81, 999]}).status_code == 404
+    assert client.put(path, json={"computer_ids": [81, 81]}).status_code == 422
+    assert [row["computer_ids"] for row in client.get(JOBS).json()] == [[81], []]
 
 
 def test_default_terrain_job_follows_ground_and_returns_without_scanning_the_sky(client, session):
