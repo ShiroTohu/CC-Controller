@@ -441,6 +441,7 @@ try {
   await wait(`document.querySelector('.viewport-scene').dataset.interactionMode === 'pathfinding'`)
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(242, 207, 84)')
   const pathfindingPanel = `document.querySelector('#device-explorer [aria-label="Exploration region"]')`
+  const surveyAction = `${pathfindingPanel}?.querySelector('.mining-focus-primary')`
   const explorationCube = `document.querySelector('.viewport-icon-menu-left [aria-label="Exploration edit tools"] [aria-label="Add cube"]')`
   const deviceTab = (label) => `document.querySelector('.device-selector-rail [aria-label="${label}"]')`
   const pathfindingJob = `document.querySelector('#device-explorer [data-pathfinding-job-id]')`
@@ -457,7 +458,9 @@ try {
     'Pathfinding jobs are individual top-level Explorer items')
   assert.equal(await evaluate(`!!document.querySelector('.viewport-mode-toolbar button')`), false)
   assert.equal(await evaluate(`!!document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]') &&
-    !${pathfindingPanel}.querySelector('button')`), true)
+    ${surveyAction}?.textContent.trim() === 'Apply region' &&
+    ${pathfindingPanel}.querySelectorAll('.mining-focus-section [aria-expanded="true"]').length === 3`), true,
+  'Pathfinding opens with the mining-style sections expanded and one primary action')
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Turtle route"]')`), false)
   await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   await clickAtCenter(deviceTab('Turtle inventory'))
@@ -482,7 +485,8 @@ try {
   await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 2 })
   await command('Input.insertText', { text: String(upperX) })
   await wait(`${upperInput}.valueAsNumber === ${upperX}`)
-  await evaluate(`document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]').click()`)
+  await wait(`${surveyAction} && !${surveyAction}.disabled`)
+  await evaluate(`${surveyAction}.click()`)
   await wait(`${pathfindingPanel}.textContent.includes('1 cube applied to this job')`)
   const applied = await evaluate(`modeFixture.requests.find(r => r.method === 'PATCH' &&
     r.path === '/api/v1/exploration/jobs/101').body`)
@@ -491,6 +495,13 @@ try {
   assert.equal(applied.region.boxes[0].upper.x, upperX)
   const { lower, upper } = applied.region.boxes[0]
   assert.ok((upper.x - lower.x + 1) * (upper.y - lower.y + 1) * (upper.z - lower.z + 1) > 65_536)
+  const regionToggle = `${pathfindingPanel}.querySelector('.mining-focus-section h3 > button')`
+  await evaluate(`${regionToggle}.click()`)
+  await wait(`${regionToggle}.getAttribute('aria-expanded') === 'false'`)
+  await evaluate(`${pathfindingPanel}.querySelector('[aria-label="Select cube 1"]').click()`)
+  await wait(`${regionToggle}.getAttribute('aria-expanded') === 'true' &&
+    ${pathfindingPanel}.querySelector('[aria-label="upper X"]')?.valueAsNumber === ${upperX}`)
+  assert.equal(await evaluate(`${surveyAction}.textContent.trim()`), 'Start survey')
   await evaluate(`${geoScanner}.click()`)
   await wait(`!${geoScanner}.checked && ${pathfindingPanel}.textContent.includes('Geo Scanner disabled.')`)
   const scanToggle = await evaluate(`modeFixture.requests.find(r => r.method === 'PATCH' &&
@@ -523,6 +534,7 @@ try {
     const job = jobs.find(job => job.id === ${pathfindingId});
     job.active = ${status === 'running'};
     job.active_computer_id = ${status === 'running' ? 7 : 'null'};
+    job.paused_computer_ids = ${status === 'paused' ? '[7]' : '[]'};
     job.completed = ${status === 'completed'};
     sessionStorage.setItem(key, JSON.stringify(jobs));
   })()`)
@@ -532,10 +544,12 @@ try {
   const editBlocked = 'Pause the active turtle to edit this job.'
   await wait(`${explorationCube}?.disabled && ${explorationCube}.title === ${JSON.stringify(editBlocked)}`)
   assert.equal(await evaluate(`${geoScanner}.disabled`), true)
-  assert.equal(await evaluate(`${pathfindingPanel}.querySelector('header + [role="status"]').textContent`), editBlocked)
+  assert.equal(await evaluate(`${surveyAction}.textContent.trim()`), 'Pause survey')
+  assert.equal(await evaluate(`${pathfindingPanel}.querySelector('.mining-focus-status').textContent`), 'Surveying')
   await expectRunningJob(7, 'pathfinding', 'Pathfinding job #101')
   await setPathfindingStatus('paused')
-  await wait(`${explorationCube} && !${explorationCube}.disabled && !${runningJobIcon(7)}`)
+  await wait(`${explorationCube} && !${explorationCube}.disabled && !${runningJobIcon(7)} &&
+    ${surveyAction}.textContent.trim() === 'Resume survey'`)
   assert.equal(await evaluate(`!!${completionTick}`), false, 'A paused Pathfinding job is unfinished')
   await setPathfindingStatus('completed')
   await wait(completionTick)
@@ -586,6 +600,30 @@ try {
   await wait(`${pathfindingJob}?.getAttribute('aria-current') === 'true'`)
   assert.equal(await evaluate(`document.querySelector('.turtle-log-panel header strong').textContent.includes('#8')`), true,
     'Opening a shared job preserves the selected turtle')
+  const setRoster = (ids) => evaluate(`(() => {
+    const key = 'fixture-pathfinding:' + JSON.stringify(modeFixture.currentScope);
+    const jobs = JSON.parse(sessionStorage.getItem(key));
+    jobs.find(job => job.id === ${pathfindingId}).computer_ids = ${JSON.stringify(ids)};
+    sessionStorage.setItem(key, JSON.stringify(jobs));
+  })()`)
+  await setRoster([7, 8, 81, 82, 83, 84, 85, 86])
+  const roster = `${pathfindingPanel}.querySelector('.pathfinding-roster')`
+  await wait(`${roster}?.querySelectorAll('input[type="radio"]').length === 8`)
+  const lastRunner = `${roster}.querySelector('.pathfinding-turtle-row:last-child input')`
+  await evaluate(`${lastRunner}.scrollIntoView({ block: 'center' })`)
+  await clickAtCenter(lastRunner)
+  await wait(`${lastRunner}.checked`)
+  assert.equal(await evaluate(`${surveyAction}.disabled &&
+    ${pathfindingPanel}.textContent.includes('The assigned turtle is offline.')`), true,
+  'The eight-turtle roster scrolls to the last turtle and an offline target cannot start')
+  assert.equal(await evaluate(`(() => {
+    const panel = ${pathfindingPanel};
+    const footer = panel.querySelector('footer').getBoundingClientRect();
+    const scroller = panel.closest('.selected-device-diagnostics');
+    return scroller.scrollTop > 0 && footer.bottom <= scroller.getBoundingClientRect().bottom + 1;
+  })()`), true, 'The primary action stays reachable while scrolling the roster')
+  await setRoster([7, 8])
+  await wait(`${roster}?.querySelectorAll('input[type="radio"]').length === 2`)
   await expectFrameJob(pathfindingJob, ['x', 'y', 'z'].map(axis => (lower[axis] + upper[axis]) / 2),
     'distance > 4096')
   await evaluate(`${pathfindingEye}.click()`)

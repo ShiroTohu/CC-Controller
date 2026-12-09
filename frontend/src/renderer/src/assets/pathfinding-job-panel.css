@@ -1,0 +1,225 @@
+.selected-device-diagnostics:has(> .pathfinding-panel-host:not([hidden])) {
+  padding: 0;
+}
+
+.pathfinding-panel-host {
+  container: pathfinding-panel / inline-size;
+}
+
+.pathfinding-panel.mining-focus-panel {
+  display: block;
+  height: auto;
+}
+
+.pathfinding-panel .mining-focus-body {
+  overflow: visible;
+}
+
+.pathfinding-panel .mining-focus-status[data-status='surveying'] {
+  color: var(--success);
+}
+
+.pathfinding-panel .mining-focus-status[data-status='pausing'] {
+  color: var(--warning);
+}
+
+.pathfinding-panel .mining-focus-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: grid;
+  background: var(--panel-bg);
+}
+
+.pathfinding-action-status {
+  display: grid;
+  gap: 4px;
+}
+
+.pathfinding-action-status:empty {
+  display: none;
+}
+
+.pathfinding-action-status p {
+  margin: 0;
+}
+
+.pathfinding-panel :is(button, select, input) {
+  scroll-margin-bottom: 88px;
+}
+
+.pathfinding-preview-map {
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 240 / 150;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: var(--panel-bg);
+  background-image:
+    linear-gradient(to right, var(--border) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--border) 1px, transparent 1px);
+  background-size: 10% 16%;
+}
+
+.pathfinding-preview-mask {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--region-preview-color);
+  opacity: 0.32;
+}
+
+.pathfinding-panel .pathfinding-preview-shape {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  min-width: 14px;
+  min-height: 14px;
+  padding: 0;
+  border: 1px solid var(--region-preview-color);
+  border-radius: 2px;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--region-preview-color) 16%, transparent);
+  font-size: 11px;
+}
+
+.pathfinding-panel .pathfinding-preview-shape[data-geometry='mesh'] {
+  border-style: dashed;
+  background: transparent;
+}
+
+.pathfinding-panel .pathfinding-preview-shape[aria-pressed='true'] {
+  z-index: 1;
+  border-width: 2px;
+  background: color-mix(in srgb, var(--region-preview-color) 30%, transparent);
+}
+
+.pathfinding-panel .pathfinding-preview-shape:focus-visible {
+  z-index: 2;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.pathfinding-preview-north,
+.pathfinding-preview-turtle {
+  position: absolute;
+  z-index: 2;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-bg);
+  pointer-events: none;
+}
+
+.pathfinding-preview-north {
+  top: 4px;
+  right: 4px;
+}
+
+.pathfinding-preview-turtle {
+  transform: translate(-50%, -50%);
+  color: var(--success);
+  font-size: 11px;
+}
+
+.pathfinding-region-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pathfinding-panel :is(select, input[type='number']) {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.pathfinding-panel fieldset {
+  min-width: 0;
+  margin-inline: 0;
+}
+
+.pathfinding-panel .pathfinding-coordinates {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border);
+}
+
+.pathfinding-roster {
+  padding: 0;
+  border: 0;
+}
+
+.pathfinding-roster legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.pathfinding-roster-list {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-bg);
+}
+
+.pathfinding-turtle-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 6px;
+  padding: 5px 8px;
+}
+
+.pathfinding-turtle-row + .pathfinding-turtle-row {
+  border-top: 1px solid var(--border);
+}
+
+.pathfinding-turtle-row:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.pathfinding-turtle-row input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.pathfinding-turtle-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pathfinding-turtle-name svg {
+  flex-shrink: 0;
+}
+
+.pathfinding-turtle-row small {
+  grid-column: 2;
+}
+
+.pathfinding-turtle-row small:is([data-status='online'], [data-status='surveying']) {
+  color: var(--success);
+}
+
+.pathfinding-turtle-row small:is([data-status='pausing'], [data-status='paused']) {
+  color: var(--warning);
+}
+
+@container pathfinding-panel (min-width: 255px) {
+  .pathfinding-turtle-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .pathfinding-turtle-row small {
+    grid-column: auto;
+  }
+}

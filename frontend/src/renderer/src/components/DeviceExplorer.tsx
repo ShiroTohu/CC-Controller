@@ -881,7 +881,9 @@ export function DeviceExplorer({
         }
       >
         {miningPanel && <div className="mining-focus-host" hidden={!miningOpen}>{miningPanel}</div>}
-        {pathfindingAvailable && <div ref={pathfindingPanelRef} hidden={!pathfindingOpen} />}
+        {pathfindingAvailable && (
+          <div className="pathfinding-panel-host" ref={pathfindingPanelRef} hidden={!pathfindingOpen} />
+        )}
       </DevicePanelSplit>
       <WorldPullupPanel
         onCreateWorld={onCreateWorld}

@@ -50,7 +50,7 @@ function sameIds(left: readonly number[] = [], right: readonly number[] = []): b
   return left.length === right.length && left.every((id, index) => id === right[index])
 }
 
-function sameRegion(left: ExplorationRegion | null, right: ExplorationRegion | null): boolean {
+export function sameExplorationRegion(left: ExplorationRegion | null, right: ExplorationRegion | null): boolean {
   if (left === right) return true
   if (!left || !right || ('boxes' in left) !== ('boxes' in right)) return false
   if ('boxes' in left && 'boxes' in right) {
@@ -74,7 +74,7 @@ function reuseJobs(previous: SharedPathfindingJob[], jobs: SharedPathfindingJob[
   const byId = new Map(previous.map((job) => [job.id, job]))
   const next = jobs.map((job) => {
     const old = byId.get(job.id)
-    if (!old || !sameRegion(old.region, job.region)) return job
+    if (!old || !sameExplorationRegion(old.region, job.region)) return job
     if (old.name === job.name && old.survey_mode === job.survey_mode &&
       old.use_geo_scanner === job.use_geo_scanner &&
       old.supports_cube_bounds === job.supports_cube_bounds && old.active === job.active &&

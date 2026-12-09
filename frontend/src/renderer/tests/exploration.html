@@ -55,7 +55,7 @@
             })),
           h(ViewportIconMenu, {
             placement: 'left',
-            modeDropdown: h('button', {
+            viewDropdowns: h('button', {
               type: 'button', className: 'viewport-mode-trigger', onClick: () => setPathfinding(!pathfinding)
             }, pathfinding ? 'Pathfinding Mode' : 'Object Mode'),
             explorationToolbar: pathfinding ? { elements: setElements, tools: setTools } : undefined

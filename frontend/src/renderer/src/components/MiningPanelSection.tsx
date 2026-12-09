@@ -13,10 +13,10 @@ export function MiningPanelSection({
   title: string
   summary?: ReactNode
   defaultOpen?: boolean
-  reveal?: boolean
+  reveal?: boolean | string
   children: ReactNode
 }): React.JSX.Element {
-  const [open, setOpen] = useState(defaultOpen || reveal)
+  const [open, setOpen] = useState(defaultOpen || !!reveal)
   useEffect(() => {
     if (reveal) setOpen(true)
   }, [reveal])
