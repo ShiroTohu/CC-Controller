@@ -211,6 +211,53 @@ try {
   await wait(`!${runningJobIcon(7)}`)
   await evaluate(`modeFixture.updateComputer(7, { online: true })`)
   assert.equal(await evaluate(`document.querySelectorAll('.viewport-quick-block-tool').length`), 0)
+
+  const dimensionTrigger = `document.querySelector('.viewport-dimension-trigger')`
+  const dimensionMenu = `document.querySelector('[role="menu"][aria-label="Viewport dimensions"]')`
+  const dimensionChoice = (id) => `${dimensionMenu}?.querySelector('[data-dimension="${id}"]')`
+  const overworld = dimensionChoice('minecraft:overworld')
+  const nether = dimensionChoice('minecraft:the_nether')
+  const end = dimensionChoice('minecraft:the_end')
+  const custom = dimensionChoice('pack:skylands')
+  async function openDimensions() {
+    await wait(`${dimensionTrigger} && !${dimensionTrigger}.disabled`)
+    await clickAtCenter(dimensionTrigger)
+    await wait(`${overworld} && !${overworld}.hasAttribute('data-disabled')`)
+  }
+  assert.ok(await evaluate(`(() => {
+    const trigger = ${dimensionTrigger};
+    const mode = trigger.previousElementSibling;
+    return mode.matches('.viewport-mode-trigger') &&
+      mode.getBoundingClientRect().right < trigger.getBoundingClientRect().left;
+  })()`), 'The dimension dropdown sits immediately to the right of the viewport mode selector')
+  await openDimensions()
+  assert.deepEqual(await evaluate(`[...${dimensionMenu}.querySelectorAll('[role="menuitemradio"]')]
+    .map(item => item.textContent.trim())`), ['Overworld', 'Nether', 'The End'])
+  const icons = await evaluate(`[...${dimensionMenu}.querySelectorAll('img.viewport-dimension-icon')].map(img => img.src)`)
+  assert.equal(new Set(icons).size, 3, 'Each standard dimension has a distinct icon')
+  assert.equal(await evaluate(`${overworld}.getAttribute('aria-checked')`), 'true')
+  assert.equal(await evaluate(`${end}.getAttribute('aria-disabled')`), 'true')
+  assert.equal(await evaluate(`getComputedStyle(${end}.querySelector('img')).filter`), 'grayscale(1)')
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await wait(`!${dimensionMenu}`)
+
+  await evaluate(`modeFixture.availableDimensions['pack:skylands'] = true`)
+  await openDimensions()
+  await wait(`${custom}?.querySelector('svg.viewport-dimension-icon') && !${custom}.hasAttribute('data-disabled')`)
+  await clickAtCenter(custom)
+  await wait(`${dimensionTrigger}?.getAttribute('aria-label') === 'Dimension: pack:skylands' &&
+    modeFixture.currentScope.world === 1 && modeFixture.connectedDimension === 'pack:skylands'`)
+  await evaluate(`delete modeFixture.availableDimensions['pack:skylands']`)
+  await openDimensions()
+  await clickAtCenter(nether)
+  await wait(`${dimensionTrigger}?.getAttribute('aria-label') === 'Dimension: Nether' &&
+    modeFixture.connectedDimension === 'minecraft:the_nether'`)
+  await openDimensions()
+  assert.ok(await evaluate(`${custom}?.hasAttribute('data-disabled')`), 'A discovered dimension stays listed when it empties')
+  await clickAtCenter(overworld)
+  await wait(`${dimensionTrigger}?.getAttribute('aria-label') === 'Dimension: Overworld' &&
+    modeFixture.connectedDimension === 'minecraft:overworld'`)
+
   const viewportBounds = await evaluate(`document.querySelector('.viewport-scene').getBoundingClientRect().toJSON()`)
   const pointer = {
     x: Math.round(viewportBounds.left + 0.64 * viewportBounds.width),
@@ -448,7 +495,7 @@ try {
   assert.equal(await mode(), 'mining', 'The radial action creates a Mining draft directly from Pathfinding')
   await wait(`!${pathfindingPanel} && !${explorationCube} && !${deviceTab('Pathfinding')}`)
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(239, 102, 102)')
-  assert.equal(await evaluate(`${dropdownButton}.nextElementSibling?.getAttribute('aria-label')`), 'Mining element selection')
+  assert.equal(await evaluate(`${dimensionTrigger}.nextElementSibling?.getAttribute('aria-label')`), 'Mining element selection')
   await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   const depositButton = `document.querySelector('.viewport-mining-tools [aria-label="Set deposit point"]')`
   assert.equal(await evaluate(`!!${depositButton}.querySelector('svg.tabler-icon-archive')`), true)
@@ -910,7 +957,7 @@ try {
   await renameExplorerRow(`document.querySelector('[data-device-id="7"]')`, 'West scout')
   assert.equal(await evaluate(`document.querySelector('.turtle-log-panel header strong').textContent.includes('West scout')`), true)
   assert.deepEqual(errors, [])
-  console.log('PASS: viewport modes, Explorer jobs, bounded exploration, builds, mining, Overworld clouds, and turtle Terminal')
+  console.log('PASS: viewport modes and dimensions, Explorer jobs, bounded exploration, builds, mining, Overworld clouds, and turtle Terminal')
 } finally {
   socket.close()
   await fetch(`${debug}/json/close/${tab.id}`)

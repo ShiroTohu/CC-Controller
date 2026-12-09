@@ -32,7 +32,7 @@ export function ViewportIconMenu({
   onToolChange,
   onAddCube,
   mining,
-  modeDropdown,
+  viewDropdowns,
   explorationToolbar,
   quickBlockTools,
   onManualControl,
@@ -48,7 +48,7 @@ export function ViewportIconMenu({
   onToolChange?: (tool: ViewportTool) => void
   onAddCube?: () => void
   mining?: MiningViewportControls
-  modeDropdown?: ReactNode
+  viewDropdowns?: ReactNode
   explorationToolbar?: ExplorationToolbarRefs
   quickBlockTools?: ReactNode
   onManualControl?: () => void
@@ -149,9 +149,9 @@ export function ViewportIconMenu({
         buttons[next].focus()
       }}
     >
-      {placement === 'left' && modeDropdown && (
+      {placement === 'left' && viewDropdowns && (
         <div className="viewport-mode-row" role="group" aria-label="Viewport mode and selection">
-          {modeDropdown}
+          {viewDropdowns}
           {miningControls?.mode === 'mining' && <MiningElementControl {...miningControls} />}
           {explorationToolbar && (
             <div className="viewport-exploration-elements" ref={explorationToolbar.elements} />

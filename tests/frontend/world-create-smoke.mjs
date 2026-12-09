@@ -37,9 +37,23 @@ try{
   await command('Page.navigate',{url:`${web}/tests/account.html?signed-in`})
   await wait(`document.querySelector('[data-world-panel-trigger]')?.textContent.includes('Second world') && accountFixture.latestSocket?.url`)
   assert.equal(await evaluate(`new URL(accountFixture.latestSocket.url).searchParams.get('world_id')`),'2','Reopening subscribes directly to the previous world')
-  assert.equal(await evaluate(`new URL(accountFixture.latestSocket.url).searchParams.get('dimension')`),'minecraft:the_nether','Reopening restores the previous dimension')
-  assert.equal(await evaluate(`accountFixture.sockets`),1,'Restoring the selection does not briefly connect to the default world')
-  await evaluate(`accountFixture.account.worlds.pop();window.dispatchEvent(new Event('cc-auth-refresh'))`)
+   assert.equal(await evaluate(`new URL(accountFixture.latestSocket.url).searchParams.get('dimension')`),'minecraft:the_nether','Reopening restores the previous dimension')
+   assert.equal(await evaluate(`accountFixture.sockets`),1,'Restoring the selection does not briefly connect to the default world')
+   const dimensionTrigger = `document.querySelector('.viewport-dimension-trigger')`
+   assert.equal(await evaluate(`${dimensionTrigger}.getAttribute('aria-label')`),'Dimension: Nether')
+   await evaluate(`${dimensionTrigger}.focus()`)
+   await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+   await command('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13})
+   const overworld = `document.querySelector('[data-dimension="minecraft:overworld"]:not([data-disabled])')`
+   await wait(overworld)
+   await evaluate(`${overworld}.click()`)
+   await wait(`${dimensionTrigger}?.getAttribute('aria-label') === 'Dimension: Overworld' &&
+     new URL(accountFixture.latestSocket.url).searchParams.get('dimension') === 'minecraft:overworld'`)
+   assert.equal(await evaluate(`new URL(accountFixture.latestSocket.url).searchParams.get('world_id')`),'2')
+   await command('Page.navigate',{url:`${web}/tests/account.html?signed-in`})
+   await wait(`${dimensionTrigger}?.getAttribute('aria-label') === 'Dimension: Overworld' &&
+     accountFixture.latestSocket?.url && new URL(accountFixture.latestSocket.url).searchParams.get('world_id') === '2'`)
+   await evaluate(`accountFixture.account.worlds.pop();window.dispatchEvent(new Event('cc-auth-refresh'))`)
   await wait(`document.querySelector('[data-world-panel-trigger]')?.textContent.includes('Test world')`)
   await evaluate(`accountFixture.account.worlds.push({id:2,name:'Second world'});window.dispatchEvent(new Event('cc-auth-refresh'))`)
   await evaluate(`document.querySelector('[data-world-panel-trigger]').click()`)
@@ -92,5 +106,5 @@ try{
  await evaluate(`accountFixture.replyWorldCreate()`);await frame()
  assert.ok(await evaluate(`!!document.querySelector('.signed-out-workspace') && !document.querySelector('[data-world-option="4"]')`),'Late creation cannot restore the previous account or switch its world after logout')
  assert.deepEqual(errors,[])
-  console.log('World selection and creation passed: reopen, unavailable-world fallback, role gating, create/select, mobile and logout isolation')
+   console.log('World and dimension selection passed: reopen, unavailable-world fallback, world creation, mobile and logout isolation')
 }finally{socket.close();await fetch(`${debug}/json/close/${tab.id}`)}

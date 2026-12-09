@@ -85,6 +85,8 @@
           }
         } else if (/\/auth\/worlds\/\d+\/icon$/.test(url)) {
           body = { icon: window.accountFixture.serverIcon || null }
+        } else if (url === '/api/v1/auth/worlds/2/dimensions') {
+          body = { 'minecraft:overworld': true, 'minecraft:the_nether': true }
         } else if (/\/auth\/worlds\/\d+\/(server|animation)$/.test(url)) {
           const world = account.worlds.find(
             (world) => world.id === Number(String(url).split('/').at(-2))

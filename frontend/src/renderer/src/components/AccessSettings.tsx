@@ -6,6 +6,7 @@ import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { IconChevronDown } from '@tabler/icons-react'
 import { api } from '../lib/api'
 import type { Account, LoginOptions } from '../lib/api'
+import { isDimensionId } from '../lib/worldDimensions'
 import { CopyInput } from './CopyInput'
 import { MinecraftAppearance } from './MinecraftAppearance'
 
@@ -360,7 +361,7 @@ export function AccessSettings({
             'Apply world / dimension',
             async (data) => {
               const next = text(data, 'dimension')
-              if (!/^[a-z0-9_.-]+:[a-z0-9_/.-]+$/.test(next))
+              if (!isDimensionId(next))
                 throw new Error('Use a dimension such as minecraft:overworld')
               onViewChange(number(data, 'world'), next)
             },

@@ -8,6 +8,7 @@ import { controllerOrigin } from './lib/apiServer'
 import type { WorkspaceView } from './lib/workspace'
 import { ServerConnection } from './components/ServerConnection'
 import { matchesKeybind } from './lib/keybinds'
+import { isDimensionId } from './lib/worldDimensions'
 
 interface WorldView {
   worldId: number
@@ -81,13 +82,7 @@ function App(): React.JSX.Element {
         const dimension = preferred?.dimension
         const view = {
           worldId: world?.id ?? account.worlds[0]?.id ?? 0,
-          dimension:
-            world &&
-            typeof dimension === 'string' &&
-            dimension.length <= 100 &&
-            /^[a-z0-9_.-]+:[a-z0-9_/.-]+$/.test(dimension)
-              ? dimension
-              : OVERWORLD
+          dimension: world && isDimensionId(dimension) ? dimension : OVERWORLD
         }
         return { account, viewKey, view }
       })
@@ -283,6 +278,7 @@ function App(): React.JSX.Element {
           worlds={user.worlds}
           onCreateWorld={user.role === 'owner' || user.role === 'admin' ? createWorld : undefined}
           onWorldChange={(world) => changeView(world, dimension)}
+          onDimensionChange={(nextDimension) => changeView(worldId, nextDimension)}
           workspaceView={workspaceView}
           onWorkspaceViewChange={setWorkspaceView}
           codeDraft={codeDraft}

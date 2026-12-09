@@ -27,6 +27,7 @@ import { useStoredPreference } from '../hooks/useStoredPreference'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
 import type { InteractionMode, JobMode } from '../lib/viewportMode'
 import { ViewportModeDropdown, ViewportModeMenu } from './ViewportModeMenu'
+import { ViewportDimensionDropdown } from './ViewportDimensionDropdown'
 import { JobMenuItems } from './JobMenuItems'
 import { MiningViewport } from './MiningViewport'
 import { ExplorationWorkflow, SharedPathfindingOverlays } from './ExplorationWorkflow'
@@ -557,6 +558,7 @@ function Map({
   canManageAllDevices = false,
   worlds,
   onWorldChange,
+  onDimensionChange,
   onCreateWorld,
   workspaceView = 'viewport',
   onWorkspaceViewChange,
@@ -578,6 +580,7 @@ function Map({
   canManageAllDevices?: boolean
   worlds: Account['worlds']
   onWorldChange: (id: number) => void
+  onDimensionChange?: (dimension: string) => void
   onCreateWorld?: (name: string, serverAddress?: string) => Promise<void>
 } & WorkspaceProps): React.JSX.Element {
   const compass = useRef<SVGSVGElement>(null)
@@ -2149,18 +2152,31 @@ function Map({
                   }}
                 />
               )}
-              modeDropdown={
-                <ViewportModeDropdown
-                  interactionMode={interactionMode}
-                  onModeChange={changeInteractionMode}
-                  enabled={modeSwitchEnabled}
-                  canEnter={(mode) => mode === 'object' || (canEditJobs && (
-                    (mode === 'mining' && canEnterMining) ||
-                    (mode === 'build' && selectedGeometryMode === 'build' && !!building.selectedBlock) ||
-                    (mode === 'pathfinding' && selectedGeometryMode === 'pathfinding' && !!pathfindingJob)
-                  ))}
-                />
-              }
+               viewDropdowns={
+                 <>
+                   <ViewportModeDropdown
+                     interactionMode={interactionMode}
+                     onModeChange={changeInteractionMode}
+                     enabled={modeSwitchEnabled}
+                     canEnter={(mode) => mode === 'object' || (canEditJobs && (
+                       (mode === 'mining' && canEnterMining) ||
+                       (mode === 'build' && selectedGeometryMode === 'build' && !!building.selectedBlock) ||
+                       (mode === 'pathfinding' && selectedGeometryMode === 'pathfinding' && !!pathfindingJob)
+                     ))}
+                   />
+                   {onDimensionChange && (
+                     <ViewportDimensionDropdown
+                       worldId={worldId}
+                       dimension={dimension}
+                       storageKey={`cc-controller.dimensions.v1:${JSON.stringify([
+                         controllerOrigin(), organisationId, controlUserId, worldId
+                       ])}`}
+                       enabled={worldId > 0 && modeSwitchEnabled}
+                       onChange={onDimensionChange}
+                     />
+                   )}
+                 </>
+               }
               tool={inMiningMode ? 'mine' : tool === 'mine' ? 'cursor' : tool}
               onToolChange={(next) => {
                 if (!changeTool(next)) return

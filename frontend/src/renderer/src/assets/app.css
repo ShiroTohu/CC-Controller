@@ -1797,7 +1797,7 @@ button.turtle-file-row {
   display: flex;
   gap: 6px;
 }
-.viewport-icon-menu .viewport-mode-trigger {
+.viewport-icon-menu :is(.viewport-mode-trigger, .viewport-dimension-trigger) {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1814,9 +1814,25 @@ button.turtle-file-row {
   white-space: nowrap;
   cursor: pointer;
 }
-.viewport-icon-menu .viewport-mode-trigger:hover,
-.viewport-icon-menu .viewport-mode-trigger[data-state='open'] {
+.viewport-icon-menu :is(.viewport-mode-trigger, .viewport-dimension-trigger):hover,
+.viewport-icon-menu :is(.viewport-mode-trigger, .viewport-dimension-trigger)[data-state='open'] {
   background: var(--hover-bg);
+}
+.viewport-icon-menu .viewport-dimension-trigger { color: var(--fg); }
+.viewport-dimension-trigger span {
+  max-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.viewport-dimension-icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.viewport-dimensions-menu [data-disabled] .viewport-dimension-icon { filter: grayscale(1); }
+.viewport-dimensions-status {
+  padding: 7px 8px;
+  color: var(--muted);
 }
 .viewport-icon-menu .viewport-mode-row svg {
   width: 16px;

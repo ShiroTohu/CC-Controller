@@ -35,7 +35,7 @@ export function ViewportOrientation({
   onToolChange,
   onAddCube,
   mining,
-  modeDropdown,
+  viewDropdowns,
   explorationToolbar,
   quickBlockTools,
   onManualControl,
@@ -59,7 +59,7 @@ export function ViewportOrientation({
   onToolChange?: (tool: ViewportTool) => void
   onAddCube?: () => void
   mining?: MiningViewportControls
-  modeDropdown?: ReactNode
+  viewDropdowns?: ReactNode
   explorationToolbar?: ExplorationToolbarRefs
   quickBlockTools?: ReactNode
   onManualControl?: () => void
@@ -167,7 +167,7 @@ export function ViewportOrientation({
         placement="left"
         onAddCube={onAddCube}
         mining={miningControls}
-        modeDropdown={modeDropdown}
+        viewDropdowns={viewDropdowns}
         explorationToolbar={explorationToolbar}
         quickBlockTools={quickBlockTools}
         onManualControl={onManualControl}
