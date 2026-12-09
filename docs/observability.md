@@ -2,7 +2,8 @@
 
 Backend observability is **opt-in and disabled by default**. It exports traces,
 metrics, and optionally selected application log events over **OTLP/HTTP
-protobuf**.
+protobuf**. For a bundled Collector and Grafana, see the
+[local integration lab](development-lab.md).
 
 ## Enable
 

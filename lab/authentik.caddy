@@ -1,0 +1,4 @@
+https://authentik.localhost:{$LAB_AUTHENTIK_PORT} {
+	tls /tls/server.crt /tls/server.key
+	reverse_proxy authentik-server:9000
+}

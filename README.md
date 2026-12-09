@@ -171,9 +171,11 @@ existing administrator access or ask your administrator to configure Docker acce
 
 ## Backend observability
 
-Optional OpenTelemetry traces and metrics can be exported to your existing OTLP/HTTP
-collector. It is disabled by default and avoids recording credentials or turtle
-payloads. See [configuration, privacy boundaries, and metrics](docs/observability.md).
+The backend can export OpenTelemetry traces, metrics, and selected log events to an
+OTLP/HTTP collector. Export is disabled by default. See the
+[observability settings and privacy boundaries](docs/observability.md).
+For a separate test stack with Grafana, the Collector, and Authentik, see the
+[local integration lab](docs/development-lab.md).
 
 ## Repository Structure
 The repository is split up into three parts:

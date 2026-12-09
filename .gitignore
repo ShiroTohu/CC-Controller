@@ -4,6 +4,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+/.lab/
 .venv/
 __pycache__/
 *.pyc

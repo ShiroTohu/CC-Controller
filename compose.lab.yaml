@@ -1,0 +1,43 @@
+name: cc-controller-lab
+
+services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${LAB_POSTGRES_PASSWORD:?Run scripts/lab.sh init first}
+    healthcheck:
+      # The temporary server used by initdb accepts only Unix socket connections.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "cc_controller", "-d", "cc_controller"]
+
+  backend:
+    ports: !reset []
+    environment:
+      DATABASE_URL: postgresql+psycopg://cc_controller@postgres/cc_controller
+      PGPASSWORD: ${LAB_POSTGRES_PASSWORD:?Run scripts/lab.sh init first}
+      PUBLIC_BASE_URL: https://cc-lab.localhost:${LAB_WEB_PORT:-15443}
+      FRONTEND_BASE_URL: ""
+      SECURE_COOKIES: "true"
+      COOKIE_SAMESITE: lax
+      CORS_ORIGINS: "[]"
+      OIDC_ISSUER: ""
+      OIDC_CLIENT_ID: ""
+      OIDC_CLIENT_SECRET: ""
+      OTEL_ENABLED: "false"
+      OTEL_LOGS_ENABLED: "false"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ""
+      OTEL_EXPORTER_OTLP_HEADERS: ""
+
+  frontend:
+    ports: !reset []
+
+  lab-gateway:
+    image: docker.io/library/caddy:2-alpine
+    depends_on:
+      - frontend
+    environment:
+      LAB_WEB_PORT: ${LAB_WEB_PORT:-15443}
+    ports:
+      - "127.0.0.1:${LAB_WEB_PORT:-15443}:${LAB_WEB_PORT:-15443}"
+    volumes:
+      - ./lab/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./.lab/tls/server.crt:/tls/server.crt:ro
+      - ./.lab/tls/server.key:/tls/server.key:ro

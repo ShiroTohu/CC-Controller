@@ -1,0 +1,11 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+https://cc-lab.localhost:{$LAB_WEB_PORT} {
+	tls /tls/server.crt /tls/server.key
+	reverse_proxy frontend:5173
+}
+
+import /etc/caddy/optional/*.caddy

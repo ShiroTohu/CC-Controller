@@ -1,0 +1,29 @@
+version: 1
+metadata:
+  name: CC-Controller Lab
+entries:
+  - model: authentik_providers_oauth2.oauth2provider
+    id: cc-controller-provider
+    identifiers:
+      name: CC-Controller Lab
+    attrs:
+      client_id: cc-controller-lab
+      client_secret: !Env LAB_OIDC_CLIENT_SECRET
+      client_type: confidential
+      grant_types: [authorization_code]
+      issuer_mode: per_provider
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      property_mappings:
+        - !Find [authentik_providers_oauth2.scopemapping, [scope_name, openid]]
+        - !Find [authentik_providers_oauth2.scopemapping, [scope_name, profile]]
+      redirect_uris:
+        - matching_mode: strict
+          url: !Env LAB_OIDC_REDIRECT_URI
+  - model: authentik_core.application
+    identifiers:
+      slug: cc-controller
+    attrs:
+      name: CC-Controller Lab
+      provider: !KeyOf cc-controller-provider

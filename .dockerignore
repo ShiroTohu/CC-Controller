@@ -8,6 +8,7 @@
 **/*.db
 **/.env
 **/.env.*
+.lab
 frontend/out
 frontend/dist
 frontend/src/renderer/dist

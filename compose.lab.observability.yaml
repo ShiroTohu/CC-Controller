@@ -1,0 +1,31 @@
+services:
+  backend:
+    environment:
+      OTEL_ENABLED: "true"
+      OTEL_LOGS_ENABLED: "true"
+      OTEL_SERVICE_NAME: cc-controller-lab
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+      OTEL_TRACES_SAMPLER_ARG: "1"
+      OTEL_METRIC_EXPORT_INTERVAL_MS: "5000"
+    depends_on:
+      lgtm:
+        condition: service_healthy
+
+  lgtm:
+    image: docker.io/grafana/otel-lgtm:0.42.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${LAB_GRAFANA_PASSWORD:?Run scripts/lab.sh init first}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${LAB_GRAFANA_PORT:-13000}:3000"
+    volumes:
+      - lgtm-data:/data
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 1m
+
+volumes:
+  lgtm-data:

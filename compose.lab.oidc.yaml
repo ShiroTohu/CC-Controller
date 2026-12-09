@@ -1,0 +1,73 @@
+x-authentik-environment: &authentik-environment
+  AUTHENTIK_POSTGRESQL__HOST: authentik-postgres
+  AUTHENTIK_POSTGRESQL__NAME: authentik
+  AUTHENTIK_POSTGRESQL__USER: authentik
+  AUTHENTIK_POSTGRESQL__PASSWORD: ${LAB_AUTHENTIK_POSTGRES_PASSWORD:?Run scripts/lab.sh init first}
+  AUTHENTIK_SECRET_KEY: ${LAB_AUTHENTIK_SECRET_KEY:?Run scripts/lab.sh init first}
+  AUTHENTIK_WEB__BASE_URL: https://authentik.localhost:${LAB_AUTHENTIK_PORT:-19443}
+
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:2026.11.0
+  depends_on:
+    authentik-postgres:
+      condition: service_healthy
+  shm_size: 512mb
+
+services:
+  backend:
+    environment:
+      OIDC_ISSUER: https://authentik.localhost:${LAB_AUTHENTIK_PORT:-19443}/application/o/cc-controller/
+      OIDC_CLIENT_ID: cc-controller-lab
+      OIDC_CLIENT_SECRET: ${LAB_OIDC_CLIENT_SECRET:?Run scripts/lab.sh init first}
+      SSL_CERT_FILE: /lab-ca/ca.crt
+    volumes:
+      - ./.lab/tls/ca.crt:/lab-ca/ca.crt:ro
+
+  lab-gateway:
+    environment:
+      LAB_AUTHENTIK_PORT: ${LAB_AUTHENTIK_PORT:-19443}
+    ports:
+      - "127.0.0.1:${LAB_AUTHENTIK_PORT:-19443}:${LAB_AUTHENTIK_PORT:-19443}"
+    volumes:
+      - ./lab/authentik.caddy:/etc/caddy/optional/authentik.caddy:ro
+    networks:
+      default:
+        aliases:
+          - authentik.localhost
+
+  authentik-postgres:
+    image: docker.io/library/postgres:16-alpine
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD: ${LAB_AUTHENTIK_POSTGRES_PASSWORD:?Run scripts/lab.sh init first}
+    volumes:
+      - authentik-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "authentik", "-d", "authentik"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  authentik-server:
+    <<: *authentik
+    command: server
+    environment: *authentik-environment
+    volumes:
+      - authentik-data:/data
+
+  authentik-worker:
+    <<: *authentik
+    command: worker
+    environment:
+      <<: *authentik-environment
+      AUTHENTIK_BOOTSTRAP_PASSWORD: ${LAB_AUTHENTIK_PASSWORD:?Run scripts/lab.sh init first}
+      LAB_OIDC_CLIENT_SECRET: ${LAB_OIDC_CLIENT_SECRET:?Run scripts/lab.sh init first}
+      LAB_OIDC_REDIRECT_URI: https://cc-lab.localhost:${LAB_WEB_PORT:-15443}/api/v1/auth/oidc/callback
+    volumes:
+      - authentik-data:/data
+      - ./lab/authentik-blueprint.yaml:/blueprints/custom/cc-controller-lab.yaml:ro
+
+volumes:
+  authentik-postgres-data:
+  authentik-data:
