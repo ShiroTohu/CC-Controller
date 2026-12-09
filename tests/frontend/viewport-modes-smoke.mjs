@@ -1005,13 +1005,23 @@ try {
   await deleteExplorerJob(westSurvey, 'West survey', { cancel: true })
   assert.ok(await evaluate(`!modeFixture.requests.some(({method, path}) =>
     method === 'DELETE' && path.endsWith('/exploration/jobs/102'))`))
+  await chooseExplorerJob('build')
+  const buildDraft = `document.querySelector('[data-build-draft-id][aria-current="true"]')`
+  await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]')`)
+  const westMine = `document.querySelector('[data-mining-draft-id][aria-label="West seam, mining draft"]')`
+  await evaluate(`${westMine}.click()`)
+  await wait(`${westMine}.getAttribute('aria-selected') === 'true'`)
+  await evaluate(`${buildDraft}.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))`)
+  await wait(`${buildDraft}.getAttribute('aria-selected') === 'true' &&
+    ${westSurvey}.getAttribute('aria-selected') === 'true' &&
+    ${westMine}.getAttribute('aria-selected') === 'true'`)
+  assert.equal(await mode(), 'mining', 'A job range is selected without opening its endpoint')
+  await evaluate(`${westSurvey}.click()`)
+  await wait(`${pathfindingPanel}?.getClientRects().length`)
   await deleteExplorerJob(westSurvey, 'West survey')
   await wait(`!${pathfindingPanel} && ${pathfindingJob}`)
   assert.ok(await evaluate(`modeFixture.requests.some(({method, path}) =>
     method === 'DELETE' && path === '/api/v1/exploration/jobs/102')`))
-  await chooseExplorerJob('build')
-  const buildDraft = `document.querySelector('[data-build-draft-id][aria-current="true"]')`
-  await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]')`)
   await choose('object')
   await evaluate(`${buildDraft}.click()`)
   await wait(`document.querySelector('[aria-label="Build plan"]')`)

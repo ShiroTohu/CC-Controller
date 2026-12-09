@@ -2611,13 +2611,13 @@ function Map({
             selectedRemovableRows: selectedMining.filter(
               ({ name, removable }) => removable && matchesExplorerName(name, explorerSearch)
             ),
-            onChange: (pickedKeys, deviceIds) => {
+            onChange: (pickedKeys, deviceIds, otherJobCount) => {
               const keys =
-                !pickedKeys.length && deviceIds.length === 1 && inMiningMode && activeDraftKey
+                !otherJobCount && !pickedKeys.length && deviceIds.length === 1 && inMiningMode && activeDraftKey
                   ? [activeDraftKey]
                   : pickedKeys
               const nextDraft = editableDraftId(keys)
-              const enterMining = !!nextDraft && keys.length === 1 && canEditJobs
+              const enterMining = !!nextDraft && keys.length === 1 && !otherJobCount && canEditJobs
               const devicesChanged =
                 deviceIds.length !== selection.ids.length ||
                 deviceIds.some((id) => !selection.ids.includes(id))
@@ -2635,7 +2635,7 @@ function Map({
               setBlockSelection(null)
               turtleMining.depositMarker?.select(false)
               selectMiningRows(keys, enterMining)
-              if (keys.length) {
+              if (keys.length && !otherJobCount) {
                 manual.exit()
                 setMiningPanelDismissed(false)
                 setWorkflowMode(null)

@@ -98,7 +98,7 @@ export type MiningExplorerSelection = {
   rows: readonly MiningExplorerRow[]
   selectedKeys: readonly string[]
   selectedRemovableRows: readonly MiningExplorerRow[]
-  onChange: (keys: string[], deviceIds: number[]) => boolean
+  onChange: (keys: string[], deviceIds: number[], otherJobCount: number) => boolean
   onRemove: (keys: readonly string[]) => void
   deleteJob?: (row: MiningExplorerRow) => ExplorerJobDeleteAction | undefined
   onToggleVisibility: (row: MiningExplorerRow) => void
@@ -148,6 +148,7 @@ type DeviceTreeContextValue = {
   renameTurtle?: (computer: ComputerData) => (() => void) | undefined
   mining?: MiningExplorerSelection
   pathfinding?: PathfindingExplorerSelection
+  selectWorkflowJob?: (node: NodeRendererProps<DeviceNode>['node']) => void
   renamePathfinding?: PathfindingExplorerSelection['onRename']
   activePathfindingKey?: string
   runningJobs?: ReadonlyMap<number, ExplorerRunningJob>
@@ -172,7 +173,8 @@ function DeviceRow({
 }: RowRendererProps<DeviceNode>): React.JSX.Element {
   const {
     status, onFocus, onFrameJob, folderActions, folders, move, onDeleteComputer, canDeleteComputer, gpsReady, mining,
-    activePathfindingKey, renameTurtle, renamePathfinding, pathfinding: pathfindingActions, updateAction
+    activePathfindingKey, renameTurtle, renamePathfinding, pathfinding: pathfindingActions,
+    selectWorkflowJob, updateAction
   } = useContext(DeviceTreeContext)
   const editingFromMenu = useRef(false)
   const treeAfterMiningRemoval = useRef<HTMLElement | null>(null)
@@ -248,7 +250,6 @@ function DeviceRow({
           aria-disabled={draft?.disabled}
           aria-current={(pathfinding && activePathfindingKey === node.id) ||
             (build?.kind === 'draft' && build.active) || undefined}
-          aria-selected={pathfinding || build ? undefined : attrs['aria-selected']}
           aria-label={
             computer
               ? `${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connectionDescription(computer, status)}`
@@ -276,13 +277,12 @@ function DeviceRow({
           }}
           onClick={(event) => {
             if ((event.target as HTMLElement).closest('input')) return
-            if (pathfinding || build) {
-              node.focus()
-              node.activate()
-            } else if (computer || row) {
-              if (draft?.disabled) return
-              if (row && event.shiftKey && !node.tree.mostRecentNode) node.select()
-              else node.handleClick(event)
+             if (computer || job) {
+               if (draft?.disabled) return
+               const modified = event.ctrlKey || event.metaKey || event.shiftKey
+               if ((pathfinding || build) && !modified) selectWorkflowJob?.(node)
+               else if (event.shiftKey && !node.tree.mostRecentNode) node.select()
+               else node.handleClick(event)
             } else {
               node.focus()
               node.toggle()
@@ -290,7 +290,7 @@ function DeviceRow({
           }}
           onMouseDown={(event) => {
             // Preserve selection for modifier-click without cancelling native drag start.
-            if ((computer || row) && (event.ctrlKey || event.metaKey || event.shiftKey))
+             if ((computer || job) && (event.ctrlKey || event.metaKey || event.shiftKey))
               event.preventDefault()
           }}
           onDoubleClick={(event) => {
@@ -829,6 +829,7 @@ export function DeviceTree({
   const ids = selectedIds ?? (selectedId === null ? [] : [selectedId])
   const selectionKey = ids.join(',')
   const [updateSelection, setUpdateSelection] = useState<string>()
+  const [selectedWorkflowKeys, setSelectedWorkflowKeys] = useState<string[]>([])
   useEffect(() => setUpdateSelection(undefined), [selectionKey])
   const controllerScope = {
     ...updateScope,
@@ -859,10 +860,19 @@ export function DeviceTree({
       }
     }
   }
-  const wanted = [
-    ...ids.filter((id) => computers.some((computer) => computer.id === id)).map(String),
-    ...(mining?.selectedKeys ?? [])
-  ]
+  const deviceKeys = ids.filter((id) => computers.some((computer) => computer.id === id)).map(String)
+  const workflowKeys = new Set([
+    ...(pathfinding?.rows ?? []).map(({ id }) => pathfindingExplorerKey(id)),
+    ...(buildRows ?? []).map((row) => `build-${row.kind}:${row.id}`)
+  ])
+  const wanted = [...deviceKeys, ...(mining?.selectedKeys ?? []),
+    ...selectedWorkflowKeys.filter((key) => workflowKeys.has(key))]
+  const selectWorkflowJob = (node: NodeRendererProps<DeviceNode>['node']): void => {
+    node.focus()
+    // Opening a workflow keeps the selected turtles available in Turtle details.
+    node.tree.setSelection({ ids: [...deviceKeys, node.id], anchor: node.id, mostRecent: node.id })
+    if (node.isSelected) node.activate()
+  }
   const syncSelection = (): void => {
     const api = tree.current
     if (!api) return
@@ -1016,6 +1026,7 @@ export function DeviceTree({
       updateScope,
       mining,
       pathfinding,
+      selectWorkflowJob,
       activePathfindingKey,
       runningJobs,
       updateAction,
@@ -1036,6 +1047,7 @@ export function DeviceTree({
       updateScope,
       mining,
       pathfinding,
+      selectWorkflowJob,
       activePathfindingKey,
       runningJobs,
       updateAction
@@ -1084,25 +1096,20 @@ export function DeviceTree({
           previousKeyboardFocus.current = tree.current?.focusedNode?.id ?? null
           const target = event.target as HTMLElement
           if (target.closest('input, button')) return
-          const jobRow = target.closest<HTMLElement>('[data-pathfinding-job-id], [data-build-draft-id]')
-          if (jobRow && (event.key === 'Enter' || event.key === ' ')) {
-            event.preventDefault()
-            event.stopPropagation()
-            if (!event.repeat) jobRow.click()
-            return
-          }
+          const jobRow = target.closest<HTMLElement>('[data-pathfinding-job-id], [data-build-draft-id], [data-build-job-id]')
           // Keep Enter as selection/toggle, never rename or move the map camera.
           if (
             event.key !== 'Enter' &&
-            !(event.key === ' ' && (event.ctrlKey || event.metaKey || event.shiftKey))
+            !(event.key === ' ' && (jobRow || event.ctrlKey || event.metaKey || event.shiftKey))
           )
             return
-          const row = target.closest<HTMLElement>(
+          const row = jobRow ?? target.closest<HTMLElement>(
             '[data-device-id], [data-device-root], [data-explorer-folder-id], [data-mining-draft-id], [data-mining-job-id]'
           )
           if (row) {
             event.preventDefault()
             event.stopPropagation()
+            if (event.repeat && jobRow) return
             row.dispatchEvent(
               new MouseEvent('click', {
                 bubbles: true,
@@ -1142,10 +1149,10 @@ export function DeviceTree({
                   )
           }
           selectionFollowsFocus={!hasJobs}
-          disableMultiSelection={!onSelectionChange && !mining}
+          disableMultiSelection={!onSelectionChange && !hasJobs}
           disableDeselectOnClick
           disableSelect={(node) =>
-            !node.computer &&
+            !node.computer && !node.pathfinding && !node.build &&
             (!node.mining ||
               (node.mining.kind === 'draft' &&
                 node.mining.disabled &&
@@ -1179,15 +1186,20 @@ export function DeviceTree({
             const deviceIds = computers
               .filter(({ id }) => selected?.has(String(id)))
               .map(({ id }) => id)
+            const nextWorkflowKeys = [...(selected ?? [])].filter((key) => workflowKeys.has(key))
             if (mining) {
               const keys = mining.rows.filter(({ key }) => selected?.has(key)).map(({ key }) => key)
-              if (!mining.onChange(keys, deviceIds)) syncSelection()
+              if (!mining.onChange(keys, deviceIds, nextWorkflowKeys.length)) {
+                syncSelection()
+                return
+              }
             } else if (onSelectionChange) {
               onSelectionChange(deviceIds)
             } else {
               const computer = nodes[0]?.data.computer
               if (computer) onSelect(computer.id)
             }
+            setSelectedWorkflowKeys(nextWorkflowKeys)
           }}
         >
           {DeviceNodeContent}

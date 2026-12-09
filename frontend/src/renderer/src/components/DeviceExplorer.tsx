@@ -620,6 +620,7 @@ export function DeviceExplorer({
               </p>
             )}
             <DeviceTree
+              key={`${ownerId}:${worldId}:${dimension}`}
               view={explorerView}
               computers={devices}
               status={status}
