@@ -1,8 +1,8 @@
 # Backend OpenTelemetry
 
-Backend observability is **opt-in and disabled by default**. It exports traces and
-metrics using **OTLP/HTTP protobuf** to an existing collector. It does not install
-a collector or dashboards, instrument the frontend, or require a turtle update.
+Backend observability is **opt-in and disabled by default**. It exports traces,
+metrics, and optionally selected application log events over **OTLP/HTTP
+protobuf**.
 
 ## Enable
 
@@ -10,17 +10,19 @@ Add these settings to the root `.env` used by Docker Compose:
 
 ```dotenv
 OTEL_ENABLED=true
+# OTEL_LOGS_ENABLED=true
 OTEL_SERVICE_NAME=cc-controller-backend
 OTEL_EXPORTER_OTLP_ENDPOINT=http://your-collector:4318
 OTEL_TRACES_SAMPLER_ARG=0.1
 OTEL_METRIC_EXPORT_INTERVAL_MS=60000
 ```
 
-The endpoint is a **base URL**: the backend appends `/v1/traces` and `/v1/metrics`.
+The endpoint is a **base URL**: the backend appends `/v1/traces`, `/v1/metrics`,
+and, when log export is enabled, `/v1/logs`.
 Use port 4318 (HTTP), not 4317 (gRPC). An optional reverse-proxy path is supported.
-The collector must accept both signals. Use HTTPS when sending telemetry outside
-a trusted local network. Credentials, query strings, and fragments are not allowed
-in the endpoint URL.
+The collector must accept the enabled signals. Use HTTPS when sending telemetry
+outside a trusted local network. Credentials, query strings, and fragments are not
+allowed in the endpoint URL.
 
 The address must be reachable **from the backend container**. `localhost` inside
 that container refers to the backend itself, not a collector on the host. Use a
@@ -43,6 +45,7 @@ environment variables before starting Uvicorn. Settings can also be read from a
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `OTEL_ENABLED` | `false` | Enable this backend's instrumentation/exporters |
+| `OTEL_LOGS_ENABLED` | `false` | Also export the fixed application events listed below |
 | `OTEL_SERVICE_NAME` | `cc-controller-backend` | Exported service name |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | Required HTTP(S) collector base URL when enabled |
 | `OTEL_EXPORTER_OTLP_HEADERS` | empty | Optional comma-separated, percent-encoded `name=value` collector-auth headers |
@@ -61,8 +64,7 @@ Tracing uses parent-based ratio sampling. Incoming sampled/unsampled W3C
 not to parented requests. Set the probability to `1` for temporary investigation.
 Metrics are recorded independently of trace sampling. These are the supported
 configuration variables; this is not blanket SDK auto-configuration. In particular,
-gRPC, per-signal endpoints, automatic resource discovery, and OTLP log export are
-not enabled.
+gRPC, per-signal endpoint overrides, and automatic resource discovery are unsupported.
 
 ## What is captured
 
@@ -81,7 +83,11 @@ not enabled.
 - **Application log correlation**: existing stdout application logs include
   `trace_id` and `span_id` while executing in a span, or `-` without one. Unsampled
   trace IDs can still appear in logs. Existing Uvicorn access-log formatting is
-  unchanged. Log bodies are **not exported to OTLP**.
+  unchanged. With `OTEL_LOGS_ENABLED=true`, the backend separately exports
+  `controller.ready`, `oidc.linked`, `oidc.login`, and
+  `oidc.verification_failed` as OTLP logs with their current trace context.
+  These records contain fixed event names, severity, and timestamps rather than
+  stdout log bodies or user details.
 
 ### Metrics
 
@@ -123,9 +129,10 @@ privacy guarantees. Existing application logs retain their existing contents;
 automatically shipping stdout logs is a separate decision requiring review.
 
 When disabled, no telemetry providers, export workers, or collector connections
-are created. When enabled, export is asynchronous with a bounded 512-span queue
-and batches of at most 128 spans. Collector outages can cause telemetry to be
-dropped and exporter warnings to be logged; they do not block request handling.
+are created. When enabled, spans and logs are each exported asynchronously from a
+bounded 512-record queue in batches of at most 128. Collector outages can cause
+telemetry to be dropped and exporter warnings to be logged; they do not block
+request handling.
 Providers are application-owned, shut down/flushed with the lifespan, and recreated
 on reload instead of overwriting global SDK providers. Metrics are not persisted
 across backend restarts. Turning telemetry off does not remove already exported

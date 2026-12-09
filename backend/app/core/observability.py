@@ -2,12 +2,14 @@
 
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from enum import StrEnum
 from functools import wraps
 from inspect import iscoroutinefunction
 from time import perf_counter
 from urllib.parse import unquote
 
 from opentelemetry import trace
+from opentelemetry._logs import SeverityNumber
 from opentelemetry.trace import SpanKind, StatusCode
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from opentelemetry.sdk.metrics import MeterProvider
@@ -24,13 +26,24 @@ _current: ContextVar["Telemetry | None"] = ContextVar(
 _propagator = TraceContextTextMapPropagator()
 
 
+class LogEvent(StrEnum):
+    CONTROLLER_READY = "controller.ready"
+    OIDC_LINKED = "oidc.linked"
+    OIDC_LOGIN = "oidc.login"
+    OIDC_VERIFICATION_FAILED = "oidc.verification_failed"
+
+
 class Telemetry:
     """App-owned providers, not process globals (safe across lifespan restarts)."""
 
-    def __init__(self, tracer_provider, meter_provider):
+    def __init__(self, tracer_provider, meter_provider, logger_provider=None):
         self._closed = False
         self.tracer_provider = tracer_provider
         self.meter_provider = meter_provider
+        self.logger_provider = logger_provider
+        self._event_logger = (
+            logger_provider.get_logger("cc-controller") if logger_provider else None
+        )
         self.tracer = tracer_provider.get_tracer("cc-controller")
         meter = meter_provider.get_meter("cc-controller")
         self.http_requests = meter.create_counter(
@@ -87,9 +100,29 @@ class Telemetry:
             return
         self._closed = True
         try:
-            self.tracer_provider.shutdown()
+            if self.logger_provider is not None:
+                self.logger_provider.shutdown()
         finally:
-            self.meter_provider.shutdown(timeout_millis=5000)
+            try:
+                self.tracer_provider.shutdown()
+            finally:
+                self.meter_provider.shutdown(timeout_millis=5000)
+
+    def log_event(self, event: LogEvent):
+        """Export a fixed event with its current span context and no request data."""
+        if self._event_logger is None:
+            return
+        severity = (
+            SeverityNumber.WARN
+            if event is LogEvent.OIDC_VERIFICATION_FAILED
+            else SeverityNumber.INFO
+        )
+        self._event_logger.emit(
+            body=event.value,
+            event_name=event.value,
+            severity_number=severity,
+            severity_text=severity.name,
+        )
 
 
 def create_telemetry(settings):
@@ -171,7 +204,30 @@ def create_telemetry(settings):
             )
         ],
     )
-    return Telemetry(traces, metrics)
+    logs = None
+    if settings.otel_logs_enabled:
+        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        from opentelemetry.sdk._logs import LoggerProvider
+        from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+
+        logs = LoggerProvider(resource=resource, shutdown_on_exit=False)
+        logs.add_log_record_processor(
+            BatchLogRecordProcessor(
+                OTLPLogExporter(
+                    endpoint=endpoint + "/v1/logs", headers=headers, timeout=timeout
+                ),
+                max_queue_size=512,
+                max_export_batch_size=128,
+                schedule_delay_millis=1000,
+            )
+        )
+    return Telemetry(traces, metrics, logs)
+
+
+def log_event(event: LogEvent):
+    telemetry = _current.get()
+    if telemetry is not None:
+        telemetry.log_event(event)
 
 
 def observed(name, *, trace_span=True):

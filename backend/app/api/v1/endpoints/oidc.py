@@ -16,6 +16,7 @@ from sqlmodel import select
 from app.api.v1.endpoints.auth import limit
 from app.core.config import get_settings
 from app.core.database import SessionDep
+from app.core.observability import LogEvent, log_event
 from app.core.security import (
     CurrentUser,
     audit,
@@ -221,6 +222,7 @@ async def callback(
             claims = verify_id_token(token["id_token"], result.json(), values["nonce"])
     except Exception:
         audit(session, "oidc_verification_failed")
+        log_event(LogEvent.OIDC_VERIFICATION_FAILED)
         raise HTTPException(401, "OIDC verification failed")
     identity = session.exec(
         select(OIDCIdentity).where(
@@ -274,6 +276,11 @@ async def callback(
     )
     issue_session(response, session, user)
     audit(session, "oidc_login", user)
+    log_event(
+        LogEvent.OIDC_LINKED
+        if values["link_user_id"] is not None
+        else LogEvent.OIDC_LOGIN
+    )
     return response
 
 

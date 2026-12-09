@@ -51,6 +51,7 @@ class Settings(BaseSettings):
 
     # Opt-in OTLP/HTTP protobuf export. No collector is contacted when disabled.
     otel_enabled: bool = False
+    otel_logs_enabled: bool = False
     otel_service_name: str = Field(
         default="cc-controller-backend", min_length=1, max_length=100
     )

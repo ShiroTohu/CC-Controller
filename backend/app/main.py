@@ -16,7 +16,7 @@ from app.api.v1.router import api_router
 from app.core.database import create_db_and_tables, get_engine
 from app.core.logging import setup_logging, get_logger
 from app.core.http_security import RequestBodyLimit
-from app.core.observability import TelemetryMiddleware, create_telemetry
+from app.core.observability import LogEvent, TelemetryMiddleware, create_telemetry
 from app.models.computers import Computer
 from app.websockets import computer, client
 from app.exceptions.handlers import (
@@ -59,6 +59,8 @@ async def lifespan(app: FastAPI):
                 computer.online = False
             session.commit()
             logger.info(f"Reconciled online status for {len(computers)} computers")
+        if telemetry is not None:
+            telemetry.log_event(LogEvent.CONTROLLER_READY)
         yield
     finally:
         app.state.telemetry = None

@@ -18,9 +18,11 @@ from pydantic import ValidationError
 from app.core.config import Settings
 from app.core.logging import TraceCorrelation
 from app.core.observability import (
+    LogEvent,
     Telemetry,
     TelemetryMiddleware,
     create_telemetry,
+    log_event,
     observed,
 )
 from tests.auth_helpers import device_connect
@@ -58,7 +60,12 @@ def points(reader):
 
 
 def test_disabled_has_no_exporters_or_worker_threads():
-    assert create_telemetry(Settings(_env_file=None, otel_enabled=False)) is None
+    assert (
+        create_telemetry(
+            Settings(_env_file=None, otel_enabled=False, otel_logs_enabled=True)
+        )
+        is None
+    )
 
 
 def test_disabled_middleware_passes_requests_without_a_provider():
@@ -148,9 +155,16 @@ def test_http_uses_route_templates_and_only_traceparent(telemetry, observed_clie
         ).parent
         is None
     )
+    metric_points = points(reader)
     exported = repr(
         [(span.name, dict(span.attributes), span.events) for span in spans]
-    ) + repr(points(reader))
+        + [(name, point.attributes) for name, point in metric_points]
+        + [
+            exemplar.filtered_attributes
+            for _, point in metric_points
+            for exemplar in point.exemplars
+        ]
+    )
     for secret in (
         "9283",
         "private-query",
@@ -160,7 +174,7 @@ def test_http_uses_route_templates_and_only_traceparent(telemetry, observed_clie
         "private-baggage",
     ):
         assert secret not in exported
-    assert any(name == "http.server.request.duration" for name, _ in points(reader))
+    assert any(name == "http.server.request.duration" for name, _ in metric_points)
 
 
 def test_unmatched_paths_do_not_create_high_cardinality(telemetry, observed_client):
@@ -300,8 +314,12 @@ def test_logging_correlates_only_ids(telemetry):
     assert record.trace_id == record.span_id == "-"
 
 
-@pytest.mark.parametrize("collector_status", [200, 503])
-def test_real_otlp_http_exports_traces_and_metrics_on_shutdown(collector_status):
+@pytest.mark.parametrize(
+    "collector_status, logs_enabled", [(200, False), (200, True), (503, True)]
+)
+def test_real_otlp_http_exports_enabled_signals_on_shutdown(
+    collector_status, logs_enabled
+):
     # A private localhost receiver verifies wire format/auth/flush, not an external service.
     received = []
 
@@ -328,6 +346,7 @@ def test_real_otlp_http_exports_traces_and_metrics_on_shutdown(collector_status)
         Settings(
             _env_file=None,
             otel_enabled=True,
+            otel_logs_enabled=logs_enabled,
             otel_exporter_otlp_endpoint=f"http://127.0.0.1:{server.server_port}",
             otel_exporter_otlp_headers="Authorization=Bearer%20collector-secret",
             otel_traces_sampler_arg=1,
@@ -341,29 +360,40 @@ def test_real_otlp_http_exports_traces_and_metrics_on_shutdown(collector_status)
 
         @app.get("/ping")
         def ping():
+            log_event(LogEvent.OIDC_VERIFICATION_FAILED)
             return {"ok": True}
 
         with TestClient(app) as client:
-            assert client.get("/ping?secret=do-not-export").status_code == 200
+            trace_id = "1" * 32
+            response = client.get(
+                "/ping?secret=do-not-export",
+                headers={"traceparent": f"00-{trace_id}-{'2' * 16}-01"},
+            )
+            assert response.status_code == 200
             runtime.tracer_provider.force_flush(timeout_millis=2000)
             assert client.get("/ping").status_code == 200
         runtime.shutdown()
-        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
-            ExportTraceServiceRequest,
+        from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
+            ExportLogsServiceRequest,
         )
         from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
             ExportMetricsServiceRequest,
         )
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
 
-        assert {path for path, _, _ in received} == {"/v1/traces", "/v1/metrics"}
+        decoders = {
+            "/v1/traces": ExportTraceServiceRequest,
+            "/v1/metrics": ExportMetricsServiceRequest,
+        }
+        logged_trace_ids = set()
+        if logs_enabled:
+            decoders["/v1/logs"] = ExportLogsServiceRequest
+        assert {path for path, _, _ in received} == set(decoders)
         for path, authorization, body in received:
             assert authorization == "Bearer collector-secret"
-            cls = (
-                ExportTraceServiceRequest
-                if path == "/v1/traces"
-                else ExportMetricsServiceRequest
-            )
-            message = cls.FromString(body)
+            message = decoders[path].FromString(body)
             decoded = str(message)
             assert "do-not-export" not in decoded and "collector-secret" not in decoded
             assert "cc-controller-backend" in decoded
@@ -376,6 +406,19 @@ def test_real_otlp_http_exports_traces_and_metrics_on_shutdown(collector_status)
                     if metric.name == "http.server.request.duration"
                 ]
                 assert durations[0].histogram.data_points[0].explicit_bounds[0] == 0.001
+            if path == "/v1/logs":
+                for resource in message.resource_logs:
+                    for scope in resource.scope_logs:
+                        for record in scope.log_records:
+                            assert (
+                                record.body.string_value == "oidc.verification_failed"
+                            )
+                            assert record.event_name == record.body.string_value
+                            assert record.severity_text == "WARN"
+                            assert record.span_id and not record.attributes
+                            logged_trace_ids.add(record.trace_id.hex())
+        if logs_enabled:
+            assert trace_id in logged_trace_ids
     finally:
         runtime.shutdown()
         server.shutdown()
