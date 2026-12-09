@@ -15,6 +15,7 @@
   const h = React.createElement
   window.requests = []
   window.appliedRegion = null
+  let setProgramStatus
   window.fetch = async (input, options) => {
     const url = new URL(input, location.href)
     const body = options?.body && JSON.parse(options.body)
@@ -23,7 +24,10 @@
       if (window.openGap) return Response.json({ detail: 'Gap is not enclosed inside the fill bounds' }, { status: 422 })
       return Response.json({ region: { runs: [{ y: 63, z: 0, min_x: 10, max_x: 10 }] } })
     }
-    if (url.pathname.endsWith('/program')) return Response.json({ status: 'accepted' })
+    if (url.pathname.endsWith('/program')) {
+      setProgramStatus(body.action === 'start' ? 'exploring' : 'idle')
+      return Response.json({ status: 'accepted' })
+    }
     if (options?.method === 'PUT') window.appliedRegion = body.region
     return Response.json({ region: window.appliedRegion, supports_cube_bounds: true })
   }
@@ -38,6 +42,8 @@
     const [elements, setElements] = useState(null)
     const [tools, setTools] = useState(null)
     const [panel, setPanel] = useState(null)
+    const [programStatus, updateProgramStatus] = useState('idle')
+    setProgramStatus = updateProgramStatus
     return h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 260px', height: '100vh' } },
       h('div', { style: { position: 'relative' } },
         h('div', { className: 'viewport-scene', 'data-interaction-mode': pathfinding ? 'pathfinding' : 'object' },
@@ -49,7 +55,8 @@
             h('mesh', { position: [0, 63, 0], userData: terrain },
               h('boxGeometry'), h('meshBasicMaterial')),
             pathfinding && h(ExplorationWorkflow, {
-              computer, available: true, editing: true, visible: true, onActivate: () => {}, onHide: () => {},
+               computer: { ...computer, program_status: programStatus },
+               available: true, editing: true, visible: true, onActivate: () => {}, onHide: () => {},
               toolbar: { elements, tools }, panel,
               scope: { controller: location.origin, accountId: 1, worldId: 1, dimension: 'minecraft:overworld' }
             })),

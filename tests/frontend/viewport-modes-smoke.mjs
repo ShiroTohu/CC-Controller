@@ -492,6 +492,7 @@ try {
   assert.equal(await evaluate(`getComputedStyle(${dropdownButton}).color`), 'rgb(242, 207, 84)')
   const pathfindingPanel = `document.querySelector('#device-explorer [aria-label="Exploration region"]')`
   const surveyAction = `${pathfindingPanel}?.querySelector('.mining-focus-primary')`
+  const regionPreviewSummary = `${pathfindingPanel}?.querySelector('.mining-focus-progress-label small')`
   const explorationCube = `document.querySelector('.viewport-icon-menu-left [aria-label="Exploration edit tools"] [aria-label="Add cube"]')`
   const deviceTab = (label) => `document.querySelector('.device-selector-rail [aria-label="${label}"]')`
   const pathfindingJob = `document.querySelector('#device-explorer [data-pathfinding-job-id]')`
@@ -500,17 +501,21 @@ try {
   assert.equal(await evaluate(`${pathfindingPanel}.querySelector('[aria-label="Survey style"]').value`), 'terrain')
   const geoScanner = `${pathfindingPanel}.querySelector('input[type="checkbox"]')`
   assert.equal(await evaluate(`${geoScanner}.checked`), true)
-  assert.equal(await evaluate(`document.querySelector('[aria-label="Start / resume"]').title`),
-    'Apply a region before starting.')
+  assert.equal(await evaluate(`${surveyAction}.disabled &&
+    ${pathfindingPanel}.textContent.includes('Set a region before starting.')`), true)
   assert.equal(await evaluate(`${pathfindingJob}.matches('[role="treeitem"][aria-level="1"]') &&
     !!${pathfindingJob}.closest('[role="tree"]') &&
     !document.querySelector('section[aria-label="Pathfinding jobs"]')`), true,
     'Pathfinding jobs are individual top-level Explorer items')
   assert.equal(await evaluate(`!!document.querySelector('.viewport-mode-toolbar button')`), false)
-  assert.equal(await evaluate(`!!document.querySelector('.viewport-icon-menu-left [aria-label="Apply region"]') &&
-    ${surveyAction}?.textContent.trim() === 'Apply region' &&
+  const viewportSurveyActions = `document.querySelector(${JSON.stringify(
+    ['Exploration actions', 'Start / resume', 'Pause exploration', 'Apply region']
+      .map(label => `.viewport-icon-menu-left [aria-label="${label}"]`).join(', ')
+  )})`
+  assert.equal(await evaluate(`!${viewportSurveyActions} &&
+    ${surveyAction}?.textContent.trim() === 'Start survey' &&
     ${pathfindingPanel}.querySelectorAll('.mining-focus-section [aria-expanded="true"]').length === 3`), true,
-  'Pathfinding opens with the mining-style sections expanded and one primary action')
+  'Pathfinding has one survey action in the expanded side panel, with no toolbar survey controls')
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Turtle route"]')`), false)
   await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   await clickAtCenter(deviceTab('Turtle inventory'))
@@ -524,9 +529,12 @@ try {
   await wait(`document.querySelector('[aria-label="Turtle route"]') && ${explorationCube}`)
   assert.ok(await evaluate(`document.querySelector('[aria-label="Turtle route"]').textContent.includes('Enter confirm')`),
     'Existing route confirmation controls remain available')
+  await evaluate(`modeFixture.holdNextRegionUpdate = true`)
   await clickAtCenter(explorationCube)
   await wait(`!document.querySelector('[aria-label="Turtle route"]') &&
-    ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
+    ${pathfindingPanel}.querySelector('[aria-label="lower X"]') && modeFixture.finishRegionUpdate`)
+  assert.equal(await evaluate(`${surveyAction}.disabled && ${pathfindingPanel}.textContent.includes('Updating region')`), true,
+    'The survey cannot start while its region is being updated')
   const upperInput = `${pathfindingPanel}.querySelector('[aria-label="upper X"]')`
   const upperX = await evaluate(`${pathfindingPanel}.querySelector('[aria-label="lower X"]').valueAsNumber + 8191`)
   await evaluate(`${upperInput}.focus()`)
@@ -535,15 +543,14 @@ try {
   await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', modifiers: 2 })
   await command('Input.insertText', { text: String(upperX) })
   await wait(`${upperInput}.valueAsNumber === ${upperX}`)
-  await wait(`${surveyAction} && !${surveyAction}.disabled`)
-  await evaluate(`${surveyAction}.click()`)
-  await wait(`${pathfindingPanel}.textContent.includes('1 cube applied to this job')`)
-  const applied = await evaluate(`modeFixture.requests.find(r => r.method === 'PATCH' &&
-    r.path === '/api/v1/exploration/jobs/101').body`)
-  assert.equal(applied.survey_mode, 'terrain')
-  assert.equal(applied.region.boxes.length, 1)
-  assert.equal(applied.region.boxes[0].upper.x, upperX)
-  const { lower, upper } = applied.region.boxes[0]
+  const firstSurveyWrites = `modeFixture.requests.filter(r => r.method === 'PATCH' &&
+    r.path === '/api/v1/exploration/jobs/101' && 'region' in r.body)`
+  assert.equal(await evaluate(`${firstSurveyWrites}.length`), 1, 'A new edit waits for the in-flight write')
+  await evaluate('modeFixture.finishRegionUpdate()')
+  await wait(`${firstSurveyWrites}.at(-1)?.body.region.boxes[0].upper.x === ${upperX} &&
+    ${pathfindingPanel}.textContent.includes('Assign a turtle to this job')`)
+  assert.equal(await evaluate(`${firstSurveyWrites}.length`), 2, 'The newest bounds are sent automatically')
+  const { lower, upper } = await evaluate(`${firstSurveyWrites}.at(-1).body.region.boxes[0]`)
   assert.ok((upper.x - lower.x + 1) * (upper.y - lower.y + 1) * (upper.z - lower.z + 1) > 65_536)
   const regionToggle = `${pathfindingPanel}.querySelector('.mining-focus-section h3 > button')`
   await evaluate(`${regionToggle}.click()`)
@@ -552,27 +559,35 @@ try {
   await wait(`${regionToggle}.getAttribute('aria-expanded') === 'true' &&
     ${pathfindingPanel}.querySelector('[aria-label="upper X"]')?.valueAsNumber === ${upperX}`)
   assert.equal(await evaluate(`${surveyAction}.textContent.trim()`), 'Start survey')
+  const surveyStyle = `${pathfindingPanel}.querySelector('[aria-label="Survey style"]')`
+  await evaluate(`${surveyStyle}.value = 'exact';
+    ${surveyStyle}.dispatchEvent(new Event('change', { bubbles: true }))`)
+  const surveyStyleWrite = `modeFixture.requests.find(r => r.method === 'PATCH' &&
+    r.path === '/api/v1/exploration/jobs/101' && r.body.survey_mode === 'exact')`
+  await wait(`${surveyStyleWrite} && ${pathfindingPanel}.textContent.includes('Assign a turtle to this job')`)
+  assert.deepEqual(await evaluate(`${surveyStyleWrite}.body`), { survey_mode: 'exact' },
+    'Changing the survey style updates only that setting')
   await evaluate(`${geoScanner}.click()`)
   await wait(`!${geoScanner}.checked && ${pathfindingPanel}.textContent.includes('Geo Scanner disabled.')`)
   const scanToggle = await evaluate(`modeFixture.requests.find(r => r.method === 'PATCH' &&
     r.path === '/api/v1/exploration/jobs/101' && 'use_geo_scanner' in r.body).body`)
   assert.deepEqual(scanToggle, { use_geo_scanner: false })
-  assert.ok(await evaluate(`${pathfindingPanel}.textContent.includes('1 cube applied to this job')`))
+  assert.equal(await evaluate(`${regionPreviewSummary}.textContent`), '1 cube')
   const pathfindingEye = eye('[data-shared-pathfinding-job-id="101"]')
-  const appliedRegion = `modeFixture.canvasState()?.scene.getObjectByName('Applied exploration region')`
+  const regionOverlay = `modeFixture.canvasState()?.scene.getObjectByName('Pathfinding region')`
   const pathfindingOverlay = `modeFixture.canvasState()?.scene.getObjectByName('Pathfinding job #101')`
-  await wait(appliedRegion)
+  await wait(regionOverlay)
   const boundsBeforeHide = await evaluate(`${pathfindingPanel}.querySelector('[aria-label="lower X"]').value`)
   await evaluate(`(() => {
     const canvas = modeFixture.canvasState().gl.domElement;
     canvas.focus();
     canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', code: 'KeyH', bubbles: true, cancelable: true }));
   })()`)
-  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${appliedRegion}`)
+  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${regionOverlay}`)
   assert.equal(await evaluate(`${pathfindingPanel}.querySelector('[aria-label="lower X"]').value`), boundsBeforeHide,
     'H hides the job without deleting its draft geometry')
   await evaluate(`${pathfindingEye}.click()`)
-  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'true' && ${appliedRegion}`)
+  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'true' && ${regionOverlay}`)
   const pathfindingId = await evaluate(`Number(${pathfindingJob}.dataset.pathfindingJobId)`)
   await clickAtCenter(deviceTab('Turtle details'))
   await assignTo('pathfinding', pathfindingId)
@@ -594,6 +609,7 @@ try {
   const editBlocked = 'Pause the active turtle to edit this job.'
   await wait(`${explorationCube}?.disabled && ${explorationCube}.title === ${JSON.stringify(editBlocked)}`)
   assert.equal(await evaluate(`${geoScanner}.disabled`), true)
+  assert.equal(await evaluate(`!!${viewportSurveyActions}`), false)
   assert.equal(await evaluate(`${surveyAction}.textContent.trim()`), 'Pause survey')
   assert.equal(await evaluate(`${pathfindingPanel}.querySelector('.mining-focus-status').textContent`), 'Surveying')
   await expectRunningJob(7, 'pathfinding', 'Pathfinding job #101')
@@ -646,6 +662,7 @@ try {
   })()`)
   await wait(`${pathfindingPanel}?.getClientRects().length && ${pathfindingPanel}.querySelector('[aria-label="lower X"]')`)
   assert.equal(await mode(), 'pathfinding', 'The persisted Explorer entry reopens the job’s region')
+  assert.equal(await evaluate(`${surveyStyle}.value`), 'exact', 'Survey style survives reload')
   assert.equal(await evaluate(`${geoScanner}.checked`), false, 'The Geo Scanner setting survives reload')
   await wait(`${pathfindingJob}?.getAttribute('aria-current') === 'true'`)
   assert.equal(await evaluate(`document.querySelector('.turtle-log-panel header strong').textContent.includes('#8')`), true,
@@ -677,7 +694,7 @@ try {
   await expectFrameJob(pathfindingJob, ['x', 'y', 'z'].map(axis => (lower[axis] + upper[axis]) / 2),
     'distance > 4096')
   await evaluate(`${pathfindingEye}.click()`)
-  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${appliedRegion}`)
+  await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${regionOverlay}`)
   await choose('mining')
   assert.equal(await mode(), 'mining', 'The radial action creates a Mining draft directly from Pathfinding')
   await wait(`!${pathfindingPanel} && !${explorationCube} && !${deviceTab('Pathfinding')}`)
@@ -1126,19 +1143,34 @@ try {
     jobs.find(job => job.id === 102).region = { boxes: ${JSON.stringify(surveyCubes)} };
     sessionStorage.setItem(key, JSON.stringify(jobs));
   })()`)
-  await wait(`${pathfindingPanel}.textContent.includes('2 cubes applied')`)
+  await wait(`${regionPreviewSummary}?.textContent === '2 cubes'`)
   assert.equal(await evaluate(`(() => {
     const canvas = ${pathfindingPanel}.querySelector('.pathfinding-preview-terrain');
     const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     return pixels[3] === 0 && pixels.some((value, i) => i % 4 === 3 && value === 255);
   })()`), true, 'The region preview displays mapped terrain and leaves unknown areas transparent')
+  const westSurveyWrites = `modeFixture.requests.filter(r => r.method === 'PATCH' &&
+    r.path === '/api/v1/exploration/jobs/102' && 'region' in r.body)`
+  await evaluate(`${explorationCube}.click()`)
+  await wait(`${westSurveyWrites}.at(-1)?.body.region?.boxes.length === 3 &&
+    ${pathfindingPanel}.textContent.includes('Assign a turtle to this job')`)
+  assert.deepEqual(await evaluate(`${westSurveyWrites}.at(-1).body.region.boxes.slice(0, 2)`), surveyCubes,
+    'Adding a cube keeps the existing server bounds')
+  await evaluate(`(() => {
+    const canvas = modeFixture.canvasState().gl.domElement;
+    canvas.focus();
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true,
+      bubbles: true, cancelable: true }));
+  })()`)
+  await wait(`${westSurveyWrites}.at(-1)?.body.region?.boxes.length === 2 &&
+    ${pathfindingPanel}.textContent.includes('Assign a turtle to this job')`)
   await expectFrameJob(westSurvey, [4, 64, 4], 'distance < 30')
   await clickAt(await evaluate(`modeFixture.project(7, 64, 4)`), 'right')
   const splitMenu = `document.querySelector('[role="menu"][aria-label="Pathfinding cube actions"]')`
   await wait(`${splitMenu} && ${deleteJobItem()}`)
   await clickAtCenter(`${splitMenu}.querySelector('[role="menuitem"]')`)
   const detachedSurvey = `document.querySelector('[data-pathfinding-job-id="103"]')`
-  await wait(`${detachedSurvey} && ${pathfindingPanel}.textContent.includes('1 cube applied')`)
+  await wait(`${detachedSurvey} && ${regionPreviewSummary}?.textContent === '1 cube'`)
   assert.deepEqual(await evaluate(`modeFixture.requests.find(r => r.path.endsWith('/102/split-cube')).body`),
     { cube: surveyCubes[1], expected_boxes: surveyCubes })
   await deleteExplorerJob(detachedSurvey, 'West survey — cube')
@@ -1183,16 +1215,20 @@ try {
   await evaluate(`localStorage.setItem('mining-drafts:' +
     JSON.stringify([location.origin, '1', '1', 'minecraft:overworld']) + ':exploration:shared:102',
     ${JSON.stringify(JSON.stringify({ version: 1, drafts: [wideDraft], rememberedId: wideDraft.id }))})`)
+  const previousWestSurveyWrites = await evaluate(`${westSurveyWrites}.length`)
   await chooseExplorerJob('pathfinding')
-  await wait(`${pathfindingPanel}?.getClientRects().length &&
-    !document.querySelector('[aria-label="Apply region"]')?.disabled`)
-  await evaluate(`document.querySelector('[aria-label="Apply region"]').click()`)
-  await wait(`${pathfindingPanel}.textContent.includes('applied to this job')`)
-  const wideRuns = await evaluate(`modeFixture.requests.filter(r => r.method === 'PATCH' &&
-    r.path === '/api/v1/exploration/jobs/102').at(-1).body.region.runs`)
+  const restoreLocal = `[...${pathfindingPanel}.querySelectorAll('button')]
+    .find(button => button.textContent.trim() === 'Restore local edits')`
+  await wait(`${pathfindingPanel}?.getClientRects().length && ${restoreLocal}`)
+  assert.equal(await evaluate(`${westSurveyWrites}.length`), previousWestSurveyWrites,
+    'Opening a job does not publish older local geometry')
+  await evaluate(`${restoreLocal}.click()`)
+  await wait(`${westSurveyWrites}.at(-1)?.body.region?.runs &&
+    ${pathfindingPanel}.textContent.includes('Assign a turtle to this job')`)
+  const wideRuns = await evaluate(`${westSurveyWrites}.at(-1).body.region.runs`)
   assert.equal(wideRuns.length, 4)
   assert.ok(wideRuns[0].max_x - wideRuns[0].min_x + 1 > 65_536)
-  await wait(`${appliedRegion}?.getObjectByName('Exact mining cell boundary')?.children.length`)
+  await wait(`${regionOverlay} && ${pathfindingPanel}.querySelector('.pathfinding-preview-mask path')?.getAttribute('d')`)
   await deleteExplorerJob(westSurvey, 'Pathfinding job #102')
   await choose('object')
   await evaluate(`${buildDraft}.click()`)

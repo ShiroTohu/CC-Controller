@@ -912,9 +912,13 @@ function Map({
   const pathfindingActive = interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
   const pathfindingRows = usePathfindingExplorerRows(world.computers, pathfinding.jobs)
   const selectedPathfindingRow = pathfindingRows.find(({ id }) => id === pathfindingSelection?.id)
+  const displayedPathfindingJobs = useMemo(() => pathfinding.jobs.map((job) => {
+    const region = pathfinding.regionUpdates.get(job.id)?.change.region
+    return !job.active && job.can_edit && region !== undefined ? { ...job, region } : job
+  }), [pathfinding.jobs, pathfinding.regionUpdates])
   const visiblePathfindingJobs = useMemo(() =>
-    pathfinding.jobs.filter(({ id }) => visibility.jobs[pathfindingExplorerKey(id)] !== false),
-    [pathfinding.jobs, visibility.jobs])
+    displayedPathfindingJobs.filter(({ id }) => visibility.jobs[pathfindingExplorerKey(id)] !== false),
+    [displayedPathfindingJobs, visibility.jobs])
   const sharedExploration = pathfindingActive && pathfindingJob
   const showPathfindingTools = !!sharedExploration
   const buildingActive = interactionMode === 'build' && !manualMode && workspaceView === 'viewport'
@@ -1164,7 +1168,7 @@ function Map({
       let turtleId: number | undefined
       switch (item.kind) {
         case 'pathfinding': {
-          const job = pathfinding.jobs.find(({ id }) => id === item.id)
+          const job = displayedPathfindingJobs.find(({ id }) => id === item.id)
           if (job) {
             bounds = pathfindingJobBounds(job.region)
             turtleId = job.active_computer_id ?? job.computer_ids[0]
@@ -2079,7 +2083,9 @@ function Map({
                     blocks: world.blocks,
                     canControl: (computer) => world.status === 'live' &&
                       (computer.owner_id === controlUserId || sharedControl),
-                    saveRegion: pathfinding.saveRegion,
+                    pending: pathfinding.pending,
+                    regionUpdate: pathfinding.regionUpdates.get(sharedExploration.id),
+                    queueRegionUpdate: pathfinding.queueRegionUpdate,
                     setGeoScanner: pathfinding.setGeoScanner,
                     splitCube: pathfinding.splitCube,
                     fillRegion: pathfinding.fillRegion,

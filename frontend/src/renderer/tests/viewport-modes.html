@@ -173,6 +173,10 @@
             save()
             return new Response(null, { status: 204 })
           } else if (request.method === 'PATCH') {
+            if ('region' in request.body && modeFixture.holdNextRegionUpdate) {
+              modeFixture.holdNextRegionUpdate = false
+              await new Promise(resolve => { modeFixture.finishRegionUpdate = resolve })
+            }
             const id = Number(url.pathname.split('/').at(-1))
             body = Object.assign(jobs.find(row => row.id === id), request.body)
             save()

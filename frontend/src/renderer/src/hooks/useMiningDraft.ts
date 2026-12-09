@@ -208,6 +208,7 @@ export interface ScopedMiningDraft {
   stageGeometry: (shapes?: MiningShape[], shapeId?: string | null) => void
   cancelPreview: () => void
   commitPreview: () => void
+  replaceShapes: (shapes: MiningShape[], shapeId?: string, initialShapes?: MiningShape[]) => void
   addShapes: (shapes: MiningShape[]) => void
   commitGeometry: (shapeId: string, geometry: MiningGeometry) => void
   duplicateShape: (shapeId: string) => void
@@ -666,6 +667,15 @@ export function useScopedMiningDraft(
       },
       { editing: true }
     )
+  const replaceShapes = (shapes: MiningShape[], shapeId?: string, initialShapes?: MiningShape[]): void =>
+    updateActive((current, draft) => {
+      if (current.preview) return current
+      // Imported server bounds are the starting point for Undo.
+      const baseline = initialShapes
+        ? { ...draft, shapes: initialShapes, history: undefined, previousShapes: undefined }
+        : draft
+      return commitStateShapes(current, baseline, shapes, shapeId)
+    }, { editing: true })
   const addShapes = (shapes: MiningShape[]): void => {
     if (!shapes.length) return
     updateActive(
@@ -831,6 +841,7 @@ export function useScopedMiningDraft(
     stageGeometry,
     cancelPreview,
     commitPreview,
+    replaceShapes,
     addShapes,
     commitGeometry,
     duplicateShape,

@@ -1,18 +1,14 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Html } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
-  IconBoxOff,
   IconCopy,
   IconCube,
-  IconDeviceFloppy,
   IconDownload,
   IconFolderSymlink,
   IconLasso,
-  IconPlayerPause,
-  IconPlayerPlay,
   IconScan,
   IconTrash
 } from '@tabler/icons-react'
@@ -25,11 +21,13 @@ import {
   MINE_AXES,
   MINE_BOUNDS,
   MINE_LIMITS,
-  draftCubeBoundsError,
   miningDraftStorageKey,
+  newMineCuboid,
   restoreMiningDraftStore
 } from '../lib/mineSelection'
 import { newMiningId, useScopedMiningDraft } from '../hooks/useMiningDraft'
+import { useExplorationRegionUpdates } from '../hooks/useExplorationRegionUpdates'
+import type { ExplorationRegionChange, ExplorationRegionUpdate } from '../hooks/useExplorationRegionUpdates'
 import { pathfindingJobName, sameExplorationRegion } from '../hooks/useSharedPathfindingJobs'
 import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import type {
@@ -84,7 +82,9 @@ export interface SharedExplorationEditor {
   computers: readonly ComputerData[]
   blocks: BlockSource
   canControl: (computer: ComputerData) => boolean
-  saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<unknown>
+  pending: boolean
+  regionUpdate?: ExplorationRegionUpdate
+  queueRegionUpdate: (jobId: number, change: ExplorationRegionChange) => void
   setGeoScanner: (jobId: number, enabled: boolean) => Promise<unknown>
   splitCube: (jobId: number, cube: ExplorationCube, expectedBoxes: readonly ExplorationCube[]) => Promise<SharedPathfindingJob>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExactExplorationRegion>
@@ -165,12 +165,12 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const [fillActive, setFillActive] = useState(false)
   const [fillLayer, setFillLayer] = useState(false)
   const [fill, setFill] = useState(() => fillBounds(computer ?? defaultSeed))
-  const [gap, setGap] = useState<ExactExplorationRegion | null>(null)
   const [selectionSource, setSelectionSource] = useState<'geometry' | 'fill'>('geometry')
-  const [surveyOverride, setSurveyOverride] = useState<PathfindingSurveyMode>()
+  const [editingBase, setEditingBase] = useState<{ region: ExplorationRegion | null }>()
+  const [geometryEdit, setGeometryEdit] = useState<readonly MiningShape[] | null>(null)
   const [legacyApplied, setLegacyApplied] = useState<AppliedExplorationRegion>()
   const [selectedTurtle, setSelectedTurtle] = useState<number | null>(null)
-  const [selectedAppliedCubeId, setSelectedAppliedCubeId] = useState<string>()
+  const [inspectedCubeId, setInspectedCubeId] = useState<string>()
   const [regionReveal, setRegionReveal] = useState(0)
   const [busy, setBusy] = useState(false)
   const inFlight = useRef(false)
@@ -185,12 +185,10 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   } | null>(null)
   const regionMenuLabel = regionMenu?.split ? 'Pathfinding cube actions' : 'Pathfinding job actions'
   const active = draft.activeDraft
-  const shape = active?.shapes.find(({ id }) => id === draft.editorSelection.shapeId)
-  const box = shape?.geometry.kind === 'box' ? shape.geometry : undefined
-  const selectedFace = draft.editorSelection.element?.kind === 'face'
-    ? draft.editorSelection.element.index : undefined
-  const canEdit = !job || (job.can_edit && !job.active)
-  const editBlocker = job?.active
+  const pausing = computer?.program_status === 'pausing'
+  const running = job?.active ?? (computer?.program_status === 'exploring' || pausing)
+  const canEdit = !running && (job?.can_edit ?? true)
+  const editBlocker = running
     ? 'Pause the active turtle to edit this job.'
     : !canEdit
       ? 'Only the job owner or an administrator can edit this region.'
@@ -202,11 +200,6 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const editingLocked = !!editBlocker
   const deleteUnavailable = deleteJob?.unavailable ?? (busy ? 'Wait for the current Pathfinding request.' : undefined)
   const canOpenRegionMenu = !!deleteJob && !fillActive && !chunkActive
-  const canAddShape = !!active && active.shapes.length < MINE_LIMITS.cubes
-  const addCubeBlocker = editBlocker || (
-    !active ? 'Waiting for the cube draft to load.'
-      : !canAddShape ? `This draft already has ${MINE_LIMITS.cubes} shapes.` : ''
-  )
   const saved = job ? job.region : legacyApplied?.region ?? null
   const savedBoxes = saved && 'boxes' in saved ? saved.boxes : emptyCubes
   const loaded = !!(job || legacyApplied)
@@ -218,6 +211,62 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const created = useRef(false)
   const jobId = job?.id
   const jobName = job && pathfindingJobName(job)
+  const updateLegacyRegion = useCallback(async (_id: number, { region }: ExplorationRegionChange) => {
+    if (!path || region === undefined) return
+    const next = await api<AppliedExplorationRegion>(path, 'PUT', { region })
+    if (mounted.current) setLegacyApplied(next)
+  }, [path])
+  const legacyUpdates = useExplorationRegionUpdates(path ?? '',
+    () => !!path && loaded && canEdit && !inFlight.current, updateLegacyRegion)
+  const computerId = computer?.id
+  const updateSharedRegion = shared?.queueRegionUpdate
+  const updateLegacyRegionQueue = legacyUpdates.queue
+  const regionUpdate = shared?.regionUpdate ?? (computerId === undefined ? undefined : legacyUpdates.updates.get(computerId))
+  const queueRegionUpdate = useCallback((change: ExplorationRegionChange) => {
+    if (jobId !== undefined && updateSharedRegion) updateSharedRegion(jobId, change)
+    else if (computerId !== undefined) updateLegacyRegionQueue(computerId, change)
+  }, [computerId, jobId, updateLegacyRegionQueue, updateSharedRegion])
+  const region = canEdit && regionUpdate?.change.region !== undefined ? regionUpdate.change.region : saved
+  const surveyMode = (canEdit ? regionUpdate?.change.survey_mode : undefined) ?? job?.survey_mode ?? 'exact'
+  const usingFill = selectionSource === 'fill'
+  const draftShapes = active?.shapes ?? emptyShapes
+  const authored = useMemo(
+    () => supportsCubeBounds
+      ? explorationDraftRegion(draftShapes)
+      : { region: draft.areaRuns ? { runs: draft.areaRuns } : null, error: draft.areaError },
+    [draftShapes, draft.areaRuns, draft.areaError, supportsCubeBounds]
+  )
+  const matchesRegion = useMemo(() => sameExplorationRegion(authored.region, region), [authored.region, region])
+  const geometryChanged = geometryEdit !== null && geometryEdit !== draftShapes
+  const editingCurrentRegion = useMemo(() => !!editingBase && sameExplorationRegion(editingBase.region, region),
+    [editingBase, region])
+  const useAuthored = !!draftShapes.length && (matchesRegion || (canEdit && (geometryChanged || editingCurrentRegion)))
+  const shape = useAuthored ? draftShapes.find(({ id }) => id === draft.editorSelection.shapeId) : undefined
+  const box = shape?.geometry.kind === 'box' ? shape.geometry : undefined
+  const selectedFace = draft.editorSelection.element?.kind === 'face'
+    ? draft.editorSelection.element.index : undefined
+  const geometryError = useAuthored ? authored.error || (!authored.region ? 'Finish the region geometry.' : '') : ''
+  const visibleRegion = useAuthored ? authored.region : region
+  const boxesToImport = useMemo(
+    () => !useAuthored && region ? [...authoredBoxes(region), ...miningRunBoxes(explorationRuns(region) ?? [])] : [],
+    [region, useAuthored]
+  )
+  const shapeCount = useAuthored ? draftShapes.length : boxesToImport.length
+  const canAddShape = !!active && shapeCount < MINE_LIMITS.cubes
+  const addCubeBlocker = editBlocker || (
+    !active ? 'Waiting for the region editor.'
+      : !canAddShape ? `Use at most ${MINE_LIMITS.cubes} region shapes.` : ''
+  )
+  const requestPending = busy || !!shared?.pending
+
+  useLayoutEffect(() => {
+    if (!geometryEdit) return
+    setGeometryEdit(null)
+    if (!geometryChanged) return
+    setEditingBase({ region })
+    if ((draftShapes.length && (!authored.region || authored.error)) || matchesRegion) return
+    queueRegionUpdate({ region: authored.region })
+  }, [authored, draftShapes.length, geometryChanged, geometryEdit, matchesRegion, queueRegionUpdate, region])
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
@@ -238,7 +287,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       draft.setEditorSelection({ shapeId: requestedShapeId })
     }
   }, [active, draft, editing, requestedShapeId])
-  const hasGeometry = !!(active?.shapes.length || saved || gap)
+  const hasGeometry = useAuthored || !!region
   useEffect(() => {
     if (jobId !== undefined)
       onGeometryChange?.({ jobId, hasGeometry, selectedShapeId: shape?.id ?? null })
@@ -274,38 +323,51 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     setFillActive(false)
   }, [canOpenRegionMenu, editing, visible])
 
-  const shapes = useMemo(() => (active?.shapes ?? []).map(({ id, geometry }) => ({
-    id, draftId: active!.id, geometry, surface: explorationSurface(geometry)
-  })), [active])
-  const savedShapes = useMemo(() => savedBoxes.map((cube, index) => {
+  const shapes = useMemo(() => useAuthored && active ? active.shapes.map(({ id, geometry }) => ({
+    id, draftId: active.id, geometry, surface: explorationSurface(geometry)
+  })) : [], [active, useAuthored])
+  const regionBoxes = region && 'boxes' in region ? region.boxes : emptyCubes
+  const regionShapes = useMemo(() => regionBoxes.map((cube, index) => {
     const geometry = { ...cube, kind: 'box' as const }
-    return { id: `applied-cube:${index}`, draftId: '', geometry, surface: explorationSurface(geometry) }
-  }), [savedBoxes])
+    return { id: `region-cube:${index}`, draftId: '', geometry, surface: explorationSurface(geometry) }
+  }), [regionBoxes])
   const paintChunks = useCallback((cells: ChunkCoordinate[], mode: ChunkBrushMode) => {
     setChunks((current) => applyChunkBrush(current, cells, mode))
   }, [])
   const selectCubeRegion = (): void => {
-    setGap(null)
     setFillActive(false)
     setSelectionSource('geometry')
   }
+  const editGeometry = (edit: () => void): void => {
+    setMessage('')
+    setGeometryEdit(draftShapes)
+    edit()
+    selectCubeRegion()
+  }
+  const addShapes = (added: MiningShape[]): void => {
+    if (!added.length) return
+    const imported = boxesToImport.map((geometry) => ({ id: newMiningId(), geometry, block_types: null }))
+    editGeometry(() => {
+      if (useAuthored || (!imported.length && !draftShapes.length)) draft.addShapes(added)
+      else draft.replaceShapes([...imported, ...added], added[0].id, imported)
+    })
+  }
   const addChunks = (): void => {
     if (!active || editingLocked || !chunks.length) return
-    const result = geometryFromChunks(chunks, scope.dimension, MINE_LIMITS.cubes - active.shapes.length)
+    const result = geometryFromChunks(chunks, scope.dimension, MINE_LIMITS.cubes - shapeCount)
     if (!result.ok) { setMessage(result.error); return }
-    draft.addShapes(result.geometries.map((geometry) => ({
+    addShapes(result.geometries.map((geometry) => ({
       id: newMiningId(), geometry, block_types: null
     })))
     setChunks([])
     setChunkActive(false)
-    selectCubeRegion()
-    setMessage('Chunks added to the Pathfinding draft.')
+    setMessage('Chunks added to the region.')
   }
   const addCube = (): void => {
     if (!canAddShape || editingLocked) return
-    draft.addBox(anchor.current?.() ?? computer ?? defaultSeed)
+    const { lower, upper, block_types } = newMineCuboid(anchor.current?.() ?? computer ?? defaultSeed)
+    addShapes([{ id: newMiningId(), geometry: { kind: 'box', lower, upper }, block_types }])
     setChunkActive(false)
-    selectCubeRegion()
   }
   const changeElementMode = (next: MiningElementMode): void => {
     if (editingLocked || next === elementMode) return
@@ -315,15 +377,12 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     setElementMode(next)
   }
   const changeHistory = (direction: 'undo' | 'redo'): void => {
-    if (editingLocked) return
-    selectCubeRegion()
-    if (direction === 'undo') draft.undoGeometry()
-    else draft.redoGeometry()
+    if (editingLocked || (!useAuthored && draftShapes.length)) return
+    editGeometry(direction === 'undo' ? draft.undoGeometry : draft.redoGeometry)
   }
   const deleteShape = (): void => {
     if (!shape || editingLocked) return
-    draft.deleteShape(shape.id)
-    selectCubeRegion()
+    editGeometry(() => draft.deleteShape(shape.id))
   }
   const viewport: MiningViewportDraft = {
     scopeKey: draft.reference?.scopeKey ?? namespace,
@@ -348,18 +407,15 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       if (picked.draftId) draft.setEditorSelection({ shapeId: picked.id })
     },
     regionMenu: canOpenRegionMenu ? {
-      shapes: shapes.length || gap ? shapes : savedShapes,
-      appliedShapes: !gap && shapes.length ? savedShapes : undefined,
-      runs: explorationRuns(gap ?? saved),
+      shapes: useAuthored ? shapes : regionShapes,
+      runs: useAuthored ? undefined : explorationRuns(region),
       open: (point, canvas, picked) => {
         let split: CubeSplitTarget | undefined
         if (picked && !editingLocked && selectionSource === 'geometry') {
           if (picked.draftId) draft.setEditorSelection({ shapeId: picked.id })
-          const canSplit = picked.draftId
-            ? shapes.filter(({ geometry }) => explorationCuboid(geometry)).length > 1
-            : savedBoxes.length > 1
-          const cube = canSplit && explorationCuboid(picked.geometry)
-          if (cube && !draftCubeBoundsError(cube)) {
+          const cube = !regionUpdate && !requestPending && savedBoxes.length > 1 &&
+            explorationCuboid(picked.geometry)
+          if (cube && savedBoxes.some((box) => sameExplorationRegion({ boxes: [box] }, { boxes: [cube] }))) {
             split = {
               cube: { lower: cube.lower, upper: cube.upper },
               expectedBoxes: savedBoxes,
@@ -390,27 +446,14 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     },
     onEdit: (edit): string | void => {
       if (!canEdit || inFlight.current) return 'Exploration geometry is locked.'
-      const target = active?.shapes.find(({ id }) => id === edit.shapeId)
+      const target = useAuthored && draftShapes.find(({ id }) => id === edit.shapeId)
       const result = target && editExplorationGeometry(target.geometry, edit)
       if (!result) return 'This edit cannot be applied to the selected shape.'
-      setGap(null)
-      setSelectionSource('geometry')
-      draft.commitGeometry(edit.shapeId, result)
+      editGeometry(() => draft.commitGeometry(edit.shapeId, result))
     },
     onStatusChange: setMessage,
     onPreviewOpenChange: setGestureOpen
   }
-  const usingFill = selectionSource === 'fill'
-  const surveyMode = surveyOverride ?? job?.survey_mode ?? 'exact'
-  const surveyModeToApply = usingFill ? 'exact' : surveyMode
-  const draftShapes = active?.shapes ?? emptyShapes
-  const authored = useMemo(
-    () => supportsCubeBounds
-      ? explorationDraftRegion(draftShapes)
-      : { region: draft.areaRuns ? { runs: draft.areaRuns } : null, error: draft.areaError },
-    [draftShapes, draft.areaRuns, draft.areaError, supportsCubeBounds]
-  )
-  const region = usingFill ? gap : authored.region
   const run = async (action: () => Promise<void>): Promise<void> => {
     if (inFlight.current) return
     inFlight.current = true
@@ -425,7 +468,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     }
   }
   const moveCube = (): void => {
-    if (!shared || !regionMenu?.split || editingLocked) return
+    if (!shared || !regionMenu?.split || editingLocked || requestPending || regionUpdate) return
     const { cube, expectedBoxes, draftShapeId } = regionMenu.split
     void run(async () => {
       const created = await shared.splitCube(shared.job.id, cube, expectedBoxes)
@@ -435,7 +478,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     })
   }
   const previewGap = (): void => {
-    setGap(null)
+    if (editingLocked || requestPending) return
     const bounds = fillLayer
       ? {
           seed: fill.seed,
@@ -445,12 +488,15 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
         }
       : fill
     void run(async () => {
-      const region = shared
+      const next = shared
         ? await shared.fillRegion(shared.job.id, bounds)
         : (await api<{ region: ExactExplorationRegion }>(`${endpoint}/fill?${query}`, 'POST', bounds)).region
       if (!mounted.current) return
-      setGap(region); setFillActive(false)
-      setMessage('Enclosed unknown gap selected. Apply region to save it.')
+      if (draftShapes.length) draft.replaceShapes([])
+      setEditingBase(undefined)
+      setFillActive(false)
+      queueRegionUpdate(job?.survey_mode ? { region: next, survey_mode: 'exact' } : { region: next })
+      setMessage('Enclosed unknown gap selected.')
     })
   }
   const transform = (tool: MiningTool): void => {
@@ -464,21 +510,6 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     (!faceSelect || selectedFace !== undefined)
   const canLoopCut = !!shape && canEdit && !busy && (!gestureOpen || loopCut) &&
     MINE_AXES.some((axis) => loopCutLimit(shape.geometry, axis) > 0)
-  const updatingSavedStyle = !usingFill && !active?.shapes.length && !!saved &&
-    surveyOverride !== undefined && surveyOverride !== job?.survey_mode
-  const regionToApply = updatingSavedStyle ? saved : region
-  const matchesApplied = useMemo(() => sameExplorationRegion(regionToApply, saved), [regionToApply, saved])
-  const pendingRegion = updatingSavedStyle || (
-    (usingFill ? !!gap : draftShapes.length > 0) &&
-    (!matchesApplied || surveyModeToApply !== (job?.survey_mode ?? 'exact'))
-  )
-  const applyBlocker = editBlocker ||
-    (!loaded && 'Wait for the applied region to load.') ||
-    ((chunkActive || chunks.length > 0) && 'Add or clear selected chunks before applying.') ||
-    (!usingFill && !updatingSavedStyle &&
-      (authored.error || (draft.hasOpenBoundaries && 'Close the open geometry before applying.'))) ||
-    (!regionToApply && (usingFill ? 'Select an enclosed gap before applying.' : 'Add a cube before applying.')) ||
-    ''
   const targetId = job?.active
     ? job.active_computer_id
     : job?.computer_ids.find((id) => id === selectedTurtle) ??
@@ -496,46 +527,48 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     (!canControlTarget && 'Wait for a live connection or choose a turtle you can control.') ||
     (['busy', 'exploring', 'pausing'].some((status) => target?.program_status === status) &&
       'Wait for the assigned turtle to become idle.')
-  const startBlocker = (job?.active && 'This job already has an active turtle.') ||
-    (!loaded && 'Wait for the applied region to load.') ||
-    (!saved && 'Apply a region before starting.') ||
-    (job?.can_edit && pendingRegion && 'Apply the region changes before starting.') ||
-    ((busy || gestureOpen) && 'Finish the current Pathfinding action before starting.') ||
+  const startBlocker = (running && 'This job already has an active turtle.') ||
+    (!loaded && 'Wait for the region to load.') ||
+    geometryError ||
+    (regionUpdate && (regionUpdate.error ? 'The region update failed.' : 'Updating region…')) ||
+    (geometryChanged && 'Updating region…') ||
+    (!region && 'Set a region before starting.') ||
+    ((requestPending || gestureOpen || (chunkActive && chunks.length > 0)) &&
+      'Finish the current Pathfinding action before starting.') ||
     (shared ? sharedTurtleBlocker : (!available && 'Select an online turtle that you can control.')) ||
     ''
-  const canPause = shared
-    ? canControlTarget && !!job?.active && !busy && target?.program_status !== 'pausing'
-    : available && !busy
-  const canImport = !!job && !!active && !active.shapes.length && !usingFill
+  const isPausing = shared ? target?.program_status === 'pausing' : pausing
+  const canPause = running && !requestPending && !isPausing && (shared ? canControlTarget : available)
+  const canImport = !!active && !useAuthored && !usingFill
   const storageKey = miningDraftStorageKey(scope)
   const legacyShapes = useMemo(() => targetId == null || !canImport
     ? [] : storedShapes(storageKey, legacyNamespace(targetId)), [canImport, storageKey, targetId])
-  const importAppliedBounds = (selectedIndex = 0): boolean => {
-    if (!saved || editingLocked) return false
-    const boxes = [...authoredBoxes(saved), ...miningRunBoxes(explorationRuns(saved) ?? [])]
-    if (boxes.length > MINE_LIMITS.cubes) {
-      setMessage('This region needs more than 32 cubes. Add cubes or use Fill to replace it.')
-      return false
+  const editBounds = (selectedIndex = 0): void => {
+    if (!canImport || !region || editingLocked) return
+    if (boxesToImport.length > MINE_LIMITS.cubes) {
+      setMessage('This region needs more than 32 cubes to edit. Use Fill or clear the region to replace it.')
+      return
     }
-    const imported = boxes.map((geometry) => ({ id: newMiningId(), geometry, block_types: null }))
-    draft.addShapes(imported)
-    if (selectedIndex > 0 && imported[selectedIndex])
-      draft.setEditorSelection({ shapeId: imported[selectedIndex].id })
-    return true
+    const imported = boxesToImport.map((geometry) => ({ id: newMiningId(), geometry, block_types: null }))
+    draft.replaceShapes([...imported], imported[selectedIndex]?.id, imported)
+    setEditingBase({ region })
+    if (!editing) onActivate()
   }
-  const save = async (next: ExplorationRegion | null): Promise<void> => {
-    if (shared) {
-      const mode = next && job?.survey_mode ? surveyModeToApply : undefined
-      await shared.saveRegion(shared.job.id, next, mode)
-      if (mounted.current) setSurveyOverride(undefined)
-    }
-    else if (path) {
-      const { region } = await api<{ region: ExplorationRegion | null }>(path, 'PUT', { region: next })
-      if (mounted.current) setLegacyApplied({ ...legacyApplied, region })
-    }
-    if (mounted.current) setMessage(next
-      ? 'Region applied. Start/resume exploration when ready.'
-      : 'Region removed. Apply new bounds before starting.')
+  const restoreLocalEdits = (): void => {
+    if (editingLocked) return
+    setEditingBase({ region })
+    selectCubeRegion()
+    if (authored.region && !authored.error && !matchesRegion)
+      queueRegionUpdate({ region: authored.region })
+    if (!editing) onActivate()
+  }
+  const clearRegion = (): void => {
+    if (editingLocked) return
+    setMessage('')
+    if (draftShapes.length) draft.replaceShapes([])
+    setEditingBase(undefined)
+    selectCubeRegion()
+    if (region) queueRegionUpdate({ region: null })
   }
   const control = (action: PathfindingAction): void => {
     if (action === 'start' ? !!startBlocker : !canPause) return
@@ -548,7 +581,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       } else if (computer) {
         await api(`/computers/${computer.id}/program?${query}`, 'POST', { program: 'explorer', action })
         if (mounted.current) setMessage(action === 'pause'
-          ? 'Pause requested. Wait until the turtle is paused, then apply the region.'
+          ? 'Pause requested. Wait until the turtle is paused before editing.'
           : 'Bounded exploration start requested.')
       }
     })
@@ -562,10 +595,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     onScale: canTransform && !faceSelect ? () => transform('scale') : undefined,
     onExtrude: canTransform && faceSelect ? () => transform('extrude') : undefined,
     onDuplicate: shape && canAddShape && !editingLocked
-      ? () => {
-          draft.duplicateShape(shape.id)
-          selectCubeRegion()
-        }
+      ? () => editGeometry(() => draft.duplicateShape(shape.id))
       : undefined,
     onLoopCut: canLoopCut ? () => {
       setLoopCut(!loopCut)
@@ -580,42 +610,32 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     },
     chunkActive,
     chunkCount: chunks.length,
-    onAddChunks: !editingLocked && chunks.length ? addChunks : undefined,
+    onAddChunks: canAddShape && !editingLocked && chunks.length ? addChunks : undefined,
     onClearChunks: !editingLocked && chunks.length ? () => setChunks([]) : undefined
   }
-  const previewUsesDraft = !usingFill && draftShapes.length > 0
-  const inspectedCube = savedShapes.find(({ id }) => id === selectedAppliedCubeId) ?? savedShapes[0]
-  const previewShapes = previewUsesDraft ? draftShapes : usingFill && gap ? emptyShapes : savedShapes
-  const previewRegion = usingFill && gap ? gap : previewUsesDraft ? region : saved
-  const previewSelection = previewUsesDraft ? shape?.id : inspectedCube?.id
+  const inspectedCube = regionShapes.find(({ id }) => id === inspectedCubeId) ?? regionShapes[0]
+  const previewShapes = useAuthored ? draftShapes : regionShapes
+  const previewSelection = useAuthored ? shape?.id : inspectedCube?.id
   const selectPreviewShape = (id: string): void => {
-    if (previewUsesDraft) draft.setEditorSelection({ shapeId: id })
-    else setSelectedAppliedCubeId(id)
+    if (useAuthored) draft.setEditorSelection({ shapeId: id })
+    else setInspectedCubeId(id)
     setRegionReveal((current) => current + 1)
   }
   const addPanelCube = (): void => {
-    if (canImport && saved && !importAppliedBounds()) return
     if (!editing) onActivate()
     addCube()
   }
   const editPanelBounds = (): void => {
-    const index = inspectedCube ? savedShapes.indexOf(inspectedCube) : 0
-    if (importAppliedBounds(index) && !editing) onActivate()
+    editBounds(inspectedCube ? regionShapes.indexOf(inspectedCube) : 0)
   }
-  const panelUnapplied = !saved || pendingRegion
-  const applyRegion = (): void => { void run(() => save(regionToApply)) }
-  const panelAction = job?.active ? {
+  const panelAction = running ? {
     kind: 'pause' as const,
     label: 'Pause survey',
-    blocker: canPause ? '' : target?.program_status === 'pausing'
+    blocker: canPause ? '' : isPausing
       ? 'Waiting for the active turtle to pause.'
+      : requestPending ? 'Wait for the current Pathfinding request.'
       : 'The active turtle must be online and under your control to pause.',
     run: () => control('pause')
-  } : panelUnapplied && job?.can_edit ? {
-    kind: 'apply' as const,
-    label: 'Apply region',
-    blocker: applyBlocker,
-    run: applyRegion
   } : {
     kind: 'start' as const,
     label: targetId != null && job?.paused_computer_ids?.includes(targetId)
@@ -623,15 +643,15 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     blocker: startBlocker,
     run: () => control('start')
   }
-  const panelMessage = message || draft.storageError || draft.error || (draftShapes.length ? authored.error : '')
+  const panelMessage = regionUpdate?.error || draft.error || geometryError || message || draft.storageError
+  const currentRegionSummary = visibleRegion ? regionSummary(visibleRegion) : ''
   const cubeFields = (bounds: ExplorationCube, readOnly = false): React.JSX.Element => (
     <fieldset className="pathfinding-coordinates" disabled={readOnly || editingLocked}>
       <legend>Cube bounds (inclusive)</legend>
       {(['lower', 'upper'] as const).map((corner) => (
         <PointFields key={corner} label={corner} point={bounds[corner]} onChange={(point) => {
           if (!shape || !box) return
-          draft.commitGeometry(shape.id, { ...box, [corner]: point })
-          selectCubeRegion()
+          editGeometry(() => draft.commitGeometry(shape.id, { ...box, [corner]: point }))
         }} />
       ))}
     </fieldset>
@@ -645,21 +665,16 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
         oversized gaps are rejected.
       </p>
       <label>
-        <input type="checkbox" checked={fillLayer} onChange={(event) => {
-          setFillLayer(event.target.checked)
-          setGap(null)
-        }} />
+        <input type="checkbox" checked={fillLayer} onChange={(event) => setFillLayer(event.target.checked)} />
         Search only at the seed&apos;s Y level (for gaps open above or below)
       </label>
-      <PointFields label="Seed" point={fill.seed} onChange={(seed) => { setFill({ ...fill, seed }); setGap(null) }} />
-      <PointFields label="Fill lower" point={fill.lower} onChange={(lower) => { setFill({ ...fill, lower }); setGap(null) }} />
-      <PointFields label="Fill upper" point={fill.upper} onChange={(upper) => { setFill({ ...fill, upper }); setGap(null) }} />
-      {shared && (
-        <div className="pathfinding-region-tools">
-          <button type="button" onClick={previewGap}>Select enclosed gap</button>
-          <button type="button" onClick={selectCubeRegion}>Use cube region</button>
-        </div>
-      )}
+      <PointFields label="Seed" point={fill.seed} onChange={(seed) => setFill({ ...fill, seed })} />
+      <PointFields label="Fill lower" point={fill.lower} onChange={(lower) => setFill({ ...fill, lower })} />
+      <PointFields label="Fill upper" point={fill.upper} onChange={(upper) => setFill({ ...fill, upper })} />
+      <div className="pathfinding-region-tools">
+        <button type="button" disabled={requestPending} onClick={previewGap}>Select enclosed gap</button>
+        <button type="button" onClick={selectCubeRegion}>Use cube tools</button>
+      </div>
     </fieldset>
   )
   const regionRules = (
@@ -670,20 +685,12 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   )
   const regionDetails = (
     <>
-      {region && (
-        <p>
-          {regionSummary(region, !usingFill && surveyMode === 'terrain' ? 'cells inside the bounds' : 'selected cells')}
-          {gap ? ' · Fill preview' : ' · Cube preview'}
-        </p>
+      {!loaded ? <p>Loading region…</p> : !visibleRegion && !geometryError && (
+        <p>Set a region before starting exploration.</p>
       )}
-      <p>
-        {!loaded ? 'Loading applied region…' : saved
-          ? `${regionSummary(saved)} applied to ${shared ? 'this job' : 'this turtle'}${job?.survey_mode === 'terrain' ? ' as terrain bounds' : ''}`
-          : 'Apply a region before starting exploration from this tool.'}
-      </p>
       <small>
         {supportsCubeBounds
-          ? 'Fill searches up to 65,536 cells. Custom meshes save as up to 16,384 exact runs.'
+          ? 'Fill searches up to 65,536 cells. Custom meshes support up to 16,384 exact runs.'
           : 'Exact regions support up to 65,536 cells and 16,384 runs.'}
       </small>
     </>
@@ -695,7 +702,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
           <label>
             Survey style
             <select aria-label="Survey style" value={surveyMode} disabled={editingLocked}
-              onChange={(event) => setSurveyOverride(event.target.value as PathfindingSurveyMode)}>
+              onChange={(event) => queueRegionUpdate({ survey_mode: event.target.value as PathfindingSurveyMode })}>
               <option value="terrain">Follow terrain</option>
               <option value="exact">Survey every reachable cell</option>
             </select>
@@ -708,7 +715,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       {usingFill && <small>Enclosed gaps always use an exact survey.</small>}
       {job.use_geo_scanner !== undefined && (
         <label>
-          <input type="checkbox" checked={job.use_geo_scanner} disabled={editingLocked} onChange={(event) => {
+          <input type="checkbox" checked={job.use_geo_scanner} disabled={editingLocked || requestPending} onChange={(event) => {
             const enabled = event.currentTarget.checked
             void run(async () => {
               await shared.setGeoScanner(job.id, enabled)
@@ -720,7 +727,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       )}
       <small>
         {job.use_geo_scanner
-          ? 'Geo Scanner discoveries outside the applied region are discarded. The turtle inspects adjacent blocks when it can’t scan.'
+          ? 'Geo Scanner discoveries outside the region are discarded. The turtle inspects adjacent blocks when it can’t scan.'
           : 'Bounded exploration uses adjacent block inspections.'}
       </small>
     </>
@@ -735,10 +742,10 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
               title={addCubeBlocker} onClick={addPanelCube}>
               Add cube
             </button>
-            {canImport && saved && (
+            {canImport && region && (
               <button type="button" disabled={editingLocked}
                 onClick={editPanelBounds}>
-                Edit applied bounds
+                Edit bounds
               </button>
             )}
             {visible && shape && (
@@ -759,8 +766,22 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
               </select>
             </label>
           )}
-          {box ? cubeFields(box) : !previewUsesDraft && inspectedCube && cubeFields(inspectedCube.geometry, true)}
+          {box ? cubeFields(box) : !useAuthored && inspectedCube && cubeFields(inspectedCube.geometry, true)}
         </>
+      )}
+      {(draftShapes.length > 0 || region || regionUpdate?.error) && (
+        <div className="pathfinding-region-tools">
+          {!useAuthored && draftShapes.length > 0 && (
+            <button type="button" disabled={editingLocked} onClick={restoreLocalEdits}>Restore local edits</button>
+          )}
+          {(region || useAuthored) && (
+            <button type="button" disabled={editingLocked} onClick={clearRegion}>Clear region</button>
+          )}
+          {regionUpdate?.error && (
+            <button type="button" disabled={editingLocked}
+              onClick={() => queueRegionUpdate(regionUpdate.change)}>Retry region update</button>
+          )}
+        </div>
       )}
       {regionDetails}
       {regionRules}
@@ -768,19 +789,17 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   )
   return (
     <>
-      <MiningViewport enabled={editing && visible} selection={{ painted: [], keep: [] }} brush="paint"
-        anchor={anchor} draft={viewport} overlayColor={PATHFINDING_COLOR} />
+      <group name={visible && (useAuthored || region) ? 'Pathfinding region' : ''}>
+        <MiningViewport enabled={editing && visible} selection={{ painted: [], keep: [] }} brush="paint"
+          anchor={anchor} draft={viewport} overlayColor={PATHFINDING_COLOR} />
+        {visible && region && (!editing || !useAuthored) && <RegionOverlay region={region} />}
+      </group>
       {visible && (chunkActive || chunks.length > 0) && (
         <MiningChunkSelection enabled={editing && chunkActive && !editingLocked} selected={chunks}
           onPaint={paintChunks} dimension={scope.dimension} color={PATHFINDING_COLOR} />
       )}
-      {visible && gap && <BlocksOverlay runs={gap.runs} color={PATHFINDING_COLOR} name="Unknown exploration gap preview" />}
-      {visible && !gap && saved && (
-        <AppliedRegionOverlay region={saved} name="Applied exploration region" />
-      )}
       <FillGapPicker enabled={visible && editing && fillActive && !editingLocked} onPick={(seed) => {
         setFill(fillBounds(seed))
-        setGap(null)
         setMessage('Gap seed picked. Check the explicit bounds, then select enclosed gap.')
       }} />
       <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]}
@@ -805,7 +824,8 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
                 }}
               >
                 {regionMenu.split && (
-                  <DropdownMenu.Item className="explorer-view-option" disabled={editingLocked} onSelect={moveCube}>
+                  <DropdownMenu.Item className="explorer-view-option"
+                    disabled={editingLocked || requestPending || !!regionUpdate} onSelect={moveCube}>
                     <IconFolderSymlink size={18} aria-hidden="true" />
                     Move cube to new job
                   </DropdownMenu.Item>
@@ -837,71 +857,48 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
           </div>,
           toolbar.elements
         )}
-        {toolbar.tools && createPortal(
-          <>
-            {visible && <div onClick={editing ? undefined : onActivate}>
-              <MiningEditTools controls={editTools} label="Exploration edit tools"
-                addCubeUnavailable={addCubeBlocker}>
-                <button type="button" aria-label="Fill Mode" title="Fill Mode — select an enclosed gap"
-                  aria-pressed={fillActive} disabled={editingLocked} onClick={() => {
-                    setFillActive(!fillActive)
-                    setChunkActive(false)
-                    setLoopCut(false)
-                    setSelectionSource('fill')
-                  }}>
-                  <IconLasso aria-hidden="true" />
+        {visible && toolbar.tools && createPortal(
+          <div onClick={editing ? undefined : onActivate}>
+            <MiningEditTools controls={editTools} label="Exploration edit tools"
+              addCubeUnavailable={addCubeBlocker}>
+              <button type="button" aria-label="Fill Mode" title="Fill Mode — select an enclosed gap"
+                aria-pressed={fillActive} disabled={editingLocked} onClick={() => {
+                  setFillActive(!fillActive)
+                  setChunkActive(false)
+                  setLoopCut(false)
+                  setSelectionSource('fill')
+                }}>
+                <IconLasso aria-hidden="true" />
+              </button>
+              {usingFill && (
+                <>
+                  <button type="button" aria-label="Select enclosed gap" title="Select enclosed gap"
+                    disabled={editingLocked || requestPending} onClick={previewGap}>
+                    <IconScan aria-hidden="true" />
+                  </button>
+                  <button type="button" aria-label="Use cube tools" title="Use cube tools"
+                    disabled={editingLocked} onClick={selectCubeRegion}>
+                    <IconCube aria-hidden="true" />
+                  </button>
+                </>
+              )}
+              {canImport && region && (
+                <button type="button" aria-label="Edit bounds" title="Edit the current region bounds"
+                  disabled={editingLocked} onClick={() => editBounds()}>
+                  <IconDownload aria-hidden="true" />
                 </button>
-                {usingFill && (
-                  <>
-                    <button type="button" aria-label="Select enclosed gap" title="Select enclosed gap"
-                      disabled={editingLocked} onClick={previewGap}>
-                      <IconScan aria-hidden="true" />
-                    </button>
-                    <button type="button" aria-label="Use cube region" title="Use cube region"
-                      disabled={editingLocked} onClick={selectCubeRegion}>
-                      <IconCube aria-hidden="true" />
-                    </button>
-                  </>
-                )}
-                {canImport && saved && (
-                  <button type="button" aria-label="Edit applied bounds" title="Copy applied bounds into the cube draft"
-                    disabled={editingLocked} onClick={() => importAppliedBounds()}>
-                    <IconDownload aria-hidden="true" />
-                  </button>
-                )}
-                {legacyShapes.length > 0 && (
-                  <button type="button" aria-label="Copy legacy turtle draft"
-                    title={`Copy legacy draft from ${targetName}`}
-                    disabled={editingLocked} onClick={() => {
-                      draft.addShapes(legacyShapes.map((shape) => ({ ...shape, id: newMiningId() })))
-                    }}>
-                    <IconCopy aria-hidden="true" />
-                  </button>
-                )}
-              </MiningEditTools>
-              <MiningChunkActions {...editTools} />
-            </div>}
-            <div className="viewport-mining-tools" role="group" aria-label="Exploration actions">
-              <button type="button" aria-label="Pause exploration"
-                title={target ? `Pause exploration on ${targetName}` : 'Pause exploration'}
-                disabled={!canPause} onClick={() => control('pause')}>
-                <IconPlayerPause aria-hidden="true" />
-              </button>
-              <button type="button" aria-label="Apply region" title={applyBlocker || 'Apply region'}
-                disabled={!!applyBlocker} onClick={applyRegion}>
-                <IconDeviceFloppy aria-hidden="true" />
-              </button>
-              <button type="button" aria-label="Start / resume"
-                title={startBlocker || (target ? `Start / resume exploration on ${targetName}` : 'Start / resume exploration')}
-                disabled={!!startBlocker} onClick={() => control('start')}>
-                <IconPlayerPlay aria-hidden="true" />
-              </button>
-              <button type="button" aria-label="Remove applied bounds" title="Remove applied bounds"
-                disabled={!loaded || editingLocked || !saved} onClick={() => void run(() => save(null))}>
-                <IconBoxOff aria-hidden="true" />
-              </button>
-            </div>
-          </>,
+              )}
+              {legacyShapes.length > 0 && (
+                <button type="button" aria-label="Copy legacy turtle draft"
+                  title={`Copy legacy draft from ${targetName}`}
+                  disabled={editingLocked || shapeCount + legacyShapes.length > MINE_LIMITS.cubes}
+                  onClick={() => addShapes(legacyShapes.map((shape) => ({ ...shape, id: newMiningId() })))}>
+                  <IconCopy aria-hidden="true" />
+                </button>
+              )}
+            </MiningEditTools>
+            <MiningChunkActions {...editTools} />
+          </div>,
           toolbar.tools
         )}
         {panel && createPortal(shared && job ? (
@@ -911,38 +908,33 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
             targetId={targetId}
             onSelectTurtle={setSelectedTurtle}
             busy={busy}
-            unapplied={panelUnapplied}
+            hasRegion={!!region}
             preview={
-              <PathfindingRegionPreview blocks={shared.blocks} shapes={previewShapes} runs={explorationRuns(previewRegion)}
+              <PathfindingRegionPreview blocks={shared.blocks} shapes={previewShapes}
+                runs={explorationRuns(visibleRegion)}
                 selectedId={previewSelection} turtle={target}
-                summary={previewRegion ? regionSummary(previewRegion) : ''}
+                summary={currentRegionSummary}
                 onSelect={usingFill || busy || gestureOpen ? undefined : selectPreviewShape} />
             }
             region={regionControls}
-            regionSummary={pendingRegion ? 'Unapplied changes' : saved ? 'Applied' : 'Not applied'}
+            regionSummary={currentRegionSummary || 'No bounds'}
             revealRegion={`${selectionSource}:${shape?.id ?? ''}:${regionReveal}`}
             survey={surveySettings}
-            surveySummary={usingFill ? 'Enclosed gap' : surveyMode === 'terrain' ? 'Follow terrain' : 'Every reachable cell'}
+            surveySummary={surveyMode === 'terrain' ? 'Follow terrain' : 'Every reachable cell'}
             message={panelMessage}
             action={panelAction}
           />
         ) : (
           <section className="exploration-region-panel" aria-label="Exploration region">
             <header><strong>Pathfinding · #{computer?.id}</strong></header>
-            {(addCubeBlocker || startBlocker) && (
-              <p role="status"><strong>{addCubeBlocker || startBlocker}</strong></p>
-            )}
-            {regionRules}
-            {box && cubeFields(box)}
-            {visible && shape && (
-              <button type="button" disabled={editingLocked} onClick={deleteShape}>Delete cube</button>
-            )}
-            {visible && !shape && <p>Add or select a cube in the viewport to edit its exact bounds.</p>}
-            {!visible && <p>Hidden in the viewport. Use the eye in Explorer to show this job.</p>}
-            {fillFields}
-            <p role="status">{panelMessage}</p>
-            {regionDetails}
+            {regionControls}
             <small>Bounded exploration uses adjacent block inspections.</small>
+            <footer>
+              <p role="status">{panelAction.blocker} {panelMessage !== panelAction.blocker && panelMessage}</p>
+              <button type="button" disabled={!!panelAction.blocker} onClick={panelAction.run}>
+                {panelAction.label}
+              </button>
+            </footer>
           </section>
         ), panel)}
       </Html>
@@ -950,31 +942,28 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   )
 }
 
-function regionSummary(region: ExplorationRegion, cellLabel = 'cells'): string {
+function regionSummary(region: ExplorationRegion): string {
   if ('boxes' in region) {
     const cubes = `${region.boxes.length} ${region.boxes.length === 1 ? 'cube' : 'cubes'}`
     return region.mesh ? `${cubes} and ${miningRunVolume(region.mesh.runs).toLocaleString()} exact cells` : cubes
   }
-  return `${miningRunVolume(region.runs).toLocaleString()} ${cellLabel}`
+  return `${miningRunVolume(region.runs).toLocaleString()} cells`
 }
 
 function authoredBoxes(region: ExplorationRegion | null): MiningBox[] {
   return region && 'boxes' in region ? region.boxes.map((box) => ({ ...box, kind: 'box' })) : []
 }
 
-function AppliedRegionOverlay({ region, name }: {
-  region: ExplorationRegion
-  name: string
-}): React.JSX.Element {
+function RegionOverlay({ region }: { region: ExplorationRegion }): React.JSX.Element {
   const surfaces = useMemo(() => authoredBoxes(region).map(explorationSurface), [region])
   const runs = explorationRuns(region)
   return (
-    <group name={name}>
+    <>
       {surfaces.map((surface, index) => (
         <AuthoredOverlay key={index} surface={surface} color={PATHFINDING_COLOR} />
       ))}
       {runs && <BlocksOverlay runs={runs} color={PATHFINDING_COLOR} allowLarge />}
-    </group>
+    </>
   )
 }
 
@@ -1001,14 +990,17 @@ export function SharedPathfindingOverlays({
   const get = useThree((state) => state.get)
   const canvas = useThree((state) => state.gl.domElement)
   const storageKey = miningDraftStorageKey(scope)
-  const overlays = useMemo(() => jobs.filter(({ id }) => id !== editingJobId).map((job) => ({
-    job,
-    boxes: authoredBoxes(job.region).map((box) => ({ surface: explorationSurface(box) })),
-    runs: explorationRuns(job.region),
-    shapes: storedShapes(storageKey, sharedNamespace(job.id)).map(({ id, geometry }) => ({
-      id, surface: explorationSurface(geometry)
-    }))
-  })), [editingJobId, jobs, storageKey])
+  const overlays = useMemo(() => jobs.filter(({ id }) => id !== editingJobId).map((job) => {
+    const local = job.region && job.supports_cube_bounds
+      ? storedShapes(storageKey, sharedNamespace(job.id)) : emptyShapes
+    const useLocal = local.length > 0 && sameExplorationRegion(explorationDraftRegion(local).region, job.region)
+    return {
+      job,
+      boxes: useLocal ? [] : authoredBoxes(job.region).map((box) => ({ surface: explorationSurface(box) })),
+      runs: useLocal ? undefined : explorationRuns(job.region),
+      shapes: useLocal ? local.map(({ id, geometry }) => ({ id, surface: explorationSurface(geometry) })) : []
+    }
+  }), [editingJobId, jobs, storageKey])
   const latest = useRef({ overlays, competingShapes, selectedJobId, onSelect, onClearSelection })
   latest.current = { overlays, competingShapes, selectedJobId, onSelect, onClearSelection }
   useEffect(() => {

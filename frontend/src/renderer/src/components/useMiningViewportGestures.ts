@@ -86,7 +86,6 @@ export type MiningViewportDraft = {
   onShapeMenu: (point: Point, shape: MiningViewportShape, canvas: HTMLCanvasElement) => void
   regionMenu?: {
     shapes: readonly MiningViewportShape[]
-    appliedShapes?: readonly MiningViewportShape[]
     runs?: readonly ViewportRun[]
     open: (point: Point, canvas: HTMLCanvasElement, shape?: MiningViewportShape) => void
     deleteJob?: (canvas: HTMLCanvasElement) => void
@@ -573,10 +572,7 @@ export function useMiningViewportGestures(
       if (regionMenu) {
         const view = projection()
         const hit = pickMiningShape(regionMenu.shapes, view, point)
-        // Draft shapes keep their cube actions even when an applied region overlaps them.
-        const applied = !hit && regionMenu.appliedShapes && pickMiningShape(regionMenu.appliedShapes, view, point)
-        const exact = !hit && !applied && regionMenu.runs && pickMiningRegion([regionMenu.runs], view, point)
-        if (!hit && !applied && !exact) return
+        if (!hit && (!regionMenu.runs || !pickMiningRegion([regionMenu.runs], view, point))) return
         stop(event)
         regionMenu.open(anchor, canvas, hit?.shape)
         return

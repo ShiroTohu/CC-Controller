@@ -1,7 +1,6 @@
 import { useId } from 'react'
 import type { ReactNode } from 'react'
 import {
-  IconDeviceFloppy,
   IconPlayerPause,
   IconPlayerPlay,
   IconRouteSquare2,
@@ -32,7 +31,7 @@ export function PathfindingJobPanel({
   targetId,
   onSelectTurtle,
   busy,
-  unapplied,
+  hasRegion,
   preview,
   region,
   regionSummary,
@@ -47,7 +46,7 @@ export function PathfindingJobPanel({
   targetId: number | null | undefined
   onSelectTurtle: (id: number) => void
   busy: boolean
-  unapplied: boolean
+  hasRegion: boolean
   preview: ReactNode
   region: ReactNode
   regionSummary: string
@@ -56,7 +55,7 @@ export function PathfindingJobPanel({
   surveySummary: string
   message: string
   action: {
-    kind: 'apply' | 'start' | 'pause'
+    kind: 'start' | 'pause'
     label: string
     blocker: string
     run: () => void
@@ -74,12 +73,10 @@ export function PathfindingJobPanel({
   const name = pathfindingJobName(job)
   let status = 'Ready'
   if (job.active) status = target?.program_status === 'pausing' ? 'Pausing' : 'Surveying'
-  else if (unapplied) status = 'Draft'
+  else if (!hasRegion) status = 'No region'
   else if (job.completed) status = 'Completed'
   else if (job.paused_computer_ids?.length) status = 'Paused'
-  const ActionIcon = { apply: IconDeviceFloppy, pause: IconPlayerPause, start: IconPlayerPlay }[
-    action.kind
-  ]
+  const ActionIcon = action.kind === 'pause' ? IconPlayerPause : IconPlayerPlay
 
   return (
     <section className="mining-focus-panel pathfinding-panel" aria-label="Exploration region">

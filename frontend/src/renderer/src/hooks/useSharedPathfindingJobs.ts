@@ -9,6 +9,8 @@ import type {
 } from '../lib/explorationRegion'
 import { MINE_AXES } from '../lib/mineSelection'
 import type { MinePoint } from '../lib/mineSelection'
+import { useExplorationRegionUpdates } from './useExplorationRegionUpdates'
+import type { ExplorationRegionChange, ExplorationRegionUpdate } from './useExplorationRegionUpdates'
 
 export interface SharedPathfindingJob extends AppliedExplorationRegion {
   id: number
@@ -100,7 +102,8 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   assign: (computerId: number, jobId: number | null) => Promise<void>
   assignMany: (jobId: number, computerIds: readonly number[]) => Promise<void>
   splitCube: (jobId: number, cube: ExplorationCube, expectedBoxes: readonly ExplorationCube[]) => Promise<SharedPathfindingJob>
-  saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<SharedPathfindingJob>
+  regionUpdates: ReadonlyMap<number, ExplorationRegionUpdate>
+  queueRegionUpdate: (jobId: number, change: ExplorationRegionChange) => void
   setGeoScanner: (jobId: number, enabled: boolean) => Promise<SharedPathfindingJob>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExactExplorationRegion>
   control: (jobId: number, computerId: number, action: PathfindingAction) => Promise<void>
@@ -194,12 +197,22 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
       if (request.current === current) setPending(false)
     }
   }, [currentRequest, refresh, scope])
+  const ready = snapshot.context === context && snapshot.scope === scope
+  const updateRegion = useCallback((jobId: number, change: ExplorationRegionChange) =>
+    mutate(`${root}/${jobId}`, 'PATCH', change, upsert), [mutate, upsert])
+  const regionUpdates = useExplorationRegionUpdates(
+    context,
+    (id) => ready && !pending && !request.current?.busy &&
+      snapshot.jobs.some((job) => job.id === id && job.can_edit && !job.active),
+    updateRegion
+  )
   const create = useCallback((name?: string) =>
     mutate(root, 'POST', name ? { name } : {}, upsert), [mutate, upsert])
   const rename = (jobId: number, name: string): Promise<SharedPathfindingJob> =>
     mutate(`${root}/${jobId}`, 'PATCH', { name }, upsert)
   const deleteJob = (jobId: number): Promise<void> =>
     mutate(`${root}/${jobId}`, 'DELETE', undefined, (_result, current) => {
+      regionUpdates.discard(jobId)
       setSnapshot((previous) => ({
         context: current.context,
         scope: current.scope,
@@ -207,9 +220,6 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
         error: ''
       }))
     })
-  const saveRegion = useCallback((
-    jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode
-  ) => mutate(`${root}/${jobId}`, 'PATCH', { region, survey_mode: surveyMode }, upsert), [mutate, upsert])
   const setGeoScanner = useCallback((jobId: number, enabled: boolean): Promise<SharedPathfindingJob> =>
     mutate(`${root}/${jobId}`, 'PATCH', { use_geo_scanner: enabled }, upsert), [mutate, upsert])
   const assign = useCallback(async (computerId: number, jobId: number | null): Promise<void> => {
@@ -234,7 +244,8 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
       program: 'explorer', action, pathfinding_job_id: jobId
     })
   }, [mutate])
-  const ready = snapshot.context === context && snapshot.scope === scope
   return { jobs: ready ? snapshot.jobs : noJobs, error: ready ? snapshot.error : '',
-    pending, create, rename, deleteJob, assign, assignMany, splitCube, saveRegion, setGeoScanner, fillRegion, control }
+    pending, create, rename, deleteJob, assign, assignMany, splitCube,
+    regionUpdates: regionUpdates.updates, queueRegionUpdate: regionUpdates.queue,
+    setGeoScanner, fillRegion, control }
 }
