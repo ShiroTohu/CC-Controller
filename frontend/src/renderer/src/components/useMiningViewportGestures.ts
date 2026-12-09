@@ -84,7 +84,13 @@ export type MiningViewportDraft = {
   onHideSelection: () => void
   onAddMenu: (point: Point, canvas: HTMLCanvasElement) => void
   onShapeMenu: (point: Point, shape: MiningViewportShape, canvas: HTMLCanvasElement) => void
-  shapeMenuTargets?: readonly MiningViewportShape[]
+  regionMenu?: {
+    shapes: readonly MiningViewportShape[]
+    appliedShapes?: readonly MiningViewportShape[]
+    runs?: readonly ViewportRun[]
+    open: (point: Point, canvas: HTMLCanvasElement, shape?: MiningViewportShape) => void
+    deleteJob?: (canvas: HTMLCanvasElement) => void
+  }
   onHistory: (direction: 'undo' | 'redo') => void
   runs?: readonly ViewportRun[]
   boxPreview?: { surface: ViewportMeshSurface; replacesShapeId?: string }
@@ -559,13 +565,26 @@ export function useMiningViewportGestures(
         cancel()
         return
       }
-      if (otherTool || event.buttons & 4) return
-      const targets = latest.current.draft.shapeMenuTargets
+      const state = latest.current.draft
+      const regionMenu = state.regionMenu
+      if ((!regionMenu && otherTool) || event.defaultPrevented || event.buttons & 4) return
       const point = position(event)
-      const hit = targets ? pickMiningShape(targets, projection(), point) : pick(point)
-      if (!hit || (!targets && (hit.shape.draftId !== draftId || hit.shape.id !== shapeId))) return
+      const anchor = { x: event.clientX, y: event.clientY }
+      if (regionMenu) {
+        const view = projection()
+        const hit = pickMiningShape(regionMenu.shapes, view, point)
+        // Draft shapes keep their cube actions even when an applied region overlaps them.
+        const applied = !hit && regionMenu.appliedShapes && pickMiningShape(regionMenu.appliedShapes, view, point)
+        const exact = !hit && !applied && regionMenu.runs && pickMiningRegion([regionMenu.runs], view, point)
+        if (!hit && !applied && !exact) return
+        stop(event)
+        regionMenu.open(anchor, canvas, hit?.shape)
+        return
+      }
+      const hit = pick(point)
+      if (!hit || hit.shape.draftId !== draftId || hit.shape.id !== shapeId) return
       stop(event)
-      latest.current.draft.onShapeMenu({ x: event.clientX, y: event.clientY }, hit.shape, canvas)
+      state.onShapeMenu(anchor, hit.shape, canvas)
     }
     const keydown = (event: KeyboardEvent): void => {
       if (event.target !== canvas || document.activeElement !== canvas || event.isComposing) return
@@ -665,6 +684,24 @@ export function useMiningViewportGestures(
         else state.onClearFace()
         return
       }
+      if (!depositSelected && !loop && !transform && !event.defaultPrevented) {
+        const regionMenu = state.regionMenu
+        if (!event.shiftKey && key === 'delete' && regionMenu?.deleteJob) {
+          stop(event)
+          regionMenu.deleteJob(canvas)
+          return
+        }
+        const contextKey = key === 'contextmenu' || (key === 'f10' && event.shiftKey)
+        const shape = latest.current.shape
+        if (contextKey && (regionMenu || (!otherTool && shape))) {
+          stop(event)
+          const bounds = canvas.getBoundingClientRect()
+          const point = { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }
+          if (regionMenu) regionMenu.open(point, canvas, shape)
+          else if (shape) state.onShapeMenu(point, shape, canvas)
+          return
+        }
+      }
       if (otherTool || loop) return
       if (transform) {
         if (key === 'x' || key === 'y' || key === 'z') {
@@ -683,16 +720,6 @@ export function useMiningViewportGestures(
       if (!event.shiftKey && (key === 'e' || key === 'g' || key === 's')) {
         if (startTool.current?.(key === 'e' ? 'extrude' : key === 'g' ? 'move' : 'scale'))
           stop(event)
-      } else if (!depositSelected && (key === 'contextmenu' || (key === 'f10' && event.shiftKey))) {
-        const shape = latest.current.shape
-        if (!shape) return
-        stop(event)
-        const bounds = canvas.getBoundingClientRect()
-        state.onShapeMenu(
-          { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 },
-          shape,
-          canvas
-        )
       }
     }
     const loseFocus = (): void => {

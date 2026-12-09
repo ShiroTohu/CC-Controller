@@ -197,16 +197,22 @@ async function renameExplorerRow(selector, name, cancel = false) {
 }
 const deleteJobItem = (label = 'Delete job') => `[...document.querySelectorAll('[role="menuitem"]')]
   .find(item => item.textContent.trim() === ${JSON.stringify(label)})`
+const deleteJobDialog = `document.querySelector('[role="alertdialog"]')`
+const deleteDialogButton = (label) => `[...${deleteJobDialog}.querySelectorAll('button')]
+  .find(button => button.textContent.trim() === ${JSON.stringify(label)})`
+async function pressDelete() {
+  const key = { key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 }
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', ...key })
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+}
 async function deleteExplorerJob(selector, name, { cancel = false, label } = {}) {
-  const dialog = `document.querySelector('[role="alertdialog"]')`
   const item = deleteJobItem(label)
   await openExplorerRowMenu(selector)
   await wait(`${item} && !${item}.hasAttribute('data-disabled')`)
   await clickAtCenter(item)
-  await wait(`${dialog}?.textContent.includes(${JSON.stringify(name)})`)
-  await evaluate(`[...${dialog}.querySelectorAll('button')]
-    .find(button => button.textContent.trim() === '${cancel ? 'Cancel' : 'Delete job'}').click()`)
-  await wait(cancel ? `!${dialog} && ${selector}` : `!${dialog} && !${selector}`)
+  await wait(`${deleteJobDialog}?.textContent.includes(${JSON.stringify(name)})`)
+  await evaluate(`${deleteDialogButton(cancel ? 'Cancel' : 'Delete job')}.click()`)
+  await wait(cancel ? `!${deleteJobDialog} && ${selector}` : `!${deleteJobDialog} && !${selector}`)
 }
 async function openMenu() {
   await evaluate(`document.querySelector('.viewport-scene').focus()`)
@@ -1088,6 +1094,12 @@ try {
   const westSurvey = `document.querySelector('[data-shared-pathfinding-job-id="102"]')`
   await renameExplorerRow(westSurvey, 'West survey')
   await deleteExplorerJob(westSurvey, 'West survey', { cancel: true })
+  await clickAtCenter(`${westSurvey}.querySelector('.device-tree-name')`)
+  await wait(`${westSurvey} === document.activeElement && ${westSurvey}.getAttribute('aria-selected') === 'true'`)
+  await pressDelete()
+  await wait(`${deleteJobDialog}?.textContent.includes('West survey')`)
+  await clickAtCenter(deleteDialogButton('Cancel'))
+  await wait(`!${deleteJobDialog} && ${westSurvey} === document.activeElement`)
   assert.ok(await evaluate(`!modeFixture.requests.some(({method, path}) =>
     method === 'DELETE' && path.endsWith('/exploration/jobs/102'))`))
   await chooseExplorerJob('build')
@@ -1123,14 +1135,35 @@ try {
   await expectFrameJob(westSurvey, [4, 64, 4], 'distance < 30')
   await clickAt(await evaluate(`modeFixture.project(7, 64, 4)`), 'right')
   const splitMenu = `document.querySelector('[role="menu"][aria-label="Pathfinding cube actions"]')`
-  await wait(splitMenu)
+  await wait(`${splitMenu} && ${deleteJobItem()}`)
   await clickAtCenter(`${splitMenu}.querySelector('[role="menuitem"]')`)
   const detachedSurvey = `document.querySelector('[data-pathfinding-job-id="103"]')`
   await wait(`${detachedSurvey} && ${pathfindingPanel}.textContent.includes('1 cube applied')`)
   assert.deepEqual(await evaluate(`modeFixture.requests.find(r => r.path.endsWith('/102/split-cube')).body`),
     { cube: surveyCubes[1], expected_boxes: surveyCubes })
   await deleteExplorerJob(detachedSurvey, 'West survey — cube')
-  await deleteExplorerJob(westSurvey, 'West survey')
+
+  const surveyPoint = await evaluate(`modeFixture.project(1, 64, 4)`)
+  const surveyMenu = `document.querySelector('[role="menu"][aria-label="Pathfinding job actions"]')`
+  const sceneCanvas = `modeFixture.canvasState().gl.domElement`
+  await clickAt(surveyPoint, 'right')
+  await wait(`${surveyMenu} && ${deleteJobItem()} && !${deleteJobItem()}.hasAttribute('data-disabled')`)
+  await clickAtCenter(deleteJobItem())
+  await wait(`${deleteJobDialog}?.textContent.includes('West survey')`)
+  await clickAtCenter(deleteDialogButton('Cancel'))
+  await wait(`!${deleteJobDialog} && ${sceneCanvas} === document.activeElement`)
+  assert.ok(await evaluate(`!modeFixture.requests.some(({method, path}) =>
+    method === 'DELETE' && path.endsWith('/exploration/jobs/102'))`))
+
+  await clickAtCenter(fullscreenButton)
+  await wait(`document.fullscreenElement === ${viewport}`)
+  await evaluate(`${sceneCanvas}.focus()`)
+  await pressDelete()
+  await wait(`${deleteJobDialog}?.textContent.includes('West survey') && ${viewport}.contains(${deleteJobDialog})`)
+  await clickAtCenter(deleteDialogButton('Delete job'))
+  await wait(`!${deleteJobDialog} && !${westSurvey} && ${viewport}.contains(document.activeElement)`)
+  await clickAtCenter(fullscreenButton)
+  await wait(`!document.fullscreenElement`)
   await wait(`!${pathfindingPanel} && ${pathfindingJob}`)
   assert.ok(await evaluate(`modeFixture.requests.some(({method, path}) =>
     method === 'DELETE' && path === '/api/v1/exploration/jobs/102')`))

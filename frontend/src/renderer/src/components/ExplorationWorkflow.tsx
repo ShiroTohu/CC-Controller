@@ -13,7 +13,8 @@ import {
   IconLasso,
   IconPlayerPause,
   IconPlayerPlay,
-  IconScan
+  IconScan,
+  IconTrash
 } from '@tabler/icons-react'
 import { Vector2, Vector3 } from 'three'
 import { api } from '../lib/api'
@@ -39,6 +40,7 @@ import type {
 } from '../hooks/useSharedPathfindingJobs'
 import { MiningViewport } from './MiningViewport'
 import type { MiningViewportDraft } from './MiningViewport'
+import type { ExplorerJobDeleteAction } from './ExplorerJobDeleteDialog'
 import { MiningChunkActions, MiningEditTools, MiningElementControl } from './MiningViewportControls'
 import type { MiningElementMode, MiningTool, ViewportEditControls } from './MiningViewportControls'
 import { MiningChunkSelection } from './MiningChunkSelection'
@@ -108,6 +110,7 @@ type ExplorationWorkflowProps = {
   | {
       shared: SharedExplorationEditor
       selectedShapeId?: string
+      deleteJob?: ExplorerJobDeleteAction
       onGeometryChange?: (selection: ExplorationGeometrySelection) => void
       computer?: never
       available?: never
@@ -119,6 +122,12 @@ const emptyShapes: readonly MiningShape[] = []
 const emptyCubes: readonly ExplorationCube[] = []
 const sharedNamespace = (id: number): string => `${EXPLORATION_DRAFT_NAMESPACE}:shared:${id}`
 const legacyNamespace = (id: number): string => `${EXPLORATION_DRAFT_NAMESPACE}:${id}`
+
+type CubeSplitTarget = {
+  cube: ExplorationCube
+  expectedBoxes: readonly ExplorationCube[]
+  draftShapeId?: string
+}
 
 function storedShapes(storageKey: string, namespace: string): MiningShape[] {
   try {
@@ -143,6 +152,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const { computer, available, shared, scope, editing, visible, onHide, onActivate, toolbar, panel, namespace } = props
   const job = shared?.job
   const requestedShapeId = props.shared ? props.selectedShapeId : undefined
+  const deleteJob = props.shared ? props.deleteJob : undefined
   const onGeometryChange = props.shared ? props.onGeometryChange : undefined
   const draft = useScopedMiningDraft(scope, true, namespace)
   const anchor = useRef<(() => MinePoint) | null>(null)
@@ -166,14 +176,14 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const inFlight = useRef(false)
   const [gestureOpen, setGestureOpen] = useState(false)
   const [message, setMessage] = useState('')
-  const [cubeMenu, setCubeMenu] = useState<{
+  const openingDeleteDialog = useRef(false)
+  const [regionMenu, setRegionMenu] = useState<{
     x: number
     y: number
     canvas: HTMLCanvasElement
-    cube: ExplorationCube
-    expectedBoxes: readonly ExplorationCube[]
-    draftShapeId?: string
+    split?: CubeSplitTarget
   } | null>(null)
+  const regionMenuLabel = regionMenu?.split ? 'Pathfinding cube actions' : 'Pathfinding job actions'
   const active = draft.activeDraft
   const shape = active?.shapes.find(({ id }) => id === draft.editorSelection.shapeId)
   const box = shape?.geometry.kind === 'box' ? shape.geometry : undefined
@@ -190,6 +200,8 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
           ? 'Finish or cancel the current viewport edit.'
           : ''
   const editingLocked = !!editBlocker
+  const deleteUnavailable = deleteJob?.unavailable ?? (busy ? 'Wait for the current Pathfinding request.' : undefined)
+  const canOpenRegionMenu = !!deleteJob && !fillActive && !chunkActive
   const canAddShape = !!active && active.shapes.length < MINE_LIMITS.cubes
   const addCubeBlocker = editBlocker || (
     !active ? 'Waiting for the cube draft to load.'
@@ -254,24 +266,21 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     return () => abort.abort()
   }, [path])
   useEffect(() => {
+    if (!editing || !visible || !canOpenRegionMenu) setRegionMenu(null)
     if (editing && visible) return
     setRequestedTool(null)
     setLoopCut(false)
     setChunkActive(false)
     setFillActive(false)
-    setCubeMenu(null)
-  }, [editing, visible])
+  }, [canOpenRegionMenu, editing, visible])
 
   const shapes = useMemo(() => (active?.shapes ?? []).map(({ id, geometry }) => ({
     id, draftId: active!.id, geometry, surface: explorationSurface(geometry)
   })), [active])
-  const savedShapes = useMemo(() => savedBoxes.map((cube, index) => ({
-    id: `applied-cube:${index}`,
-    geometry: { ...cube, kind: 'box' as const }
-  })), [savedBoxes])
-  const appliedCubeTargets = useMemo(() => savedShapes.length > 1 ? savedShapes.map(({ id, geometry }) => ({
-    id, draftId: '', geometry, surface: explorationSurface(geometry)
-  })) : [], [savedShapes])
+  const savedShapes = useMemo(() => savedBoxes.map((cube, index) => {
+    const geometry = { ...cube, kind: 'box' as const }
+    return { id: `applied-cube:${index}`, draftId: '', geometry, surface: explorationSurface(geometry) }
+  }), [savedBoxes])
   const paintChunks = useCallback((cells: ChunkCoordinate[], mode: ChunkBrushMode) => {
     setChunks((current) => applyChunkBrush(current, cells, mode))
   }, [])
@@ -335,19 +344,33 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     onClearFace: () => draft.setEditorSelection({ shapeId: shape?.id ?? null }),
     onHideSelection: onHide,
     onAddMenu: addCube,
-    shapeMenuTargets: shared && selectionSource === 'geometry'
-      ? (shapes.length ? shapes : appliedCubeTargets) : undefined,
-    onShapeMenu: (point, picked, canvas) => {
+    onShapeMenu: (_point, picked) => {
       if (picked.draftId) draft.setEditorSelection({ shapeId: picked.id })
-      if (!shared || editingLocked || selectionSource !== 'geometry') return
-      const cube = explorationCuboid(picked.geometry)
-      if (!cube || draftCubeBoundsError(cube)) return
-      if (picked.draftId && shapes.filter(({ geometry }) => explorationCuboid(geometry)).length < 2) return
-      setCubeMenu({
-        ...point, canvas, cube: { lower: cube.lower, upper: cube.upper },
-        expectedBoxes: savedBoxes, draftShapeId: picked.draftId ? picked.id : undefined
-      })
     },
+    regionMenu: canOpenRegionMenu ? {
+      shapes: shapes.length || gap ? shapes : savedShapes,
+      appliedShapes: !gap && shapes.length ? savedShapes : undefined,
+      runs: explorationRuns(gap ?? saved),
+      open: (point, canvas, picked) => {
+        let split: CubeSplitTarget | undefined
+        if (picked && !editingLocked && selectionSource === 'geometry') {
+          if (picked.draftId) draft.setEditorSelection({ shapeId: picked.id })
+          const canSplit = picked.draftId
+            ? shapes.filter(({ geometry }) => explorationCuboid(geometry)).length > 1
+            : savedBoxes.length > 1
+          const cube = canSplit && explorationCuboid(picked.geometry)
+          if (cube && !draftCubeBoundsError(cube)) {
+            split = {
+              cube: { lower: cube.lower, upper: cube.upper },
+              expectedBoxes: savedBoxes,
+              draftShapeId: picked.draftId ? picked.id : undefined
+            }
+          }
+        }
+        setRegionMenu({ ...point, canvas, split })
+      },
+      deleteJob: busy ? undefined : deleteJob?.open
+    } : undefined,
     onHistory: changeHistory,
     brushActive: fillActive || busy || !canEdit,
     chunkActive,
@@ -402,8 +425,8 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     }
   }
   const moveCube = (): void => {
-    if (!shared || !cubeMenu || editingLocked) return
-    const { cube, expectedBoxes, draftShapeId } = cubeMenu
+    if (!shared || !regionMenu?.split || editingLocked) return
+    const { cube, expectedBoxes, draftShapeId } = regionMenu.split
     void run(async () => {
       const created = await shared.splitCube(shared.job.id, cube, expectedBoxes)
       if (!mounted.current) return
@@ -762,27 +785,42 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       }} />
       <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]}
         style={{ pointerEvents: 'none' }}>
-        {cubeMenu && visible && editing && (
-          <DropdownMenu.Root open onOpenChange={(open) => { if (!open) setCubeMenu(null) }}>
+        {regionMenu && deleteJob && visible && editing && (
+          <DropdownMenu.Root open onOpenChange={(open) => { if (!open) setRegionMenu(null) }}>
             <DropdownMenu.Trigger
               className="mining-shape-menu-anchor"
-              style={{ left: cubeMenu.x, top: cubeMenu.y }}
-              aria-label="Pathfinding cube actions"
+              style={{ left: regionMenu.x, top: regionMenu.y }}
+              aria-label={regionMenuLabel}
               tabIndex={-1}
             />
             <DropdownMenu.Portal container={fullscreenViewport}>
               <DropdownMenu.Content
                 className="explorer-view-menu"
-                aria-label="Pathfinding cube actions"
+                aria-label={regionMenuLabel}
                 align="start"
                 onCloseAutoFocus={(event) => {
                   event.preventDefault()
-                  cubeMenu.canvas.focus({ preventScroll: true })
+                  if (!openingDeleteDialog.current) regionMenu.canvas.focus({ preventScroll: true })
+                  openingDeleteDialog.current = false
                 }}
               >
-                <DropdownMenu.Item className="explorer-view-option" disabled={editingLocked} onSelect={moveCube}>
-                  <IconFolderSymlink size={18} aria-hidden="true" />
-                  Move cube to new job
+                {regionMenu.split && (
+                  <DropdownMenu.Item className="explorer-view-option" disabled={editingLocked} onSelect={moveCube}>
+                    <IconFolderSymlink size={18} aria-hidden="true" />
+                    Move cube to new job
+                  </DropdownMenu.Item>
+                )}
+                <DropdownMenu.Item
+                  className="explorer-view-option delete-turtle-action"
+                  disabled={!!deleteUnavailable}
+                  title={deleteUnavailable}
+                  onSelect={() => {
+                    openingDeleteDialog.current = true
+                    deleteJob.open(regionMenu.canvas)
+                  }}
+                >
+                  <IconTrash size={18} aria-hidden="true" />
+                  <span>Delete job</span>
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>

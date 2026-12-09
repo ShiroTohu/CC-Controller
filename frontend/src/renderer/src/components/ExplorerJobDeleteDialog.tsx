@@ -1,17 +1,20 @@
+import { useContext } from 'react'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { IconTrash } from '@tabler/icons-react'
 import { useAuthRequest } from '../hooks/useAuthRequest'
+import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 
 export type ExplorerJobDeleteTarget = {
   name: string
   description?: string
+  returnFocus?: HTMLElement
   remove: () => void | Promise<void>
 }
 
 export type ExplorerJobDeleteAction = {
   unavailable?: string
-  open: () => void
+  open: (returnFocus?: HTMLElement) => void
 }
 
 export function ExplorerJobDeleteItem({
@@ -43,18 +46,29 @@ export function ExplorerJobDeleteDialog({
   target: ExplorerJobDeleteTarget
   onClose: () => void
 }): React.JSX.Element {
+  const fullscreen = useContext(FullscreenViewportContext)
   const request = useAuthRequest()
   return (
     <AlertDialog.Root open onOpenChange={(open) => { if (!open && !request.pending) onClose() }}>
-      <AlertDialog.Portal>
+      <AlertDialog.Portal container={fullscreen}>
         <AlertDialog.Overlay className="enrollment-modal-overlay" />
         <AlertDialog.Content
           className="enrollment-modal settings-confirm"
           onCloseAutoFocus={(event) => {
-            const tree = document.querySelector<HTMLElement>('#device-explorer [role="tree"]')
-            if (!tree) return
+            const previous = target.returnFocus
+            const canRestore = previous?.isConnected && (!fullscreen || fullscreen.contains(previous))
+            if (canRestore) {
+              previous.focus({ preventScroll: true })
+              if (document.activeElement === previous) {
+                event.preventDefault()
+                return
+              }
+            }
+            const focus = fullscreen ?? (canRestore ? previous.closest<HTMLElement>('.viewport-scene') : null)
+              ?? document.querySelector<HTMLElement>('#device-explorer [role="tree"]')
+            if (!focus) return
             event.preventDefault()
-            tree.focus({ preventScroll: true })
+            focus.focus({ preventScroll: true })
           }}
         >
           <AlertDialog.Title>Delete job?</AlertDialog.Title>

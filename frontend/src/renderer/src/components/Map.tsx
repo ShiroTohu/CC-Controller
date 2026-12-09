@@ -34,6 +34,7 @@ import { JobMenuItems } from './JobMenuItems'
 import { MiningViewport } from './MiningViewport'
 import { ExplorationWorkflow, SharedPathfindingOverlays } from './ExplorationWorkflow'
 import { pathfindingExplorerKey, usePathfindingExplorerRows } from '../hooks/usePathfindingExplorerRows'
+import type { PathfindingExplorerRow } from '../hooks/usePathfindingExplorerRows'
 import { pathfindingJobName, useSharedPathfindingJobs } from '../hooks/useSharedPathfindingJobs'
 import { BuildJobOverlay, BuildViewport } from './BuildViewport'
 import { BuildJobDetails, BuildPanel } from './BuildPanel'
@@ -122,7 +123,7 @@ import { DeviceExplorer } from './DeviceExplorer'
 import { ExplorerRenameDialog } from './ExplorerRenameDialog'
 import type { ExplorerRenameTarget } from './ExplorerRenameDialog'
 import { ExplorerJobDeleteDialog } from './ExplorerJobDeleteDialog'
-import type { ExplorerJobDeleteTarget } from './ExplorerJobDeleteDialog'
+import type { ExplorerJobDeleteAction, ExplorerJobDeleteTarget } from './ExplorerJobDeleteDialog'
 import type { TurtleAssignmentJob } from './TurtleJobAssignment'
 import { deviceName, matchesExplorerName } from '../lib/devicePresentation'
 import type { BuildExplorerRow, ExplorerRunningJob, MiningExplorerRow } from './DeviceTree'
@@ -910,6 +911,7 @@ function Map({
   const interactionMode: InteractionMode = workflowMode ?? (inMiningMode ? 'mining' : 'object')
   const pathfindingActive = interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
   const pathfindingRows = usePathfindingExplorerRows(world.computers, pathfinding.jobs)
+  const selectedPathfindingRow = pathfindingRows.find(({ id }) => id === pathfindingSelection?.id)
   const visiblePathfindingJobs = useMemo(() =>
     pathfinding.jobs.filter(({ id }) => visibility.jobs[pathfindingExplorerKey(id)] !== false),
     [pathfinding.jobs, visibility.jobs])
@@ -1436,6 +1438,30 @@ function Map({
   }
   const openCurrentPathfindingJob = useRef(openPathfindingJob)
   openCurrentPathfindingJob.current = openPathfindingJob
+  const deletePathfindingJob = (row: PathfindingExplorerRow): ExplorerJobDeleteAction | undefined => {
+    if (!row.canEdit) return
+    const unavailable = row.active ? 'Pause exploration before deleting this job.'
+      : pathfinding.pending ? 'Wait for the current Pathfinding request.' : undefined
+    return {
+      unavailable,
+      open: (returnFocus) => {
+        if (unavailable) {
+          notifications.notify(unavailable)
+          return
+        }
+        setDeletingJob({
+          name: row.name,
+          description: 'This clears the job’s bounds and unassigns its turtles. Mapped blocks stay.',
+          returnFocus,
+          remove: async () => {
+            await pathfinding.deleteJob(row.id)
+            setPathfindingSelection((selection) => selection?.id === row.id ? null : selection)
+            folders.reload()
+          }
+        })
+      }
+    }
+  }
   const buildRows: BuildExplorerRow[] = [
     ...building.drafts.map((row): BuildExplorerRow => {
       const computer = turtles.find(({ id }) => id === row.computerId)
@@ -2060,6 +2086,8 @@ function Map({
                     control: pathfinding.control
                   }}
                   selectedShapeId={pathfindingSelection?.shapeId}
+                  deleteJob={canEditJobs && selectedPathfindingRow
+                    ? deletePathfindingJob(selectedPathfindingRow) : undefined}
                   toolbar={{ elements: explorationElements, tools: explorationTools }}
                   panel={pathfindingPanel}
                   editing={tool !== 'route'}
@@ -2596,19 +2624,7 @@ function Map({
               maxLength: 100,
               save: async (name) => { await pathfinding.rename(row.id, name) }
             }),
-            deleteJob: (row) => row.canEdit ? {
-              unavailable: row.active ? 'Pause exploration before deleting this job.'
-                : pathfinding.pending ? 'Wait for the current Pathfinding request.' : undefined,
-              open: () => setDeletingJob({
-                name: row.name,
-                description: 'This clears the job’s bounds and unassigns its turtles. Mapped blocks stay.',
-                 remove: async () => {
-                   await pathfinding.deleteJob(row.id)
-                   setPathfindingSelection((selection) => selection?.id === row.id ? null : selection)
-                   folders.reload()
-                }
-              })
-            } : undefined
+            deleteJob: deletePathfindingJob
           }}
           jobCreation={{
             canAdd: canAddJob,

@@ -250,6 +250,7 @@ function DeviceRow({
           aria-disabled={draft?.disabled}
           aria-current={(pathfinding && activePathfindingKey === node.id) ||
             (build?.kind === 'draft' && build.active) || undefined}
+          aria-keyshortcuts={pathfinding && deleteJob && !deleteJob.unavailable ? 'Delete' : undefined}
           aria-label={
             computer
               ? `${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connectionDescription(computer, status)}`
@@ -329,6 +330,15 @@ function DeviceRow({
               event.preventDefault()
               event.stopPropagation()
               folderActions.begin(folder)
+            }
+            if (
+              pathfinding && deleteJob && node.isSelected && event.target === event.currentTarget &&
+              event.key === 'Delete' && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+              !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey
+            ) {
+              event.preventDefault()
+              event.stopPropagation()
+              if (!event.repeat) deleteJob.open(event.currentTarget)
             }
           }}
         >
