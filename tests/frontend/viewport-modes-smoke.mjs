@@ -327,6 +327,50 @@ try {
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
   await wait(`!${dimensionMenu}`)
 
+  const viewport = `document.querySelector('.viewport-scene')`
+  const cameraMenu = `${viewport}.querySelector('.viewport-orientation .viewport-icon-menu')`
+  const fullscreenButton = `${cameraMenu}.querySelector('.viewport-fullscreen-toggle')`
+  await wait(fullscreenButton)
+  assert.equal(await evaluate(`${fullscreenButton} === ${cameraMenu}.lastElementChild &&
+    ${fullscreenButton}.previousElementSibling.getAttribute('aria-label') === 'Fly camera' &&
+    ${fullscreenButton}.textContent.trim() === '' &&
+    !!${fullscreenButton}.querySelector('svg.tabler-icon-maximize')`), true)
+  const viewportSize = await evaluate(`[${viewport}.clientWidth, ${viewport}.clientHeight]`)
+  await evaluate(`void (window.canvasBeforeFullscreen = ${viewport}.querySelector('canvas'))`)
+  await clickAtCenter(fullscreenButton)
+  await wait(`document.fullscreenElement === ${viewport} &&
+    ${fullscreenButton}.getAttribute('aria-label') === 'Exit viewport fullscreen'`)
+  assert.equal(await evaluate(`${viewport}.clientWidth === innerWidth && ${viewport}.clientHeight === innerHeight &&
+    !${viewport}.contains(document.getElementById('device-explorer')) &&
+    !${viewport}.contains(document.querySelector('.world-layout > .turtle-log-panel')) &&
+    !!${fullscreenButton}.querySelector('svg.tabler-icon-minimize')`), true)
+  await wait(`window.canvasBeforeFullscreen.width === innerWidth &&
+    window.canvasBeforeFullscreen.height === innerHeight`)
+  await openDimensions()
+  assert.ok(await evaluate(`(() => {
+    const menu = ${dimensionMenu};
+    const bounds = menu.getBoundingClientRect();
+    return ${viewport}.contains(menu) && menu.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + 6));
+  })()`), 'Viewport menus remain usable in fullscreen')
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await wait(`!${dimensionMenu}`)
+  await clickAtCenter(fullscreenButton)
+  await wait(`!document.fullscreenElement && ${fullscreenButton}.getAttribute('aria-label') === 'Fullscreen viewport'`)
+  assert.deepEqual(await evaluate(`[${viewport}.clientWidth, ${viewport}.clientHeight]`), viewportSize)
+
+  await evaluate(`const zoom = ${cameraMenu}.querySelector('[aria-label="Zoom"]');
+    zoom.focus();
+    zoom.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))`)
+  assert.equal(await evaluate(`document.activeElement === ${fullscreenButton}`), true)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await wait(`document.fullscreenElement === ${viewport}`)
+  await evaluate(`document.exitFullscreen()`)
+  await wait(`${fullscreenButton}.getAttribute('aria-label') === 'Fullscreen viewport'`)
+  assert.equal(await evaluate(`${viewport}.querySelector('canvas') === window.canvasBeforeFullscreen`), true,
+    'Fullscreen transitions keep the current viewport canvas mounted')
+  await evaluate(`delete window.canvasBeforeFullscreen`)
+
   await evaluate(`modeFixture.availableDimensions['pack:skylands'] = true`)
   await openDimensions()
   await wait(`${custom}?.querySelector('svg.viewport-dimension-icon') && !${custom}.hasAttribute('data-disabled')`)
@@ -1179,9 +1223,12 @@ try {
   })()`), true, 'The action stays visible when scrolling a large draft')
   await evaluate(`${deviceTab('Filter blocks')}.click()`)
   await wait(`!${miningPanel} && ${miningAction}?.getAttribute('aria-label') === 'Start mining from the viewport'`)
+  await clickAtCenter(fullscreenButton)
+  await wait(`document.fullscreenElement === ${viewport} &&
+    ${fullscreenButton}.getAttribute('aria-label') === 'Exit viewport fullscreen'`)
   await clickAtCenter(miningAction)
   const miningReview = `${miningPanel}?.querySelector('[aria-label="Review Mine job"]')`
-  await wait(miningReview)
+  await wait(`!document.fullscreenElement && ${miningReview} === document.activeElement`)
   assert.equal(await evaluate(`${executions}.length`), 0, 'Start opens review without creating a job')
   await evaluate(`[...${miningReview}.querySelectorAll('button')].find(button => button.textContent === 'Confirm and start').click()`)
   await wait(`${panelAction}?.textContent.trim() === 'Pause' && ${miningAction}?.getAttribute('aria-label') === 'Pause from the viewport' && !${miningAction}.disabled`)

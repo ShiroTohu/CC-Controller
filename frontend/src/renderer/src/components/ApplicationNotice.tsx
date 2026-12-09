@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { IconCircleCheck } from '@tabler/icons-react'
+import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 
 type Notice = { id: number; message: string }
 let sequence = 0
@@ -51,6 +52,7 @@ export function ApplicationNotice({
   notices: Notice[]
   onDismiss: (id: number) => void
 }): React.JSX.Element | null {
+  const fullscreenViewport = useContext(FullscreenViewportContext)
   if (!notices.length) return null
   return createPortal(
     <div className="application-notice" aria-live="polite" aria-label="Notifications">
@@ -58,6 +60,6 @@ export function ApplicationNotice({
         <NoticeItem key={notice.id} notice={notice} onDismiss={onDismiss} />
       ))}
     </div>,
-    document.querySelector('.world-viewport') || document.body
+    fullscreenViewport ?? document.querySelector('.world-viewport') ?? document.body
   )
 }

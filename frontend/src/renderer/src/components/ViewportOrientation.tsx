@@ -31,6 +31,8 @@ export function ViewportOrientation({
   orthographic = false,
   flying = false,
   onFlyToggle,
+  fullscreen,
+  onFullscreenToggle,
   tool = 'cursor',
   onToolChange,
   onAddCube,
@@ -55,6 +57,8 @@ export function ViewportOrientation({
   orthographic?: boolean
   flying?: boolean
   onFlyToggle?: () => void
+  fullscreen?: boolean
+  onFullscreenToggle?: () => void
   tool?: ViewportTool
   onToolChange?: (tool: ViewportTool) => void
   onAddCube?: () => void
@@ -112,19 +116,20 @@ export function ViewportOrientation({
     return () => window.removeEventListener('keydown', changeView)
   }, [active, onView, onNavigate, frameHovered])
   useLayoutEffect(() => {
-    const parent = container.current!.parentElement!
+    const orientation = container.current!
+    const parent = orientation.parentElement!
+    const toolbar = orientation.querySelector<HTMLElement>('.viewport-icon-menu')!
     const measure = (): void => {
       const style = getComputedStyle(parent)
-      const footer = parseFloat(style.getPropertyValue('--world-footer-height')) || 26
+      const footer = parseFloat(style.getPropertyValue('--world-footer-height') || '26')
       const gizmo = parseFloat(style.getPropertyValue('--viewport-gizmo-size')) || 86
       const clockWidth = clockRow.current?.offsetWidth ?? 84
-      // Four 32px buttons, gaps, padding and border make a 150px strip.
       setScale(
         Math.max(
           0,
           Math.min(
             1,
-            (parent.clientHeight - footer - 20) / (gizmo + 8 + 150),
+            (parent.clientHeight - footer - 20) / (gizmo + 8 + toolbar.offsetHeight),
             (parent.clientWidth - 20) / (gizmo + 10 + clockWidth)
           )
         )
@@ -132,6 +137,7 @@ export function ViewportOrientation({
     }
     const observer = new ResizeObserver(measure)
     observer.observe(parent)
+    observer.observe(toolbar)
     if (clockRow.current) observer.observe(clockRow.current)
     measure()
     return () => observer.disconnect()
@@ -161,6 +167,8 @@ export function ViewportOrientation({
           orthographic={orthographic}
           flying={flying}
           onFlyToggle={active ? onFlyToggle : undefined}
+          fullscreen={fullscreen}
+          onFullscreenToggle={active ? onFullscreenToggle : undefined}
         />
       </div>
       <ViewportIconMenu

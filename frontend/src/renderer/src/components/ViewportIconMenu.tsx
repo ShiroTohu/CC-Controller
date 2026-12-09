@@ -7,6 +7,8 @@ import {
   IconPerspective,
   IconCompass,
   IconDeviceGamepad3,
+  IconMaximize,
+  IconMinimize,
   IconRouteSquare2
 } from '@tabler/icons-react'
 import type { CameraNavigationRequest } from '../lib/cameraNavigation'
@@ -28,6 +30,8 @@ export function ViewportIconMenu({
   orthographic = false,
   flying = false,
   onFlyToggle,
+  fullscreen = false,
+  onFullscreenToggle,
   tool = 'cursor',
   onToolChange,
   onAddCube,
@@ -44,6 +48,8 @@ export function ViewportIconMenu({
   orthographic?: boolean
   flying?: boolean
   onFlyToggle?: () => void
+  fullscreen?: boolean
+  onFullscreenToggle?: () => void
   tool?: ViewportTool
   onToolChange?: (tool: ViewportTool) => void
   onAddCube?: () => void
@@ -91,13 +97,20 @@ export function ViewportIconMenu({
           { label: 'Orthographic view', icon: IconPerspective },
           { label: 'Fly camera', icon: IconCompass }
         ]
+  const fullscreenLabel = fullscreen ? 'Exit viewport fullscreen' : 'Fullscreen viewport'
+  const FullscreenIcon = fullscreen ? IconMinimize : IconMaximize
+  const fullscreenIndex = tools.length
+  const focusedIndex =
+    (focused === 3 && !onFlyToggle) || (focused === fullscreenIndex && !onFullscreenToggle)
+      ? 0
+      : focused
   useLayoutEffect(() => {
     if (placement !== 'left') return
     const element = root.current!
     const parent = element.parentElement!
     const measure = (): void => {
-      const footer =
-        parseFloat(getComputedStyle(parent).getPropertyValue('--world-footer-height')) || 26
+      const style = getComputedStyle(parent)
+      const footer = parseFloat(style.getPropertyValue('--world-footer-height') || '26')
       setScale(
         Math.max(
           0,
@@ -189,7 +202,7 @@ export function ViewportIconMenu({
                 ][index]
               : `Cursor (${bindingLabel(getBinding('tool.cursor'))}) — click to select; drag a rectangle; Shift-drag to add; double-click a block to focus`
           }
-          tabIndex={(focused === 3 && !onFlyToggle ? 0 : focused) === index ? 0 : -1}
+          tabIndex={focusedIndex === index ? 0 : -1}
           onFocus={() => setFocused(index)}
           onBlur={finishDrag}
           onPointerDown={(event) => {
@@ -255,6 +268,19 @@ export function ViewportIconMenu({
           <Icon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
         </button>
       ))}
+      {placement === 'gizmo' && onFullscreenToggle && (
+        <button
+          type="button"
+          className="viewport-fullscreen-toggle"
+          tabIndex={focusedIndex === fullscreenIndex ? 0 : -1}
+          aria-label={fullscreenLabel}
+          title={fullscreenLabel}
+          onClick={onFullscreenToggle}
+          onFocus={() => setFocused(fullscreenIndex)}
+        >
+          <FullscreenIcon size={20} stroke={1.5} aria-hidden="true" focusable="false" />
+        </button>
+      )}
       {placement === 'left' &&
         (tool === 'mine' || miningControls?.hasSelection) &&
         !manualActive && <MiningEditTools controls={miningControls} legacyAddCube={onAddCube} />}

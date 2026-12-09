@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, RefObject } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
@@ -12,6 +12,7 @@ import {
   IconRouteSquare2
 } from '@tabler/icons-react'
 import { DropdownSurface } from './DropdownSurface'
+import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import { MODE_LABELS, VIEWPORT_MODES, viewportModeShortcut } from '../lib/viewportMode'
 import type { InteractionMode, JobMode } from '../lib/viewportMode'
 import '../assets/viewport-modes.css'
@@ -57,6 +58,7 @@ export function ViewportModeDropdown({
   canEnter
 }: ViewportModeProps & { canEnter: (mode: InteractionMode) => boolean }): React.JSX.Element {
   const ActiveIcon = dropdownIcons[interactionMode]
+  const fullscreenViewport = useContext(FullscreenViewportContext)
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
@@ -71,7 +73,7 @@ export function ViewportModeDropdown({
           <IconChevronDown aria-hidden="true" />
         </button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal container={fullscreenViewport}>
         <DropdownSurface
           className="explorer-view-menu viewport-menu-content"
           align="start"

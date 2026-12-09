@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
+import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import { chooseClockSource, formatGameTime } from '../lib/gameTime'
 import { deviceName } from '../lib/devicePresentation'
 
@@ -16,6 +17,7 @@ export function ViewportClock({
   onSelectTurtle?: (computer: ComputerData) => void
   onGameTimeChange?: (hours: number | null) => void
 }): React.JSX.Element {
+  const fullscreenViewport = useContext(FullscreenViewportContext)
   const [now, setNow] = useState(Date.now())
   const [sourceId, setSourceId] = useState<number | null>(null)
   const [open, setOpen] = useState(false)
@@ -97,7 +99,7 @@ export function ViewportClock({
           <time>{time || '--:--'}</time>
         </button>
       </Popover.Trigger>
-      <Popover.Portal>
+      <Popover.Portal container={fullscreenViewport}>
         <Popover.Content
           ref={content}
           className="clock-source-tooltip"

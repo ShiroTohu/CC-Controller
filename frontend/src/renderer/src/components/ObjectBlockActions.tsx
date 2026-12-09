@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { IconChevronDown, IconCubePlus, IconPick } from '@tabler/icons-react'
 import type { QuickBlockTarget, QuickBlockTool, QuickBuild } from '../hooks/useQuickBuild'
+import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import type { BlockData } from './BlockData'
 import { DropdownSurface } from './DropdownSurface'
 
@@ -49,6 +50,7 @@ export function ObjectBlockActions({
   mineUnavailable: string
   onMine: (block: BlockData) => Promise<void>
 }): React.JSX.Element {
+  const fullscreenViewport = useContext(FullscreenViewportContext)
   const { target, disabledReason, materials, status, close, dismissStatus, place } = quickBuild
   const [materialTarget, setMaterialTarget] = useState<QuickBlockTarget>()
   const choosingMaterial = target?.buildOnly || (!!target && target === materialTarget)
@@ -63,7 +65,7 @@ export function ObjectBlockActions({
             aria-label={menuLabel}
             tabIndex={-1}
           />
-          <DropdownMenu.Portal>
+          <DropdownMenu.Portal container={fullscreenViewport}>
             <DropdownSurface
               aria-label={menuLabel}
               className="explorer-view-menu"

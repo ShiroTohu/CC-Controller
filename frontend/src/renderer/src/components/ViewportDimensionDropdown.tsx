@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { IconCheck, IconChevronDown, IconWorld } from '@tabler/icons-react'
 import { useStoredPreference } from '../hooks/useStoredPreference'
+import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import { api } from '../lib/api'
 import { isDimensionId } from '../lib/worldDimensions'
 import grassBlock from '../assets/dimensions/grass-block.svg'
@@ -46,6 +47,7 @@ export function ViewportDimensionDropdown({
   enabled: boolean
   onChange: (dimension: string) => void
 }): React.JSX.Element {
+  const fullscreenViewport = useContext(FullscreenViewportContext)
   const [open, setOpen] = useState(false)
   const [availability, setAvailability] = useState<Availability | null>(null)
   const [error, setError] = useState(false)
@@ -101,7 +103,7 @@ export function ViewportDimensionDropdown({
           <IconChevronDown aria-hidden="true" />
         </button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal container={fullscreenViewport}>
         <DropdownSurface
           className="explorer-view-menu viewport-dimensions-menu"
           align="start"
