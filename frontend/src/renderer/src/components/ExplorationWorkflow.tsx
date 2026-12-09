@@ -45,7 +45,7 @@ import { AuthoredOverlay, BlocksOverlay } from './MiningViewportOverlay'
 import { applyChunkBrush } from '../lib/chunkSelection'
 import type { ChunkBrushMode, ChunkCoordinate } from '../lib/chunkSelection'
 import { geometryFromChunks } from '../lib/miningChunks'
-import { loopCutLimit, miningRunVolume } from '../lib/miningGeometry'
+import { loopCutLimit, miningRunBoxes, miningRunVolume } from '../lib/miningGeometry'
 import type { MiningBox, MiningShape } from '../lib/miningGeometry'
 import {
   createMiningProjection,
@@ -472,7 +472,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     ? [] : storedShapes(storageKey, legacyNamespace(targetId)), [canImport, storageKey, targetId])
   const importAppliedBounds = (): void => {
     if (!saved || editingLocked) return
-    const boxes = regionBoxes(saved)
+    const boxes = [...authoredBoxes(saved), ...miningRunBoxes(explorationRuns(saved) ?? [])]
     if (boxes.length > MINE_LIMITS.cubes) {
       setMessage('This region needs more than 32 cubes. Add cubes or use Fill to replace it.')
       return
@@ -785,7 +785,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
                 ? 'Geo Scanner discoveries outside the applied region are discarded. The turtle inspects adjacent blocks when it can’t scan.'
                 : 'Bounded exploration uses adjacent block inspections.'}
               {supportsCubeBounds
-                ? ' Fill and non-cuboid meshes support up to 65,536 cells and 16,384 runs.'
+                ? ' Fill searches up to 65,536 cells. Custom meshes save as up to 16,384 exact runs.'
                 : ' Exact regions support up to 65,536 cells and 16,384 runs.'}
             </small>
           </section>,
@@ -794,42 +794,6 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       </Html>
     </>
   )
-}
-
-/** Reconstruct exact boxes from saved runs without filling holes or expanding individual cells. */
-function regionBoxes(region: ExplorationRegion): MiningBox[] {
-  const boxes = authoredBoxes(region)
-  const slabs: MiningBox[] = []
-  const byRun = new Map<string, MiningBox>()
-  for (const { y, z, min_x, max_x } of explorationRuns(region) ?? []) {
-    const key = `${y}:${min_x}:${max_x}`
-    const previous = byRun.get(key)
-    if (previous?.upper.z === z - 1) {
-      previous.upper.z = z
-    } else {
-      const slab: MiningBox = {
-        kind: 'box',
-        lower: { x: min_x, y, z },
-        upper: { x: max_x, y, z }
-      }
-      slabs.push(slab)
-      byRun.set(key, slab)
-    }
-  }
-  const bySlab = new Map<string, MiningBox>()
-  for (const slab of slabs) {
-    const { lower, upper } = slab
-    const key = `${lower.x}:${upper.x}:${lower.z}:${upper.z}`
-    const previous = bySlab.get(key)
-    if (previous?.upper.y === lower.y - 1) {
-      previous.upper.y = lower.y
-    } else {
-      boxes.push(slab)
-      if (boxes.length > MINE_LIMITS.cubes) break
-      bySlab.set(key, slab)
-    }
-  }
-  return boxes
 }
 
 function regionSummary(region: ExplorationRegion, cellLabel = 'cells'): string {
@@ -855,7 +819,7 @@ function AppliedRegionOverlay({ region, name }: {
       {surfaces.map((surface, index) => (
         <AuthoredOverlay key={index} surface={surface} color={PATHFINDING_COLOR} />
       ))}
-      {runs && <BlocksOverlay runs={runs} color={PATHFINDING_COLOR} />}
+      {runs && <BlocksOverlay runs={runs} color={PATHFINDING_COLOR} allowLarge />}
     </group>
   )
 }
@@ -962,7 +926,7 @@ export function SharedPathfindingOverlays({
             <AuthoredOverlay key={index} surface={surface} color={PATHFINDING_COLOR}
               active={job.id === selectedJobId} />
           ))}
-          {runs && <BlocksOverlay runs={runs} color={PATHFINDING_COLOR} />}
+          {runs && <BlocksOverlay runs={runs} color={PATHFINDING_COLOR} allowLarge />}
         </group>
       ))}
     </>

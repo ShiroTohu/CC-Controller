@@ -1047,6 +1047,33 @@ try {
   await wait(`!${pathfindingPanel} && ${pathfindingJob}`)
   assert.ok(await evaluate(`modeFixture.requests.some(({method, path}) =>
     method === 'DELETE' && path === '/api/v1/exploration/jobs/102')`))
+  const wideDraft = {
+    id: 'wide-survey-draft', name: 'Wide survey', painted: [], keep: [], include_unmapped: true,
+    shapes: [{
+      id: 'slope', block_types: null,
+      geometry: {
+        kind: 'mesh',
+        vertices: [3, 5].flatMap((z) =>
+          [[-100_000, 63], [100_000, 63], [100_000, 65]].map(([x, y]) => ({ x, y, z }))),
+        faces: [[2, 1, 0], [3, 4, 5], [0, 1, 4, 3], [1, 2, 5, 4], [2, 0, 3, 5]]
+          .map((vertices) => ({ vertices }))
+      }
+    }]
+  }
+  await evaluate(`localStorage.setItem('mining-drafts:' +
+    JSON.stringify([location.origin, '1', '1', 'minecraft:overworld']) + ':exploration:shared:102',
+    ${JSON.stringify(JSON.stringify({ version: 1, drafts: [wideDraft], rememberedId: wideDraft.id }))})`)
+  await chooseExplorerJob('pathfinding')
+  await wait(`${pathfindingPanel}?.getClientRects().length &&
+    !document.querySelector('[aria-label="Apply region"]')?.disabled`)
+  await evaluate(`document.querySelector('[aria-label="Apply region"]').click()`)
+  await wait(`${pathfindingPanel}.textContent.includes('applied to this job')`)
+  const wideRuns = await evaluate(`modeFixture.requests.filter(r => r.method === 'PATCH' &&
+    r.path === '/api/v1/exploration/jobs/102').at(-1).body.region.runs`)
+  assert.equal(wideRuns.length, 4)
+  assert.ok(wideRuns[0].max_x - wideRuns[0].min_x + 1 > 65_536)
+  await wait(`${appliedRegion}?.getObjectByName('Exact mining cell boundary')?.children.length`)
+  await deleteExplorerJob(westSurvey, 'Pathfinding job #102')
   await choose('object')
   await evaluate(`${buildDraft}.click()`)
   await wait(`document.querySelector('[aria-label="Build plan"]')`)

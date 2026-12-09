@@ -12,6 +12,10 @@
   an idle turtle and choose the job under **Assign to** in Turtle details.
   Reopen the job, choose the assigned turtle, and click **Start / resume**.
   Authoring and assignment do not start movement.
+- In a multi-cube job, right-click a cube and choose **Move cube to new job**.
+  The new job inherits the survey style and Geo Scanner setting and starts
+  unassigned. An applied cube is moved out of the source bounds; moving an
+  unapplied cube leaves the source's applied bounds as they are.
 - Pause exploration before right-clicking the job in Explorer and choosing
   **Delete job**. Deleting the job clears its assignments and bounds. It does
   not erase the map.
@@ -50,9 +54,9 @@ changed. **Fill Mode** uses exact surveying for the enclosed gap.
 
 Pathfinding cubes and rectangular chunk selections save as two inclusive
 corners, with no default volume limit beyond Minecraft's coordinates. The cube
-editor supports up to 32 shapes per job. Fill and non-cuboid meshes still use
-canonical X runs to represent an exact set of cells; those are limited to 65,536
-cells and 16,384 runs. Existing saved regions keep their geometry.
+editor supports up to 32 shapes per job. Non-cuboid meshes save as up to 16,384
+exact X runs, without a block-count cap. Fill retains a separate limit of
+65,536 cells for its search bounds. Existing saved regions keep their geometry.
 
 Server administrators can set **Maximum exploration time** and **Maximum blocks
 per Pathfinding cube** in **Settings → Admin**. Both default to `0` (unlimited).

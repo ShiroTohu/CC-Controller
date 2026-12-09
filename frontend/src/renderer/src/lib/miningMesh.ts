@@ -566,3 +566,114 @@ export function meshRuns({ bounds: { lower, upper }, surface }: ClosedMesh): Min
   }
   return runs
 }
+
+type Span = [min: number, max: number]
+
+/** Round a doubled grid coordinate to the block centers on either side. */
+function centerBounds(numerator: bigint, denominator: bigint): [ceil: number, floor: number] {
+  if (denominator < 0n) {
+    numerator = -numerator
+    denominator = -denominator
+  }
+  const offset = numerator - denominator
+  const stride = 2n * denominator
+  const truncated = Number(offset / stride)
+  const remainder = offset % stride
+  return [truncated + Number(remainder > 0n), truncated - Number(remainder < 0n)]
+}
+
+/** Slice a projected triangle at an odd (block center) ordinate. */
+function sectionCells(points: Projected[], ordinate: number): Span | undefined {
+  let min = Infinity
+  let max = -Infinity
+  for (const [index, a] of points.entries()) {
+    const b = points[(index + 1) % 3]
+    if ((a[1] < ordinate) === (b[1] < ordinate)) continue
+    const denominator = BigInt(b[1] - a[1])
+    const numerator = BigInt(a[0]) * denominator + BigInt(b[0] - a[0]) * BigInt(ordinate - a[1])
+    const [ceil, floor] = centerBounds(numerator, denominator)
+    min = Math.min(min, ceil)
+    max = Math.max(max, floor)
+  }
+  return min <= max ? [min, max] : undefined
+}
+
+function mergeSpans(spans: Span[]): Span[] {
+  const merged: Span[] = []
+  for (const span of spans.sort((a, b) => a[0] - b[0])) {
+    const previous = merged.at(-1)
+    if (previous && span[0] <= previous[1] + 1) previous[1] = Math.max(previous[1], span[1])
+    else merged.push(span)
+  }
+  return merged
+}
+
+type ScanlineTriangle = {
+  normal: MinePoint
+  point: MinePoint
+  footprint: Projected[]
+  ray?: Projected[]
+  parallel?: { points: Projected[]; ordinate: 'y' | 'z' }
+}
+
+function scanlineSpans(triangles: ScanlineTriangle[], y: number, z: number): Span[] {
+  const spans: Span[] = []
+  const transitions: number[] = []
+  const rayPoint: Projected = [y, z]
+  for (const { normal, point, ray, parallel } of triangles) {
+    const delta = { x: point.x, y: point.y - y, z: point.z - z }
+    if (ray && insideProjected(ray, rayPoint)) {
+      const [ceil, floor] = centerBounds(exactDot(normal, delta), BigInt(normal.x))
+      if (hitsProjectedRay(ray, rayPoint)) transitions.push(ceil)
+      // Centers on the surface belong to the region, even at a tangent.
+      if (ceil === floor) spans.push([ceil, ceil])
+    } else if (parallel && coplanar(normal, delta)) {
+      const span = sectionCells(parallel.points, parallel.ordinate === 'y' ? y : z)
+      if (span) spans.push(span)
+    }
+  }
+  transitions.sort((a, b) => a - b)
+  for (let index = 1; index < transitions.length; index += 2) {
+    const start = transitions[index - 1]
+    const end = transitions[index] - 1
+    if (start <= end) spans.push([start, end])
+  }
+  return mergeSpans(spans)
+}
+
+/** Rasterize exact X intervals without testing each block along the row. */
+export function wideMeshRuns(
+  { bounds: { lower, upper }, surface }: ClosedMesh,
+  maxWork: number
+): { runs: MiningRun[]; work: number } | null {
+  const triangles = surface.map(({ normal, points, axis }): ScanlineTriangle => {
+    const doubled = points.map(double)
+    const footprint = doubled.map(({ y, z }): Projected => [z, y])
+    const base = { normal, point: doubled[0], footprint }
+    if (normal.x) {
+      const facing = normal.x > 0 ? doubled : [...doubled].reverse()
+      return { ...base, ray: facing.map((point) => project(point, 'x')) }
+    }
+    const ordinate = axis === 'y' ? 'z' : 'y'
+    return { ...base, parallel: { ordinate, points: doubled.map((point) => [point.x, point[ordinate]]) } }
+  })
+  const runs: MiningRun[] = []
+  let work = 0
+  for (let y = lower.y; y < upper.y; y++) {
+    const row = 2 * (y - lower.y) + 1
+    const footprint = mergeSpans(triangles.flatMap(({ footprint }) => {
+      const span = sectionCells(footprint, row)
+      return span ? [span] : []
+    }))
+    for (const [first, last] of footprint) {
+      for (let z = first; z <= last; z++) {
+        work += triangles.length
+        if (work > maxWork) return null
+        for (const [min, max] of scanlineSpans(triangles, row, 2 * z + 1))
+          runs.push({ y, z: lower.z + z, min_x: lower.x + min, max_x: lower.x + max })
+        if (runs.length > MINING_GEOMETRY_LIMITS.runs) return null
+      }
+    }
+  }
+  return { runs, work }
+}

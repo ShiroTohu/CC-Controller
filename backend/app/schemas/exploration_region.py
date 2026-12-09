@@ -1,6 +1,6 @@
 """Compact cuboid bounds and exact masks for Pathfinding regions."""
 
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import (
     BaseModel,
@@ -11,7 +11,24 @@ from pydantic import (
     model_validator,
 )
 from app.schemas.exploration import WorldPoint
-from app.schemas.mining_region import Cell, MAX_REGION_CELLS, MiningRunRegion
+from app.schemas.mining_region import (
+    Cell,
+    MAX_MINING_RUNS,
+    MAX_REGION_CELLS,
+    MiningRun,
+    MiningRunRegion,
+)
+
+
+class ExplorationRun(MiningRun):
+    cell_limit: ClassVar[int | None] = None
+
+
+class ExplorationRunRegion(MiningRunRegion):
+    """Canonical exact bounds whose cost depends on intervals, not block count."""
+
+    cell_limit: ClassVar[int | None] = None
+    runs: tuple[ExplorationRun, ...] = Field(min_length=1, max_length=MAX_MINING_RUNS)
 
 
 class ExplorationCube(BaseModel):
@@ -47,7 +64,7 @@ class ExplorationBounds(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     boxes: tuple[ExplorationCube, ...] = Field(min_length=1, max_length=32)
-    mesh: MiningRunRegion | None = None
+    mesh: ExplorationRunRegion | None = None
 
     def contains(self, cell: Cell) -> bool:
         return any(box.contains(cell) for box in self.boxes) or (
@@ -55,7 +72,7 @@ class ExplorationBounds(BaseModel):
         )
 
 
-ExplorationRegionData = ExplorationBounds | MiningRunRegion
+ExplorationRegionData = ExplorationBounds | ExplorationRunRegion
 REGION_ADAPTER = TypeAdapter(ExplorationRegionData)
 
 

@@ -12,7 +12,7 @@ import type { Camera, Mesh, Object3D, Ray } from 'three'
 import { setCameraRay } from './cameraRay.ts'
 import { MINE_AXES, validMinePoint } from './mineSelection.ts'
 import type { MinePoint } from './mineSelection'
-import { MINING_GEOMETRY_LIMITS } from './miningGeometry.ts'
+import { boxToMesh, MINING_GEOMETRY_LIMITS, miningMeshEdges, miningRunBoxes } from './miningGeometry.ts'
 import type {
   MiningAxis,
   MiningBox,
@@ -383,8 +383,27 @@ export function snappedShapeMove(
 
 type MaskLineBuffer = { origin: MinePoint; positions: number[] }
 
-/** Draw only occupancy transitions, including reentrant and corner-touching boundaries. */
-export function miningMaskLines(runs: readonly ViewportRun[]): MaskLineBuffer[] {
+function compactMaskLines(runs: readonly ViewportRun[]): MaskLineBuffer[] {
+  const boxes = miningRunBoxes(runs)
+  const origin = boxes[0].lower
+  const positions: number[] = []
+  for (const box of boxes) {
+    const mesh = boxToMesh(box)
+    for (const edge of miningMeshEdges(mesh)) {
+      for (const id of edge) {
+        const { x, y, z } = mesh.vertices[id]
+        positions.push(x - origin.x - 0.5, y - origin.y - 0.5, z - origin.z - 0.5)
+      }
+    }
+  }
+  return [{ origin, positions }]
+}
+
+/** Draw exact occupancy transitions, with compact box outlines for large Pathfinding regions. */
+export function miningMaskLines(
+  runs: readonly ViewportRun[],
+  allowLarge = false
+): MaskLineBuffer[] {
   const { areaCells } = MINING_GEOMETRY_LIMITS
   if (runs.length > areaCells) return []
   let volume = 0
@@ -393,11 +412,13 @@ export function miningMaskLines(runs: readonly ViewportRun[]): MaskLineBuffer[] 
     if (
       !validMinePoint({ x: min_x, y, z }) ||
       !validMinePoint({ x: max_x, y, z }) ||
-      width < 1 ||
-      (volume += width) > areaCells
+      width < 1
     )
       return []
+    volume += width
   }
+  // Large Pathfinding masks have bounded run counts, but must not expand to one entry per block.
+  if (volume > areaCells) return allowLarge ? compactMaskLines(runs) : []
   const key = (x: number, y: number, z: number): string => `${x},${y},${z}`
   const occupied = new Set<string>()
   for (const { y, z, min_x, max_x } of runs)

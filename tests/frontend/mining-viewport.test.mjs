@@ -165,8 +165,8 @@ test('an unlocked whole-shape drag snaps both screen-plane axes', () => {
   )
 })
 
-function asEdges(runs) {
-  return miningMaskLines(runs).flatMap(({ origin, positions }) => {
+function asEdges(runs, allowLarge) {
+  return miningMaskLines(runs, allowLarge).flatMap(({ origin, positions }) => {
     const edges = []
     for (let i = 0; i < positions.length; i += 6) {
       const points = positions.slice(i, i + 6).map((part, index) => part + origin['xyz'[index % 3]])
@@ -189,6 +189,17 @@ test('exact Blocks outline loses planar seams and retains a stepped reentrant ed
   assert.equal(new Set(stepped).size, stepped.length)
   assert.equal(asEdges([{ ...base, min_x: 0, max_x: 65_536 }]).length, 0)
   assert.equal(asEdges([{ ...base, min_x: 1e20, max_x: 1e20 }]).length, 0)
+})
+
+test('large Pathfinding mask outlines coalesce wide rows without expanding blocks', () => {
+  const runs = [63, 64].flatMap((y) => [0, 1].map((z) => ({
+    y, z, min_x: -30_000_000, max_x: 30_000_000
+  })))
+  const edges = asEdges(runs, true)
+  assert.equal(edges.length, 12)
+  assert.ok(edges.some((edge) =>
+    edge === '-30000000.5,62.5,-0.5,30000000.5,62.5,-0.5' ||
+    edge === '30000000.5,62.5,-0.5,-30000000.5,62.5,-0.5'))
 })
 
 test('diagonally adjacent cells share one boundary edge without duplicates', () => {

@@ -267,10 +267,12 @@ the tree retains its own navigation behavior.
   virtualized, so only visible rows (plus a small buffer) are mounted. The tree
   supports folder name editing, empty-folder deletion, and device drag/drop;
   device renaming/deletion remain disabled.
-- **Ctrl-click / Cmd-click** toggles individual devices, **Shift-click** selects a
-  contiguous visible range, and an ordinary click replaces the selection. Root
-  and folder rows are not selectable. Shift+Up/Down extends a keyboard range;
-  Ctrl/Cmd+A selects the visible devices. Filtering preserves hidden selections.
+- **Ctrl-click / Cmd-click** toggles individual devices or jobs. **Shift-click**
+  selects a contiguous visible range without opening another job. An ordinary
+  click selects the row; opening a Build or Pathfinding job keeps the selected
+  turtles available in Turtle details. Root and folder rows are not selectable.
+  Shift+Up/Down extends a keyboard range; Ctrl/Cmd+A selects the visible rows.
+  Filtering preserves hidden selections.
   Ctrl/Cmd-click also works on map turtle bodies and name tags; map clicks without
   Ctrl/Cmd select one turtle (Shift ranges apply to the explorer).
 - Multiple selected devices show a selection summary and their combined logs.
@@ -358,7 +360,9 @@ and progress. A draft's name carries over when you submit it.
 ## Remote explorer controls
 
 Create a **Pathfinding** job, apply its bounds, and assign one or more turtles
-through **Assign to** in Turtle details. Open the job from Explorer, choose an
+through **Assign to** in Turtle details. With several turtles selected, choose
+the shared job and click **Assign all**. If any turtle cannot change its
+assignment, none are changed. Open the job from Explorer, choose an
 assigned turtle in the Pathfinding sidebar, and use the left toolbar to start
 or pause it. Only one assigned turtle runs the job at a time. Assignment itself
 never starts exploration.

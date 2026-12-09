@@ -180,6 +180,41 @@ export function miningRunVolume(runs: readonly MiningRun[]): number {
   return runs.reduce((volume, run) => volume + run.max_x - run.min_x + 1, 0)
 }
 
+/** Coalesce matching intervals across Z and Y, without filling gaps. */
+export function miningRunBoxes(runs: readonly MiningRun[]): MiningBox[] {
+  const slabs: MiningBox[] = []
+  const byRun = new Map<string, MiningBox>()
+  for (const { y, z, min_x, max_x } of runs) {
+    const key = `${y}:${min_x}:${max_x}`
+    const previous = byRun.get(key)
+    if (previous?.upper.z === z - 1) {
+      previous.upper.z = z
+    } else {
+      const slab: MiningBox = {
+        kind: 'box',
+        lower: { x: min_x, y, z },
+        upper: { x: max_x, y, z }
+      }
+      slabs.push(slab)
+      byRun.set(key, slab)
+    }
+  }
+  const boxes: MiningBox[] = []
+  const bySlab = new Map<string, MiningBox>()
+  for (const slab of slabs) {
+    const { lower, upper } = slab
+    const key = `${lower.x}:${upper.x}:${lower.z}:${upper.z}`
+    const previous = bySlab.get(key)
+    if (previous?.upper.y === lower.y - 1) {
+      previous.upper.y = lower.y
+    } else {
+      boxes.push(slab)
+      bySlab.set(key, slab)
+    }
+  }
+  return boxes
+}
+
 function compareRuns(a: MiningRun, b: MiningRun): number {
   return a.y - b.y || a.z - b.z || a.min_x - b.min_x
 }

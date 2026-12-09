@@ -296,13 +296,15 @@ export function AuthoredOverlay({
 export function BlocksOverlay({
   runs,
   color = MINING_OVERLAY_COLOR,
-  name = 'Exact mining cell boundary'
+  name = 'Exact mining cell boundary',
+  allowLarge = false
 }: {
   runs: readonly ViewportRun[]
   name?: string
   color?: string
+  allowLarge?: boolean
 }): React.JSX.Element {
-  const buffers = useMemo(() => miningMaskLines(runs), [runs])
+  const buffers = useMemo(() => miningMaskLines(runs, allowLarge), [runs, allowLarge])
   return (
     <group name={name}>
       {buffers.map((buffer) => (

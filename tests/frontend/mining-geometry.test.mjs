@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { explorationDraftRegion } from '../../frontend/src/renderer/src/lib/explorationRegion.ts'
 import test from 'node:test'
 import {
   boxToMesh,
@@ -114,6 +115,7 @@ test('a 45-degree prism includes exact diagonal centers under reflection and neg
     point(1, 1, 0), point(2, 1, 0), point(2, 2, 0)
   ]
   assert.deepEqual(cells(runsOf(triangle)), expected)
+  assert.deepEqual(explorationDraftRegion([shape(triangle)]).region, { runs: runsOf(triangle) })
   const reflected = {
     ...triangle,
     vertices: triangle.vertices.map(({ x, y, z }) => point(-29_999_997 - x, y - 64, z - 30_000_000))
@@ -133,6 +135,7 @@ test('cell centers on mesh edges are included and near-outside centers stay excl
     for (let z = 0; z <= y; z++)
       for (let x = y; x < 3; x++) expected.push(point(x, y, z))
   assert.deepEqual(cells(runsOf(tetra)), expected)
+  assert.deepEqual(explorationDraftRegion([shape(tetra)]).region, { runs: runsOf(tetra) })
   const shallow = prism([[0, 0], [10_000, 0], [10_000, 1]])
   shallow.vertices = shallow.vertices.map(({ x, y, z }) => point(x + 29_990_001, y, z))
   assert.deepEqual(runsOf(shallow), [{ y: 0, z: 0, min_x: 29_995_001, max_x: 30_000_000 }])
@@ -145,8 +148,20 @@ test('triangulates concave boundaries deterministically and leaves the L notch e
     for (let z = 0; z < 3; z++)
       for (let x = 0; x < (y ? 1 : 3); x++) expected.push(point(x, y, z))
   assert.deepEqual(cells(runsOf(concave)), expected)
+  assert.deepEqual(explorationDraftRegion([shape(concave)]).region, { runs: runsOf(concave) })
   assert.equal(triangulateMiningFaces(concave)[1].length, 4)
   assert.deepEqual(triangulateMiningFaces(concave), triangulateMiningFaces(structuredClone(concave)))
+})
+
+test('Pathfinding saves a world-wide sloped face as exact runs without expanding cells', () => {
+  const wide = prism([[0, 0], [60_000_001, 0], [60_000_001, 2]], 3)
+  wide.vertices = wide.vertices.map(({ x, y, z }) => point(x - 30_000_000, y + 63, z - 2))
+  const result = explorationDraftRegion([shape(wide)])
+  assert.equal(result.error, '')
+  assert.deepEqual(result.region.runs, [63, 64].flatMap((y) => [-2, -1, 0].map((z) => ({
+    y, z, min_x: y === 63 ? -15_000_000 : 15_000_001, max_x: 30_000_000
+  }))))
+  assert.equal(validateMiningGeometry([shape(wide)]).status, 'oversized')
 })
 
 test('open, disconnected, repeated and crossing surfaces never publish a partial mask', () => {

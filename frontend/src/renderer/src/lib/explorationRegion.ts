@@ -1,16 +1,18 @@
 import {
   boxToMesh,
   extrudeMiningElement,
+  mergeMiningRuns,
   miningMeshCuboid,
   miningMeshEdges,
+  MINING_GEOMETRY_LIMITS,
   moveMiningFace,
   moveMiningShape,
   scaleMiningShape,
   subdivideMiningCuboid,
-  triangulateMiningFaces,
-  validateMiningGeometry
+  triangulateMiningFaces
 } from './miningGeometry.ts'
-import type { MiningBox, MiningGeometry, MiningRun, MiningShape } from './miningGeometry.ts'
+import type { MiningBox, MiningGeometry, MiningMesh, MiningRun, MiningShape } from './miningGeometry.ts'
+import { prepareMiningMesh, wideMeshRuns } from './miningMesh.ts'
 import type { MiningViewportEdit } from '../components/MiningViewport'
 import { draftCubeBoundsError } from './mineSelection.ts'
 import type { MinePoint } from './mineSelection.ts'
@@ -43,11 +45,11 @@ export function explorationDraftRegion(shapes: readonly MiningShape[]): {
   error: string
 } {
   const boxes: ExplorationCube[] = []
-  const meshes: MiningShape[] = []
+  const meshes: MiningMesh[] = []
   for (const shape of shapes) {
     const cube = explorationCuboid(shape.geometry)
     if (!cube) {
-      meshes.push(shape)
+      if (shape.geometry.kind === 'mesh') meshes.push(shape.geometry)
       continue
     }
     const error = draftCubeBoundsError(cube)
@@ -56,11 +58,22 @@ export function explorationDraftRegion(shapes: readonly MiningShape[]): {
   }
   let mesh: ExactExplorationRegion | undefined
   if (meshes.length) {
-    const exact = validateMiningGeometry(meshes)
-    if (exact.status !== 'valid') return { region: null, error: exact.error }
-    if (exact.areaError)
+    let budget: number = MINING_GEOMETRY_LIMITS.draftTests
+    const runs: MiningRun[] = []
+    for (const geometry of meshes) {
+      const prepared = prepareMiningMesh(geometry)
+      if (prepared.status !== 'valid') return { region: null, error: prepared.error }
+      const result = wideMeshRuns(prepared, budget)
+      if (!result)
+        return { region: null, error: 'This Pathfinding shape is too complex to save as exact runs. Simplify it or divide it between jobs.' }
+      if (!result.runs.length) return { region: null, error: 'This shape contains no block centers.' }
+      budget -= result.work
+      runs.push(...result.runs)
+    }
+    const exact = mergeMiningRuns(runs)
+    if (exact.length > MINING_GEOMETRY_LIMITS.runs)
       return { region: null, error: 'Pathfinding custom shapes support at most 16,384 runs.' }
-    mesh = { runs: exact.areaRuns }
+    mesh = { runs: exact }
   }
   return { region: boxes.length ? { boxes, ...(mesh && { mesh }) } : mesh ?? null, error: '' }
 }

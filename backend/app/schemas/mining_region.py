@@ -23,6 +23,7 @@ Vertical = Annotated[int, Field(strict=True, ge=-64, le=319)]
 class MiningRun(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    cell_limit: ClassVar[int | None] = MAX_REGION_CELLS
     y: Vertical
     z: Horizontal
     min_x: Horizontal
@@ -32,8 +33,8 @@ class MiningRun(BaseModel):
     def validate_endpoints(self):
         if self.min_x > self.max_x:
             raise ValueError("Run minimum X must not exceed maximum X")
-        if self.width > MAX_REGION_CELLS:
-            raise ValueError(f"Run exceeds {MAX_REGION_CELLS} cells")
+        if self.cell_limit is not None and self.width > self.cell_limit:
+            raise ValueError(f"Run exceeds {self.cell_limit} cells")
         return self
 
     @property
@@ -68,7 +69,7 @@ def merge_intervals(streams: Iterable[Iterable[Interval]]) -> Iterator[Interval]
 class MiningRunRegion(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    cell_limit: ClassVar[int] = MAX_REGION_CELLS
+    cell_limit: ClassVar[int | None] = MAX_REGION_CELLS
     runs: MiningRuns
 
     @model_validator(mode="after")
@@ -83,7 +84,7 @@ class MiningRunRegion(BaseModel):
             ):
                 raise ValueError("Runs must be sorted, disjoint, and non-touching")
             volume += run.width
-            if volume > self.cell_limit:
+            if self.cell_limit is not None and volume > self.cell_limit:
                 raise ValueError(f"Run region exceeds {self.cell_limit} cells")
             previous = run
         return self
@@ -137,7 +138,7 @@ class MiningRunRegion(BaseModel):
             run = self.runs[index]
             left, right = max(x0, run.min_x), min(x1, run.max_x)
             if z0 <= run.z <= z1 and left <= right:
-                yield MiningRun(y=run.y, z=run.z, min_x=left, max_x=right)
+                yield type(run)(y=run.y, z=run.z, min_x=left, max_x=right)
 
     def minimum_radius(self, center: Cell) -> int:
         """Minimum Chebyshev distance from a cell to any selected interval."""

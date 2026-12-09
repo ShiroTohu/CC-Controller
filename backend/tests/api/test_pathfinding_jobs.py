@@ -75,15 +75,21 @@ def test_admin_limits_and_compact_cubes_bigger_than_exact_masks(client, session)
     assert client.put(LIMITS, json=UNLIMITED).status_code == 403
 
 
-def test_save_an_exact_region_whose_json_exceeds_the_generic_request_limit(client):
+@pytest.mark.parametrize("mixed_with_cube", [False, True])
+def test_save_a_large_exact_region_without_a_block_count_cap(client, mixed_with_cube):
     job = add_job(client)
-    selected = {"runs": [
-        {"y": y, "z": z, "min_x": 0, "max_x": 31}
+    mesh = {"runs": [
+        {"y": y, "z": z, "min_x": -100_000, "max_x": 100_000}
         for y in range(63, 95) for z in range(32)
     ]}
+    selected = {
+        "boxes": [{"lower": {"x": 0, "y": 62, "z": 0}, "upper": {"x": 2, "y": 62, "z": 2}}],
+        "mesh": mesh,
+    } if mixed_with_cube else mesh
     response = client.patch(f"{JOBS}/{job['id']}", json={"region": selected})
     assert response.status_code == 200, response.text
     assert response.json()["region"] == selected
+    assert client.get(JOBS).json()[0]["region"] == selected
     assert client.patch(f"{JOBS}/{job['id']}", content=b"x" * (2 * 1024 * 1024 + 1)).status_code == 413
 
 
