@@ -17,7 +17,7 @@ const compiled = { exports: {} }
 new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(
   require, compiled, compiled.exports
 )
-const { BuildPanel, BuildDraftsExplorer, BuildJobsExplorer } = compiled.exports
+const { BuildPanel, BuildJobDetails } = compiled.exports
 const service = {
   blocks: [], jobs: [], materials: ['minecraft:stone', 'minecraft:glass'],
   error: '', pending: false, update() {}, clear() {}, confirm() {}, control() {}
@@ -71,26 +71,6 @@ test('assigned drafts preserve unavailable blocks and can confirm for inventory-
   assert.match(html, /<button type="button">Confirm Build/)
 })
 
-test('Explorer lists distinct and empty drafts with assignment, selection, and search', () => {
-  const drafts = [
-    { id: 'draft-1', name: 'Build 1', blocks: [] },
-    { id: 'draft-2', name: 'Build 2', computerId: 7, blocks: [] }
-  ]
-  const explorer = (search) => renderToStaticMarkup(React.createElement(BuildDraftsExplorer, {
-    drafts, selectedId: 'draft-2', computers: [turtle], search, onOpen() {},
-    isVisible: (id) => id === 'draft-1', onToggleVisibility() {}
-  }))
-  const html = explorer('')
-  assert.match(html, /data-build-draft-id="draft-1" aria-pressed="false"/)
-  assert.match(html, /Build 1 · Unassigned/)
-  assert.match(html, /data-build-draft-id="draft-2" aria-pressed="true"/)
-  assert.match(html, /Build 2 · Builder #7/)
-  assert.match(html, /aria-label="Hide Build 1 in viewport" aria-pressed="true"/)
-  assert.match(html, /aria-label="Show Build 2 in viewport" aria-pressed="false"/)
-  assert.doesNotMatch(explorer('Builder #7'), /data-build-draft-id="draft-1"/)
-  assert.match(explorer('Build 1'), /data-build-draft-id="draft-1"/)
-})
-
 test('old controllers show update required and cannot confirm', () => {
   const html = panel({ ...turtle, build_control: false }, {
     ...service, blocks: [{ x: -7, y: 64, z: 0, block_type: 'minecraft:stone' }]
@@ -100,16 +80,16 @@ test('old controllers show update required and cannot confirm', () => {
 })
 
 test('submitted durable Build jobs render in the Explorer with progress and resume', () => {
-  const html = renderToStaticMarkup(React.createElement(BuildJobsExplorer, {
-    service: { ...service, jobs: [{
+  const html = renderToStaticMarkup(React.createElement(BuildJobDetails, {
+    service,
+    job: {
       id: 13, computer_id: 7, placed: 4, total: 9, status: 'paused',
       reason: 'Waiting for supplies; refill and Resume'
-    }] },
-    isVisible: () => false, onToggleVisibility() {}
+    },
+    onFocus() {}
   }))
-  assert.match(html, /Submitted build jobs/)
-  assert.match(html, /Build #13 · Turtle #7 · 4\/9 · paused/)
+  assert.match(html, /Build #13/)
+  assert.match(html, /Turtle #7.*4.*\/.*9.*paused/)
   assert.match(html, /Waiting for supplies/)
   assert.match(html, /<button type="button">Resume/)
-  assert.match(html, /aria-label="Show Build #13 in viewport" aria-pressed="false"/)
 })

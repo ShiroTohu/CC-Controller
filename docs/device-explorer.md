@@ -39,6 +39,8 @@ returns to Tree view automatically.
 
 An online turtle running a Mining, Build, or Pathfinding job shows the job’s
 icon just left of the eye control. Hover or focus the icon for the job name.
+Double-click a job or choose **Frame job** in its context menu to zoom to its
+work area. Submitted Build jobs show progress and controls under the **…** button.
 To delete a saved job, right-click it and choose **Delete job**. Pause Pathfinding
 first; Mine and Build must be finished or cancelled. Build and Mining drafts
 also have a delete action in their right-click menus.
@@ -204,7 +206,7 @@ Folder inserts a new row with its name selected for inline editing,
 not a separate form. Enter or leaving the field saves; Escape cancels an unsaved
 draft or rename. Right-click a folder for **Rename** and **Delete**; **F2** also
 starts renaming. Delete is only offered for empty user folders, never the Devices
-root or enrolled devices. Move devices out of a folder before deleting it.
+root or enrolled devices. Move devices and jobs out before deleting a folder.
 
 Folders are saved to
 your account on the server, privately scoped to the organisation, world, and
@@ -214,14 +216,16 @@ normalization and case folding. Each account/view supports up to 100 folders.
 These are **flat organizational folders under Devices**,
 not turtle filesystem directories. Creating, renaming, deleting, or selecting a
 folder preserves device diagnostics.
-Drag a device onto a folder to move it there, or onto **Devices** to move it back
-to root. Dragging a selected device moves the entire selection; dragging an
-unselected device moves only that device. Valid destinations are highlighted.
+Drag a device or job onto a folder to move it there, or onto **Devices** to move
+it back to root. Dragging a selected row moves the selection; dragging an
+unselected row moves only that item. Valid destinations are highlighted.
 Folders cannot themselves be dragged or nested. Clear search before dragging;
-the **Move to folder** dropdown remains available as a keyboard alternative.
+use **Move to folder** in the job’s context menu or the device selection controls
+as a keyboard alternative.
 Moves persist privately per account/world/dimension, including for visible shared
-devices without control permission. They do not move turtles physically or change
-ownership, world, files, or exploration progress. Failed moves leave the tree
+devices and jobs without control permission. Draft placement follows the local
+draft, and the Explorer uses the same folder when the draft is submitted.
+Moves do not change turtle assignments or job progress. Failed moves leave the tree
 unchanged and show an error; moves are disabled during folder editing/mutations.
 Folders refresh on mount, view changes, window focus, and mutations, rather than
 through WebSocket live synchronization. Failed loads offer Retry.
@@ -230,10 +234,10 @@ The API is `GET/POST /api/v1/explorer/folders?world_id=…&dimension=…`;
 POST accepts only `{"name":"…"}`. `PATCH /api/v1/explorer/folders/{id}` renames
 with the same body and scope query; `DELETE` removes the empty folder. Mutations
 enforce account-private scope, CSRF, name validation, rate limits, and auditing.
-Folder responses include visible member `computer_ids`. `POST /api/v1/explorer/folders/move`
-accepts `{"computer_ids":[2,11],"folder_id":3}` (or `null` for root), with the
-same scope query. It validates all devices/destination before atomically moving
-up to 250 unique devices; no partial folder moves are applied.
+Folder responses include visible `computer_ids` and `jobs`. `POST /api/v1/explorer/folders/move`
+accepts `{"computer_ids":[2,11],"jobs":[{"kind":"pathfinding","id":5}],"folder_id":3}`
+(or `null` for root), with the same scope query. It validates the destination
+and up to 250 devices and saved jobs before moving them atomically.
 Startup creates the folder table additively,
 without resetting maps or exploration progress. Reinstall frontend dependencies
 (`yarn install`) and rebuild the frontend after updating; this adds

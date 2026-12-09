@@ -182,6 +182,9 @@ def test_acknowledged_dig_publishes_terrain_and_never_replays(
         assert tick(socket, bound_job=job, result=ack)["ack"] == completed["ack"]
         summary = client.get(JOBS + SCOPE).json()[0]
         assert summary["status"] == "completed" and summary["mined"] == 1
+        assert client.get(url + "/region" + SCOPE).json() == {"runs": []}
+        assert client.get(url + "/bounds" + SCOPE).json() == {"lower": TARGET, "upper": TARGET}
+        assert client.get(url + "/bounds" + SCOPE.replace("overworld", "the_nether")).status_code == 404
         observed = session.exec(select(Block).filter_by(**TARGET)).one()
         assert observed.name == "minecraft:air"
         assert (
@@ -192,6 +195,7 @@ def test_acknowledged_dig_publishes_terrain_and_never_replays(
         assert client.delete(url + SCOPE).status_code == 204
         assert client.get(JOBS + SCOPE).json() == []
         assert client.get(url + "/region" + SCOPE).status_code == 404
+        assert client.get(url + "/bounds" + SCOPE).status_code == 404
         assert client.post(url + "/control" + SCOPE, json={"action": "resume"}).status_code == 404
         assert tick(socket, result=ack)["ack"] == completed["ack"]
 

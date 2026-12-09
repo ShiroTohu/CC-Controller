@@ -10,9 +10,11 @@ const tab = await (await fetch(`${debug}/json/new?about:blank`, { method: 'PUT' 
 const socket = new WebSocket(tab.webSocketDebuggerUrl)
 await new Promise(resolve => socket.on('open', resolve))
 let id = 0
+let onDrag
 const pending = new Map(), errors = []
 socket.on('message', raw => {
   const event = JSON.parse(raw)
+  if (event.method === 'Input.dragIntercepted') onDrag?.(event.params.data)
   if (event.method === 'Runtime.exceptionThrown')
     errors.push(event.params.exceptionDetails.exception?.description ?? event.params.exceptionDetails.text)
   const item = pending.get(event.id)
@@ -24,14 +26,16 @@ socket.on('message', raw => {
 function command(method, params = {}) {
   return new Promise((resolve, reject) => {
     const current = ++id
-    const timer = setTimeout(() => reject(new Error(`${method} timed out`)), 20000)
+    const operation = method === 'Runtime.evaluate' ? params.expression.slice(0, 300) : method
+    const timer = setTimeout(() => reject(new Error(`${operation} timed out`)), 20000)
     pending.set(current, { resolve, reject, timer })
     socket.send(JSON.stringify({ id: current, method, params }))
   })
 }
 async function evaluate(expression) {
   const result = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
-  assert.ok(!result.exceptionDetails, JSON.stringify(result.exceptionDetails))
+  assert.ok(!result.exceptionDetails, JSON.stringify(result.exceptionDetails) +
+    (errors.length ? `\nBrowser errors:\n${errors.join('\n')}` : ''))
   return result.result.value
 }
 const frame = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
@@ -89,6 +93,88 @@ async function openExplorerRowMenu(selector) {
       bubbles: true, cancelable: true, button: 2,
       clientX: x + width/2, clientY: y + height/2
     }));
+  })()`)
+}
+async function moveJobToFolder(selector, destination) {
+  await openExplorerRowMenu(selector)
+  const trigger = `[...document.querySelectorAll('[role="menuitem"][aria-haspopup="menu"]')]
+    .find(item => item.textContent.trim() === 'Move to folder')`
+  const item = `[...document.querySelectorAll('[role="menuitem"]')]
+    .find(item => item.textContent.trim() === ${JSON.stringify(destination)})`
+  await wait(trigger)
+  await evaluate(`${trigger}.focus()`)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+  await wait(`${item} && !${item}.hasAttribute('data-disabled')`)
+  await evaluate(`${item}.focus()`)
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await wait(`!document.querySelector('[role="menu"]')`)
+}
+async function dragJobToFolder(selector, folder) {
+  await evaluate(`${selector}.scrollIntoView({ block: 'nearest' })`)
+  const center = (row) => evaluate(`(() => {
+    const bounds = ${row}.getBoundingClientRect()
+    return { x: bounds.left + 65, y: bounds.top + bounds.height / 2 }
+  })()`)
+  const start = await center(selector)
+  await wait(`${selector}.contains(document.elementFromPoint(${start.x},${start.y}))`)
+  await command('Input.setInterceptDrags', { enabled: true })
+  try {
+    const intercepted = new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Explorer job drag did not start')), 10000)
+      onDrag = data => { clearTimeout(timeout); resolve(data) }
+    })
+    await command('Input.dispatchMouseEvent', { type: 'mouseMoved', ...start })
+    await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 })
+    await command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x + 8, y: start.y, button: 'left', buttons: 1 })
+    const data = await intercepted
+    const end = await center(folder)
+    await command('Input.dispatchDragEvent', { type: 'dragEnter', ...end, data })
+    await command('Input.dispatchDragEvent', { type: 'dragOver', ...end, data })
+    await wait(`${folder}.classList.contains('device-drop-target')`)
+    // The virtualized list can scroll while the drag is active.
+    const drop = await center(folder)
+    await wait(`${folder}.contains(document.elementFromPoint(${drop.x},${drop.y}))`)
+    await command('Input.dispatchDragEvent', { type: 'dragOver', ...drop, data })
+    await command('Input.dispatchDragEvent', { type: 'drop', ...drop, data })
+    await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...drop, button: 'left', clickCount: 1 })
+  } finally {
+    onDrag = undefined
+    await command('Input.setInterceptDrags', { enabled: false })
+  }
+}
+async function expectFrameJob(selector, center, distanceCheck) {
+  const pose = await evaluate(`(() => {
+    const { controls, camera } = modeFixture.canvasState()
+    return { target: controls.target.toArray(), position: camera.position.toArray(), zoom: camera.zoom }
+  })()`)
+  const label = `${selector}.querySelector('.device-tree-name')`
+  await evaluate(`${label}.scrollIntoView({ block: 'nearest' })`)
+  const point = await evaluate(`(() => {
+    const { x, y, width, height } = ${label}.getBoundingClientRect()
+    return { x: x + width/2, y: y + height/2 }
+  })()`)
+  await wait(`${selector}.contains(document.elementFromPoint(${point.x},${point.y}))`)
+  for (const clickCount of [1, 2]) {
+    await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount })
+    await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount })
+  }
+  await wait(`(() => {
+    const { controls, camera } = modeFixture.canvasState()
+    const distance = camera.position.distanceTo(controls.target)
+    return controls.target.toArray().every((value, axis) => Math.abs(value - ${JSON.stringify(center)}[axis]) < 1e-8)
+      && (${distanceCheck})
+  })()`)
+  await frame()
+  await evaluate(`(() => {
+    const { controls, camera } = modeFixture.canvasState()
+    const pose = ${JSON.stringify(pose)}
+    controls.target.fromArray(pose.target)
+    camera.position.fromArray(pose.position)
+    camera.zoom = pose.zoom
+    camera.updateProjectionMatrix()
+    controls.update()
   })()`)
 }
 async function renameExplorerRow(selector, name, cancel = false) {
@@ -467,12 +553,20 @@ try {
   await wait(`${pathfindingJob}.textContent.includes('Other turtle')`)
   assert.equal(await evaluate(`document.querySelectorAll('[data-shared-pathfinding-job-id="${pathfindingId}"]').length`), 1)
   assert.equal(await evaluate(`${executions}.length`), 0, 'Assigning both turtles does not start exploration')
+  const fixtureFolder = `document.querySelector('[data-explorer-folder-id="10"]')`
+  await dragJobToFolder(pathfindingJob, fixtureFolder)
+  await wait(`${pathfindingJob}?.getAttribute('aria-level') === '3'`)
+  assert.deepEqual(await evaluate(`modeFixture.requests.find(request => request.path.endsWith('/folders/move')).body`),
+    { computer_ids: [], jobs: [{ kind: 'pathfinding', id: pathfindingId }], folder_id: 10 })
   await choose('object')
   await wait(pathfindingOverlay)
   await evaluate(`${pathfindingEye}.click()`)
   await wait(`!${pathfindingOverlay} && ${pathfindingEye}?.getAttribute('aria-pressed') === 'false'`)
   await reload()
   await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${pathfindingOverlay} && ${completionTick}`)
+  assert.equal(await evaluate(`${pathfindingJob}.getAttribute('aria-level')`), '3', 'Saved job placement survives reload')
+  await moveJobToFolder(pathfindingJob, 'Devices (root)')
+  await wait(`${pathfindingJob}?.getAttribute('aria-level') === '1'`)
   await evaluate(`${pathfindingEye}.click()`)
   await wait(pathfindingOverlay)
   assert.equal(await mode(), 'object', 'Showing a job does not switch the viewport mode')
@@ -489,6 +583,8 @@ try {
   await wait(`${pathfindingJob}?.getAttribute('aria-current') === 'true'`)
   assert.equal(await evaluate(`document.querySelector('.turtle-log-panel header strong').textContent.includes('#8')`), true,
     'Opening a shared job preserves the selected turtle')
+  await expectFrameJob(pathfindingJob, ['x', 'y', 'z'].map(axis => (lower[axis] + upper[axis]) / 2),
+    'distance > 4096')
   await evaluate(`${pathfindingEye}.click()`)
   await wait(`${pathfindingEye}?.getAttribute('aria-pressed') === 'false' && !${appliedRegion}`)
   await choose('mining')
@@ -539,7 +635,8 @@ try {
   await wait(`${gesture} === 'move-deposit'`)
   await depositKey('x')
   await clickAt(moveMarker)
-  await wait(`!${gesture} && Number(${depositX}.value) > 3`)
+  await wait(`!${gesture} && Number(${depositX}.value) > 3 &&
+    ${depositMarker}?.position.x === Number(${depositX}.value)`)
   const x = Number(await evaluate(`${depositX}.value`))
   assert.deepEqual(await evaluate(`${depositMarker}.position.toArray()`), [x, 62, 2])
   assert.equal(await jobWrites(), writesBeforeMoving, 'Moving the marker never retargets an existing job')
@@ -602,9 +699,13 @@ try {
   assert.match(await evaluate(`${jobEye}.getAttribute('aria-label')`), /^Hide/)
   const draftEye = `document.querySelector('[data-mining-draft-id] [aria-label$="in viewport"]')`
   await wait(draftEye)
+  const miningDraft = `document.querySelector('[data-mining-draft-id]')`
+  await moveJobToFolder(miningDraft, 'Fixture folder')
+  await wait(`${miningDraft}?.getAttribute('aria-level') === '3'`)
   await evaluate(`${draftEye}.click()`)
   await reload()
   await wait(`${draftEye}?.getAttribute('aria-label').startsWith('Show')`)
+  assert.equal(await evaluate(`${miningDraft}.getAttribute('aria-level')`), '3', 'Mining draft folders follow local drafts')
   await evaluate(`${draftEye}.click()`)
   await reload()
   await wait(`${draftEye}?.getAttribute('aria-label').startsWith('Hide')`)
@@ -658,8 +759,11 @@ try {
   await openAddJobs()
   await clickAtCenter(`${addJobs}.querySelector('[data-interaction-mode="build"]')`)
   await wait(`!${addJobs}`)
-  const buildId = await evaluate(`document.querySelector('[data-build-draft-id][aria-pressed="true"]').dataset.buildDraftId`)
-  await renameExplorerRow(`document.querySelector('[data-build-draft-id="${buildId}"]')`, 'East wall')
+  const buildId = await evaluate(`document.querySelector('[data-build-draft-id][aria-current="true"]').dataset.buildDraftId`)
+  const buildDraftRow = `document.querySelector('[data-build-draft-id="${buildId}"]')`
+  await renameExplorerRow(buildDraftRow, 'East wall')
+  await moveJobToFolder(buildDraftRow, 'Fixture folder')
+  await wait(`${buildDraftRow}?.getAttribute('aria-level') === '3'`)
   await clickAtCenter(deviceTab('Turtle details'))
   await assignTo('build', buildId)
   const material = `document.querySelector('[aria-label="Build inventory material"]')`
@@ -673,8 +777,8 @@ try {
   const buildHologram = `modeFixture.canvasState().scene.getObjectByName('Build holograms — not terrain')?.children[0]`
   await wait(buildHologram)
   assert.equal(await evaluate(`${buildHologram}.material.color.getHexString()`), '65cb82')
-  const buildDraftEye = `document.querySelector('[data-build-draft-id="${buildId}"]')
-    .closest('.build-explorer-row').querySelector('.device-visibility-toggle')`
+  await expectFrameJob(buildDraftRow, [3, 63, 2], 'distance < 5')
+  const buildDraftEye = `${buildDraftRow}.querySelector('.device-visibility-toggle')`
   await evaluate(`${buildDraftEye}.click()`)
   await wait(`${buildDraftEye}.getAttribute('aria-pressed') === 'false' && !${buildHologram}`)
   await evaluate(`${buildDraftEye}.click()`)
@@ -690,22 +794,26 @@ try {
   await clickAtCenter(editBuild)
   await wait(`!${dropdown} && document.querySelector('.viewport-scene').dataset.interactionMode === 'build'`)
   await evaluate(`[...document.querySelectorAll('[aria-label="Build plan"] button')].find(b=>b.textContent==='Confirm Build').click()`)
-  await wait(`document.querySelector('[data-build-job-id="19"]')?.textContent.includes('East wall')`)
+  const submittedBuild = `document.querySelector('[data-build-job-id="19"]')`
+  await wait(`${submittedBuild}?.textContent.includes('East wall') && ${submittedBuild}.getAttribute('aria-level') === '3'`)
   const build = await evaluate(`modeFixture.requests.find(r=>r.path.endsWith('/building/jobs')&&r.method==='POST').body`)
   assert.equal(build.computer_id, 8)
   assert.deepEqual(build.blocks, [{ x: 3, y: 63, z: 2, block_type: 'minecraft:stone' }])
   await renameExplorerRow(`document.querySelector('[data-build-job-id="19"]')`, 'Harbor wall')
   await expectRunningJob(8, 'build', 'Harbor wall')
-  const submittedBuildEye = `document.querySelector('[data-build-job-id="19"]')
-    .closest('.build-explorer-row').querySelector('.device-visibility-toggle')`
+  const submittedBuildEye = `${submittedBuild}.querySelector('.device-visibility-toggle')`
   const submittedBuildOverlay = `modeFixture.canvasState().scene.getObjectByName('Harbor wall')`
   await wait(`${submittedBuildEye}.getAttribute('aria-pressed') === 'false' && !${submittedBuildOverlay}`)
+  await expectFrameJob(submittedBuild, [3, 63, 2], 'distance < 5')
   await evaluate(`${submittedBuildEye}.click()`)
   await wait(`${submittedBuildOverlay}?.children[0]?.position.y === 63`)
-  assert.equal(await evaluate(`${submittedBuildEye}.closest('.build-explorer-row').querySelector('details').open`), false)
+  assert.equal(await evaluate(`!!document.querySelector('.build-job-details')`), false)
   await evaluate(`${submittedBuildEye}.click()`)
   await wait(`${submittedBuildEye}.getAttribute('aria-pressed') === 'false' && !${submittedBuildOverlay}`)
-  const submittedBuild = `document.querySelector('[data-build-job-id="19"]')`
+  await clickAtCenter(`${submittedBuild}.querySelector('.build-job-controls')`)
+  await wait(`document.querySelector('.build-job-details')?.textContent.includes('Turtle #8 · 0/1 · running')`)
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await wait(`!document.querySelector('.build-job-details')`)
   await openExplorerRowMenu(submittedBuild)
   await wait(`${deleteJobItem()}?.hasAttribute('data-disabled')`)
   await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
@@ -902,7 +1010,7 @@ try {
   assert.ok(await evaluate(`modeFixture.requests.some(({method, path}) =>
     method === 'DELETE' && path === '/api/v1/exploration/jobs/102')`))
   await chooseExplorerJob('build')
-  const buildDraft = `document.querySelector('[data-build-draft-id][aria-pressed="true"]')`
+  const buildDraft = `document.querySelector('[data-build-draft-id][aria-current="true"]')`
   await wait(`${buildDraft} && document.querySelector('[aria-label="Build plan"]')`)
   await choose('object')
   await evaluate(`${buildDraft}.click()`)
@@ -912,7 +1020,7 @@ try {
   assert.equal(await evaluate(`${executions}.length`), 0,
     'Adding from Explorer creates drafts without submitting a job')
   const draftId = await evaluate(`${buildDraft}.dataset.buildDraftId`)
-  const draftName = (await evaluate(`${buildDraft}.textContent`)).split(' · ')[0]
+  const draftName = await evaluate(`${buildDraft}.querySelector('.device-tree-name').textContent`)
   await deleteExplorerJob(`document.querySelector('[data-build-draft-id="${draftId}"]')`,
     draftName, { label: 'Delete draft' })
   const finishedMine = `document.querySelector('[data-mining-job-id="42"]')`
@@ -921,6 +1029,9 @@ try {
   await evaluate(`modeFixture.seedMine.status = 'completed'`)
   await wait(`${minePolls} > ${previousPolls}`)
   await frame()
+  await moveJobToFolder(finishedMine, 'Fixture folder')
+  await wait(`${finishedMine}?.getAttribute('aria-level') === '3'`)
+  await expectFrameJob(finishedMine, [3.5, 63, 0], 'distance < 5')
   await deleteExplorerJob(finishedMine, 'Mine job #42')
   await wait(`modeFixture.deletedMines.has(42)`)
 
@@ -928,6 +1039,8 @@ try {
   const logTab = `document.querySelector('.turtle-log-panel [role="tab"][aria-controls$="-logs-panel"]')`
   const commandLine = `document.querySelector('[aria-label="Turtle shell command"]')`
   const terminalOutput = `document.querySelector('[aria-label="Terminal output"]')`
+  await wait(`document.querySelector('[data-device-id="8"]')`)
+  await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
   await evaluate(`${terminalTab}.click()`)
   await wait(`!${commandLine}.readOnly && document.querySelector('.turtle-log-panel header strong').textContent.includes('#8')`)
   await evaluate(`modeFixture.updateComputer(8, { terminal_ready: false, program_status: 'exploring' })`)

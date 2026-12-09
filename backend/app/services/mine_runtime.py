@@ -346,6 +346,32 @@ def target_region(job: MineJob) -> dict:
     }
 
 
+def target_bounds(job: MineJob) -> dict:
+    """Inclusive bounds of the original plan, even after its targets are resolved."""
+    plan = _plan(job.kind, job.plan_json)
+    if isinstance(plan, QuarryPlan) and plan.runs is None:
+        x, z = zip(*plan.chunk_keys)
+        return {
+            "lower": MinePoint(x=min(x) * CHUNK_SIZE, y=plan.min_y, z=min(z) * CHUNK_SIZE),
+            "upper": MinePoint(
+                x=(max(x) + 1) * CHUNK_SIZE - 1,
+                y=plan.max_y,
+                z=(max(z) + 1) * CHUNK_SIZE - 1,
+            ),
+        }
+    if isinstance(plan, MinePlan):
+        points = iter(plan.target_cells)
+    else:
+        points = (
+            (x, run.y, run.z) for run in plan.runs for x in (run.min_x, run.max_x)
+        )
+    x0, y0, z0 = x1, y1, z1 = next(points)
+    for x, y, z in points:
+        x0, y0, z0 = min(x0, x), min(y0, y), min(z0, z)
+        x1, y1, z1 = max(x1, x), max(y1, y), max(z1, z)
+    return {"lower": MinePoint(x=x0, y=y0, z=z0), "upper": MinePoint(x=x1, y=y1, z=z1)}
+
+
 def _require_exclusive_mining(session, computer_id):
     from app.services.build_runtime import unfinished_build
 

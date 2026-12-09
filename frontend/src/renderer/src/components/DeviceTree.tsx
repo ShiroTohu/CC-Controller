@@ -7,16 +7,23 @@ import {
   useRef,
   useState
 } from 'react'
+import type { ReactNode } from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
+import * as Popover from '@radix-ui/react-popover'
 import { Tree } from 'react-arborist'
 import type { NodeRendererProps, RowRendererProps, TreeApi } from 'react-arborist'
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
-import type { ExplorerFolder } from '../hooks/useExplorerFolders'
+import { folderItemKey } from '../hooks/useExplorerFolders'
+import type { ExplorerFolder, ExplorerFolderItem, ExplorerJobItem } from '../hooks/useExplorerFolders'
 import {
   IconCheck,
+  IconChevronRight,
   IconCube,
+  IconDots,
+  IconFocus2,
   IconFolder,
+  IconFolderSymlink,
   IconSatellite,
   IconTerminal2,
   IconPencil,
@@ -57,6 +64,9 @@ type DeviceNode = {
   folder?: ExplorerFolder
   mining?: MiningExplorerRow
   pathfinding?: PathfindingExplorerRow
+  build?: BuildExplorerRow
+  item?: ExplorerFolderItem
+  folderId?: number
   deviceCount?: number
   gpsGroup?: boolean
   children?: DeviceNode[]
@@ -105,16 +115,34 @@ export type PathfindingExplorerSelection = {
   onToggleVisibility: (row: PathfindingExplorerRow) => void
 }
 
+export type BuildExplorerRow = {
+  name: string
+  detail: string
+  searchText: string
+  visible: boolean
+  onToggleVisibility: () => void
+  rename?: () => void
+  deleteJob?: ExplorerJobDeleteAction
+} & (
+  | { kind: 'draft'; id: string; active: boolean; onOpen: () => void }
+  | { kind: 'job'; id: number; details: ReactNode }
+)
+
 export type ExplorerRunningJob = { mode: JobMode; name: string }
 
 const runningJobIcons = { mining: IconPick, pathfinding: IconRouteSquare2, build: IconCube }
+
+type MoveItems = (items: ExplorerFolderItem[], folderId: number | null) => Promise<boolean>
 
 type DeviceTreeContextValue = {
   updateScope?: { worldId: number; dimension: string; ownerId?: number }
   gpsReady?: boolean
   status: StreamStatus
   onFocus: (computer: ComputerData) => void
+  onFrameJob?: (job: ExplorerJobItem, name: string) => void
   folderActions?: FolderActions
+  folders?: readonly ExplorerFolder[]
+  move?: MoveItems
   onDeleteComputer?: (computer: ComputerData) => void
   canDeleteComputer?: (computer: ComputerData) => boolean
   renameTurtle?: (computer: ComputerData) => (() => void) | undefined
@@ -143,7 +171,7 @@ function DeviceRow({
   children
 }: RowRendererProps<DeviceNode>): React.JSX.Element {
   const {
-    status, onFocus, folderActions, onDeleteComputer, canDeleteComputer, gpsReady, mining,
+    status, onFocus, onFrameJob, folderActions, folders, move, onDeleteComputer, canDeleteComputer, gpsReady, mining,
     activePathfindingKey, renameTurtle, renamePathfinding, pathfinding: pathfindingActions, updateAction
   } = useContext(DeviceTreeContext)
   const editingFromMenu = useRef(false)
@@ -158,20 +186,27 @@ function DeviceRow({
     !!canDeleteComputer?.(computer)
   const row = node.data.mining
   const pathfinding = node.data.pathfinding
-  const pathfindingLabel = pathfinding &&
+  const build = node.data.build
+  const job = node.data.item?.kind !== 'device' ? node.data.item : undefined
+  const jobLabel = pathfinding ?
     `${pathfinding.name} — ${pathfinding.detail}${pathfinding.completed ? ' — Completed' : ''}`
+    : build ? `${build.name} — ${build.detail}` : undefined
   const draft = row?.kind === 'draft' ? row : undefined
-  const root = !computer && !folder && !row && !pathfinding
+  const root = !computer && !folder && !job
   const rename = computer?.type === 'turtle' ? renameTurtle?.(computer)
     : row?.canRename && mining?.onRename ? () => mining.onRename?.(row)
-      : pathfinding?.canEdit && renamePathfinding ? () => renamePathfinding(pathfinding) : undefined
+      : pathfinding?.canEdit && renamePathfinding ? () => renamePathfinding(pathfinding) : build?.rename
   const deleteJob = pathfinding ? pathfindingActions?.deleteJob?.(pathfinding)
-    : row ? mining?.deleteJob?.(row) : undefined
+    : row ? mining?.deleteJob?.(row) : build?.deleteJob
+  const frame = job && onFrameJob ? () => onFrameJob(job, node.data.name) : undefined
+  const moveNodes = job && move ? (node.isSelected ? node.tree.selectedNodes : [node]) : []
+  const canMove = moveNodes.length > 0 && moveNodes.every(({ data }) => !!data.item)
   const beginRename = (): void => {
     editingFromMenu.current = true
     rename?.()
   }
-  const menuEnabled = !!rename || !!deleteJob || !!update || !!row?.removable || deletable ||
+  const jobMenu = !!job && (!!rename || !!deleteJob || !!row?.removable || canMove || !!frame)
+  const menuEnabled = jobMenu || !!rename || !!update || deletable ||
     (!!folder && !!folderActions && !folderActions.editing && !folderActions.busy)
   const miningRemoval =
     row && mining?.selectedKeys.includes(row.key)
@@ -206,19 +241,22 @@ function DeviceRow({
           data-mining-draft-id={draft?.id}
           data-mining-job-id={row?.kind === 'job' ? row.id : undefined}
           data-pathfinding-job-id={pathfinding?.id}
-           data-shared-pathfinding-job-id={pathfinding?.id}
-          data-interaction-mode={pathfinding ? 'pathfinding' : undefined}
+          data-shared-pathfinding-job-id={pathfinding?.id}
+          data-build-draft-id={build?.kind === 'draft' ? build.id : undefined}
+          data-build-job-id={build?.kind === 'job' ? build.id : undefined}
+          data-interaction-mode={pathfinding ? 'pathfinding' : build ? 'build' : undefined}
           aria-disabled={draft?.disabled}
-          aria-current={pathfinding && activePathfindingKey === node.id ? true : undefined}
-          aria-selected={pathfinding ? undefined : attrs['aria-selected']}
+          aria-current={(pathfinding && activePathfindingKey === node.id) ||
+            (build?.kind === 'draft' && build.active) || undefined}
+          aria-selected={pathfinding || build ? undefined : attrs['aria-selected']}
           aria-label={
             computer
               ? `${deviceName(computer)}, #${computer.id}, ${deviceType(computer)}, ${connectionDescription(computer, status)}`
               : folder
                 ? `Folder ${folder.name}`
                 : draft
-                  ? `${node.data.name}, mining draft`
-                  : (pathfindingLabel ?? node.data.name)
+                   ? `${node.data.name}, mining draft`
+                   : (jobLabel ?? node.data.name)
           }
           aria-expanded={node.isInternal ? node.isOpen : undefined}
           title={
@@ -226,9 +264,9 @@ function DeviceRow({
               ? `${deviceName(computer)}${computer.type === 'turtle' ? ' — Double-click to focus' : ''}`
               : folder
                 ? `${folder.name} — Folder`
-                : draft
-                  ? `${node.data.name} — Mining draft`
-                  : (pathfindingLabel ?? row?.name ?? 'Expand or collapse devices')
+                 : job
+                   ? `${jobLabel ?? node.data.name}${frame ? ' — Double-click to frame' : ''}`
+                   : 'Expand or collapse devices'
           }
           onFocus={(event) => {
             event.stopPropagation()
@@ -238,7 +276,7 @@ function DeviceRow({
           }}
           onClick={(event) => {
             if ((event.target as HTMLElement).closest('input')) return
-            if (pathfinding) {
+            if (pathfinding || build) {
               node.focus()
               node.activate()
             } else if (computer || row) {
@@ -255,8 +293,10 @@ function DeviceRow({
             if ((computer || row) && (event.ctrlKey || event.metaKey || event.shiftKey))
               event.preventDefault()
           }}
-          onDoubleClick={() => {
+          onDoubleClick={(event) => {
+            if (event.button !== 0 || (event.target as HTMLElement).closest('button, input')) return
             if (computer?.type === 'turtle') onFocus(computer)
+            else frame?.()
           }}
           onKeyDown={(event) => {
             if (rename && matchesKeybind('explorer.rename', event)) {
@@ -334,7 +374,7 @@ function DeviceRow({
           </ContextMenu.Content>
         </ContextMenu.Portal>
       )}
-      {(row?.removable || rename || deleteJob) && (row || pathfinding) && (
+      {jobMenu && (
         <ContextMenu.Portal>
           <ContextMenu.Content
             className="explorer-view-menu"
@@ -355,8 +395,41 @@ function DeviceRow({
             }}
           >
             {rename && <ExplorerRenameItem onSelect={beginRename} />}
+            {frame && (
+              <ContextMenu.Item className="explorer-view-option" onSelect={frame}>
+                <IconFocus2 size={18} aria-hidden="true" />
+                <span>Frame job</span>
+              </ContextMenu.Item>
+            )}
+            {canMove && folders && move && (
+              <ContextMenu.Sub>
+                <ContextMenu.SubTrigger className="explorer-view-option">
+                  <IconFolderSymlink size={18} aria-hidden="true" />
+                  <span>Move to folder</span>
+                  <IconChevronRight size={16} aria-hidden="true" />
+                </ContextMenu.SubTrigger>
+                <ContextMenu.Portal>
+                  <ContextMenu.SubContent className="explorer-view-menu" sideOffset={6}>
+                    {[{ id: null, name: 'Devices (root)' }, ...folders].map(({ id, name }) => (
+                      <ContextMenu.Item
+                        key={id ?? 'root'}
+                        className="explorer-view-option"
+                        disabled={moveNodes.every(({ data }) => (data.folderId ?? null) === id)}
+                        onSelect={() => {
+                          void move(moveNodes.flatMap(({ data }) => data.item ? [data.item] : []), id)
+                        }}
+                      >
+                        <IconFolder size={18} aria-hidden="true" />
+                        <span>{name}</span>
+                      </ContextMenu.Item>
+                    ))}
+                  </ContextMenu.SubContent>
+                </ContextMenu.Portal>
+              </ContextMenu.Sub>
+            )}
             {deleteJob && (
-              <ExplorerJobDeleteItem unavailable={deleteJob.unavailable} onSelect={() => {
+              <ExplorerJobDeleteItem label={build?.kind === 'draft' ? 'Delete draft' : undefined}
+                unavailable={deleteJob.unavailable} onSelect={() => {
                 editingFromMenu.current = true
                 deleteJob.open()
               }} />
@@ -402,7 +475,7 @@ function DeviceRow({
               <IconPencil size={18} aria-hidden="true" />
               <span>Rename</span>
             </ContextMenu.Item>
-            {!node.children?.length && (
+            {!node.children?.length && !folder.jobs?.length && !folder.computer_ids?.length && (
               <ContextMenu.Item
                 className="explorer-view-option"
                 onSelect={() => folderActions.remove(folder)}
@@ -467,11 +540,12 @@ function VisibilityToggle({ node }: { node: DeviceNode }): React.JSX.Element {
       ? ids.every((id) => hiddenIds.includes(id))
       : !!node.folder && !!hiddenFolderIds?.includes(node.folder.id)
   const mixed = !hidden && ids.some((id) => hiddenIds.includes(id))
+  const containsJobs = node.children?.some(({ item }) => item && item.kind !== 'device')
   return (
     <ExplorerVisibilityButton
-      name={node.name}
+      name={containsJobs ? `${node.name} devices` : node.name}
       visible={mixed ? 'mixed' : !hidden}
-      disabled={!ids.length && !(node.folder && toggleFolder)}
+      disabled={!ids.length && (containsJobs || !(node.folder && toggleFolder))}
       onToggle={() => {
         if (node.folder && toggleFolder) toggleFolder(node.folder.id, ids)
         else toggle(ids)
@@ -496,13 +570,14 @@ function DeviceNodeContent({
   const computer = node.data.computer
   const row = node.data.mining
   const pathfinding = node.data.pathfinding
+  const build = node.data.build
   // Keep content aligned with the padded sidebar while row backgrounds run edge-to-edge.
   const indent =
     typeof style.paddingLeft === 'number' ? `${style.paddingLeft}px` : style.paddingLeft || '0px'
   const contentStyle = { ...style, paddingLeft: `calc(${indent} + 12px)` }
   if (pathfinding)
     return (
-      <div className="device-tree-item" style={contentStyle}>
+      <div className="device-tree-item" style={contentStyle} ref={dragHandle}>
         <span className="device-icon-label">
           <IconRouteSquare2 className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
         </span>
@@ -529,7 +604,7 @@ function DeviceNodeContent({
       ? `Show ${row.name} in viewport (${hiddenShapeCount} ${hiddenShapeCount === 1 ? 'shape' : 'shapes'} hidden)`
       : undefined
     return (
-      <div className="device-tree-item" style={contentStyle}>
+      <div className="device-tree-item" style={contentStyle} ref={dragHandle}>
         <span className="device-icon-label">
           <IconPick className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
         </span>
@@ -544,6 +619,52 @@ function DeviceNodeContent({
       </div>
     )
   }
+  if (build)
+    return (
+      <div className="device-tree-item" style={contentStyle} ref={dragHandle}>
+        <span className="device-icon-label">
+          <IconCube className="device-icon" size={18} stroke={1.5} aria-hidden="true" />
+        </span>
+        <span className="device-tree-name">{build.name}</span>
+        <small className="device-tree-job-detail">{build.detail}</small>
+        {build.kind === 'job' && (
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                className="build-job-controls"
+                aria-label={`Build controls for ${build.name}`}
+                title="Build controls"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <IconDots size={18} aria-hidden="true" />
+              </button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                className="explorer-view-menu build-job-details"
+                aria-label={`Build controls for ${build.name}`}
+                side="left"
+                align="start"
+                sideOffset={6}
+                collisionPadding={8}
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => event.stopPropagation()}
+              >
+                {build.details}
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        )}
+        <ExplorerVisibilityButton
+          name={build.name}
+          visible={build.visible}
+          onToggle={build.onToggleVisibility}
+        />
+      </div>
+    )
   if (!computer)
     return (
       <div
@@ -660,10 +781,13 @@ export function DeviceTree({
   onSelectionChange,
   onSelect,
   onFocus,
+  onFrameJob,
   search = '',
   folders = [],
+  draftFolderIds = {},
   mining,
   pathfinding,
+  buildRows,
   folderActions,
   onMove,
   view = 'tree',
@@ -680,12 +804,15 @@ export function DeviceTree({
   onSelectionChange?: (ids: number[]) => void
   onSelect: (id: number | null) => void
   onFocus: (computer: ComputerData) => void
+  onFrameJob?: DeviceTreeContextValue['onFrameJob']
   search?: string
   folders?: ExplorerFolder[]
+  draftFolderIds?: Readonly<Record<string, number>>
   mining?: MiningExplorerSelection
   pathfinding?: PathfindingExplorerSelection
+  buildRows?: readonly BuildExplorerRow[]
   folderActions?: FolderActions
-  onMove?: (computerIds: number[], folderId: number | null) => Promise<void>
+  onMove?: MoveItems
   view?: 'tree' | 'type'
   onDeleteComputer?: (computer: ComputerData) => void
   canDeleteComputer?: (computer: ComputerData) => boolean
@@ -781,13 +908,18 @@ export function DeviceTree({
   const pathfindingRows = pathfinding?.rows
   const renamePathfinding = pathfinding?.onRename
   const data = useMemo<DeviceNode[]>(() => {
-    const assigned = new Map<number, number>()
-    for (const folder of folders)
-      for (const id of folder.computer_ids || []) if (!assigned.has(id)) assigned.set(id, folder.id)
+    const folderIds = new Set(folders.map(({ id }) => id))
+    const assigned = new Map(Object.entries(draftFolderIds).filter(([, id]) => folderIds.has(id)))
+    for (const folder of folders) {
+      for (const id of folder.computer_ids ?? []) assigned.set(folderItemKey({ kind: 'device', id }), folder.id)
+      for (const job of folder.jobs ?? []) assigned.set(folderItemKey(job), folder.id)
+    }
     const devices = computers.map((computer) => ({
       id: String(computer.id),
       name: deviceName(computer),
-      computer
+      computer,
+      item: computer.type === 'gps' ? undefined : { kind: 'device', id: computer.id } as const,
+      folderId: assigned.get(folderItemKey({ kind: 'device', id: computer.id }))
     }))
     const gps = devices.filter((node) => node.computer.type === 'gps')
     const gpsGroup: DeviceNode = {
@@ -798,14 +930,28 @@ export function DeviceTree({
       children: gps
     }
     const regular = devices.filter((node) => node.computer.type !== 'gps')
-    const jobNodes = [
-      ...(miningRows ?? []).map((row) => ({ id: row.key, name: row.name, mining: row })),
-      ...(pathfindingRows ?? []).map((row) => ({
+    const jobNodes: DeviceNode[] = [
+      ...(miningRows ?? []).map((row): DeviceNode => ({
+        id: row.key,
+        name: row.name,
+        mining: row,
+        item: row.kind === 'draft' ? { kind: 'mining-draft', id: row.id } : { kind: 'mining', id: row.id }
+      })),
+      ...(pathfindingRows ?? []).map((row): DeviceNode => ({
         id: pathfindingExplorerKey(row.id),
         name: row.name,
-        pathfinding: row
+        pathfinding: row,
+        item: { kind: 'pathfinding', id: row.id }
+      })),
+      ...(buildRows ?? []).map((row): DeviceNode => ({
+        id: `build-${row.kind}:${row.id}`,
+        name: row.name,
+        build: row,
+        item: row.kind === 'draft' ? { kind: 'build-draft', id: row.id } : { kind: 'build', id: row.id }
       }))
     ]
+    for (const row of jobNodes)
+      if (row.item) row.folderId = assigned.get(folderItemKey(row.item))
     if (view === 'type')
       return [
         {
@@ -823,6 +969,9 @@ export function DeviceTree({
         ...(gps.length ? [gpsGroup] : []),
         ...jobNodes
       ]
+    const grouped = new Map(folders.map(({ id }) => [id, [] as DeviceNode[]]))
+    for (const row of [...regular, ...jobNodes])
+      if (row.folderId !== undefined) grouped.get(row.folderId)?.push(row)
     return [
       {
         id: 'devices',
@@ -834,18 +983,31 @@ export function DeviceTree({
             id: `folder:${folder.id}`,
             name: folder.name,
             folder,
-            children: regular.filter((node) => assigned.get(node.computer.id) === folder.id)
+            children: grouped.get(folder.id)
           })),
-          ...regular.filter((node) => !assigned.has(node.computer.id))
+          ...regular.filter((node) => node.folderId === undefined)
         ]
       },
-      ...jobNodes
+      ...jobNodes.filter((node) => node.folderId === undefined)
     ]
-  }, [computers, folders, miningRows, pathfindingRows, view])
+  }, [computers, folders, draftFolderIds, miningRows, pathfindingRows, buildRows, view])
+  const move = onMove && !folderActions?.busy && !folderActions?.editing ? async (
+    items: ExplorerFolderItem[], folderId: number | null
+  ): Promise<boolean> => {
+    const moved = await onMove(items, folderId)
+    if (moved && folderId !== null && view === 'tree') {
+      tree.current?.open('devices')
+      tree.current?.open(`folder:${folderId}`)
+    }
+    return moved
+  } : undefined
   const context = useMemo(
     () => ({
       status,
       onFocus,
+      onFrameJob,
+      folders,
+      move,
       folderActions,
       onDeleteComputer,
       canDeleteComputer,
@@ -862,6 +1024,9 @@ export function DeviceTree({
     [
       status,
       onFocus,
+      onFrameJob,
+      folders,
+      move,
       folderActions,
       onDeleteComputer,
       canDeleteComputer,
@@ -880,8 +1045,9 @@ export function DeviceTree({
     computers.some((computer) => deviceMatchesSearch(computer, search)) ||
     (view === 'tree' && folders.some((folder) => matchesExplorerName(folder.name, search))) ||
     miningRows?.some((row) => matchesExplorerName(row.name, search)) ||
-    pathfindingRows?.some((row) => matchesExplorerName(row.searchText, search))
-  const hasJobs = !!(miningRows?.length || pathfindingRows?.length)
+    pathfindingRows?.some((row) => matchesExplorerName(row.searchText, search)) ||
+    buildRows?.some((row) => matchesExplorerName(row.searchText, search))
+  const hasJobs = !!(miningRows?.length || pathfindingRows?.length || buildRows?.length)
   return (
     <DeviceTreeContext.Provider value={context}>
       {controllerUpdates.result?.busy && (
@@ -917,8 +1083,8 @@ export function DeviceTree({
         onKeyDownCapture={(event) => {
           previousKeyboardFocus.current = tree.current?.focusedNode?.id ?? null
           const target = event.target as HTMLElement
-          if (target.closest('input, .device-visibility-toggle')) return
-          const jobRow = target.closest<HTMLElement>('[data-pathfinding-job-id]')
+          if (target.closest('input, button')) return
+          const jobRow = target.closest<HTMLElement>('[data-pathfinding-job-id], [data-build-draft-id]')
           if (jobRow && (event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault()
             event.stopPropagation()
@@ -969,8 +1135,11 @@ export function DeviceTree({
           searchMatch={(node, term) =>
             node.data.computer
               ? deviceMatchesSearch(node.data.computer, term)
-               : !!(node.data.folder || node.data.mining || node.data.pathfinding) &&
-                 matchesExplorerName(node.data.pathfinding?.searchText ?? node.data.name, term)
+                : !!(node.data.folder || node.data.item) &&
+                  matchesExplorerName(
+                    node.data.pathfinding?.searchText ?? node.data.build?.searchText ?? node.data.name,
+                    term
+                  )
           }
           selectionFollowsFocus={!hasJobs}
           disableMultiSelection={!onSelectionChange && !mining}
@@ -983,37 +1152,26 @@ export function DeviceTree({
                 !mining?.selectedKeys.includes(node.id)))
           }
           disableEdit
-          disableDrag={(node) =>
-            view === 'type' ||
-            !onMove ||
-            !node.computer ||
-            node.computer.type === 'gps' ||
-            !!folderActions?.busy ||
-            !!folderActions?.editing
-          }
+          disableDrag={(node) => view === 'type' || !move || !!search.trim() || !node.item}
           disableDrop={({ parentNode, dragNodes }) =>
             view === 'type' ||
-            !onMove ||
-            !!folderActions?.busy ||
-            !!folderActions?.editing ||
+            !move ||
             !(
               parentNode.id === 'devices' ||
               (parentNode.data.folder && parentNode.data.folder.id > 0)
             ) ||
-            dragNodes.some((node) => node.data.computer?.type === 'gps') ||
-            !dragNodes.some((node) => node.data.computer && node.parent?.id !== parentNode.id)
+            dragNodes.some((node) => !node.data.item) ||
+            !dragNodes.some((node) => node.data.folderId !== parentNode.data.folder?.id)
           }
           onMove={async ({ dragNodes, parentNode }) => {
-            if (view === 'type' || !onMove || !parentNode) return
-            const computerIds = dragNodes.flatMap((node) =>
-              node.data.computer ? [node.data.computer.id] : []
-            )
-            if (!computerIds.length) return
-            await onMove(computerIds, parentNode.data.folder?.id ?? null)
+            if (view === 'type' || !move || !parentNode) return
+            const items = dragNodes.flatMap(({ data }) => data.item ? [data.item] : [])
+            if (items.length) await move(items, parentNode.data.folder?.id ?? null)
           }}
           renderRow={DeviceRow}
           onActivate={(node) => {
             if (node.data.pathfinding) pathfinding?.onOpen(node.data.pathfinding)
+            if (node.data.build?.kind === 'draft') node.data.build.onOpen()
           }}
           onSelect={(nodes) => {
             if (!ready.current || syncing.current) return

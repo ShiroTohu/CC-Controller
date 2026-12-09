@@ -30,6 +30,7 @@ from app.services.mine_runtime import (
     require_mine_job,
     summarize,
     set_mine_deposit,
+    target_bounds,
     target_region,
     unfinished_mine,
 )
@@ -97,15 +98,25 @@ def jobs(scope: RequestScope):
         ]
 
 
+def visible_mine_job(session, scope, job_id):
+    job = session.exec(
+        scope.query(MineJob).where(MineJob.id == job_id, MineJob.deleted.is_(False))
+    ).first()
+    if job is None:
+        raise HTTPException(404, "Mine job not found")
+    return job
+
+
 @router.get("/jobs/{job_id}/region")
 def job_region(job_id: int, scope: RequestScope):
     with Session(get_engine()) as session:
-        job = session.exec(
-            scope.query(MineJob).where(MineJob.id == job_id, MineJob.deleted.is_(False))
-        ).first()
-        if job is None:
-            raise HTTPException(404, "Mine job not found")
-        return target_region(job)
+        return target_region(visible_mine_job(session, scope, job_id))
+
+
+@router.get("/jobs/{job_id}/bounds")
+def job_bounds(job_id: int, scope: RequestScope):
+    with Session(get_engine()) as session:
+        return target_bounds(visible_mine_job(session, scope, job_id))
 
 
 @router.patch("/jobs/{job_id}")

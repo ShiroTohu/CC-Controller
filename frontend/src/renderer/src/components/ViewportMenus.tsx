@@ -377,7 +377,7 @@ export function ViewportMenus({
               </p>
             )}
             {!!preview?.existing_folder_assignments && <p className="backup-overwrite-warning">
-              Overwriting also returns your {preview.existing_folder_assignments} folder-assigned devices to the explorer root. Device assignments are not included in backups.
+              Overwriting also returns {preview.existing_folder_assignments} filed devices or jobs to the Explorer root. Folder assignments are not included in backups.
             </p>}
             {preview && error && <p role="alert">{error}</p>}
             <div className="backup-dialog-actions">

@@ -1,26 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
-import type { ReactElement } from 'react'
-import * as ContextMenu from '@radix-ui/react-context-menu'
-import { IconCube } from '@tabler/icons-react'
+import { useEffect, useState } from 'react'
 import { buildJobFinished, buildJobName } from '../hooks/useBuildWorkflow'
-import type { BuildDraft, BuildJob, BuildWorkflow } from '../hooks/useBuildWorkflow'
+import type { BuildJob, BuildWorkflow } from '../hooks/useBuildWorkflow'
 import { buildKey, validBuildPoint } from '../lib/buildPlan'
-import type { ComputerData } from '../lib/worldState'
-import { matchesExplorerName } from '../lib/devicePresentation'
-import { ExplorerRenameItem } from './ExplorerRenameDialog'
-import { ExplorerJobDeleteItem } from './ExplorerJobDeleteDialog'
-import type { ExplorerJobDeleteAction } from './ExplorerJobDeleteDialog'
-import { ExplorerVisibilityButton } from './ExplorerVisibilityButton'
 
 export type BuildService = BuildWorkflow
 
-export function BuildPanel({ service, live, visible = true, material, onMaterial, erase, onErase }: {
+export function BuildPanel({ service, live, visible = true, material, onMaterial, erase, onErase, onSaved }: {
   service: BuildService
   live: boolean
   visible?: boolean
   material: string
   onMaterial: (value: string) => void
   erase: boolean
+  onSaved?: (draftId: string, job: BuildJob) => void
   onErase: (value: boolean) => void
 }): React.JSX.Element {
   const { selectedDraft: draft, selectedBlock, assignedTurtle: turtle } = service
@@ -89,7 +81,7 @@ export function BuildPanel({ service, live, visible = true, material, onMaterial
       </li>)}</ul>
       <button type="button"
         disabled={!canEdit || !live || !turtle?.online || !turtle.build_control || !service.blocks.length || busy}
-        onClick={() => void service.confirm()}>Confirm Build</button>
+         onClick={() => void service.confirm(onSaved)}>Confirm Build</button>
       <button type="button" disabled={!canEdit || !service.blocks.length} onClick={service.clear}>Clear plan</button>
       {busy && <p>This turtle already has an unfinished Build. Use its Explorer controls.</p>}
       {missingSupplies && <p>Some planned materials are missing from this turtle’s inventory.</p>}
@@ -100,116 +92,29 @@ export function BuildPanel({ service, live, visible = true, material, onMaterial
   )
 }
 
-function BuildRowMenu({ name, rename, deletion, draft, children }: {
-  name: string
-  rename?: () => void
-  deletion?: ExplorerJobDeleteAction
-  draft?: boolean
-  children: ReactElement
-}): React.JSX.Element {
-  const openingDialog = useRef(false)
-  if (!rename && !deletion) return children
-  return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
-      <ContextMenu.Portal>
-        <ContextMenu.Content
-          className="explorer-view-menu"
-          aria-label={name}
-          onCloseAutoFocus={(event) => {
-            if (openingDialog.current) event.preventDefault()
-            openingDialog.current = false
-          }}
-        >
-          {rename && <ExplorerRenameItem onSelect={() => {
-            openingDialog.current = true
-            rename()
-          }} />}
-          {deletion && <ExplorerJobDeleteItem label={draft ? 'Delete draft' : undefined}
-            unavailable={deletion.unavailable} onSelect={() => {
-              openingDialog.current = true
-              deletion.open()
-            }} />}
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
-  )
-}
-
-export function BuildDraftsExplorer({ drafts, selectedId, computers, search, onOpen, rename, deleteDraft, isVisible, onToggleVisibility }: {
-  drafts: readonly BuildDraft[]
-  selectedId?: string | null
-  computers: readonly ComputerData[]
-  search: string
-  onOpen: (id: string) => void
-  rename?: (draft: BuildDraft) => (() => void) | undefined
-  deleteDraft?: (draft: BuildDraft) => ExplorerJobDeleteAction
-  isVisible: (id: string) => boolean
-  onToggleVisibility: (id: string) => void
-}): React.JSX.Element | null {
-  const rows = drafts.flatMap((draft) => {
-    const computer = computers.find(({ id }) => id === draft.computerId)
-    const assignee = draft.computerId === undefined ? 'Unassigned'
-      : `${computer?.label || 'Turtle'} #${draft.computerId}`
-    return matchesExplorerName(`${draft.name} draft job ${assignee}`, search)
-      ? [{ draft, assignee }] : []
-  })
-  if (!rows.length) return null
-  return (
-    <section className="explorer-job-plans" data-interaction-mode="build" aria-label="Build drafts">
-      <strong>Build drafts</strong>
-      {rows.map(({ draft, assignee }) => (
-        <div className="build-explorer-row" key={draft.id}>
-          <BuildRowMenu name={draft.name} rename={rename?.(draft)} deletion={deleteDraft?.(draft)} draft>
-            <button type="button" data-build-draft-id={draft.id}
-              aria-pressed={selectedId === draft.id} onClick={() => onOpen(draft.id)}>
-              <IconCube size={18} aria-hidden="true" />
-              <span>{draft.name} · {assignee}</span>
-            </button>
-          </BuildRowMenu>
-          <ExplorerVisibilityButton name={draft.name} visible={isVisible(draft.id)}
-            onToggle={() => onToggleVisibility(draft.id)} />
-        </div>
-      ))}
-    </section>
-  )
-}
-
-export function BuildJobsExplorer({ service, onFocus, search = '', rename, deleteJob, isVisible, onToggleVisibility }: {
+export function BuildJobDetails({ service, job, onFocus }: {
   service: BuildService
-  onFocus?: (computerId: number) => void
-  search?: string
-  rename?: (job: BuildJob) => (() => void) | undefined
-  deleteJob?: (job: BuildJob) => ExplorerJobDeleteAction | undefined
-  isVisible: (id: number) => boolean
-  onToggleVisibility: (id: number) => void
+  job: BuildJob
+  onFocus: () => void
 }): React.JSX.Element {
-  const jobs = service.jobs.filter((job) =>
-    matchesExplorerName(`${buildJobName(job)} Build #${job.id} Turtle #${job.computer_id}`, search))
-  if (!jobs.length && !service.error) return <></>
-  return <section aria-label="Submitted build jobs" className="build-jobs-explorer">
-    <strong>Build jobs</strong>
-    {service.error && <p role="alert">{service.error}</p>}
-    {jobs.map((job) => <div className="build-explorer-row" key={job.id}>
-      <details>
-        <BuildRowMenu name={buildJobName(job)} rename={rename?.(job)} deletion={deleteJob?.(job)}>
-          <summary data-build-job-id={job.id}>
-            {buildJobName(job)} · Turtle #{job.computer_id} · {job.placed}/{job.total} · {job.status}
-          </summary>
-        </BuildRowMenu>
-        <p>{job.reason}</p>
-        <button type="button" onClick={() => onFocus?.(job.computer_id)}>Focus turtle</button>
-        {!buildJobFinished(job) && <>
-          <button type="button" disabled={service.pending || job.status !== 'paused'}
-            onClick={() => void service.control(job, 'resume')}>Resume</button>
-          <button type="button" disabled={service.pending || job.status !== 'running'}
-            onClick={() => void service.control(job, 'pause')}>Pause</button>
-          <button type="button" disabled={service.pending || job.status === 'cancelling'}
-            onClick={() => void service.control(job, 'cancel')}>Cancel</button>
-        </>}
-      </details>
-      <ExplorerVisibilityButton name={buildJobName(job)} visible={isVisible(job.id)}
-        onToggle={() => onToggleVisibility(job.id)} />
-    </div>)}
-  </section>
+  return (
+    <>
+      <strong>{buildJobName(job)}</strong>
+      <p>Turtle #{job.computer_id} · {job.placed}/{job.total} · {job.status}</p>
+      {job.reason && <p>{job.reason}</p>}
+      <div className="build-job-actions">
+        <button type="button" onClick={onFocus}>Focus turtle</button>
+        {!buildJobFinished(job) && (
+          <>
+            <button type="button" disabled={service.pending || job.status !== 'paused'}
+              onClick={() => void service.control(job, 'resume')}>Resume</button>
+            <button type="button" disabled={service.pending || job.status !== 'running'}
+              onClick={() => void service.control(job, 'pause')}>Pause</button>
+            <button type="button" disabled={service.pending || job.status === 'cancelling'}
+              onClick={() => void service.control(job, 'cancel')}>Cancel</button>
+          </>
+        )}
+      </div>
+    </>
+  )
 }

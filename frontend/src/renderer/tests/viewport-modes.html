@@ -31,6 +31,10 @@
       const seedMine = { id: 42, computer_id: 7, kind: 'mine', status: 'running',
         reason: '', home: { x: 0, y: 63, z: 0 }, total: 2, mined: 0, skipped: 0 }
       const buildPlans = new globalThis.Map()
+      const fixtureFolders = [
+        { id: 10, name: 'Fixture folder', computer_ids: [7, 8], jobs: [] },
+        { id: 11, name: 'Empty folder', computer_ids: [], jobs: [] }
+      ]
       document.cookie = 'cc_csrf=viewport-modes-fixture; Path=/'
       const modeFixture = window.modeFixture = {
         requests: [],
@@ -71,9 +75,23 @@
           body = Object.assign(computers.find(row => row.id === id), request.body)
           modeFixture.updateComputer(id, request.body)
         }
-        if (url.pathname === '/api/v1/explorer/folders')
-          body = [{ id: 10, name: 'Fixture folder', computer_ids: [7, 8] },
-            { id: 11, name: 'Empty folder', computer_ids: [] }]
+        if (url.pathname.startsWith('/api/v1/explorer/folders')) {
+          const key = `fixture-folders:${JSON.stringify(modeFixture.currentScope)}`
+          const folders = JSON.parse(sessionStorage.getItem(key) ?? JSON.stringify(fixtureFolders))
+          if (url.pathname.endsWith('/move')) {
+            const { computer_ids = [], jobs = [], folder_id } = request.body
+            for (const folder of folders) {
+              folder.computer_ids = folder.computer_ids.filter(id => !computer_ids.includes(id))
+              folder.jobs = folder.jobs.filter(row => !jobs.some(job => job.id === row.id && job.kind === row.kind))
+              if (folder.id === folder_id) {
+                folder.computer_ids.push(...computer_ids)
+                folder.jobs.push(...jobs)
+              }
+            }
+            sessionStorage.setItem(key, JSON.stringify(folders))
+          }
+          body = folders
+        }
         if (url.pathname === '/api/v1/mining/jobs') {
           if (request.method === 'POST') {
             modeFixture.mine = {
@@ -100,6 +118,8 @@
           body = { runs: [{ y: 63, z: 0, min_x: 3, max_x: 4 }] }
         if (url.pathname === '/api/v1/mining/jobs/43/region')
           body = { runs: [{ y: 62, z: 2, min_x: 3, max_x: 3 }] }
+        if (url.pathname === '/api/v1/mining/jobs/42/bounds')
+          body = { lower: { x: 3, y: 63, z: 0 }, upper: { x: 4, y: 63, z: 0 } }
         if (url.pathname === '/api/v1/mining/jobs/43/control')
           body = Object.assign(modeFixture.mine, { status: 'running' })
         if (url.pathname === '/api/v1/building/materials') body = ['minecraft:stone']

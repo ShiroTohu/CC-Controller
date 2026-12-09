@@ -24,7 +24,8 @@ import {
   visibilityStorageKey
 } from '../lib/visibilityPreferences'
 import { useStoredPreference } from '../hooks/useStoredPreference'
-import { useExplorerFolders } from '../hooks/useExplorerFolders'
+import { folderItemKey, useExplorerFolders } from '../hooks/useExplorerFolders'
+import type { ExplorerDraftItem, ExplorerJobItem } from '../hooks/useExplorerFolders'
 import type { InteractionMode, JobMode } from '../lib/viewportMode'
 import { ViewportModeDropdown, ViewportModeMenu } from './ViewportModeMenu'
 import { ViewportDimensionDropdown } from './ViewportDimensionDropdown'
@@ -34,7 +35,8 @@ import { ExplorationWorkflow, SharedPathfindingOverlays } from './ExplorationWor
 import { pathfindingExplorerKey, usePathfindingExplorerRows } from '../hooks/usePathfindingExplorerRows'
 import { pathfindingJobName, useSharedPathfindingJobs } from '../hooks/useSharedPathfindingJobs'
 import { BuildJobOverlay, BuildViewport } from './BuildViewport'
-import { BuildDraftsExplorer, BuildJobsExplorer, BuildPanel } from './BuildPanel'
+import { BuildJobDetails, BuildPanel } from './BuildPanel'
+import type { BuildBlock } from '../lib/buildPlan'
 import { buildJobFinished, buildJobName, useBuildWorkflow } from '../hooks/useBuildWorkflow'
 import type { MiningTransform, MiningViewportDraft, MiningViewportEdit } from './MiningViewport'
 import { BlocksOverlay } from './MiningViewportOverlay'
@@ -121,7 +123,7 @@ import { ExplorerJobDeleteDialog } from './ExplorerJobDeleteDialog'
 import type { ExplorerJobDeleteTarget } from './ExplorerJobDeleteDialog'
 import type { TurtleAssignmentJob } from './TurtleJobAssignment'
 import { deviceName, matchesExplorerName } from '../lib/devicePresentation'
-import type { ExplorerRunningJob, MiningExplorerRow } from './DeviceTree'
+import type { BuildExplorerRow, ExplorerRunningJob, MiningExplorerRow } from './DeviceTree'
 import { TurtleLogPanel } from './TurtleLogPanel'
 import { LogManager } from './LogManager'
 import { ResizableWorldLayout } from './ResizableWorldLayout'
@@ -142,6 +144,7 @@ import { api } from '../lib/api'
 import { createCompassTransition } from '../lib/compass'
 import type { CompassDirection } from '../lib/compass'
 import { createBoundsFocus, createTurtleFocus, TURTLE_FOCUS_SECONDS } from '../lib/cameraFocus'
+import { jobBlockBounds, miningDraftBounds, pathfindingJobBounds } from '../lib/jobFocus'
 import { WorkspaceEditor } from './WorkspaceEditor'
 import type { WorkspaceProps } from '../lib/workspace'
 import { ViewportLoading } from './ViewportLoading'
@@ -274,19 +277,22 @@ export function WorldCamera({
   }, [world.blocks])
   const worldCenter = useMemo(() => worldBounds.getCenter(new Vector3()), [worldBounds])
   const worldRadius = useMemo(() => worldBounds.getSize(new Vector3()).length() / 2, [worldBounds])
+  const [framedExtent, setFramedExtent] = useState<{ center: Vector3; radius: number } | null>(null)
   const aspect = size.width / Math.max(size.height, 1)
+  const fov = perspective.current.getEffectiveFOV()
   // Allow zooming out around a focus at the edge of the explored map.
-  const orbitLimit = Math.max(
+  const worldOrbitLimit = Math.max(
     localOrbitLimit,
-    distanceToFitRadius(worldRadius * 2.2, perspective.current.getEffectiveFOV(), aspect)
+    distanceToFitRadius(worldRadius * 2.2, fov, aspect)
   )
+  const orbitLimit = Math.max(worldOrbitLimit, distanceToFitRadius((framedExtent?.radius ?? 0) * 1.1, fov, aspect))
 
   useLayoutEffect(() => {
     const orbit = controls.current
     if (!orbit || !(camera instanceof OrthographicCamera)) return
-    const halfFov = MathUtils.degToRad(perspective.current.getEffectiveFOV()) / 2
+    const halfFov = MathUtils.degToRad(fov) / 2
     orbit.minZoom = Math.min(camera.zoom, (camera.top - camera.bottom) / (2 * orbitLimit * Math.tan(halfFov)))
-  }, [camera, orbitLimit])
+  }, [camera, fov, orbitLimit])
 
   useEffect(() => {
     const handle = (request: CameraNavigationRequest): void => {
@@ -345,6 +351,7 @@ export function WorldCamera({
         }
       }
       if (request.type === 'frame') {
+        setFramedExtent(null)
         const bounds = new Box3(),
           point = new Vector3()
         const rows = request.selected
@@ -367,11 +374,22 @@ export function WorldCamera({
           })
         }
         if (!bounds.isEmpty()) {
-          frameCamera(current, orbit, bounds, !request.selected && orbit.maxDistance > localOrbitLimit)
+          frameCamera(current, orbit, bounds, !request.selected && worldOrbitLimit > localOrbitLimit)
         }
       }
-      if (request.type === 'frameBounds') {
-        const advance = createBoundsFocus(current, orbit, request.bounds)
+      if (request.type === 'frameBounds' && !request.bounds.isEmpty()) {
+        const bounds = request.bounds
+        const radius = Math.max(bounds.getSize(new Vector3()).length() / 2, 0.5)
+        const extent = { center: bounds.getCenter(new Vector3()), radius }
+        setFramedExtent((previous) => previous && previous.radius > radius ? previous : extent)
+        // Planned work can extend far beyond the mapped terrain's orbit range.
+        const limit = Math.max(worldOrbitLimit, distanceToFitRadius(radius * 1.1, fov, aspect))
+        orbit.maxDistance = Math.max(orbit.maxDistance, limit)
+        if (current instanceof OrthographicCamera) {
+          const vertical = Math.tan(MathUtils.degToRad(fov) / 2)
+          orbit.minZoom = Math.min(orbit.minZoom, (current.top - current.bottom) / (2 * limit * vertical))
+        }
+        const advance = createBoundsFocus(current, orbit, bounds)
         if (advance) transition.current = { advance, elapsed: 0, duration: TURTLE_FOCUS_SECONDS }
       }
       if (request.type === 'restore') {
@@ -386,7 +404,7 @@ export function WorldCamera({
     return () => {
       if (navigation) navigation.current = null
     }
-  }, [navigation, get, set, onProjectionChange, world.computers, selectedIds, localOrbitLimit, worldBounds])
+  }, [navigation, get, set, onProjectionChange, world.computers, selectedIds, localOrbitLimit, worldBounds, worldOrbitLimit, fov, aspect])
 
   useEffect(() => {
     if (!navigationActive || flying) return
@@ -504,7 +522,10 @@ export function WorldCamera({
           onTerrainSection(section)
         }
       }
-      const extentDepth = distance + (worldRadius ? orbit.target.distanceTo(worldCenter) + worldRadius : 0)
+      const extentDepth = distance + Math.max(
+        worldRadius ? orbit.target.distanceTo(worldCenter) + worldRadius : 0,
+        framedExtent ? orbit.target.distanceTo(framedExtent.center) + framedExtent.radius : 0
+      )
       const far = overview
         ? Math.max(VIEW_DISTANCE * 2, Math.ceil((extentDepth + 2) / CHUNK_SIZE) * CHUNK_SIZE)
         : VIEW_DISTANCE * 2
@@ -676,9 +697,11 @@ function Map({
     setArea(null)
   }, [controlUserId, worldId, dimension])
   const navigation = useRef<((request: CameraNavigationRequest) => void) | null>(null)
+  const jobFocusRequest = useRef<AbortController>(null)
   const frameHovered = useRef<(() => boolean) | null>(null)
   const navigate = useCallback(
     (request: CameraNavigationRequest) => {
+      jobFocusRequest.current?.abort()
       stopFlying()
       navigation.current?.(request)
     },
@@ -723,7 +746,6 @@ function Map({
     })
   }, [lightingTime, navigate])
   // Deliberately exclude visibilityEpoch: stream reconnects must not forget user choices.
-  const folders = useExplorerFolders(worldId, dimension)
   const [visibility, updateVisibility] = useStoredPreference(
     visibilityStorageKey(controllerOrigin(), controlUserId, worldId, dimension),
     parseVisibilityPreferences,
@@ -741,35 +763,6 @@ function Map({
   const buildDraftVisible = (id: string): boolean => visibility.jobs[`build-draft:${id}`] ?? true
   // Submitted plans are opt-in overlays so existing builds do not cover the map.
   const buildJobVisible = (id: number): boolean => visibility.jobs[`build-job:${id}`] ?? false
-  const hiddenIds = hiddenComputerIds(visibility, folders.folders)
-  const visibleComputers = world.computers.filter((computer) => !hiddenIds.includes(computer.id))
-  const viewportVisibility = {
-    hiddenIds,
-    hiddenFolderIds: visibility.hiddenFolders,
-    toggle: (ids: number[]): void =>
-      updateVisibility((current) =>
-        setComputerVisibility(
-          current,
-          ids,
-          ids.some((id) => hiddenComputerIds(current, folders.folders).includes(id))
-        )
-      ),
-    toggleFolder: (id: number, ids: number[]): void =>
-      updateVisibility((current) => {
-        // Search may filter the Explorer row's descendants; a folder toggle still
-        // applies to its complete membership.
-        const members = folders.folders.find((folder) => folder.id === id)?.computer_ids ?? ids
-        const hidden = new Set(hiddenComputerIds(current, folders.folders))
-        return setFolderVisibility(
-          current,
-          id,
-          members,
-          members.length
-            ? members.some((device) => hidden.has(device))
-            : current.hiddenFolders.includes(id)
-        )
-      })
-  }
   const selection = useDeviceSelection(world.computers)
   const selectedId = selection.singleId
   const setSelectedId = selection.selectOne
@@ -786,6 +779,7 @@ function Map({
   }
   const turtleFile = useTurtleFile(fileSource)
   const focusTurtle = (computer: ComputerData): void => {
+    jobFocusRequest.current?.abort()
     stopFlying()
     setSelectedId(computer.id)
     const { x, y, z } = renderedTurtles.get(computer.id) ?? computer
@@ -793,6 +787,7 @@ function Map({
   }
   const focusBlock = useCallback(
     (block: BlockData): void => {
+      jobFocusRequest.current?.abort()
       stopFlying()
       setFocus({ x: block.x, y: block.y, z: block.z, request: performance.now() })
     },
@@ -858,6 +853,51 @@ function Map({
       : null,
     !manualMode && workspaceView === 'viewport'
   )
+  const draftFolderKeys = useMemo(() => new Set([
+    ...draft.drafts.map(({ id }) => folderItemKey({ kind: 'mining-draft', id })),
+    ...building.drafts.map(({ id }) => folderItemKey({ kind: 'build-draft', id }))
+  ]), [draft.drafts, building.drafts])
+  const folders = useExplorerFolders(worldId, dimension, { ownerId: controlUserId, draftKeys: draftFolderKeys })
+  const hiddenIds = hiddenComputerIds(visibility, folders.folders)
+  const visibleComputers = world.computers.filter((computer) => !hiddenIds.includes(computer.id))
+  const viewportVisibility = {
+    hiddenIds,
+    hiddenFolderIds: visibility.hiddenFolders,
+    toggle: (ids: number[]): void =>
+      updateVisibility((current) =>
+        setComputerVisibility(
+          current,
+          ids,
+          ids.some((id) => hiddenComputerIds(current, folders.folders).includes(id))
+        )
+      ),
+    toggleFolder: (id: number, ids: number[]): void =>
+      updateVisibility((current) => {
+        // Search may filter the Explorer row's descendants; a folder toggle still
+        // applies to its complete device membership.
+        const members = folders.folders.find((folder) => folder.id === id)?.computer_ids ?? ids
+        const hidden = new Set(hiddenComputerIds(current, folders.folders))
+        return setFolderVisibility(
+          current,
+          id,
+          members,
+          members.length
+            ? members.some((device) => hidden.has(device))
+            : current.hiddenFolders.includes(id)
+        )
+      })
+  }
+  const fileSavedDraft = useRef<(
+    item: ExplorerDraftItem, job: { kind: 'build' | 'mining'; id: number }
+  ) => void>(() => {})
+  fileSavedDraft.current = (item, job) => {
+    const folderId = folders.draftFolderIds[folderItemKey(item)]
+    if (folderId === undefined) return
+    void folders.move([job], folderId).catch((error: unknown) => {
+      const reason = error instanceof Error ? error.message : 'Please try moving it again.'
+      notifications.notify(`The job was saved, but could not be moved to its Explorer folder. ${reason}`)
+    })
+  }
   const inMiningMode = draft.mode === 'mining'
   const interactionMode: InteractionMode = workflowMode ?? (inMiningMode ? 'mining' : 'object')
   const pathfindingActive = interactionMode === 'pathfinding' && !manualMode && workspaceView === 'viewport'
@@ -1100,6 +1140,72 @@ function Map({
   const selectedElement = draft.editorSelection.element
   const selectedFace = selectedElement?.kind === 'face' ? selectedElement.index : undefined
   const canEditJobs = !manualMode && workspaceView === 'viewport' && worldId > 0 && !accountOpen
+  useLayoutEffect(() => () => jobFocusRequest.current?.abort(), [viewportScope, canEditJobs])
+  const frameJob = async (item: ExplorerJobItem, name: string): Promise<void> => {
+    if (!canEditJobs) return
+    jobFocusRequest.current?.abort()
+    const request = new AbortController()
+    jobFocusRequest.current = request
+    const { signal } = request
+    try {
+      let bounds = new Box3()
+      let turtleId: number | undefined
+      switch (item.kind) {
+        case 'pathfinding': {
+          const job = pathfinding.jobs.find(({ id }) => id === item.id)
+          if (job) {
+            bounds = pathfindingJobBounds(job.region)
+            turtleId = job.active_computer_id ?? job.computer_ids[0]
+          }
+          break
+        }
+        case 'mining-draft': {
+          const plan = draft.drafts.find(({ id }) => id === item.id)
+          if (plan) {
+            bounds = miningDraftBounds(plan)
+            turtleId = plan.computerId
+          }
+          break
+        }
+        case 'build-draft': {
+          const plan = building.drafts.find(({ id }) => id === item.id)
+          if (plan) {
+            bounds = jobBlockBounds(plan.blocks)
+            turtleId = plan.computerId
+          }
+          break
+        }
+        case 'mining': {
+          const { lower, upper } = await api<{ lower: MinePoint; upper: MinePoint }>(
+            `/mining/jobs/${item.id}/bounds?${scope}`, 'GET', undefined, undefined, signal
+          )
+          bounds = jobBlockBounds([lower, upper])
+          break
+        }
+        case 'build': {
+          const { blocks } = await api<{ blocks: BuildBlock[] }>(
+            `/building/jobs/${item.id}/plan?${scope}`, 'GET', undefined, undefined, signal
+          )
+          bounds = jobBlockBounds(blocks)
+          break
+        }
+      }
+      if (signal.aborted) return
+      if (bounds.isEmpty() && turtleId !== undefined) {
+        const turtle = renderedTurtles.get(turtleId) ?? turtles.find(({ id }) => id === turtleId)
+        if (turtle) bounds = jobBlockBounds([turtle])
+      }
+      if (bounds.isEmpty()) notifications.notify(`${name} has no work area to frame yet.`)
+      else navigate({ type: 'frameBounds', bounds })
+    } catch (error) {
+      if (!signal.aborted) {
+        const reason = error instanceof Error ? error.message : 'Job geometry unavailable'
+        notifications.notify(`Could not frame ${name}: ${reason}`)
+      }
+    } finally {
+      if (jobFocusRequest.current === request) jobFocusRequest.current = null
+    }
+  }
   const canEnterMining =
     canEditJobs && !area && !depositSelected && selectedGeometryMode === 'mining' && showActiveDraft &&
     !!draft.editorSelection.shapeId && !!activeShape
@@ -1320,6 +1426,75 @@ function Map({
   }
   const openCurrentPathfindingJob = useRef(openPathfindingJob)
   openCurrentPathfindingJob.current = openPathfindingJob
+  const buildRows: BuildExplorerRow[] = [
+    ...building.drafts.map((row): BuildExplorerRow => {
+      const computer = turtles.find(({ id }) => id === row.computerId)
+      const detail = row.computerId === undefined ? 'Unassigned'
+        : `${computer?.label || 'Turtle'} #${row.computerId}`
+      return {
+        kind: 'draft',
+        id: row.id,
+        name: row.name,
+        detail,
+        searchText: `${row.name} Build draft job ${detail}`,
+        visible: buildDraftVisible(row.id),
+        onToggleVisibility: () => toggleJobVisibility(`build-draft:${row.id}`),
+        active: building.selectedId === row.id,
+        onOpen: () => {
+          if (!changeInteractionMode('build')) return
+          building.selectDraft(row.id)
+          setBlockSelection(null)
+          setSelectedGeometryMode(null)
+        },
+        rename: building.pending ? undefined : () => setRenaming({
+          kind: 'job', name: row.name, maxLength: 120,
+          save: (name) => building.renameDraft(row.id, name)
+        }),
+        deleteJob: {
+          unavailable: building.pending ? 'Wait for the current Build request.' : undefined,
+          open: () => setDeletingJob({
+            name: row.name,
+            description: 'The planned holograms will be removed.',
+            remove: () => building.deleteDraft(row.id)
+          })
+        }
+      }
+    }),
+    ...building.jobs.map((job): BuildExplorerRow => {
+      const name = buildJobName(job)
+      const detail = `Turtle #${job.computer_id} · ${job.placed}/${job.total} · ${job.status}`
+      const manageable = canManageDevice(job.computer_id)
+      return {
+        kind: 'job',
+        id: job.id,
+        name,
+        detail,
+        searchText: `${name} Build #${job.id} ${detail}`,
+        visible: buildJobVisible(job.id),
+        onToggleVisibility: () => toggleJobVisibility(`build-job:${job.id}`, false),
+        rename: manageable ? () => setRenaming({
+          kind: 'job', name, maxLength: 120,
+          save: (nextName) => building.renameJob(job.id, nextName)
+        }) : undefined,
+        deleteJob: manageable ? {
+          unavailable: !buildJobFinished(job) ? 'Finish or cancel Build before deleting this job.'
+            : building.pending ? 'Wait for the current Build request.' : undefined,
+          open: () => setDeletingJob({
+            name,
+            description: 'Blocks the turtle placed will stay.',
+            remove: async () => {
+              await building.deleteJob(job.id)
+              folders.reload()
+            }
+          })
+        } : undefined,
+        details: <BuildJobDetails job={job} service={building} onFocus={() => {
+          const turtle = turtles.find(({ id }) => id === job.computer_id)
+          if (turtle) focusTurtle(turtle)
+        }} />
+      }
+    })
+  ]
   const addJob = (mode: JobMode): void => {
     if (!canAddJob(mode)) return
     if (mode === 'mining') {
@@ -1352,13 +1527,8 @@ function Map({
     }
     setMiningSelection(keys)
   }
-  const removeMiningRows = (keys: readonly string[]): void => {
-    const requested = new Set(keys)
-    const rows = miningRows.filter(
-      ({ key, name, removable }) =>
-        removable && requested.has(key) && matchesExplorerName(name, explorerSearch)
-    )
-    if (!rows.length) return
+  const applyMiningRemoval = useRef<(rows: readonly MiningExplorerRow[]) => void>(() => {})
+  applyMiningRemoval.current = (rows) => {
     const removedKeys = new Set(rows.map(({ key }) => key))
     const remaining = selectedMining
       .filter(({ key }) => !removedKeys.has(key))
@@ -1371,6 +1541,27 @@ function Map({
     const jobIds = rows.flatMap((row) => (row.kind === 'job' ? [row.id] : []))
     if (draftIds.length) draft.deleteDrafts(draftIds)
     if (jobIds.length) hideMiningJobs(jobIds)
+  }
+  const removeMiningRows = async (keys: readonly string[]): Promise<void> => {
+    const requested = new Set(keys)
+    const rows = miningRows.filter(
+      ({ key, name, removable }) =>
+        removable && requested.has(key) && matchesExplorerName(name, explorerSearch)
+    )
+    if (!rows.length) return
+    const jobIds = new Set(rows.flatMap((row) => row.kind === 'job' ? [row.id] : []))
+    const filedJobs = folders.folders.flatMap(({ jobs = [] }) =>
+      jobs.filter(({ kind, id }) => kind === 'mining' && jobIds.has(id))
+    )
+    if (filedJobs.length) {
+      try {
+        if (!await folders.move(filedJobs, null)) return
+      } catch (error) {
+        notifications.notify(error instanceof Error ? error.message : 'Could not remove jobs from the folder.')
+        return
+      }
+    }
+    applyMiningRemoval.current(rows)
   }
   const elementHint =
     canEditGeometry && !draft.previewOpen && !brushActive && !chunkActive
@@ -2119,6 +2310,9 @@ function Map({
               <BuildPanel
                 key={`${viewportScope}:${building.selectedId}`}
                 service={building}
+                onSaved={(draftId, job) => fileSavedDraft.current(
+                  { kind: 'build-draft', id: draftId }, { kind: 'build', id: job.id }
+                )}
                 live={world.status === 'live'}
                 visible={!building.selectedDraft || buildDraftVisible(building.selectedDraft.id)}
                 material={buildMaterial}
@@ -2356,7 +2550,10 @@ function Map({
           />
         </div>
         <DeviceExplorer
-          folderControls={folders}
+           folderControls={folders}
+           onFrameJob={canEditJobs ? (job, name) => void frameJob(job, name) : undefined}
+           buildRows={buildRows}
+           buildError={building.error}
           runningJobs={runningJobs}
           renameTurtle={(computer) => canManageDevice(computer.id) ? () => setRenaming({
             kind: 'turtle',
@@ -2388,66 +2585,14 @@ function Map({
               open: () => setDeletingJob({
                 name: row.name,
                 description: 'This clears the job’s bounds and unassigns its turtles. Mapped blocks stay.',
-                remove: async () => {
-                  await pathfinding.deleteJob(row.id)
-                  setPathfindingSelection((selection) => selection?.id === row.id ? null : selection)
+                 remove: async () => {
+                   await pathfinding.deleteJob(row.id)
+                   setPathfindingSelection((selection) => selection?.id === row.id ? null : selection)
+                   folders.reload()
                 }
               })
             } : undefined
           }}
-          buildJobs={
-            <>
-              <BuildDraftsExplorer
-                drafts={building.drafts}
-                selectedId={building.selectedId}
-                computers={turtles}
-                search={explorerSearch}
-                isVisible={buildDraftVisible}
-                onToggleVisibility={(id) => toggleJobVisibility(`build-draft:${id}`)}
-                 rename={(row) => building.pending ? undefined : () => setRenaming({
-                   kind: 'job', name: row.name, maxLength: 120,
-                   save: (name) => building.renameDraft(row.id, name)
-                 })}
-                 deleteDraft={(row) => ({
-                   unavailable: building.pending ? 'Wait for the current Build request.' : undefined,
-                   open: () => setDeletingJob({
-                     name: row.name,
-                     description: 'The planned holograms will be removed.',
-                     remove: () => building.deleteDraft(row.id)
-                   })
-                 })}
-                onOpen={(id) => {
-                  if (!changeInteractionMode('build')) return
-                  building.selectDraft(id)
-                  setBlockSelection(null)
-                  setSelectedGeometryMode(null)
-                }}
-              />
-              <BuildJobsExplorer
-                service={building}
-                search={explorerSearch}
-                isVisible={buildJobVisible}
-                onToggleVisibility={(id) => toggleJobVisibility(`build-job:${id}`, false)}
-                 rename={(job) => canManageDevice(job.computer_id) ? () => setRenaming({
-                   kind: 'job', name: buildJobName(job), maxLength: 120,
-                   save: (name) => building.renameJob(job.id, name)
-                 }) : undefined}
-                 deleteJob={(job) => canManageDevice(job.computer_id) ? {
-                   unavailable: !buildJobFinished(job) ? 'Finish or cancel Build before deleting this job.'
-                     : building.pending ? 'Wait for the current Build request.' : undefined,
-                   open: () => setDeletingJob({
-                     name: buildJobName(job),
-                     description: 'Blocks the turtle placed will stay.',
-                     remove: () => building.deleteJob(job.id)
-                   })
-                 } : undefined}
-                onFocus={(id) => {
-                  const computer = turtles.find((row) => row.id === id)
-                  if (computer) focusTurtle(computer)
-                }}
-              />
-            </>
-          }
           jobCreation={{
             canAdd: canAddJob,
             onAdd: addJob
@@ -2499,16 +2644,17 @@ function Map({
               } else if (!inMiningMode && miningTool) setTool('cursor')
               return true
             },
-             onRemove: removeMiningRows,
+              onRemove: (keys) => void removeMiningRows(keys),
              deleteJob: (row) => row.kind === 'job' && row.canRename ? {
                unavailable: !row.removable ? 'Finish or cancel Mine before deleting this job.'
                  : mining.pending ? 'Wait for the current Mining request.' : undefined,
                open: () => setDeletingJob({
                  name: row.name,
                  description: 'Mapped blocks and completed mining work are unaffected.',
-                 remove: async () => {
-                   await mining.deleteJob(row.id)
-                   setMiningSelection((keys) => keys?.filter((key) => key !== row.key) ?? null)
+                  remove: async () => {
+                    await mining.deleteJob(row.id)
+                    setMiningSelection((keys) => keys?.filter((key) => key !== row.key) ?? null)
+                    folders.reload()
                  }
                })
              } : undefined,
@@ -2692,10 +2838,14 @@ function Map({
                     if (
                       submitted &&
                       reviewReference &&
-                      submitted.revision === reviewReference &&
-                      draft.isCurrent(reviewReference)
-                    ) {
-                      draft.retireDraft(reviewReference)
+                       submitted.revision === reviewReference &&
+                       draft.isCurrent(reviewReference)
+                     ) {
+                       fileSavedDraft.current(
+                         { kind: 'mining-draft', id: submitted.id },
+                         { kind: 'mining', id: job.id }
+                       )
+                       draft.retireDraft(reviewReference)
                       setMiningSelection((keys) => [
                         ...(keys ?? []).filter((key) => key !== `mining-draft:${submitted.id}`),
                         `mining-job:${job.id}`

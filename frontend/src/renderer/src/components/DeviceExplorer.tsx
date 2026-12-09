@@ -17,7 +17,7 @@ import { TurtlePreview } from './TurtlePreview'
 import { TurtleInventory } from './TurtleInventory'
 import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
-import type { MiningExplorerSelection, PathfindingExplorerSelection } from './DeviceTree'
+import type { BuildExplorerRow, MiningExplorerSelection, PathfindingExplorerSelection } from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
 import { TurtleJobAssignmentPanel } from './TurtleJobAssignment'
 import type { TurtleJobAssignment } from './TurtleJobAssignment'
@@ -25,7 +25,7 @@ import { TurtlePositionEditor } from './TurtlePositionEditor'
 import { ExplorerViewMenu } from './ExplorerViewMenu'
 import { ExplorerAddMenu } from './ExplorerAddMenu'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
-import type { FolderControls } from '../hooks/useExplorerFolders'
+import type { ExplorerFolderItem, FolderControls } from '../hooks/useExplorerFolders'
 import { WorldPullupPanel } from './WorldPullupPanel'
 import type { Account } from '../lib/api'
 import { api } from '../lib/api'
@@ -247,7 +247,9 @@ export function DeviceExplorer({
   runningJobs,
   renameTurtle,
   miningNotice,
-  buildJobs,
+  buildRows,
+  buildError,
+  onFrameJob,
   jobCreation,
   jobAssignment,
   onMiningChange,
@@ -292,7 +294,9 @@ export function DeviceExplorer({
   runningJobs?: ComponentProps<typeof DeviceTree>['runningJobs']
   renameTurtle?: ComponentProps<typeof DeviceTree>['renameTurtle']
   miningNotice?: ReactNode
-  buildJobs?: ReactNode
+  buildRows?: readonly BuildExplorerRow[]
+  buildError?: string
+  onFrameJob?: ComponentProps<typeof DeviceTree>['onFrameJob']
   jobCreation?: ComponentProps<typeof ExplorerAddMenu>['jobs']
   jobAssignment?: TurtleJobAssignment
   onMiningChange?: (open: boolean) => void
@@ -367,7 +371,7 @@ export function DeviceExplorer({
     })
   }, [worldId, dimension, pathfindingAvailable, pathfindingPanelRequest])
   const pathfindingOpen = !miningOpen && pathfindingAvailable && detailsView === 'pathfinding'
-  const localFolders = useExplorerFolders(worldId, dimension, !folderControls)
+  const localFolders = useExplorerFolders(worldId, dimension, { ownerId, enabled: !folderControls && signedIn })
   const folders = folderControls ?? localFolders
   const [editingFolder, setEditingFolder] = useState<{ id: number; name: string } | null>(null)
   const [folderError, setFolderError] = useState('')
@@ -422,20 +426,23 @@ export function DeviceExplorer({
   }
   const moveSelection = async (
     folderId: number | null,
-    ids = selectedDevices.map((row) => row.id)
-  ): Promise<void> => {
-    if (folderRequest.current || editingFolder || !ids.length) return
+    items: ExplorerFolderItem[]
+  ): Promise<boolean> => {
+    if (folderRequest.current || editingFolder || !items.length) return false
     folderRequest.current = true
     setCreatingFolder(true)
     setFolderError('')
     setMoveMessage('')
     try {
-      if (await folders.move(ids, folderId))
-        setMoveMessage(
-          `${ids.length} device${ids.length === 1 ? '' : 's'} moved to ${folders.folders.find((folder) => folder.id === folderId)?.name || 'Devices (root)'}.`
-        )
+      if (!await folders.move(items, folderId)) return false
+      const destination = folders.folders.find(({ id }) => id === folderId)?.name ?? 'Devices (root)'
+      const kind = items.every(({ kind }) => kind === 'device') ? 'device'
+        : items.every(({ kind }) => kind !== 'device') ? 'job' : 'item'
+      setMoveMessage(`${items.length} ${kind}${items.length === 1 ? '' : 's'} moved to ${destination}.`)
+      return true
     } catch (error) {
       setFolderError(error instanceof Error ? error.message : 'Could not move selection')
+      return false
     } finally {
       folderRequest.current = false
       setCreatingFolder(false)
@@ -576,8 +583,8 @@ export function DeviceExplorer({
                 aria-label="Search devices"
                 placeholder="Search devices…"
                 title={
-                  mining?.rows.length
-                    ? 'Search by device name, ID, type, or mining job name'
+                  mining?.rows.length || pathfindingJobs?.rows.length || buildRows?.length
+                    ? 'Search devices and jobs'
                     : 'Search by device name, ID, or type'
                 }
                 maxLength={100}
@@ -592,6 +599,7 @@ export function DeviceExplorer({
               />
             </div>
             {folderError && <p role="alert">{folderError}</p>}
+            {moveMessage && <p className="device-tree-empty" role="status">{moveMessage}</p>}
             {folders.error && (
               <p role="alert">
                 Could not load explorer folders.{' '}
@@ -602,6 +610,7 @@ export function DeviceExplorer({
             )}
             {accountContent}
             {miningNotice}
+            {buildError && <p role="alert">{buildError}</p>}
             {!signedIn && !accountContent && <p>Log in to view devices.</p>}
             {signedIn && status !== 'live' && (
               <p role="status">
@@ -634,18 +643,21 @@ export function DeviceExplorer({
                 onSelect(id)
               }}
               onFocus={onFocus}
+              onFrameJob={onFrameJob}
               onDeleteComputer={askDeleteTurtle}
               canDeleteComputer={canDeleteTurtle}
               renameTurtle={renameTurtle}
               updateScope={{ worldId, dimension, ownerId }}
               onMove={
-                folders.loading || worldId <= 0
+                folders.loading || !!folders.error || worldId <= 0 || !signedIn
                   ? undefined
-                  : (ids, folderId) => moveSelection(folderId, ids)
+                  : (items, folderId) => moveSelection(folderId, items)
               }
               search={search}
               mining={mining}
               pathfinding={pathfindingJobs}
+              buildRows={buildRows}
+              draftFolderIds={folders.draftFolderIds}
               runningJobs={runningJobs}
               folders={[
                 ...folders.folders,
@@ -676,7 +688,6 @@ export function DeviceExplorer({
                 }
               }}
             />
-            {buildJobs}
           </>
         }
         diagnostics={
@@ -739,11 +750,15 @@ export function DeviceExplorer({
                     count={selectedDevices.length}
                     disabled={
                       folders.loading ||
+                      !!folders.error ||
+                      worldId <= 0 ||
                       creatingFolder ||
                       !!editingFolder ||
                       selectedDevices.some((row) => row.type === 'gps')
                     }
-                    onMove={(id) => void moveSelection(id)}
+                    onMove={(id) => void moveSelection(
+                      id, selectedDevices.map(({ id }) => ({ kind: 'device', id }))
+                    )}
                   />
                   <TurtleUpdateButton
                     key={selection.join(',')}
@@ -755,7 +770,6 @@ export function DeviceExplorer({
                   />
                 </div>
               )}
-              {!gpsSelected && moveMessage && <p role="status">{moveMessage}</p>}
               {selectedDevices.length > 1 ? (
                 <section className="device-selection-summary" aria-label="Selected devices">
                   <header>
@@ -891,6 +905,7 @@ export function DeviceExplorer({
             dimension={dimension}
             onClose={() => setDeletingTurtle(null)}
             onDeleted={() => {
+              folders.reload()
               if (selection.includes(deletingTurtle.computer.id)) {
                 if (onSelectionChange)
                   onSelectionChange(selection.filter((id) => id !== deletingTurtle.computer.id))

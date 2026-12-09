@@ -139,35 +139,6 @@
 .device-selector-rail [aria-label='Pathfinding'] > svg {
   color: var(--warning);
 }
-.explorer-job-plans {
-  display: grid;
-  flex-shrink: 0;
-  gap: 4px;
-  margin-inline: 12px;
-  max-height: 100px;
-  overflow: auto;
-}
-.build-explorer-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 6px;
-  align-items: start;
-}
-.explorer-job-plans [data-build-draft-id] {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  text-align: left;
-}
-.explorer-job-plans [data-build-draft-id] svg {
-  flex-shrink: 0;
-  color: var(--interaction-color);
-}
-.explorer-job-plans [data-build-draft-id] span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .exploration-region-panel p {
   margin: 0;
 }

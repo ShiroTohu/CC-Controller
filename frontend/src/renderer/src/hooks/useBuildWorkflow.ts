@@ -62,7 +62,7 @@ export interface BuildWorkflow {
   deleteDraft: (id: string) => void
   deleteJob: (id: number) => Promise<void>
   clear: () => void
-  confirm: () => Promise<void>
+  confirm: (onSaved?: (draftId: string, job: BuildJob) => void) => Promise<void>
   control: (job: BuildJob, action: 'resume' | 'pause' | 'cancel') => Promise<void>
 }
 const newRequestId = (): string => crypto.randomUUID().replaceAll('-', '')
@@ -260,15 +260,16 @@ export function useBuildWorkflow(
       setSnapshot((state) => state.context === context
         ? { ...state, jobs: state.jobs.filter((job) => job.id !== id) } : state)
     },
-    confirm: async (): Promise<void> => {
+    confirm: async (onSaved): Promise<void> => {
       if (!assignedTurtle || !draft?.blocks.length) return
       const { id, x, y, z } = assignedTurtle
       await run(async (signal) => {
-        await api(`/building/jobs?${scope}`, 'POST', {
+        const job = await api<BuildJob>(`/building/jobs?${scope}`, 'POST', {
           computer_id: id, expected_home: { x, y, z },
           request_id: draft.requestId, blocks: draft.blocks, name: draft.name
         }, undefined, signal)
         if (signal.aborted || current.current !== context) return
+        onSaved?.(draft.id, job)
         removeDraft(draft.id, draft)
       })
     },

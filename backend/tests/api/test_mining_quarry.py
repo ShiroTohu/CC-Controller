@@ -106,6 +106,10 @@ def test_checked_quarry_sweeps_top_down_and_returns_home(
                 for z in range(16)
             ]
         )
+        assert client.get(f"{JOBS}/{identifier}/bounds" + SCOPE).json() == {
+            "lower": {"x": -16, "y": 62, "z": 0},
+            "upper": {"x": -16 if exact else -1, "y": 63, "z": 2 if exact else 15},
+        }
         pose, acknowledged, digs = POSE, None, []
         for _ in range(4000):
             state = tick(socket, pose=pose, bound_job=identifier, result=acknowledged)
