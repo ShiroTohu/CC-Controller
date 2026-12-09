@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Html } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
   IconBoxOff,
   IconCopy,
   IconCube,
   IconDeviceFloppy,
   IconDownload,
+  IconFolderSymlink,
   IconLasso,
   IconPlayerPause,
   IconPlayerPlay,
@@ -22,6 +24,7 @@ import {
   MINE_AXES,
   MINE_BOUNDS,
   MINE_LIMITS,
+  draftCubeBoundsError,
   miningDraftStorageKey,
   restoreMiningDraftStore
 } from '../lib/mineSelection'
@@ -55,6 +58,7 @@ import { createBlockPicker } from '../lib/blockPicking'
 import {
   editExplorationGeometry,
   EXPLORATION_DRAFT_NAMESPACE,
+  explorationCuboid,
   explorationDraftRegion,
   explorationRuns,
   explorationSurface,
@@ -63,6 +67,7 @@ import {
 import type {
   AppliedExplorationRegion,
   ExactExplorationRegion,
+  ExplorationCube,
   ExplorationRegion
 } from '../lib/explorationRegion'
 import { PATHFINDING_COLOR } from '../lib/viewportMode'
@@ -74,6 +79,7 @@ export interface SharedExplorationEditor {
   canControl: (computer: ComputerData) => boolean
   saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<unknown>
   setGeoScanner: (jobId: number, enabled: boolean) => Promise<unknown>
+  splitCube: (jobId: number, cube: ExplorationCube, expectedBoxes: readonly ExplorationCube[]) => Promise<SharedPathfindingJob>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExactExplorationRegion>
   control: (jobId: number, computerId: number, action: PathfindingAction) => Promise<unknown>
 }
@@ -105,6 +111,7 @@ type ExplorationWorkflowProps = {
 
 const defaultSeed = { x: 0, y: SEA_LEVEL, z: 0 }
 const emptyShapes: readonly MiningShape[] = []
+const emptyCubes: readonly ExplorationCube[] = []
 const sharedNamespace = (id: number): string => `${EXPLORATION_DRAFT_NAMESPACE}:shared:${id}`
 const legacyNamespace = (id: number): string => `${EXPLORATION_DRAFT_NAMESPACE}:${id}`
 
@@ -151,6 +158,14 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
   const inFlight = useRef(false)
   const [gestureOpen, setGestureOpen] = useState(false)
   const [message, setMessage] = useState('')
+  const [cubeMenu, setCubeMenu] = useState<{
+    x: number
+    y: number
+    canvas: HTMLCanvasElement
+    cube: ExplorationCube
+    expectedBoxes: readonly ExplorationCube[]
+    draftShapeId?: string
+  } | null>(null)
   const active = draft.activeDraft
   const shape = active?.shapes.find(({ id }) => id === draft.editorSelection.shapeId)
   const box = shape?.geometry.kind === 'box' ? shape.geometry : undefined
@@ -173,6 +188,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       : !canAddShape ? `This draft already has ${MINE_LIMITS.cubes} shapes.` : ''
   )
   const saved = job ? job.region : legacyApplied?.region ?? null
+  const savedBoxes = saved && 'boxes' in saved ? saved.boxes : emptyCubes
   const loaded = !!(job || legacyApplied)
   const supportsCubeBounds = job?.supports_cube_bounds ?? legacyApplied?.supports_cube_bounds
   const query = new URLSearchParams({ world_id: String(scope.worldId), dimension: scope.dimension })
@@ -235,11 +251,16 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     setLoopCut(false)
     setChunkActive(false)
     setFillActive(false)
+    setCubeMenu(null)
   }, [editing, visible])
 
   const shapes = useMemo(() => (active?.shapes ?? []).map(({ id, geometry }) => ({
     id, draftId: active!.id, geometry, surface: explorationSurface(geometry)
   })), [active])
+  const appliedCubeTargets = useMemo(() => savedBoxes.length > 1 ? savedBoxes.map((cube, index) => {
+    const geometry: MiningBox = { ...cube, kind: 'box' }
+    return { id: `applied-cube:${index}`, draftId: '', geometry, surface: explorationSurface(geometry) }
+  }) : [], [savedBoxes])
   const paintChunks = useCallback((cells: ChunkCoordinate[], mode: ChunkBrushMode) => {
     setChunks((current) => applyChunkBrush(current, cells, mode))
   }, [])
@@ -303,7 +324,19 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
     onClearFace: () => draft.setEditorSelection({ shapeId: shape?.id ?? null }),
     onHideSelection: onHide,
     onAddMenu: addCube,
-    onShapeMenu: (_point, picked) => draft.setEditorSelection({ shapeId: picked.id }),
+    shapeMenuTargets: shared && selectionSource === 'geometry'
+      ? (shapes.length ? shapes : appliedCubeTargets) : undefined,
+    onShapeMenu: (point, picked, canvas) => {
+      if (picked.draftId) draft.setEditorSelection({ shapeId: picked.id })
+      if (!shared || editingLocked || selectionSource !== 'geometry') return
+      const cube = explorationCuboid(picked.geometry)
+      if (!cube || draftCubeBoundsError(cube)) return
+      if (picked.draftId && shapes.filter(({ geometry }) => explorationCuboid(geometry)).length < 2) return
+      setCubeMenu({
+        ...point, canvas, cube: { lower: cube.lower, upper: cube.upper },
+        expectedBoxes: savedBoxes, draftShapeId: picked.draftId ? picked.id : undefined
+      })
+    },
     onHistory: changeHistory,
     brushActive: fillActive || busy || !canEdit,
     chunkActive,
@@ -355,6 +388,16 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       inFlight.current = false
       if (mounted.current) setBusy(false)
     }
+  }
+  const moveCube = (): void => {
+    if (!shared || !cubeMenu || editingLocked) return
+    const { cube, expectedBoxes, draftShapeId } = cubeMenu
+    void run(async () => {
+      const created = await shared.splitCube(shared.job.id, cube, expectedBoxes)
+      if (!mounted.current) return
+      if (draftShapeId) draft.deleteShape(draftShapeId)
+      setMessage(`Cube moved to ${pathfindingJobName(created)}.`)
+    })
   }
   const previewGap = (): void => {
     setGap(null)
@@ -515,6 +558,32 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
       }} />
       <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]}
         style={{ pointerEvents: 'none' }}>
+        {cubeMenu && visible && editing && (
+          <DropdownMenu.Root open onOpenChange={(open) => { if (!open) setCubeMenu(null) }}>
+            <DropdownMenu.Trigger
+              className="mining-shape-menu-anchor"
+              style={{ left: cubeMenu.x, top: cubeMenu.y }}
+              aria-label="Pathfinding cube actions"
+              tabIndex={-1}
+            />
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                className="explorer-view-menu"
+                aria-label="Pathfinding cube actions"
+                align="start"
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault()
+                  cubeMenu.canvas.focus({ preventScroll: true })
+                }}
+              >
+                <DropdownMenu.Item className="explorer-view-option" disabled={editingLocked} onSelect={moveCube}>
+                  <IconFolderSymlink size={18} aria-hidden="true" />
+                  Move cube to new job
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+        )}
         {visible && toolbar.elements && createPortal(
           <div onClick={editing ? undefined : onActivate}>
             <MiningElementControl

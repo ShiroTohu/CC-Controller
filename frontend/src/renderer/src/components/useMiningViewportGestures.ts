@@ -84,6 +84,7 @@ export type MiningViewportDraft = {
   onHideSelection: () => void
   onAddMenu: (point: Point, canvas: HTMLCanvasElement) => void
   onShapeMenu: (point: Point, shape: MiningViewportShape, canvas: HTMLCanvasElement) => void
+  shapeMenuTargets?: readonly MiningViewportShape[]
   onHistory: (direction: 'undo' | 'redo') => void
   runs?: readonly ViewportRun[]
   boxPreview?: { surface: ViewportMeshSurface; replacesShapeId?: string }
@@ -559,8 +560,10 @@ export function useMiningViewportGestures(
         return
       }
       if (otherTool || event.buttons & 4) return
-      const hit = pick(position(event))
-      if (!hit || hit.shape.draftId !== draftId || hit.shape.id !== shapeId) return
+      const targets = latest.current.draft.shapeMenuTargets
+      const point = position(event)
+      const hit = targets ? pickMiningShape(targets, projection(), point) : pick(point)
+      if (!hit || (!targets && (hit.shape.draftId !== draftId || hit.shape.id !== shapeId))) return
       stop(event)
       latest.current.draft.onShapeMenu({ x: event.clientX, y: event.clientY }, hit.shape, canvas)
     }

@@ -1023,6 +1023,26 @@ try {
   await wait(`${westMine}.getAttribute('aria-selected') === 'true' &&
     ${westSurvey}.getAttribute('aria-selected') === 'true' &&
     ${buildDraft}.getAttribute('aria-selected') === 'false'`)
+  const surveyCubes = [0, 6].map((x) => ({
+    lower: { x, y: 63, z: 3 }, upper: { x: x + 2, y: 65, z: 5 }
+  }))
+  await evaluate(`(() => {
+    const key = 'fixture-pathfinding:' + JSON.stringify(modeFixture.currentScope);
+    const jobs = JSON.parse(sessionStorage.getItem(key));
+    jobs.find(job => job.id === 102).region = { boxes: ${JSON.stringify(surveyCubes)} };
+    sessionStorage.setItem(key, JSON.stringify(jobs));
+  })()`)
+  await wait(`${pathfindingPanel}.textContent.includes('2 cubes applied')`)
+  await expectFrameJob(westSurvey, [4, 64, 4], 'distance < 30')
+  await clickAt(await evaluate(`modeFixture.project(7, 64, 4)`), 'right')
+  const splitMenu = `document.querySelector('[role="menu"][aria-label="Pathfinding cube actions"]')`
+  await wait(splitMenu)
+  await clickAtCenter(`${splitMenu}.querySelector('[role="menuitem"]')`)
+  const detachedSurvey = `document.querySelector('[data-pathfinding-job-id="103"]')`
+  await wait(`${detachedSurvey} && ${pathfindingPanel}.textContent.includes('1 cube applied')`)
+  assert.deepEqual(await evaluate(`modeFixture.requests.find(r => r.path.endsWith('/102/split-cube')).body`),
+    { cube: surveyCubes[1], expected_boxes: surveyCubes })
+  await deleteExplorerJob(detachedSurvey, 'West survey — cube')
   await deleteExplorerJob(westSurvey, 'West survey')
   await wait(`!${pathfindingPanel} && ${pathfindingJob}`)
   assert.ok(await evaluate(`modeFixture.requests.some(({method, path}) =>

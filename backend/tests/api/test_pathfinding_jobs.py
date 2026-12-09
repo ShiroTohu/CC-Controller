@@ -87,6 +87,44 @@ def test_save_an_exact_region_whose_json_exceeds_the_generic_request_limit(clien
     assert client.patch(f"{JOBS}/{job['id']}", content=b"x" * (2 * 1024 * 1024 + 1)).status_code == 413
 
 
+def test_split_moves_only_the_chosen_cube_and_inherits_survey_settings(client, session):
+    device(session)
+    cubes = [
+        {"lower": {"x": x, "y": 63, "z": 0}, "upper": {"x": x + 2, "y": 65, "z": 2}}
+        for x in (0, 6)
+    ]
+    mask = region(15, 16)
+    initial = add_job(
+        client, {"boxes": cubes, "mesh": mask}, survey_mode="exact", use_geo_scanner=False
+    )
+    assert assign(client, 81, initial["id"]).status_code == 200
+    path = f"{JOBS}/{initial['id']}/split-cube"
+    request = {"cube": cubes[1], "expected_boxes": cubes}
+
+    assert client.post(path + "?dimension=minecraft:the_nether", json=request).status_code == 404
+    split = client.post(path, json=request)
+    assert split.status_code == 201, split.text
+    source, destination = client.get(JOBS).json()
+    assert source["region"] == {"boxes": [cubes[0]], "mesh": mask}
+    assert source["computer_ids"] == [81]
+    assert destination == split.json()
+    assert destination["region"]["boxes"] == [cubes[1]]
+    assert destination["survey_mode"] == "exact"
+    assert not destination["use_geo_scanner"] and not destination["active"]
+    assert destination["computer_ids"] == []
+    assert client.post(path, json=request).status_code == 409
+    assert len(client.get(JOBS).json()) == 2
+
+
+def test_splitting_an_unapplied_cube_keeps_the_applied_region(client):
+    initial = add_job(client, region(0, 3))
+    cube = {"lower": {"x": 0, "y": 63, "z": 0}, "upper": {"x": 2, "y": 65, "z": 2}}
+    assert client.post(
+        f"{JOBS}/{initial['id']}/split-cube", json={"cube": cube, "expected_boxes": []}
+    ).status_code == 201
+    assert client.get(JOBS).json()[0] == initial
+
+
 @pytest.mark.parametrize("minutes", [0, 1])
 def test_exploration_time_limit_returns_home_when_configured(client, session, monkeypatch, minutes):
     clock = [1_000.0]

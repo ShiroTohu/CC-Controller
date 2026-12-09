@@ -4,6 +4,7 @@ import { explorationRuns } from '../lib/explorationRegion'
 import type {
   AppliedExplorationRegion,
   ExactExplorationRegion,
+  ExplorationCube,
   ExplorationRegion
 } from '../lib/explorationRegion'
 import { MINE_AXES } from '../lib/mineSelection'
@@ -93,6 +94,7 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   deleteJob: (jobId: number) => Promise<void>
   assign: (computerId: number, jobId: number | null) => Promise<void>
   assignMany: (jobId: number, computerIds: readonly number[]) => Promise<void>
+  splitCube: (jobId: number, cube: ExplorationCube, expectedBoxes: readonly ExplorationCube[]) => Promise<SharedPathfindingJob>
   saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<SharedPathfindingJob>
   setGeoScanner: (jobId: number, enabled: boolean) => Promise<SharedPathfindingJob>
   fillRegion: (jobId: number, bounds: PathfindingFillBounds) => Promise<ExactExplorationRegion>
@@ -210,6 +212,8 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   }, [mutate])
   const assignMany = (jobId: number, computerIds: readonly number[]): Promise<void> =>
     mutate(`${root}/${jobId}/assignments`, 'PUT', { computer_ids: computerIds })
+  const splitCube = (jobId: number, cube: ExplorationCube, expectedBoxes: readonly ExplorationCube[]): Promise<SharedPathfindingJob> =>
+    mutate(`${root}/${jobId}/split-cube`, 'POST', { cube, expected_boxes: expectedBoxes })
   const fillRegion = useCallback(async (jobId: number, bounds: PathfindingFillBounds): Promise<ExactExplorationRegion> => {
     const { controller } = currentRequest()
     const { region } = await api<{ region: ExactExplorationRegion }>(
@@ -227,5 +231,5 @@ export function useSharedPathfindingJobs(context: string, scope: string): {
   }, [mutate])
   const ready = snapshot.context === context && snapshot.scope === scope
   return { jobs: ready ? snapshot.jobs : noJobs, error: ready ? snapshot.error : '',
-    pending, create, rename, deleteJob, assign, assignMany, saveRegion, setGeoScanner, fillRegion, control }
+    pending, create, rename, deleteJob, assign, assignMany, splitCube, saveRegion, setGeoScanner, fillRegion, control }
 }

@@ -182,6 +182,17 @@
             }
             save()
             return new Response(null, { status: 204 })
+          } else if (request.method === 'POST' && url.pathname.endsWith('/split-cube')) {
+            const id = Number(url.pathname.split('/').at(-2))
+            const source = jobs.find(job => job.id === id)
+            const match = source.region.boxes.findIndex(cube =>
+              JSON.stringify(cube) === JSON.stringify(request.body.cube))
+            if (match !== -1) source.region.boxes.splice(match, 1)
+            body = { ...source, id: Math.max(...jobs.map(job => job.id)) + 1,
+              name: `${source.name} — cube`, region: { boxes: [request.body.cube] },
+              computer_ids: [], active: false, active_computer_id: null, completed: false }
+            jobs.push(body)
+            save()
           } else if (url.pathname.includes('/assignment/')) {
             const id = Number(url.pathname.split('/').at(-1))
             for (const job of jobs) {

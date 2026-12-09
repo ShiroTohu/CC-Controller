@@ -20,11 +20,13 @@ from app.models.exploration import (
 from app.schemas.exploration import ExplorationRequest, GeoScanBatch
 from app.schemas.exploration_region import (
     CreatePathfindingJob,
+    ExplorationBounds,
     ExplorationLimits,
     FillExplorationGap,
     PathfindingJobResponse,
     SetExplorationRegion,
     SetPathfindingAssignment,
+    SplitPathfindingCube,
     UpdatePathfindingJob,
 )
 from app.schemas.program import ComputerSelection
@@ -131,6 +133,44 @@ def update_pathfinding_job(job_id: int, data: UpdatePathfindingJob, scope: Reque
         if "name" in fields:
             job.name = data.name
         session.add(job)
+        result = responses(session, scope, [job])[0]
+        session.commit()
+        return result
+
+
+@router.post(
+    "/exploration/jobs/{job_id}/split-cube",
+    response_model=PathfindingJobResponse,
+    status_code=201,
+)
+def split_pathfinding_cube(job_id: int, data: SplitPathfindingCube, scope: RequestScope):
+    rate_limits.consume(("pathfinding-job", scope.user.id), 60, burst=10)
+    with Session(get_engine()) as session:
+        lock_mining(session, scope.org.id)
+        source = require_job(session, scope, job_id, edit=True)
+        require_inactive(session, job_id)
+        region = job_region(source)
+        boxes = region.boxes if isinstance(region, ExplorationBounds) else ()
+        if boxes != data.expected_boxes:
+            raise HTTPException(409, "Applied cubes changed. Review the bounds before splitting.")
+        new_region = serialize_region(session, ExplorationBounds(boxes=(data.cube,)))
+        if isinstance(region, ExplorationBounds) and data.cube in boxes:
+            index = boxes.index(data.cube)
+            remaining = boxes[:index] + boxes[index + 1 :]
+            # Removing a cube does not revalidate unchanged bounds against a newer admin limit.
+            remainder = ExplorationBounds(boxes=remaining, mesh=region.mesh) if remaining else region.mesh
+            region_json = remainder.model_dump_json(exclude_none=True) if remainder else None
+            set_job_survey(session, source, region_json, source.survey_mode)
+        suffix = " — cube"
+        job = PathfindingJob(
+            name=source.name[: 100 - len(suffix)].rstrip() + suffix,
+            region_json=new_region,
+            survey_mode=source.survey_mode,
+            use_geo_scanner=source.use_geo_scanner,
+            **scope.owned(),
+        )
+        session.add(job)
+        session.flush()
         result = responses(session, scope, [job])[0]
         session.commit()
         return result

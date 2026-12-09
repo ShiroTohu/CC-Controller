@@ -2045,6 +2045,7 @@ function Map({
                       (computer.owner_id === controlUserId || sharedControl),
                     saveRegion: pathfinding.saveRegion,
                     setGeoScanner: pathfinding.setGeoScanner,
+                    splitCube: pathfinding.splitCube,
                     fillRegion: pathfinding.fillRegion,
                     control: pathfinding.control
                   }}

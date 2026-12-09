@@ -96,6 +96,12 @@ class SetPathfindingAssignment(BaseModel):
     job_id: Annotated[int, Field(strict=True, gt=0)] | None
 
 
+class SplitPathfindingCube(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cube: ExplorationCube
+    expected_boxes: tuple[ExplorationCube, ...] = Field(max_length=32)
+
+
 class PathfindingJobResponse(BaseModel):
     id: int
     name: str

@@ -29,6 +29,10 @@ export type AppliedExplorationRegion = {
 
 export const EXPLORATION_DRAFT_NAMESPACE = 'exploration'
 
+export function explorationCuboid(geometry: MiningGeometry): MiningBox | undefined {
+  return geometry.kind === 'box' ? geometry : miningMeshCuboid(geometry)
+}
+
 export function explorationRuns(region: ExplorationRegion | null): readonly MiningRun[] | undefined {
   if (!region) return undefined
   return 'runs' in region ? region.runs : region.mesh?.runs
@@ -41,8 +45,7 @@ export function explorationDraftRegion(shapes: readonly MiningShape[]): {
   const boxes: ExplorationCube[] = []
   const meshes: MiningShape[] = []
   for (const shape of shapes) {
-    const { geometry } = shape
-    const cube = geometry.kind === 'box' ? geometry : miningMeshCuboid(geometry)
+    const cube = explorationCuboid(shape.geometry)
     if (!cube) {
       meshes.push(shape)
       continue
