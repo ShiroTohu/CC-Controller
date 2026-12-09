@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -14,6 +14,7 @@ import { MiningAccessReview } from './MiningAccessReview'
 import { MiningRecoveryControls } from './MiningRecoveryControls'
 import { MiningPanelSection } from './MiningPanelSection'
 import { miningJobName } from '../hooks/useMiningJobs'
+import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import type {
   MiningConfirmation,
   MiningConfirmed,
@@ -132,6 +133,7 @@ export function MiningJobsPanel({
   onConfirmed?: (result: MiningConfirmed) => void
   children?: ReactNode
 }): React.JSX.Element {
+  const fullscreenViewport = useContext(FullscreenViewportContext)
   const [reviewSnapshot, setReview] = useState<{
     request: MiningConfirmation
     scope: string
@@ -228,7 +230,7 @@ export function MiningJobsPanel({
       ...(draft.name ? { name: draft.name } : {}),
       ...(depositPoint ? { deposit_point: { ...depositPoint } } : {})
     }
-    if (!open) onOpen()
+    if (!open || fullscreenViewport) onOpen()
     setReview({
       request:
         draft.kind === 'quarry'
@@ -303,8 +305,8 @@ export function MiningJobsPanel({
     </div>
   )
   useEffect(() => {
-    if (review) reviewElement.current?.focus()
-  }, [review])
+    if (review && !fullscreenViewport) reviewElement.current?.focus()
+  }, [review, fullscreenViewport])
 
   return (
     <section className="mining-focus-panel" aria-label="Mining assignment and jobs">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Html } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
@@ -30,6 +30,7 @@ import {
 } from '../lib/mineSelection'
 import { newMiningId, useScopedMiningDraft } from '../hooks/useMiningDraft'
 import { pathfindingJobName, sameExplorationRegion } from '../hooks/useSharedPathfindingJobs'
+import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import type {
   PathfindingAction,
   PathfindingFillBounds,
@@ -136,6 +137,7 @@ export function ExplorationWorkflow(props: ExplorationWorkflowProps): React.JSX.
 }
 
 function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string }): React.JSX.Element {
+  const fullscreenViewport = useContext(FullscreenViewportContext)
   const { computer, available, shared, scope, editing, visible, onHide, onActivate, toolbar, panel, namespace } = props
   const job = shared?.job
   const requestedShapeId = props.shared ? props.selectedShapeId : undefined
@@ -766,7 +768,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
               aria-label="Pathfinding cube actions"
               tabIndex={-1}
             />
-            <DropdownMenu.Portal>
+            <DropdownMenu.Portal container={fullscreenViewport}>
               <DropdownMenu.Content
                 className="explorer-view-menu"
                 aria-label="Pathfinding cube actions"

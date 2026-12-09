@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { Box3, Fog, FogExp2, MathUtils, OrthographicCamera, Vector3 } from 'three'
 import type { DirectionalLight, Mesh, PerspectiveCamera } from 'three'
 import { useFrame, useThree } from '@react-three/fiber'
@@ -105,6 +106,7 @@ import { WorldGrid, CHUNK_SIZE, SEA_LEVEL, VIEW_DISTANCE } from './WorldGrid'
 import { ViewportLighting } from './ViewportLighting'
 import { ViewportWaterTint } from './ViewportWaterTint'
 import { ViewportAppearanceContext, useViewportAppearance } from '../hooks/useViewportAppearance'
+import { FullscreenViewportContext, useViewportFullscreen } from '../hooks/useViewportFullscreen'
 import { ViewportCanvas } from './ViewportCanvas'
 import {
   atmosphericHazeDensity,
@@ -801,6 +803,11 @@ function Map({
   selectedTurtleRef.current = manualTurtle?.id
   const [handoffError, setHandoffError] = useState('')
   const notifications = useApplicationNotices()
+  const fullscreen = useViewportFullscreen(
+    viewportScene,
+    workspaceView === 'viewport' && !accountOpen,
+    notifications.notify
+  )
   const manualAvailable = Boolean(
     manualTurtle &&
       world.status === 'live' &&
@@ -1894,6 +1901,14 @@ function Map({
     building
   })
   const modeSwitchEnabled = workspaceView === 'viewport' && !manualMode && !accountOpen && !flying
+  const handoffAlert = handoffError && (
+    <section className="manual-control-status" role="alert">
+      {handoffError}
+      <button type="button" onClick={() => setHandoffError('')}>
+        Dismiss
+      </button>
+    </section>
+  )
   const content = (
     <ViewportVisibilityContext.Provider value={viewportVisibility}>
       <ResizableWorldLayout
@@ -1914,14 +1929,7 @@ function Map({
       >
         <div className="world-viewport">
           <ApplicationNotice notices={notifications.notices} onDismiss={notifications.dismiss} />
-          {handoffError && (
-            <section className="manual-control-status" role="alert">
-              {handoffError}
-              <button type="button" onClick={() => setHandoffError('')}>
-                Dismiss
-              </button>
-            </section>
-          )}
+          {fullscreen.element ? createPortal(handoffAlert, fullscreen.element) : handoffAlert}
           <div
             ref={viewportScene}
             className="viewport-scene"
@@ -2251,7 +2259,7 @@ function Map({
                   aria-label={viewportMenuLabel}
                   tabIndex={-1}
                 />
-                <DropdownMenu.Portal>
+                <DropdownMenu.Portal container={fullscreen.element}>
                   <DropdownMenu.Content
                     className="explorer-view-menu"
                     aria-label={viewportMenuLabel}
@@ -2471,10 +2479,13 @@ function Map({
               orthographic={orthographic}
               flying={flying}
               onFlyToggle={canFly ? () => setFlyCamera((value) => !value) : undefined}
+              fullscreen={!!fullscreen.element}
+              onFullscreenToggle={fullscreen.toggle}
               active={workspaceView === 'viewport'}
-              onSelectTurtle={(computer) => {
+              onSelectTurtle={async (computer) => {
                 setSelectedId(computer.id)
                 focusTurtle(computer)
+                await fullscreen.exit()
                 document.getElementById('device-explorer')?.focus()
               }}
               computers={world.computers}
@@ -2751,7 +2762,10 @@ function Map({
                  dimension={dimension}
                  scope={scope}
                  open={miningOpen}
-                 onOpen={() => setMiningPanelDismissed(false)}
+                 onOpen={() => {
+                   setMiningPanelDismissed(false)
+                   void fullscreen.exit()
+                 }}
                  viewportAction={miningActive ? miningAction : null}
                  isDraftCurrent={isReviewCurrent}
                  onConfirmed={({ job, draft: submitted }) => {
@@ -2946,7 +2960,9 @@ function Map({
   )
   return (
     <ViewportAppearanceContext.Provider value={viewportAppearance}>
-      {content}
+      <FullscreenViewportContext.Provider value={fullscreen.element}>
+        {content}
+      </FullscreenViewportContext.Provider>
     </ViewportAppearanceContext.Provider>
   )
 }

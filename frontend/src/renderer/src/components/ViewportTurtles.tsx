@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useContext, useMemo, useRef, useState } from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { IconTerminal2 } from '@tabler/icons-react'
 import { Html } from '@react-three/drei'
@@ -13,6 +13,7 @@ import type { SelectionModifiers } from '../lib/deviceSelection'
 import { clusterTurtles } from '../lib/turtleClusters'
 import type { TurtleCluster } from '../lib/turtleClusters'
 import type { ComputerData } from '../lib/worldState'
+import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import '../assets/viewport-turtles.css'
 
 function clusterPosition({ x, y }: TurtleCluster): string {
@@ -22,11 +23,13 @@ function clusterPosition({ x, y }: TurtleCluster): string {
 function ClusterBadge({
   members,
   live,
+  fullscreenViewport,
   onSelect,
   onFrame
 }: {
   members: ComputerData[]
   live: boolean
+  fullscreenViewport?: HTMLElement
   onSelect: (id: number) => void
   onFrame: () => void
 }): React.JSX.Element {
@@ -55,7 +58,7 @@ function ClusterBadge({
           {members.length}
         </button>
       </Popover.Trigger>
-      <Popover.Portal>
+      <Popover.Portal container={fullscreenViewport}>
         <Popover.Content
           className="viewport-turtle-cluster-list"
           aria-label="Turtle group"
@@ -112,6 +115,7 @@ export function ViewportTurtles({
   shadows: boolean
   onShadowChange: () => void
 }): React.JSX.Element {
+  const fullscreenViewport = useContext(FullscreenViewportContext)
   const [clusters, setClusters] = useState<TurtleCluster[]>([])
   const previous = useRef<TurtleCluster[]>([])
   const badges = useRef(new Map<number, HTMLDivElement>())
@@ -222,6 +226,7 @@ export function ViewportTurtles({
                 <ClusterBadge
                   members={members}
                   live={live}
+                  fullscreenViewport={fullscreenViewport}
                   onSelect={onSelect}
                   onFrame={() => {
                     const bounds = new Box3()

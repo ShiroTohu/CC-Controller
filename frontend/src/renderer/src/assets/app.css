@@ -628,6 +628,10 @@ button:focus-visible,
   position: absolute;
   inset: 0;
 }
+.viewport-scene:fullscreen {
+  --world-footer-height: 0px;
+  background: var(--surface-bg);
+}
 .viewport-scene[data-underwater]::after {
   content: '';
   position: absolute;
@@ -1711,6 +1715,9 @@ button.turtle-file-row {
 }
 .viewport-icon-menu button:hover {
   background: var(--hover-bg);
+}
+.viewport-icon-menu button.viewport-fullscreen-toggle {
+  cursor: pointer;
 }
 .viewport-icon-menu-left button[aria-pressed='true'] {
   background: var(--selection);
