@@ -18,6 +18,7 @@ from app.models.auth import (
     User,
     World,
 )
+from app.models.blocks import Block
 from app.models.computers import Computer
 from app.websockets.events import ClientEvents, StreamContext
 
@@ -68,7 +69,7 @@ def claim(client, secret, **pose):
 
 
 def test_anonymous_data_and_id_only_devices_are_rejected(anonymous_client):
-    for path in ("blocks/", "computers/", "auth/me", "auth/members"):
+    for path in ("blocks/", "computers/", "auth/me", "auth/members", "auth/worlds/1/dimensions"):
         assert anonymous_client.get("/api/v1/" + path).status_code == 401
     with anonymous_client.websocket_connect("/client/ws") as browser:
         with pytest.raises(WebSocketDisconnect):
@@ -215,6 +216,49 @@ def test_world_dimension_and_owner_isolation(client, session):
         ).json()
         == []
     )
+
+
+def test_dimension_availability_uses_visible_turtles_and_displayed_blocks(client, session):
+    bob = account(session)
+    foreign = account(session, "other", org_id=2)
+    headers = auth_headers(session, bob)
+    pose = {"x": 0, "y": 63, "z": 0}
+    scope = {"org_id": 1, "world_id": 1}
+    session.add(World(id=3, org_id=1, name="Empty world"))
+    nether = Block(**scope, **pose, owner_id=1, dimension="minecraft:the_nether", name="minecraft:stone")
+    session.add_all([
+        nether,
+        Block(**scope, **pose, owner_id=1, dimension="pack:cleared", name="minecraft:stone"),
+        Block(**scope, **pose, owner_id=bob.id, dimension="pack:mapped", name="minecraft:stone"),
+        Computer(**scope, **pose, id=81, owner_id=bob.id, dimension="pack:sky", type="turtle"),
+        Computer(**scope, **pose, id=82, owner_id=1, dimension="pack:private", type="turtle"),
+        Computer(**scope, **pose, id=83, owner_id=bob.id, dimension="minecraft:the_end", type="gps"),
+        Computer(**pose, id=84, org_id=2, world_id=2, owner_id=foreign.id,
+                 dimension="pack:foreign", type="turtle"),
+    ])
+    session.flush()
+    session.add(Block(**scope, **pose, owner_id=bob.id, dimension="pack:cleared", name="minecraft:air"))
+    session.commit()
+
+    url = "/api/v1/auth/worlds/1/dimensions"
+    private = {"pack:cleared": False, "pack:mapped": True, "pack:sky": True}
+    assert client.get(url, headers=headers).json() == private
+    assert client.get("/api/v1/auth/worlds/2/dimensions", headers=headers).status_code == 404
+    assert client.get("/api/v1/auth/worlds/3/dimensions", headers=headers).json() == {}
+
+    organisation = session.get(Organisation, 1)
+    organisation.share_map = True
+    session.commit()
+    with_map = private | {"minecraft:the_nether": True}
+    assert client.get(url, headers=headers).json() == with_map
+
+    organisation.share_turtles = True
+    session.delete(nether)
+    session.commit()
+    assert client.get(url, headers=headers).json() == with_map | {
+        "minecraft:the_nether": False,
+        "pack:private": True,
+    }
 
 
 def test_independent_control_and_admin_visibility(client, session):

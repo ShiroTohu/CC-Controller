@@ -36,12 +36,14 @@ from app.models.auth import (
 from app.models.auth import DeviceCredential
 from app.models.auth import OneTimeToken
 from app.models.computers import Computer
+from app.services.access import get_scope
 from app.services.auth_service import (
     consume_token,
     new_token,
     provision_user,
     user_info,
 )
+from app.services.world_dimensions import world_dimensions
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -385,6 +387,11 @@ async def world_icon(world_id: int, user: CurrentUser, session: SessionDep):
         raise HTTPException(404, "World not found")
     rate_limits.consume(("world-icon", user.id), 120, burst=100)
     return {"icon": await server_icon(world.server_address)}
+
+
+@router.get("/worlds/{world_id}/dimensions")
+def list_world_dimensions(world_id: int, user: CurrentUser, session: SessionDep) -> dict[str, bool]:
+    return world_dimensions(session, get_scope(session, user, world_id))
 
 
 class WorldAnimation(BaseModel):

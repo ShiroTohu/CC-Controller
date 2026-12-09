@@ -25,12 +25,13 @@ class Scope:
             "dimension": self.dimension,
         }
 
-    def query(self, model, *, kind="turtle", owned=False):
+    def query(self, model, *, kind="turtle", owned=False, all_dimensions=False):
         query = select(model).where(
             model.org_id == self.user.org_id,
             model.world_id == self.world_id,
-            model.dimension == self.dimension,
         )
+        if not all_dimensions:
+            query = query.where(model.dimension == self.dimension)
         shared = self.org.share_map if kind == "map" else self.org.share_turtles
         if owned or (self.user.role not in ("owner", "admin") and not shared):
             query = query.where(model.owner_id == self.user.id)
@@ -51,16 +52,17 @@ class Scope:
         )
 
 
+def valid_dimension(dimension: str) -> bool:
+    return len(dimension) <= 100 and re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_/.-]+", dimension) is not None
+
+
 def get_scope(
     session: Session,
     user: User,
     world_id: int | None = None,
     dimension: str = "minecraft:overworld",
 ) -> Scope:
-    if (
-        not re.fullmatch(r"[a-z0-9_.-]+:[a-z0-9_/.-]+", dimension)
-        or len(dimension) > 100
-    ):
+    if not valid_dimension(dimension):
         raise HTTPException(422, "Invalid dimension")
     org = session.get(Organisation, user.org_id)
     world = (
