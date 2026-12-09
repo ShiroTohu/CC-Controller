@@ -250,6 +250,76 @@
   outline-offset: -2px;
 }
 
+.mining-assignment-picker,
+.mining-assigned-turtle,
+.mining-shape-pager {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mining-assignment-picker select {
+  min-width: 0;
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.mining-assignment-picker button,
+.mining-assigned-turtle button {
+  flex: none;
+}
+
+.mining-assigned-turtle strong {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mining-assigned-turtle svg {
+  flex: none;
+}
+
+.mining-deposit-axes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
+  gap: 5px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.mining-deposit-axes > div {
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-bg);
+  text-align: center;
+}
+
+.mining-deposit-axes dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.mining-deposit-axes dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace;
+}
+
+.mining-shape-pager button {
+  display: grid;
+  place-items: center;
+}
+
 @container (max-height: 140px) {
   .mining-focus-header {
     visibility: hidden;

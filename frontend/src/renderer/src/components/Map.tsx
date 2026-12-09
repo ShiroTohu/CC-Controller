@@ -1055,6 +1055,11 @@ function Map({
         unavailable: 'Submitted jobs stay with their assigned turtle.'
       }))
   ]
+  const assignMiningDraft = (id: string, computerId?: number): void => {
+    if (mining.pending || draft.previewOpen || gesturePreview.current || previewOpening.current)
+      throw new Error('Finish the current Mining action or preview before changing assignments.')
+    draft.assignDraft(id, computerId)
+  }
   const updateAssignment = (
     job: TurtleAssignmentJob, turtleId: number, assign: boolean
   ): void | Promise<void> => {
@@ -1069,11 +1074,7 @@ function Map({
     const nextId = assign ? turtleId : undefined
     if (job.kind === 'build') {
       if (!building.assignDraft(job.id, nextId)) throw new Error('The Build draft is unavailable.')
-    } else if (job.kind === 'mining') {
-      if (mining.pending || draft.previewOpen || gesturePreview.current || previewOpening.current)
-        throw new Error('Finish the current Mining action or preview before changing assignments.')
-      draft.assignDraft(job.id, nextId)
-    }
+    } else if (job.kind === 'mining') assignMiningDraft(job.id, nextId)
   }
   useLayoutEffect(() => {
     previewOpening.current = false
@@ -2717,9 +2718,35 @@ function Map({
                  turtles={turtles}
                  live={world.status === 'live'}
                  selectedId={activeDraft?.computerId ?? null}
+                 assignment={visibleDraft && activeDraft && miningActive && canEditJobs ? {
+                   draftId: activeDraft.id,
+                   choices: turtles.filter(({ owner_id }) => owner_id === controlUserId || sharedControl),
+                   disabled: mining.pending || draft.previewOpen,
+                   onChange: (computerId) => {
+                     if (computerId === undefined) {
+                       assignMiningDraft(activeDraft.id)
+                     } else {
+                       void updateAssignment({
+                         id: activeDraft.id,
+                         kind: 'mining',
+                         name: activeDraft.name,
+                         assignedTurtleIds: activeDraft.computerId === undefined ? [] : [activeDraft.computerId]
+                       }, computerId, true)
+                       setSelectedId(computerId)
+                     }
+                   }
+                 } : undefined}
                  depositPoint={miningDeposit}
                  depositError={miningDeposit && !validMinePoint(miningDeposit)
                    ? 'Enter valid integer deposit X, Y and Z coordinates.' : undefined}
+                 depositEditor={manualTurtle ? {
+                   turtleId: manualTurtle.id,
+                   name: deviceName(manualTurtle),
+                    point: turtleMining.point,
+                    error: turtleMining.error,
+                    picking: turtleMining.picking,
+                    fields: <MiningDepositFields workflow={turtleMining} home={manualTurtle} />
+                 } : undefined}
                  world={worldName}
                  dimension={dimension}
                  scope={scope}
@@ -2820,6 +2847,7 @@ function Map({
                 ) : (
                   (visibleDraft || draft.previewOpen) && (
                     <MiningDraftPanel
+                      key={activeDraft?.id}
                       draft={draft}
                       blocks={world.blocks}
                       viewportTypes={selectedBlockTypes}
@@ -2838,9 +2866,6 @@ function Map({
                       onNewDraft={startMiningDraft}
                     />
                   )
-                )}
-                {manualTurtle && (
-                  <MiningDepositFields workflow={turtleMining} home={manualTurtle} />
                 )}
                 {manualTurtle && canProspect && (
                   <MiningProspectingPanel

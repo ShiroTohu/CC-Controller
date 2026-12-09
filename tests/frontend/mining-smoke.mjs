@@ -799,7 +799,7 @@ try {
   await wait(`typeof window.finishBulkCancel === 'function'`);
   await evaluate("window.finishBulkCancel(); new Promise(resolve => setTimeout(resolve, 150))", true);
   await evaluate(`document.cookie = 'cc_csrf=replacement-session; path=/'`);
-  await wait(`!document.querySelector('.mining-jobs').innerText.includes('Waiting for the server')`);
+  await wait(`!document.querySelector('.mining-focus-panel')?.innerText.includes('Waiting for the server')`);
   assert.deepEqual((await mutations()).map(({ route }) => route), [
     "/mining/jobs/201/control", "/mining/jobs/201/control", "/mining/jobs/202/control",
     "/mining/jobs/201/control", "/mining/jobs/201/control",
@@ -897,7 +897,7 @@ try {
     type: "mouseWheel", ...edge, deltaY: -100, deltaX: 0,
   });
   await text("2 X cuts");
-  assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
+  assert.equal(await evaluate(`!!${btn("Start mining")}`), false);
   await brush(cutEdge);
   await text("Shapes (1)");
   await wait(`${storedDraft}.shapes[0].geometry.faces?.length === 14`);
@@ -936,7 +936,7 @@ try {
   await key("y", "KeyY");
   await movePointer([-7, 2.5, 0]);
   await text("Grid move: 0, 2, 0");
-  assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
+  assert.equal(await evaluate(`!!${btn("Start mining")}`), false);
   await brush([-7, 2.5, 0]);
   await text("Custom shape 1");
   await click("New cube preview");
@@ -1028,8 +1028,9 @@ try {
   await clickExplorerRow(deviceRow(8));
   await text("Controller update required");
   await clickExplorerRow(deviceRow(7));
-  await click("Review Mine job");
+  await click("Start mining");
   await text("Boreal (#7) · Test world · minecraft:overworld");
+  await click("Mining rules");
   await text("Avoid concurrent world edits in the work area.");
   assert.equal((await mutations()).length, 0);
   await click("Confirm and start");
@@ -1221,7 +1222,7 @@ try {
   await evaluate(`${draftRow("Mining job 1")}.dispatchEvent(new MouseEvent('click', {bubbles: true, shiftKey: true}))`);
   await text("Select one mining area for the selected turtle.");
   await mode("mining");
-  assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
+  assert.equal(await evaluate(`!!${btn("Start mining")}`), false);
   await clickDraft("Mining job 2");
   await mode("mining");
   await click("Search");
@@ -1306,7 +1307,8 @@ try {
   await text("Painted blocks (3)");
   await text("Kept blocks (1)");
   await clickExplorerRow(deviceRow(7));
-  await click("Review Mine job");
+  await click("Start mining");
+  await click("Mining rules");
   await text("Avoid concurrent world edits in the work area.");
   await openDetails("Painted coordinates");
   await text("(-3, -5, -3) · minecraft:iron_ore");
@@ -1422,7 +1424,8 @@ try {
   await field("Block ID", "minecraft:stone", "input", additions);
   await click("Add block type", additions);
   await clickExplorerRow(deviceRow(7));
-  await click("Review Quarry job");
+  await click("Start quarry");
+  await click("Mining rules");
   await text("Avoid concurrent world edits in the work area.");
   await text(
     "Natural and player-placed blocks of the same type are indistinguishable.",
@@ -1730,7 +1733,7 @@ try {
   await menuItem("Remove Cube");
   await text("Shapes (0)");
   assert.equal(await evaluate(`!!${draftRow("Mining job 2")}`), true);
-  assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
+  assert.equal(await evaluate(`!!${btn("Start mining")}`), false);
   await key("z", "KeyZ", 2);
   await text("Shapes (1)");
   // Keep the draft-picking check clear of the turtles' interactive HTML labels.
@@ -1908,7 +1911,7 @@ try {
   await toggleMiningMode();
   await mode("mining");
   await text("Close the yellow boundaries before leaving Mining Mode.");
-  assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
+  assert.equal(await evaluate(`!!${btn("Start mining")}`), false);
   await click("Fill hole");
   await wait(`${storedDraft}.shapes[0].geometry.faces.length === 5`);
   await click("Remove loose wires");
@@ -2019,12 +2022,12 @@ try {
   await clickExplorerRow(draftRow("Assignment area 1"));
   await clickExplorerRow(draftRow("Assignment area 3"), 8);
   await text("Select one mining area for the selected turtle.");
-  assert.equal(await evaluate(`!!${btn("Review Mine job")}`), false);
+  assert.equal(await evaluate(`!!${btn("Start mining")}`), false);
   const beforeAssignment = (await mutations()).length;
   await searchExplorer("");
   await clickExplorerRow(deviceRow(9));
   await clickExplorerRow(draftRow("Assignment area 1"));
-  await click("Review Mine job");
+  await click("Start mining");
   await text("Scout (#9)");
   await click("Confirm and start");
   await wait(`!${draftRow("Assignment area 1")} && ${draftRow("Assignment area 2")} && ${draftRow("Assignment area 3")}`);

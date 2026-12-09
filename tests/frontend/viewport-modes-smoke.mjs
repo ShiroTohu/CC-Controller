@@ -1131,6 +1131,69 @@ try {
     request.path === '/api/v1/computers/7')`), false)
   await renameExplorerRow(`document.querySelector('[data-device-id="7"]')`, 'West scout')
   assert.equal(await evaluate(`document.querySelector('.turtle-log-panel header strong').textContent.includes('West scout')`), true)
+
+  // Open a full draft, then exercise the shared viewport/sidebar job action.
+  await evaluate(`(() => {
+    const scope = modeFixture.currentScope
+    const key = 'mining-drafts:' + JSON.stringify([location.origin, String(scope.account), String(scope.world), scope.dimension])
+    const store = JSON.parse(localStorage.getItem(key) || '{"version":1,"drafts":[]}')
+    store.drafts.push({
+      id: 'focus-card-smoke', name: 'West Seam', listed: true, include_unmapped: true, painted: [], keep: [],
+      shapes: Array.from({ length: 32 }, (_, index) => {
+        const point = { x: 3 + index, y: 63, z: 0 }
+        return { id: 'focus-' + index, block_types: null, geometry: { kind: 'box', lower: point, upper: point } }
+      })
+    })
+    localStorage.setItem(key, JSON.stringify(store))
+  })()`)
+  await reload()
+  const focusDraft = `document.querySelector('[data-mining-draft-id="focus-card-smoke"]')`
+  await wait(focusDraft)
+  await evaluate(`${focusDraft}.scrollIntoView({ block: 'nearest' }); ${focusDraft}.click()`)
+  const miningPanel = `document.querySelector('.mining-focus-host:not([hidden]) .mining-focus-panel')`
+  const panelAction = `${miningPanel}?.querySelector('.mining-focus-primary')`
+  const miningAction = `document.querySelector('.viewport-mining-action > button')`
+  const details = (title) => `[...${miningPanel}.querySelectorAll('.mining-focus-section h3 > button')]
+    .find(button => button.firstElementChild.textContent === ${JSON.stringify(title)})`
+  const turtlePicker = `${miningPanel}.querySelector('[aria-label="Turtle to assign"]')`
+  await wait(`${panelAction}?.disabled && ${miningAction}?.disabled && ${turtlePicker}`)
+  await evaluate(`${turtlePicker}.value = '8'; ${turtlePicker}.dispatchEvent(new Event('change', { bubbles: true }));
+    ${turtlePicker}.form.querySelector('button').click()`)
+  await wait(`${panelAction}?.textContent.trim() === 'Start mining' && !${panelAction}.disabled`)
+  await evaluate(`${details('Deposit point')}.click()`)
+  await wait(`${miningPanel}.querySelector('fieldset input[type="checkbox"]')`)
+  await evaluate(`${miningPanel}.querySelector('fieldset input[type="checkbox"]').click()`)
+  await wait(`${miningPanel}.querySelector('.mining-deposit-axes')`)
+  assert.deepEqual(await evaluate(`[...${miningPanel}.querySelectorAll('.mining-deposit-axes dd')].map(axis => Number(axis.textContent))`), [6, 63, 0])
+  await evaluate(`${details('Shapes (32)')}.click()`)
+  for (const first of [9, 17, 25]) {
+    await evaluate(`${miningPanel}.querySelector('[aria-label="Next shapes"]').click()`)
+    await wait(`${miningPanel}.querySelector('[aria-label="Select shape ${first}"]')`)
+  }
+  assert.equal(await evaluate(`${miningPanel}.querySelector('[aria-label="Next shapes"]').disabled`), true)
+  assert.equal(await evaluate(`(() => {
+    const body = ${miningPanel}.querySelector('.mining-focus-body')
+    const top = ${panelAction}.getBoundingClientRect().top
+    body.scrollTop = body.scrollHeight
+    return body.scrollTop > 0 && ${panelAction}.getBoundingClientRect().top === top
+  })()`), true, 'The action stays visible when scrolling a large draft')
+  await evaluate(`${deviceTab('Filter blocks')}.click()`)
+  await wait(`!${miningPanel} && ${miningAction}?.getAttribute('aria-label') === 'Start mining from the viewport'`)
+  await clickAtCenter(miningAction)
+  const miningReview = `${miningPanel}?.querySelector('[aria-label="Review Mine job"]')`
+  await wait(miningReview)
+  assert.equal(await evaluate(`${executions}.length`), 0, 'Start opens review without creating a job')
+  await evaluate(`[...${miningReview}.querySelectorAll('button')].find(button => button.textContent === 'Confirm and start').click()`)
+  await wait(`${panelAction}?.textContent.trim() === 'Pause' && ${miningAction}?.getAttribute('aria-label') === 'Pause from the viewport' && !${miningAction}.disabled`)
+  assert.equal(await evaluate(`${executions}[0].body.computer_id`), 8)
+  assert.deepEqual(await evaluate(`${executions}[0].body.deposit_point`), { x: 6, y: 63, z: 0 })
+  await clickAtCenter(miningAction)
+  await wait(`${panelAction}?.textContent.trim() === 'Resume' && !${panelAction}.disabled && ${miningAction}?.getAttribute('aria-label') === 'Resume from the viewport'`)
+  await evaluate(`${panelAction}.click()`)
+  await wait(`${panelAction}?.textContent.trim() === 'Pause' && ${miningAction}?.getAttribute('aria-label') === 'Pause from the viewport'`)
+  assert.deepEqual(await evaluate(`${executions}.filter(request => request.path.endsWith('/control')).map(request => request.body.action)`),
+    ['resume', 'pause', 'resume'])
+
   assert.deepEqual(errors, [])
   console.log('PASS: viewport modes and dimensions, Explorer jobs, bounded exploration, builds, mining, Overworld clouds, and turtle Terminal')
 } finally {

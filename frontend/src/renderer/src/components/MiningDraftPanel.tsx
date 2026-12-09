@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { IconColorPicker } from '@tabler/icons-react'
+import { useEffect, useState } from 'react'
+import { IconChevronLeft, IconChevronRight, IconColorPicker } from '@tabler/icons-react'
 import { BlockTypeFilter } from './BlockTypeFilter'
+import { MiningPanelSection } from './MiningPanelSection'
 import type { BlockSource } from '../lib/blockStore'
 import type { ScopedMiningDraft } from '../hooks/useMiningDraft'
 import {
@@ -30,6 +31,8 @@ export interface MiningBoxEditor {
   save: () => void
   close: () => void
 }
+
+const shapesPerPage = 8
 
 export function MiningDraftPanel({
   draft,
@@ -70,12 +73,19 @@ export function MiningDraftPanel({
   const areaError = area ? areaVolumeError(area.region) : geometryAreaError
   const canOpenArea = area && !areaError && !previewOpen
   const editable = viewportActive && mode === 'mining' && !!activeDraft
+  const [requestedPage, setPage] = useState(0)
+  const shapeCount = activeDraft?.shapes.length ?? 0
+  const selectedIndex =
+    activeDraft?.shapes.findIndex(({ id }) => id === draft.editorSelection.shapeId) ?? -1
+  useEffect(() => {
+    if (selectedIndex >= 0) setPage(Math.floor(selectedIndex / shapesPerPage))
+  }, [selectedIndex])
+  const lastPage = Math.max(0, Math.ceil(shapeCount / shapesPerPage) - 1)
+  const page = Math.min(requestedPage, lastPage)
+  const firstShape = page * shapesPerPage
+  const pageEnd = Math.min(firstShape + shapesPerPage, shapeCount)
   return (
     <section className="mining-draft" aria-label="Mine draft">
-      <header>
-        <strong>Mining</strong>
-      </header>
-      <p>Build a draft of the blocks a turtle may mine. Draft edits only change the preview.</p>
       {mode === 'object' && (
         <button type="button" disabled={!viewportActive} onClick={onNewDraft}>
           New mining job
@@ -189,91 +199,118 @@ export function MiningDraftPanel({
               onClose={boxEditor.close}
             />
           )}
-          <details open>
-            <summary>Shapes ({activeDraft.shapes.length})</summary>
-            {activeDraft.shapes.length > 0 && (
-              <ol className="mining-items">
-                {activeDraft.shapes.map((shape, index) => (
-                  <li key={shape.id}>
-                    <strong>
-                      {shape.geometry.kind === 'box' ? 'Cube' : 'Custom shape'} {index + 1}
-                    </strong>
-                    {shape.geometry.kind === 'box' && (
-                      <>
-                        {' '}
-                        · {formatMinePoint(shape.geometry.lower)} through{' '}
-                        {formatMinePoint(shape.geometry.upper)}
-                      </>
-                    )}
-                    <div>{shape.block_types?.join(', ') ?? 'All permitted blocks'}</div>
-                    <div className="mining-actions">
-                      <button
-                        type="button"
-                        aria-label={`Select shape ${index + 1}`}
-                        aria-pressed={draft.editorSelection.shapeId === shape.id}
-                        disabled={previewOpen}
-                        onClick={() => draft.setEditorSelection({ shapeId: shape.id })}
-                      >
-                        Select
-                      </button>
+          <MiningPanelSection
+            title={`Shapes (${shapeCount})`}
+            defaultOpen={shapeCount <= shapesPerPage}
+          >
+            {lastPage > 0 && (
+              <div className="mining-shape-pager" role="group" aria-label="Shape pages">
+                <button
+                  type="button"
+                  aria-label="Previous shapes"
+                  disabled={page === 0}
+                  onClick={() => setPage(page - 1)}
+                >
+                  <IconChevronLeft size={16} aria-hidden="true" />
+                </button>
+                <span role="status">
+                  {firstShape + 1}–{pageEnd} of {shapeCount}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next shapes"
+                  disabled={page === lastPage}
+                  onClick={() => setPage(page + 1)}
+                >
+                  <IconChevronRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+            {shapeCount > 0 && (
+              <ol className="mining-items" start={firstShape + 1}>
+                {activeDraft.shapes.slice(firstShape, pageEnd).map((shape, pageIndex) => {
+                  const index = firstShape + pageIndex
+                  return (
+                    <li key={shape.id}>
+                      <strong>
+                        {shape.geometry.kind === 'box' ? 'Cube' : 'Custom shape'} {index + 1}
+                      </strong>
                       {shape.geometry.kind === 'box' && (
+                        <>
+                          {' '}
+                          · {formatMinePoint(shape.geometry.lower)} through{' '}
+                          {formatMinePoint(shape.geometry.upper)}
+                        </>
+                      )}
+                      <div>{shape.block_types?.join(', ') ?? 'All permitted blocks'}</div>
+                      <div className="mining-actions">
                         <button
                           type="button"
-                          aria-label={`Edit cube ${index + 1}`}
+                          aria-label={`Select shape ${index + 1}`}
+                          aria-pressed={draft.editorSelection.shapeId === shape.id}
                           disabled={previewOpen}
-                          onClick={() => onEditBox(shape)}
+                          onClick={() => draft.setEditorSelection({ shapeId: shape.id })}
                         >
-                          Edit
+                          Select
                         </button>
-                      )}
-                      {shape.geometry.kind === 'mesh' &&
-                        miningFaceBoundaryEdges(shape.geometry).length > 0 && (
+                        {shape.geometry.kind === 'box' && (
+                          <button
+                            type="button"
+                            aria-label={`Edit cube ${index + 1}`}
+                            disabled={previewOpen}
+                            onClick={() => onEditBox(shape)}
+                          >
+                            Edit
+                          </button>
+                        )}
+                        {shape.geometry.kind === 'mesh' &&
+                          miningFaceBoundaryEdges(shape.geometry).length > 0 && (
+                            <button
+                              type="button"
+                              disabled={previewOpen}
+                              onClick={() => onFillHole(shape)}
+                            >
+                              Fill hole
+                            </button>
+                          )}
+                        {shape.geometry.kind === 'mesh' && !!shape.geometry.wires?.length && (
                           <button
                             type="button"
                             disabled={previewOpen}
-                            onClick={() => onFillHole(shape)}
+                            onClick={() => onRemoveWires(shape)}
                           >
-                            Fill hole
+                            Remove loose wires
                           </button>
                         )}
-                      {shape.geometry.kind === 'mesh' && !!shape.geometry.wires?.length && (
                         <button
                           type="button"
+                          aria-label={`Remove shape ${index + 1}`}
                           disabled={previewOpen}
-                          onClick={() => onRemoveWires(shape)}
+                          onClick={() => draft.deleteShape(shape.id)}
                         >
-                          Remove loose wires
+                          Remove
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        aria-label={`Remove shape ${index + 1}`}
-                        disabled={previewOpen}
-                        onClick={() => draft.deleteShape(shape.id)}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                    {shape.geometry.kind === 'mesh' &&
-                      draft.editorSelection.shapeId === shape.id &&
-                      !previewOpen && (
-                        <MeshPolicyEditor
-                          key={JSON.stringify(shape.block_types)}
-                          shape={shape}
-                          blocks={blocks}
-                          viewportTypes={viewportTypes}
-                          eyedropper={brush === 'eyedropper'}
-                          onEyedropper={() => onBrush('eyedropper')}
-                          onSave={(types) => draft.setBlockTypes(shape.id, types)}
-                        />
-                      )}
-                  </li>
-                ))}
+                      </div>
+                      {shape.geometry.kind === 'mesh' &&
+                        draft.editorSelection.shapeId === shape.id &&
+                        !previewOpen && (
+                          <MeshPolicyEditor
+                            key={JSON.stringify(shape.block_types)}
+                            shape={shape}
+                            blocks={blocks}
+                            viewportTypes={viewportTypes}
+                            eyedropper={brush === 'eyedropper'}
+                            onEyedropper={() => onBrush('eyedropper')}
+                            onSave={(types) => draft.setBlockTypes(shape.id, types)}
+                          />
+                        )}
+                    </li>
+                  )
+                })}
               </ol>
             )}
-          </details>
-          <details>
-            <summary>Painted blocks ({activeDraft.painted.length})</summary>
+          </MiningPanelSection>
+          <MiningPanelSection title={`Painted blocks (${activeDraft.painted.length})`}>
             <ul className="mining-items">
               {activeDraft.painted.map((block) => (
                 <li key={minePointKey(block)}>
@@ -286,15 +323,14 @@ export function MiningDraftPanel({
                 Clear painted blocks
               </button>
             )}
-          </details>
-          <details>
-            <summary>Kept blocks ({activeDraft.keep.length})</summary>
+          </MiningPanelSection>
+          <MiningPanelSection title={`Kept blocks (${activeDraft.keep.length})`}>
             <ul className="mining-items">
               {activeDraft.keep.map((point) => (
                 <li key={minePointKey(point)}>{formatMinePoint(point)}</li>
               ))}
             </ul>
-          </details>
+          </MiningPanelSection>
           <label className="mining-check">
             <input
               type="checkbox"
@@ -304,10 +340,7 @@ export function MiningDraftPanel({
             />
             Include unmapped blocks in shapes
           </label>
-          <small>
-            Kept coordinates override shapes and paint. Access tunnels default off and require a
-            separate approval during job review.
-          </small>
+          <small>Kept blocks override shapes and paint.</small>
         </>
       )}
     </section>

@@ -1,20 +1,31 @@
 import * as Collapsible from '@radix-ui/react-collapsible'
 import { IconChevronDown } from '@tabler/icons-react'
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 
 export function MiningPanelSection({
   title,
   summary,
   defaultOpen = false,
+  reveal = false,
   children
 }: {
   title: string
   summary?: ReactNode
   defaultOpen?: boolean
+  reveal?: boolean
   children: ReactNode
 }): React.JSX.Element {
+  const [open, setOpen] = useState(defaultOpen || reveal)
+  useEffect(() => {
+    if (reveal) setOpen(true)
+  }, [reveal])
   return (
-    <Collapsible.Root className="settings-section mining-focus-section" defaultOpen={defaultOpen}>
+    <Collapsible.Root
+      className="settings-section mining-focus-section"
+      open={open}
+      onOpenChange={setOpen}
+    >
       <h3>
         <Collapsible.Trigger>
           <span>{title}</span>

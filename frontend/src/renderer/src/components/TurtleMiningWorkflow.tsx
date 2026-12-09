@@ -151,7 +151,9 @@ export function MiningDepositFields({
           type="checkbox"
           checked={!!point}
           onChange={(event) =>
-            setPoint(event.currentTarget.checked ? { ...home, x: home.x + 1 } : undefined)
+            setPoint(
+              event.currentTarget.checked ? { x: home.x + 1, y: home.y, z: home.z } : undefined
+            )
           }
         />
         Unload mined resources at a container

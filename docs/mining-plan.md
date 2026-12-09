@@ -218,11 +218,17 @@ turtle code outside this iteration.
 
 ## First release: Mine
 
-Open **Mine** from the viewport or **Mining** directly below **Filter blocks**
-on the lower-pane rail in the right-side [Device Explorer](device-explorer.md).
-The panel shows the draft, assignment and confirmation, and persisted job
-progress and controls. Use **Add cube** to open an editable preview. A
-standalone **Scale** tool is outside this milestone.
+Open **Mine** from the viewport or choose **Mining** in the lower pane of the
+[Device Explorer](device-explorer.md). The panel shows job status and progress
+above the details. **Start mining**, **Pause**, or **Resume** stays at the
+bottom while the details scroll. The matching viewport button controls the
+same selection. **Start mining** opens the review; **Confirm and start** submits
+the job.
+
+Use **Assigned turtles** to add, replace, or remove a draft's turtle. Each Mine
+job has one turtle, and the assignment locks on submission. **Deposit point**
+shows the configured XYZ coordinates and dimension. **Shapes** shows the draft's
+cubes and custom shapes eight at a time, with exact bounds for cubes.
 
 - **Add cube:** Show a block-aligned 3D box that can be moved and resized
   independently on each axis before adding it to the draft. A draft can

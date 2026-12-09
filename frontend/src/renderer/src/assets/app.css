@@ -3063,7 +3063,6 @@ canvas[data-mining-gesture] {
   fill: var(--border-strong);
 }
 .mining-draft,
-.mining-jobs,
 .mining-cube-editor {
   display: grid;
   min-width: 0;
@@ -3072,12 +3071,12 @@ canvas[data-mining-gesture] {
   overflow-wrap: anywhere;
 }
 .mining-draft p,
-.mining-jobs p,
+.mining-review p,
 .mining-items {
   margin: 0;
 }
 .mining-draft summary,
-.mining-jobs summary {
+.mining-review summary {
   cursor: pointer;
 }
 .mining-items {
@@ -3104,8 +3103,7 @@ canvas[data-mining-gesture] {
   border: 1px solid var(--border);
   border-radius: 4px;
 }
-.mining-cube-editor label:not(.block-type-filter label),
-.mining-jobs label {
+.mining-cube-editor label:not(.block-type-filter label) {
   display: grid;
   gap: 3px;
 }
@@ -3128,7 +3126,6 @@ canvas[data-mining-gesture] {
 }
 .mining-cube-editor input:not([type='checkbox']),
 .mining-cube-editor select,
-.mining-jobs select,
 .mining-scout select {
   box-sizing: border-box;
   width: 100%;
@@ -3150,7 +3147,7 @@ canvas[data-mining-gesture] {
   align-items: center;
   gap: 5px;
 }
-.mining-jobs label.mining-access-opt-in {
+.mining-access-review .mining-access-opt-in {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -3159,16 +3156,12 @@ canvas[data-mining-gesture] {
   max-height: 12rem;
   overflow-y: auto;
 }
-.mining-jobs {
-  border-top: 1px solid var(--border);
-  padding-top: 10px;
-}
 .mining-review,
 .mining-job {
   display: grid;
   gap: 6px;
 }
-.mining-jobs [role='alert'],
+.mining-focus-panel [role='alert'],
 .mining-draft [role='alert'] {
   color: var(--error);
 }

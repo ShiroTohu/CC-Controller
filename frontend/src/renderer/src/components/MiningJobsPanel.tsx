@@ -1,7 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { IconPick, IconPlayerPause, IconPlayerPlay, IconTerminal2 } from '@tabler/icons-react'
+import {
+  IconArchive,
+  IconPick,
+  IconPlayerPause,
+  IconPlayerPlay,
+  IconTerminal2
+} from '@tabler/icons-react'
 import type { BlockSource } from '../lib/blockStore'
 import { MiningFootprint } from './MiningAreaFields'
 import { MiningAccessReview } from './MiningAccessReview'
@@ -22,6 +28,7 @@ import type { MiningDraftRevision, QuarryPlan } from '../lib/miningArea'
 import {
   assessMineSelection,
   formatMinePoint,
+  MINE_AXES,
   MINE_LIMITS,
   minePointKey,
   validBlockId,
@@ -34,6 +41,22 @@ import '../assets/mining-focus-panel.css'
 
 const turtleName = (computer: ComputerData | undefined, id: number): string =>
   computer ? `${deviceName(computer)} (#${id})` : `Turtle #${id}`
+
+interface DraftAssignment {
+  draftId: string
+  choices: readonly ComputerData[]
+  disabled: boolean
+  onChange: (id?: number) => void
+}
+
+interface DepositEditor {
+  turtleId: number
+  name: string
+  point?: MinePoint
+  error: string
+  picking: boolean
+  fields: ReactNode
+}
 
 function TurtleReadiness({
   computer,
@@ -73,8 +96,10 @@ export function MiningJobsPanel({
   turtles,
   live,
   selectedId,
+  assignment,
   depositPoint,
   depositError,
+  depositEditor,
   world,
   dimension,
   scope,
@@ -93,8 +118,10 @@ export function MiningJobsPanel({
   turtles: ComputerData[]
   live: boolean
   selectedId: number | null
+  assignment?: DraftAssignment
   depositPoint?: MinePoint
   depositError?: string
+  depositEditor?: DepositEditor
   world: string
   dimension: string
   scope: string
@@ -236,6 +263,14 @@ export function MiningJobsPanel({
       }
   const PrimaryIcon = primary && primary.action === 'pause' ? IconPlayerPause : IconPlayerPlay
   const focusedJob = selectedJobs.length === 1 ? selectedJobs[0] : undefined
+  const draftDepositEditor =
+    depositEditor && draftName !== undefined && depositEditor.turtleId === assignedId
+      ? depositEditor
+      : undefined
+  const jobDepositEditor =
+    depositEditor && !draftDepositEditor && focusedJob?.computer_id === depositEditor.turtleId
+      ? depositEditor
+      : undefined
   const jobTurtle = focusedJob && turtles.find(({ id }) => id === focusedJob.computer_id)
   const heading =
     draftName ??
@@ -392,11 +427,24 @@ export function MiningJobsPanel({
             <>
               {previewOpen && <small>Finish or discard the geometry preview before review.</small>}
               {draftError && <small>{draftError}</small>}
-              <MiningPanelSection title="Assigned turtles" summary={assignedId === null ? 0 : 1}>
-                {assignedId === null ? (
-                  <p>Choose a turtle and use Assign to in Turtle details.</p>
-                ) : (
+              <MiningDepositSection
+                point={depositPoint}
+                dimension={dimension}
+                reveal={draftDepositEditor?.picking}
+              >
+                {draftDepositEditor?.fields}
+              </MiningDepositSection>
+              <MiningPanelSection
+                key={assignment?.draftId}
+                title="Assigned turtles"
+                summary={assignedId === null ? 0 : 1}
+                defaultOpen={assignedId === null}
+              >
+                {assignedId !== null && !assignment && (
                   <strong>{turtleName(turtle, assignedId)}</strong>
+                )}
+                {assignment && (
+                  <AssignMiningTurtle assignment={assignment} assignedId={assignedId} />
                 )}
                 {candidateError && (
                   <p role="alert">Could not check turtle eligibility: {candidateError}</p>
@@ -445,26 +493,24 @@ export function MiningJobsPanel({
                   </>
                 )}
                 {job.reason && <p>{job.reason}</p>}
-                <MiningPanelSection
-                  title="Deposit point"
-                  summary={job.deposit_point ? 'Configured' : 'Not set'}
+                <MiningDepositSection
+                  point={job.deposit_point}
+                  dimension={dimension}
+                  reveal={job === focusedJob && !!jobDepositEditor?.picking}
                 >
-                  <p>
-                    {job.deposit_point
-                      ? `${formatMinePoint(job.deposit_point)} · ${dimension}`
-                      : 'Not configured'}
-                  </p>
-                  {job.computer_id === selectedId &&
+                  {job === focusedJob && jobDepositEditor?.fields}
+                  {job === focusedJob &&
+                    jobDepositEditor &&
                     (state === 'paused' || state === 'servicing') && (
                       <button
                         type="button"
-                        disabled={pending || !!depositError}
-                        onClick={() => void service.setDeposit(job, depositPoint)}
+                        disabled={pending || !!jobDepositEditor.error}
+                        onClick={() => void service.setDeposit(job, jobDepositEditor.point)}
                       >
                         Apply deposit coordinates to this paused job
                       </button>
                     )}
-                </MiningPanelSection>
+                </MiningDepositSection>
                 <MiningPanelSection title="Assigned turtles" summary={1}>
                   <strong>{turtleName(device, job.computer_id)}</strong>
                   <p>Home: {formatMinePoint(job.home)}</p>
@@ -485,6 +531,15 @@ export function MiningJobsPanel({
               </article>
             )
           })}
+          {depositEditor && !draftDepositEditor && !jobDepositEditor && (
+            <MiningPanelSection
+              title="Deposit setup"
+              summary={depositEditor.name}
+              reveal={depositEditor.picking}
+            >
+              {depositEditor.fields}
+            </MiningPanelSection>
+          )}
           {children}
           <div className="mining-actions">
             <button type="button" disabled={pending || refreshing} onClick={refresh}>
@@ -533,6 +588,114 @@ export function MiningJobsPanel({
           viewportAction
         )}
     </section>
+  )
+}
+
+function AssignMiningTurtle({
+  assignment,
+  assignedId
+}: {
+  assignment: DraftAssignment
+  assignedId: number | null
+}): React.JSX.Element {
+  const [choice, setChoice] = useState('')
+  const [error, setError] = useState('')
+  const assigned = assignment.choices.find(({ id }) => id === assignedId)
+  const choices = assignment.choices.filter(({ id }) => id !== assignedId)
+  const selected = choices.find(({ id }) => String(id) === choice)
+  const change = (id?: number): void => {
+    try {
+      assignment.onChange(id)
+      setChoice('')
+      setError('')
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not change the assignment.')
+    }
+  }
+  return (
+    <>
+      {assignedId !== null ? (
+        <div className="mining-assigned-turtle">
+          <strong>
+            <IconTerminal2 size={16} stroke={1.5} aria-hidden="true" />{' '}
+            {turtleName(assigned, assignedId)}
+          </strong>
+          <button type="button" disabled={assignment.disabled} onClick={() => change()}>
+            Remove
+          </button>
+        </div>
+      ) : (
+        <p>No turtle assigned.</p>
+      )}
+      <form
+        className="mining-assignment-picker"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (selected && !assignment.disabled) change(selected.id)
+        }}
+      >
+        <select
+          aria-label="Turtle to assign"
+          value={selected ? String(selected.id) : ''}
+          disabled={assignment.disabled || !choices.length}
+          onChange={(event) => setChoice(event.currentTarget.value)}
+        >
+          <option value="">
+            {choices.length ? 'Choose a turtle' : 'No other turtles available'}
+          </option>
+          {choices.map((computer) => (
+            <option key={computer.id} value={computer.id}>
+              {turtleName(computer, computer.id)}
+            </option>
+          ))}
+        </select>
+        <button type="submit" disabled={!selected || assignment.disabled}>
+          {assignedId === null ? 'Add turtle' : 'Replace'}
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+    </>
+  )
+}
+
+function MiningDepositSection({
+  point,
+  dimension,
+  reveal,
+  children
+}: {
+  point?: MinePoint | null
+  dimension: string
+  reveal?: boolean
+  children?: ReactNode
+}): React.JSX.Element {
+  const configured = point && validMinePoint(point)
+  return (
+    <MiningPanelSection
+      title="Deposit point"
+      summary={configured ? 'Configured' : point ? 'Invalid' : 'Not set'}
+      reveal={reveal}
+    >
+      {configured ? (
+        <>
+          <p className="mining-focus-turtle">
+            <IconArchive size={16} aria-hidden="true" /> {dimension}
+          </p>
+          <dl className="mining-deposit-axes" aria-label="Deposit coordinates">
+            {MINE_AXES.map((axis) => (
+              <div key={axis}>
+                <dt>{axis.toUpperCase()}</dt>
+                <dd>{point[axis]}</dd>
+              </div>
+            ))}
+          </dl>
+          <small>Container checked before unloading.</small>
+        </>
+      ) : (
+        <p>{point ? 'Invalid deposit coordinates.' : 'No deposit point set.'}</p>
+      )}
+      {children}
+    </MiningPanelSection>
   )
 }
 

@@ -96,7 +96,8 @@
           if (request.method === 'POST') {
             modeFixture.mine = {
               id: 43, computer_id: request.body.computer_id, kind: 'mine', status: 'paused',
-              reason: '', home: request.body.expected_home, total: 1, mined: 0, skipped: 0
+              reason: '', home: request.body.expected_home, total: 1, mined: 0, skipped: 0,
+              name: request.body.name, deposit_point: request.body.deposit_point
             }
             body = modeFixture.mine
           } else body = [seedMine, ...(modeFixture.mine ? [modeFixture.mine] : [])]
@@ -120,8 +121,10 @@
           body = { runs: [{ y: 62, z: 2, min_x: 3, max_x: 3 }] }
         if (url.pathname === '/api/v1/mining/jobs/42/bounds')
           body = { lower: { x: 3, y: 63, z: 0 }, upper: { x: 4, y: 63, z: 0 } }
+        if (url.pathname === '/api/v1/mining/turtles')
+          body = computers.map(({ id, online }) => ({ computer_id: id, ready: online, reason: online ? null : 'Offline' }))
         if (url.pathname === '/api/v1/mining/jobs/43/control')
-          body = Object.assign(modeFixture.mine, { status: 'running' })
+          body = Object.assign(modeFixture.mine, { status: request.body.action === 'pause' ? 'paused' : 'running' })
         if (url.pathname === '/api/v1/building/materials') body = ['minecraft:stone']
         if (url.pathname === '/api/v1/building/jobs') {
           if (request.method === 'POST') {
