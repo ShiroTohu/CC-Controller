@@ -1,5 +1,5 @@
 import { useContext } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import * as ToggleGroup from '@radix-ui/react-toggle-group'
 import {
   IconArchive,
@@ -54,6 +54,7 @@ export type MiningViewportControls = ViewportEditControls & {
   display: MiningViewportDisplay
   onDisplayChange: (display: MiningViewportDisplay) => void
   onElementModeChange: (mode: MiningElementMode) => void
+  jobAction?: Ref<HTMLDivElement>
 }
 
 export function MiningElementControl({

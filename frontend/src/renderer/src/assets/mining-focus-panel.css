@@ -1,0 +1,265 @@
+.selected-device-diagnostics:has(> .mining-focus-host:not([hidden])) {
+  padding: 0;
+  overflow: hidden;
+}
+
+.mining-focus-host {
+  height: 100%;
+  container-type: size;
+}
+
+.mining-focus-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-width: 0;
+}
+
+.mining-focus-header,
+.mining-focus-body,
+.mining-focus-footer {
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.mining-focus-header {
+  border-bottom: 1px solid var(--border);
+}
+
+.mining-focus-label,
+.mining-focus-turtle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.mining-focus-label > svg,
+.mining-focus-turtle > svg {
+  flex: none;
+}
+
+.mining-focus-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.mining-focus-heading h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.mining-focus-turtle {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.mining-focus-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--button-bg);
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.mining-focus-status::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.mining-focus-status[data-status='running'] {
+  color: var(--success);
+}
+
+.mining-focus-status:is([data-status='paused'], [data-status='servicing']) {
+  color: var(--warning);
+}
+
+.mining-focus-body {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+
+.mining-focus-body > * {
+  flex: none;
+}
+
+.mining-focus-body:focus-visible {
+  outline-offset: -2px;
+}
+
+.mining-focus-body p {
+  margin: 0;
+}
+
+.mining-focus-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.mining-focus-footer .mining-focus-primary {
+  min-width: 0;
+  min-height: 34px;
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 650;
+}
+
+.mining-focus-footer .mining-focus-primary svg {
+  flex: none;
+}
+
+.turtle-diagnostics button.mining-focus-primary,
+.viewport-icon-menu .viewport-mining-action button {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface-bg);
+}
+
+.turtle-diagnostics button.mining-focus-primary:hover:not(:disabled),
+.viewport-icon-menu .viewport-mining-action button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 85%, var(--fg));
+  cursor: pointer;
+}
+
+.turtle-diagnostics button.mining-focus-primary[data-action='pause'],
+.viewport-icon-menu .viewport-mining-action button[data-action='pause'] {
+  border-color: var(--border-strong);
+  background: var(--button-bg);
+  color: var(--fg);
+}
+
+.turtle-diagnostics button.mining-focus-primary[data-action='pause']:hover:not(:disabled),
+.viewport-icon-menu .viewport-mining-action button[data-action='pause']:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+
+.mining-focus-panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.viewport-mining-action:empty {
+  display: none;
+}
+
+.mining-focus-progress,
+.mining-focus-saved-job {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-bg);
+}
+
+.mining-focus-progress-label {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mining-focus-progress progress {
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--hover-bg);
+  color: var(--accent);
+}
+
+.mining-focus-progress progress::-webkit-progress-bar {
+  border-radius: 8px;
+  background: var(--hover-bg);
+}
+
+.mining-focus-progress progress::-webkit-progress-value {
+  border-radius: 8px;
+  background: var(--accent);
+}
+
+.mining-focus-progress progress::-moz-progress-bar {
+  border-radius: 8px;
+  background: var(--accent);
+}
+
+.mining-focus-progress small,
+.mining-section-summary {
+  color: var(--muted);
+}
+
+.mining-focus-section .settings-section-content {
+  gap: 8px;
+  padding: 10px;
+}
+
+.mining-section-summary {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mining-section-summary > svg {
+  flex: none;
+}
+
+.mining-focus-section button[data-state='open'] .mining-section-summary > svg {
+  transform: rotate(180deg);
+}
+
+.mining-focus-section h3 > button {
+  gap: 6px;
+  padding: 10px;
+  font-size: 13px;
+}
+
+.mining-focus-section h3 > button:focus-visible {
+  outline-offset: -2px;
+}
+
+@container (max-height: 140px) {
+  .mining-focus-header {
+    visibility: hidden;
+    padding: 0;
+    height: 0;
+    overflow: hidden;
+    border: 0;
+  }
+
+  .mining-focus-footer {
+    padding-block: 4px;
+  }
+}

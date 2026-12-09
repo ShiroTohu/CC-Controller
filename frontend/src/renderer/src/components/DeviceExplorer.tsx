@@ -880,7 +880,7 @@ export function DeviceExplorer({
           )
         }
       >
-        {miningPanel && <div hidden={!miningOpen}>{miningPanel}</div>}
+        {miningPanel && <div className="mining-focus-host" hidden={!miningOpen}>{miningPanel}</div>}
         {pathfindingAvailable && <div ref={pathfindingPanelRef} hidden={!pathfindingOpen} />}
       </DevicePanelSplit>
       <WorldPullupPanel

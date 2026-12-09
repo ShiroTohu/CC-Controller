@@ -655,6 +655,7 @@ function Map({
   useEffect(() => setBackgroundColor(null), [controlUserId, worldId, dimension])
   const [explorerSearch, setExplorerSearch] = useState('')
   const [miningPanelDismissed, setMiningPanelDismissed] = useState(false)
+  const [miningAction, setMiningAction] = useState<HTMLDivElement | null>(null)
   // Null follows the viewport's active draft, including a new draft before its first cube.
   const [miningSelection, setMiningSelection] = useState<string[] | null>(null)
   const cubeAnchor = useRef<(() => MinePoint) | null>(null)
@@ -924,7 +925,7 @@ function Map({
   const canProspect = miningActive && inMiningMode && !!manualTurtle && !draft.previewOpen && !area
   const mining = useMiningJobs(
     worldId > 0 ? scope : '',
-    !miningPanelDismissed && ((miningActive && visibleDraft) || canProspect),
+    (miningActive && visibleDraft) || (!miningPanelDismissed && canProspect),
     controlUserId,
     { showOverlays: draftViewportActive, removedJobs: hiddenMiningJobs }
   )
@@ -1125,7 +1126,6 @@ function Map({
       : undefined
   const reviewReference = area?.reference ?? draftReference
   const isReviewCurrent = (): boolean =>
-    miningOpen &&
     miningActive &&
     visibleDraft &&
     !previewOpening.current &&
@@ -2381,9 +2381,10 @@ function Map({
               }}
               mining={
                 draftViewportActive
-                  ? {
-                      mode: draft.mode,
-                      onSetDepositPoint: manualTurtle ? () => {
+                   ? {
+                       mode: draft.mode,
+                       jobAction: miningActive ? setMiningAction : undefined,
+                       onSetDepositPoint: manualTurtle ? () => {
                         turtleMining.setPicking(!turtleMining.picking)
                         setMiningPanelDismissed(false)
                       } : undefined,
@@ -2704,10 +2705,49 @@ function Map({
             } else if (!inMiningMode) changeTool('cursor')
             setMiningPanelDismissed(!open)
           }}
-          miningPanel={
-            miningOpen && (
-              <>
-                {area && visibleDraft ? (
+           miningPanel={
+             (miningOpen || (miningActive && (visibleDraft || selectedJobs.length > 0))) && (
+               <MiningJobsPanel
+                 key={`${viewportScope}:${area?.id ?? 'mine'}`}
+                 service={mining}
+                 selectedJobs={selectedJobs}
+                 draft={miningActive && visibleDraft ? reviewDraft : undefined}
+                 draftName={visibleDraft ? activeDraft?.name : undefined}
+                 blocks={world.blocks}
+                 turtles={turtles}
+                 live={world.status === 'live'}
+                 selectedId={activeDraft?.computerId ?? null}
+                 depositPoint={miningDeposit}
+                 depositError={miningDeposit && !validMinePoint(miningDeposit)
+                   ? 'Enter valid integer deposit X, Y and Z coordinates.' : undefined}
+                 world={worldName}
+                 dimension={dimension}
+                 scope={scope}
+                 open={miningOpen}
+                 onOpen={() => setMiningPanelDismissed(false)}
+                 viewportAction={miningActive ? miningAction : null}
+                 isDraftCurrent={isReviewCurrent}
+                 onConfirmed={({ job, draft: submitted }) => {
+                   if (
+                     submitted &&
+                     reviewReference &&
+                     submitted.revision === reviewReference &&
+                     draft.isCurrent(reviewReference)
+                   ) {
+                     fileSavedDraft.current(
+                       { kind: 'mining-draft', id: submitted.id },
+                       { kind: 'mining', id: job.id }
+                     )
+                     draft.retireDraft(reviewReference)
+                     setMiningSelection((keys) => [
+                       ...(keys ?? []).filter((key) => key !== `mining-draft:${submitted.id}`),
+                       `mining-job:${job.id}`
+                     ])
+                   }
+                   if (area) setArea(null)
+                 }}
+               >
+                 {area && visibleDraft ? (
                   <section
                     key={`area-${area.id}`}
                     className="mining-draft"
@@ -2825,45 +2865,8 @@ function Map({
                     New mining job
                   </button>
                 )}
-                <MiningJobsPanel
-                  key={area ? `jobs-${area.id}` : 'mine-jobs'}
-                  service={mining}
-                  selectedJobs={selectedJobs}
-                  draft={miningActive && visibleDraft ? reviewDraft : undefined}
-                  blocks={world.blocks}
-                  turtles={turtles}
-                  live={world.status === 'live'}
-                  selectedId={activeDraft?.computerId ?? null}
-                  requireAssignment
-                  depositPoint={miningDeposit}
-                  depositError={miningDeposit && !validMinePoint(miningDeposit)
-                    ? 'Enter valid integer deposit X, Y and Z coordinates.' : undefined}
-                  world={worldName}
-                  dimension={dimension}
-                  scope={scope}
-                  isDraftCurrent={isReviewCurrent}
-                  onConfirmed={({ job, draft: submitted }) => {
-                    if (
-                      submitted &&
-                      reviewReference &&
-                       submitted.revision === reviewReference &&
-                       draft.isCurrent(reviewReference)
-                     ) {
-                       fileSavedDraft.current(
-                         { kind: 'mining-draft', id: submitted.id },
-                         { kind: 'mining', id: job.id }
-                       )
-                       draft.retireDraft(reviewReference)
-                      setMiningSelection((keys) => [
-                        ...(keys ?? []).filter((key) => key !== `mining-draft:${submitted.id}`),
-                        `mining-job:${job.id}`
-                      ])
-                    }
-                    if (area) setArea(null)
-                  }}
-                />
-              </>
-            )
+               </MiningJobsPanel>
+             )
           }
           ownerId={controlUserId}
           blocks={world.blocks}

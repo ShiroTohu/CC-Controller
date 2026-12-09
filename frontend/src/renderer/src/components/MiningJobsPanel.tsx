@@ -1,8 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { IconPick, IconPlayerPause, IconPlayerPlay, IconTerminal2 } from '@tabler/icons-react'
 import type { BlockSource } from '../lib/blockStore'
 import { MiningFootprint } from './MiningAreaFields'
 import { MiningAccessReview } from './MiningAccessReview'
 import { MiningRecoveryControls } from './MiningRecoveryControls'
+import { MiningPanelSection } from './MiningPanelSection'
+import { miningJobName } from '../hooks/useMiningJobs'
 import type {
   MiningConfirmation,
   MiningConfirmed,
@@ -25,6 +30,7 @@ import {
 import type { MinePoint, MineSelection } from '../lib/mineSelection'
 import type { ComputerData } from '../lib/worldState'
 import { commonMiningActions, miningActionLabels } from '../lib/miningJobActions'
+import '../assets/mining-focus-panel.css'
 
 const turtleName = (computer: ComputerData | undefined, id: number): string =>
   computer ? `${deviceName(computer)} (#${id})` : `Turtle #${id}`
@@ -62,34 +68,42 @@ export function MiningJobsPanel({
   service,
   selectedJobs,
   draft,
+  draftName,
   blocks,
   turtles,
   live,
   selectedId,
-  requireAssignment = false,
   depositPoint,
   depositError,
   world,
   dimension,
   scope,
+  open,
+  onOpen,
+  viewportAction,
   isDraftCurrent,
-  onConfirmed
+  onConfirmed,
+  children
 }: {
   service: ReturnType<typeof useMiningJobs>
   selectedJobs: readonly MiningJob[]
   draft?: MiningDraftForReview
+  draftName?: string
   blocks: BlockSource
   turtles: ComputerData[]
   live: boolean
   selectedId: number | null
-  requireAssignment?: boolean
   depositPoint?: MinePoint
   depositError?: string
   world: string
   dimension: string
   scope: string
+  open: boolean
+  onOpen: () => void
+  viewportAction?: HTMLDivElement | null
   isDraftCurrent?: () => boolean
   onConfirmed?: (result: MiningConfirmed) => void
+  children?: ReactNode
 }): React.JSX.Element {
   const [reviewSnapshot, setReview] = useState<{
     request: MiningConfirmation
@@ -159,15 +173,15 @@ export function MiningJobsPanel({
         : reviewSnapshot.source !== quarry))
   const homeChanged = review && (!home || minePointKey(review.expected_home) !== minePointKey(home))
   useLayoutEffect(() => {
-    const lease = reviewSnapshot && !reviewChanged && !homeChanged && available ? {} : null
+    const lease = open && reviewSnapshot && !reviewChanged && !homeChanged && available ? {} : null
     activeReview.current = lease
     return () => {
       activeReview.current = null
     }
-  }, [reviewSnapshot, reviewChanged, homeChanged, available])
+  }, [open, reviewSnapshot, reviewChanged, homeChanged, available])
   useLayoutEffect(() => {
-    if (previewOpen) setReview(null)
-  }, [previewOpen])
+    if (!open || previewOpen) setReview(null)
+  }, [open, previewOpen])
   const confirm = async (request: MiningConfirmation, id: number): Promise<void> => {
     const lease = activeReview.current
     if (!lease || reviewSnapshot?.id !== id) return
@@ -178,20 +192,79 @@ export function MiningJobsPanel({
       onConfirmed?.(result)
     }
   }
+  const canReview = !!(draft && available && !draftError && !previewOpen && !pending)
+  const beginReview = (): void => {
+    if (!draft || !canReview || !candidate || !home || !(isDraftCurrent?.() ?? true)) return
+    const assigned = {
+      computer_id: candidate.computer_id,
+      expected_home: home,
+      ...(draft.name ? { name: draft.name } : {}),
+      ...(depositPoint ? { deposit_point: { ...depositPoint } } : {})
+    }
+    if (!open) onOpen()
+    setReview({
+      request:
+        draft.kind === 'quarry'
+          ? { ...assigned, kind: 'quarry', plan: structuredClone(draft.plan) }
+          : { ...assigned, kind: 'mine', selection: structuredClone(draft.selection) },
+      source: draft.kind === 'quarry' ? draft.plan : draft.selection,
+      draft: draft.draft && { ...draft.draft },
+      name: draft.name,
+      scope,
+      id: ++nextReviewId.current
+    })
+  }
   const actions = commonMiningActions(selectedJobs)
-  const controls = selectedJobs.length > 0 && (
+  const jobAction = actions.find((action) => action !== 'cancel')
+  const controlBlocked = pending || !!jobError
+  const primary = draft
+    ? {
+        action: 'start',
+        label: review
+          ? 'Review current draft again'
+          : draft.kind === 'quarry'
+            ? 'Start quarry'
+            : 'Start mining',
+        disabled: !canReview,
+        run: beginReview
+      }
+    : jobAction && {
+        action: jobAction,
+        label: miningActionLabels[jobAction],
+        disabled: controlBlocked,
+        run: () => void control(selectedJobs, jobAction)
+      }
+  const PrimaryIcon = primary && primary.action === 'pause' ? IconPlayerPause : IconPlayerPlay
+  const focusedJob = selectedJobs.length === 1 ? selectedJobs[0] : undefined
+  const jobTurtle = focusedJob && turtles.find(({ id }) => id === focusedJob.computer_id)
+  const heading =
+    draftName ??
+    (focusedJob && miningJobName(focusedJob)) ??
+    (selectedJobs.length > 1 ? `${selectedJobs.length} mining jobs` : 'Mining jobs')
+  const status =
+    draftName !== undefined
+      ? canReview || review
+        ? 'ready'
+        : 'draft'
+      : focusedJob?.status.toLowerCase()
+  const headingTurtle =
+    draftName !== undefined
+      ? assignedId === null
+        ? 'Unassigned'
+        : turtleName(turtle, assignedId)
+      : focusedJob && turtleName(jobTurtle, focusedJob.computer_id)
+  const secondaryControls = draft && selectedJobs.length > 0 && (
     <div className="mining-actions">
       {actions.map((action) => (
         <button
           key={action}
           type="button"
-          disabled={pending || !!jobError}
+          disabled={controlBlocked}
           onClick={() => void control(selectedJobs, action)}
         >
           {miningActionLabels[action]}
         </button>
       ))}
-      {selectedJobs.length > 1 && !actions.length && <p>No common mining actions.</p>}
     </div>
   )
   useEffect(() => {
@@ -199,67 +272,41 @@ export function MiningJobsPanel({
   }, [review])
 
   return (
-    <section className="mining-jobs" aria-label="Mining assignment and jobs">
-      {draft && (
-        <>
-          <header>
-            <strong>{requireAssignment ? 'Assigned turtle' : 'Selected turtle'}</strong>
-          </header>
-          {candidateError && (
-            <p role="alert">Could not check turtle eligibility: {candidateError}</p>
+    <section className="mining-focus-panel" aria-label="Mining assignment and jobs">
+      <header className="mining-focus-header">
+        <span className="mining-focus-label">
+          <IconPick size={16} aria-hidden="true" /> Mining
+        </span>
+        <div className="mining-focus-heading">
+          <h2 title={heading}>{heading}</h2>
+          {status && (
+            <span className="mining-focus-status" data-status={status}>
+              {status}
+            </span>
           )}
-          {!candidates && !candidateError && <p>Checking turtle eligibility…</p>}
-          {candidates?.length === 0 && <p>No mining candidates in this world and dimension.</p>}
-          <p>
-            {assignedId
-              ? turtleName(turtle, assignedId)
-              : requireAssignment
-                ? 'Choose a turtle and use Assign to in Turtle details.'
-                : 'Select a turtle to mine.'}
+        </div>
+        {headingTurtle && (
+          <p className="mining-focus-turtle">
+            <IconTerminal2 size={16} stroke={1.5} aria-hidden="true" /> {headingTurtle}
           </p>
-          {candidate && (
-            <>
-              <p>
-                {candidate.ready
-                  ? haveLivePose
-                    ? 'Eligible to review.'
-                    : 'Waiting for a valid live position.'
-                  : candidate.reason || 'This turtle is not eligible to mine.'}
-              </p>
-              <p>Current home: {haveLivePose && home ? formatMinePoint(home) : 'Unknown'}</p>
-              <TurtleReadiness computer={turtle} live={live && !!turtle?.online} />
-            </>
+        )}
+      </header>
+      {open && (
+        <div
+          className="mining-focus-body"
+          role="region"
+          aria-label="Mining job details"
+          tabIndex={0}
+        >
+          {focusedJob && <MiningJobProgress job={focusedJob} />}
+          {pending && <span role="status">Waiting for the server…</span>}
+          {actionError && (
+            <p role="alert" style={{ whiteSpace: 'pre-line' }}>
+              {actionError}
+            </p>
           )}
-          {previewOpen && <small>Finish or discard the open geometry preview before review.</small>}
-          {draftError && <small>{draftError}</small>}
-          <button
-            type="button"
-            disabled={!available || !!draftError || previewOpen || pending}
-            onClick={() => {
-              if (available && candidate && home && (isDraftCurrent?.() ?? true)) {
-                const assigned = {
-                  computer_id: candidate.computer_id,
-                  expected_home: home,
-                  ...(draft.name ? { name: draft.name } : {}),
-                  ...(depositPoint ? { deposit_point: { ...depositPoint } } : {})
-                }
-                setReview({
-                  request:
-                    draft.kind === 'quarry'
-                      ? { ...assigned, kind: 'quarry', plan: structuredClone(draft.plan) }
-                      : { ...assigned, kind: 'mine', selection: structuredClone(draft.selection) },
-                  source: draft.kind === 'quarry' ? draft.plan : draft.selection,
-                  draft: draft.draft && { ...draft.draft },
-                  name: draft.name,
-                  scope,
-                  id: ++nextReviewId.current
-                })
-              }
-            }}
-          >
-            {review ? 'Review current draft again' : `Review ${metadata} job`}
-          </button>
-          {review && (
+          {jobError && <p role="alert">Could not refresh mining jobs: {jobError}</p>}
+          {draft && review && (
             <section
               ref={reviewElement}
               tabIndex={-1}
@@ -276,23 +323,26 @@ export function MiningJobsPanel({
                 {' · '}
                 {world} · {dimension}
               </p>
-              <p>
-                Home: {formatMinePoint(review.expected_home)}. Return through verified safe space
-                only.
-              </p>
-              <p>Fluids, turtles, other devices, containers and protected blocks may not be dug.</p>
-              <p>The server rechecks live blocks and gear before work.</p>
+              <p>Home: {formatMinePoint(review.expected_home)}</p>
               {review.deposit_point && (
-                <p>
-                  Deposit container: {formatMinePoint(review.deposit_point)}. Unload mined resources
-                  on completion and when inventory space is needed.
-                </p>
+                <p>Deposit container: {formatMinePoint(review.deposit_point)}</p>
               )}
-              <p>
-                Minecraft cannot make inspection and digging atomic. A change between inspection and
-                the native dig can cause a different block type to be dug. Avoid concurrent world
-                edits in the work area.
-              </p>
+              <MiningPanelSection title="Mining rules">
+                <p>
+                  Return through verified safe space only. The server rechecks live blocks and gear
+                  before work.
+                </p>
+                <p>
+                  Fluids, turtles, other devices, containers and protected blocks may not be dug.
+                </p>
+                {review.deposit_point && (
+                  <p>Unload mined resources on completion and when inventory space is needed.</p>
+                )}
+                <p>
+                  A block that changes after inspection can be dug as a different type. Avoid
+                  concurrent world edits in the work area.
+                </p>
+              </MiningPanelSection>
               {review.kind === 'quarry' ? (
                 <>
                   <QuarryReview plan={review.plan} />
@@ -338,80 +388,171 @@ export function MiningJobsPanel({
               </div>
             </section>
           )}
-        </>
-      )}
-      <header>
-        <strong>Mining jobs</strong>
-      </header>
-      <div className="mining-actions">
-        <button type="button" disabled={pending || refreshing} onClick={refresh}>
-          Refresh mining data
-        </button>
-        {pending && <span role="status">Waiting for the server…</span>}
-      </div>
-      {actionError && (
-        <p role="alert" style={{ whiteSpace: 'pre-line' }}>
-          {actionError}
-        </p>
-      )}
-      {jobError && <p role="alert">Could not refresh mining jobs: {jobError}</p>}
-      {selectedJobs.length > 1 && (
-        <section aria-label="Selected mining job actions">
-          <strong>{selectedJobs.length} confirmed jobs selected</strong>
-          {controls}
-        </section>
-      )}
-      {selectedJobs.map((job) => {
-        const device = turtles.find((row) => row.id === job.computer_id)
-        const state = job.status.toLowerCase()
-        return (
-          <article
-            key={job.id}
-            className="mining-job"
-            aria-label={job.name ?? `${job.kind === 'quarry' ? 'Quarry' : 'Mine'} job ${job.id}`}
-          >
-            <strong>
-              {job.name ?? `Job #${job.id}`} · {turtleName(device, job.computer_id)}
-              {job.kind === 'quarry' && ' · Quarry'}
-            </strong>
-            <p>
-              {state.charAt(0).toUpperCase() + state.slice(1)}
-              {job.reason && ` · ${job.reason}`}
-            </p>
-            <p>
-              Home {formatMinePoint(job.home)} · {job.mined} mined · {job.skipped} skipped ·{' '}
-              {Math.max(0, job.total - job.mined - job.skipped)} unresolved of {job.total}
-            </p>
-            <p>
-              Deposit: {job.deposit_point ? formatMinePoint(job.deposit_point) : 'Not configured'}
-            </p>
-            {job.computer_id === selectedId && (state === 'paused' || state === 'servicing') && (
-              <button
-                type="button"
-                disabled={pending || !!depositError}
-                onClick={() => void service.setDeposit(job, depositPoint)}
+          {draftName !== undefined && (
+            <>
+              {previewOpen && <small>Finish or discard the geometry preview before review.</small>}
+              {draftError && <small>{draftError}</small>}
+              <MiningPanelSection title="Assigned turtles" summary={assignedId === null ? 0 : 1}>
+                {assignedId === null ? (
+                  <p>Choose a turtle and use Assign to in Turtle details.</p>
+                ) : (
+                  <strong>{turtleName(turtle, assignedId)}</strong>
+                )}
+                {candidateError && (
+                  <p role="alert">Could not check turtle eligibility: {candidateError}</p>
+                )}
+                {!candidates && !candidateError && <p>Checking turtle eligibility…</p>}
+                {candidates?.length === 0 && (
+                  <p>No mining candidates in this world and dimension.</p>
+                )}
+                {candidate && (
+                  <>
+                    <p>
+                      {candidate.ready
+                        ? haveLivePose
+                          ? 'Eligible to review.'
+                          : 'Waiting for a valid live position.'
+                        : candidate.reason || 'This turtle is not eligible to mine.'}
+                    </p>
+                    <p>Current home: {haveLivePose && home ? formatMinePoint(home) : 'Unknown'}</p>
+                    <TurtleReadiness computer={turtle} live={live && !!turtle?.online} />
+                  </>
+                )}
+              </MiningPanelSection>
+            </>
+          )}
+          {selectedJobs.length > 0 && (draft || selectedJobs.length > 1) && (
+            <section aria-label="Selected mining job actions">
+              <strong>{selectedJobs.length} confirmed jobs selected</strong>
+              {secondaryControls}
+              {!actions.length && <p>No common mining actions.</p>}
+            </section>
+          )}
+          {selectedJobs.map((job) => {
+            const device = turtles.find((row) => row.id === job.computer_id)
+            const state = job.status.toLowerCase()
+            return (
+              <article
+                key={job.id}
+                className="mining-focus-saved-job"
+                aria-label={miningJobName(job)}
               >
-                Apply deposit coordinates above to this paused job
-              </button>
-            )}
-            {device && live && device.online && <p>Current position: {formatMinePoint(device)}</p>}
-            <details>
-              <summary>Fuel, inventory and gear</summary>
-              <TurtleReadiness computer={device} live={live && !!device?.online} />
-            </details>
-            {selectedJobs.length === 1 && controls}
-            {(state === 'paused' || state === 'cancelling') && (
-              <MiningRecoveryControls
-                key={`${scope}:${job.id}:${state}:${job.reason}`}
-                jobId={job.id}
-                scope={scope}
-                disabled={pending}
-                onAbandon={(action) => void abandon(job, action)}
-              />
-            )}
-          </article>
-        )
-      })}
+                {!focusedJob && (
+                  <>
+                    <strong>{miningJobName(job)}</strong>
+                    <span>{state}</span>
+                    <MiningJobProgress job={job} />
+                  </>
+                )}
+                {job.reason && <p>{job.reason}</p>}
+                <MiningPanelSection
+                  title="Deposit point"
+                  summary={job.deposit_point ? 'Configured' : 'Not set'}
+                >
+                  <p>
+                    {job.deposit_point
+                      ? `${formatMinePoint(job.deposit_point)} · ${dimension}`
+                      : 'Not configured'}
+                  </p>
+                  {job.computer_id === selectedId &&
+                    (state === 'paused' || state === 'servicing') && (
+                      <button
+                        type="button"
+                        disabled={pending || !!depositError}
+                        onClick={() => void service.setDeposit(job, depositPoint)}
+                      >
+                        Apply deposit coordinates to this paused job
+                      </button>
+                    )}
+                </MiningPanelSection>
+                <MiningPanelSection title="Assigned turtles" summary={1}>
+                  <strong>{turtleName(device, job.computer_id)}</strong>
+                  <p>Home: {formatMinePoint(job.home)}</p>
+                  {device && live && device.online && (
+                    <p>Current position: {formatMinePoint(device)}</p>
+                  )}
+                  <TurtleReadiness computer={device} live={live && !!device?.online} />
+                </MiningPanelSection>
+                {(state === 'paused' || state === 'cancelling') && (
+                  <MiningRecoveryControls
+                    key={`${scope}:${job.id}:${state}:${job.reason}`}
+                    jobId={job.id}
+                    scope={scope}
+                    disabled={pending}
+                    onAbandon={(action) => void abandon(job, action)}
+                  />
+                )}
+              </article>
+            )
+          })}
+          {children}
+          <div className="mining-actions">
+            <button type="button" disabled={pending || refreshing} onClick={refresh}>
+              Refresh mining data
+            </button>
+          </div>
+        </div>
+      )}
+      {open && (primary || (!draft && actions.includes('cancel'))) && (
+        <footer className="mining-focus-footer">
+          {primary && (
+            <button
+              type="button"
+              className="mining-focus-primary"
+              data-action={primary.action}
+              disabled={primary.disabled}
+              onClick={primary.run}
+            >
+              <PrimaryIcon size={16} aria-hidden="true" /> {primary.label}
+            </button>
+          )}
+          {!draft && actions.includes('cancel') && (
+            <button
+              type="button"
+              disabled={controlBlocked}
+              onClick={() => void control(selectedJobs, 'cancel')}
+            >
+              Cancel
+            </button>
+          )}
+        </footer>
+      )}
+      {primary &&
+        viewportAction &&
+        createPortal(
+          <button
+            type="button"
+            aria-label={`${primary.label} from the viewport`}
+            title={primary.label}
+            data-action={primary.action}
+            disabled={primary.disabled}
+            onClick={primary.run}
+          >
+            <PrimaryIcon aria-hidden="true" />
+          </button>,
+          viewportAction
+        )}
+    </section>
+  )
+}
+
+function MiningJobProgress({ job }: { job: MiningJob }): React.JSX.Element {
+  const resolved = Math.min(job.total, job.mined + job.skipped)
+  const percent = job.total ? Math.floor((100 * resolved) / job.total) : 0
+  return (
+    <section className="mining-focus-progress" aria-label="Mining progress">
+      <div className="mining-focus-progress-label">
+        <span>
+          <strong>{resolved.toLocaleString()}</strong> / {job.total.toLocaleString()} blocks
+        </span>
+        <strong>{percent}%</strong>
+      </div>
+      <progress aria-label="Resolved blocks" max={Math.max(1, job.total)} value={resolved} />
+      {!!job.skipped && (
+        <small>
+          {job.mined.toLocaleString()} mined · {job.skipped.toLocaleString()} skipped
+        </small>
+      )}
     </section>
   )
 }

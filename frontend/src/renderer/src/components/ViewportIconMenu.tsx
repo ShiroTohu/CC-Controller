@@ -258,6 +258,9 @@ export function ViewportIconMenu({
       {placement === 'left' &&
         (tool === 'mine' || miningControls?.hasSelection) &&
         !manualActive && <MiningEditTools controls={miningControls} legacyAddCube={onAddCube} />}
+      {miningControls?.jobAction && (
+        <div className="viewport-mining-action" ref={miningControls.jobAction} />
+      )}
       {placement === 'left' && explorationToolbar && (
         <div className="viewport-exploration-tools" ref={explorationToolbar.tools} />
       )}
