@@ -7,6 +7,7 @@ from app.models.computers import Computer
 from app.models.exploration import ExplorationJob, PathfindingAssignment, PathfindingJob
 from app.schemas.exploration_region import REGION_ADAPTER, PathfindingJobResponse
 from app.services.exploration_region import SCOPE_KEYS
+from app.services.explorer_jobs import remove_job_placements
 
 STOPPED = ("paused", "completed")
 WORLD_KEYS = ("org_id", "world_id", "dimension")
@@ -133,6 +134,7 @@ def legacy_job(computer, region_json):
 
 def delete_job(session, job):
     require_inactive(session, job.id)
+    remove_job_placements(session, "pathfinding", [job.id])
     # SQLite configurations without foreign key enforcement need explicit cleanup.
     session.exec(delete(PathfindingAssignment).where(PathfindingAssignment.job_id == job.id))
     session.exec(

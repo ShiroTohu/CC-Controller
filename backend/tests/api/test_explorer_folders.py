@@ -22,7 +22,7 @@ def test_create_and_retrieve_account_folder_after_session_change(client, session
     response = client.post(URL, json={"name": "  Mining  "})
     assert response.status_code == 201, response.text
     folder = response.json()
-    assert set(folder) == {"id", "name", "computer_ids"} and folder["name"] == "Mining"
+    assert folder == {"id": folder["id"], "name": "Mining", "computer_ids": [], "jobs": []}
     login(client, "admin")
     assert client.get(URL).json() == [folder]
     row = session.get(ExplorerFolder, folder["id"])

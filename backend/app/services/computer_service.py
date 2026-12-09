@@ -116,6 +116,7 @@ class ComputerService:
         from app.services.mine_runtime import lock_mining, unfinished_mine
         from app.models.building import BuildAction, BuildJob
         from app.services.build_runtime import unfinished_build
+        from app.services.explorer_jobs import remove_job_placements
 
         lock_mining(self.session, row.org_id)
         if unfinished_build(self.session, row.id):
@@ -123,9 +124,11 @@ class ComputerService:
         if unfinished_mine(self.session, row.id):
             raise HTTPException(409, "Turtle is reserved for Mine")
         job_ids = select(MineJob.id).where(MineJob.computer_id == row.id)
+        remove_job_placements(self.session, "mining", job_ids)
         self.session.exec(delete(MineAction).where(MineAction.job_id.in_(job_ids)))
         self.session.exec(delete(MineJob).where(MineJob.computer_id == row.id))
         build_ids = select(BuildJob.id).where(BuildJob.computer_id == row.id)
+        remove_job_placements(self.session, "build", build_ids)
         self.session.exec(delete(BuildAction).where(BuildAction.job_id.in_(build_ids)))
         self.session.exec(delete(BuildJob).where(BuildJob.computer_id == row.id))
         from app.models.gps_host import GPSHost

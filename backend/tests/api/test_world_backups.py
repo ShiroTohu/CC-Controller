@@ -6,8 +6,8 @@ from sqlmodel import select
 from app.models.auth import Organisation, User, World
 from app.models.blocks import Block
 from app.models.computers import Computer
-from app.models.exploration import ExplorationJob
-from app.models.explorer_folder import ExplorerFolder
+from app.models.exploration import ExplorationJob, PathfindingJob
+from app.models.explorer_folder import ExplorerFolder, ExplorerFolderJob
 from app.core.security import policy
 from app.schemas.world_backup import BackupImport
 from app.services import world_backup
@@ -244,6 +244,32 @@ def test_changed_target_invalidates_preview_without_deleting_anything(client, se
     assert response.status_code == 409 and "changed" in response.text
     assert session.exec(select(Block)).one().name == "minecraft:gold_block"
     assert session.exec(select(ExplorerFolder)).one().name == "Old folder"
+
+
+def test_overwrite_detects_job_moves_and_resets_placement_without_deleting_jobs(client, session):
+    old_folder = folder(session)
+    job = client.post("/api/v1/exploration/jobs", json={"name": "Survey"}).json()
+    data = archive(1)
+    before = preview(client, data)
+    moved = client.post(
+        f"/api/v1/explorer/folders/move?world_id=1&dimension={DIM}",
+        json={"folder_id": old_folder.id, "jobs": [{"kind": "pathfinding", "id": job["id"]}]},
+    )
+    assert moved.status_code == 200, moved.text
+    conflict = client.post(
+        URL + "/import",
+        json={"backup": data, "overwrite": True, "expected_revision": before["revision"]},
+    )
+    assert conflict.status_code == 409
+    after = preview(client, data)
+    assert after["existing_folder_assignments"] == 1
+    restored = client.post(
+        URL + "/import",
+        json={"backup": data, "overwrite": True, "expected_revision": after["revision"]},
+    )
+    assert restored.status_code == 200, restored.text
+    assert session.exec(select(ExplorerFolderJob)).all() == []
+    assert session.get(PathfindingJob, job["id"]).name == "Survey"
 
 
 def test_collision_can_be_restored_as_copy_instead_of_overwritten(client, session):

@@ -14,7 +14,7 @@ from app.core.security import policy, require_admin
 from app.models.auth import World
 from app.models.blocks import Block
 from app.models.computers import Computer
-from app.models.explorer_folder import ExplorerFolder, ExplorerFolderMember
+from app.models.explorer_folder import ExplorerFolder, ExplorerFolderJob, ExplorerFolderMember
 from app.schemas.world_backup import MAX_BACKUP_BLOCKS, MAX_BACKUP_BYTES
 
 
@@ -55,6 +55,12 @@ def revision(session, user, world, dimension):
     for member in session.exec(select(ExplorerFolderMember).filter_by(**scope).order_by(ExplorerFolderMember.computer_id)):
         digest.update(json.dumps([member.folder_id, member.computer_id]).encode())
         digest.update(b'\n')
+    for member in session.exec(
+        select(ExplorerFolderJob).filter_by(**scope)
+        .order_by(ExplorerFolderJob.kind, ExplorerFolderJob.job_id)
+    ):
+        digest.update(json.dumps([member.folder_id, member.kind, member.job_id]).encode())
+        digest.update(b"\n")
     return digest.hexdigest()
 
 
@@ -146,7 +152,10 @@ def preview_import(session, user, backup):
         "existing_folders": count_rows(session, ExplorerFolder, **scope)
         if scope
         else 0,
-        'existing_folder_assignments': count_rows(session, ExplorerFolderMember, **scope) if scope else 0,
+        "existing_folder_assignments": (
+            count_rows(session, ExplorerFolderMember, **scope)
+            + count_rows(session, ExplorerFolderJob, **scope)
+        ) if scope else 0,
         "revision": revision(session, user, target, backup.dimension)
         if target
         else None,
@@ -223,6 +232,7 @@ def _restore_world(session, user, request, before_write):
         scope = owned(user, target.id, backup.dimension)
         session.exec(delete(Block).filter_by(**scope))
         session.exec(delete(ExplorerFolderMember).filter_by(**scope))
+        session.exec(delete(ExplorerFolderJob).filter_by(**scope))
         session.exec(delete(ExplorerFolder).filter_by(**scope))
         for start in range(0, len(backup.blocks), 1000):
             session.execute(

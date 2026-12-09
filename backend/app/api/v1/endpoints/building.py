@@ -11,6 +11,7 @@ from app.schemas.job_name import RenameJob
 from app.schemas.mining import MineControl
 from app.services.access import RequestScope
 from app.services.build_runtime import FINISHED, control_build, create_build, require_build, summarize
+from app.services.explorer_jobs import remove_job_placements
 from app.services.mining import require_mining_device
 from app.services.mine_runtime import lock_mining
 from app.websockets.manager import computer_manager
@@ -62,6 +63,7 @@ def delete_job(job_id: int, scope: RequestScope):
         if job.status not in FINISHED:
             raise HTTPException(409, "Finish or cancel Build before deleting this job")
         job.deleted = True
+        remove_job_placements(session, "build", [job.id])
         audit(session, "build_deleted", scope.user, job_id)
 
 

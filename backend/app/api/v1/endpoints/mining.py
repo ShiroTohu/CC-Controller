@@ -16,6 +16,7 @@ from app.schemas.mining_quarry import MAX_QUARRY_CELLS, CreateQuarry
 from app.schemas.mining_search import SearchPage, SearchSelection
 from app.services.access import RequestScope
 from app.services.build_runtime import unfinished_build
+from app.services.explorer_jobs import remove_job_placements
 from app.services.mine_runtime import (
     FINISHED,
     abandon_uncertain_action,
@@ -128,6 +129,7 @@ def delete_job(job_id: int, scope: RequestScope):
         if job.status not in FINISHED:
             raise HTTPException(409, "Finish or cancel Mine before deleting this job")
         job.deleted = True
+        remove_job_placements(session, "mining", [job.id])
         audit(session, "mine_deleted", scope.user, job_id)
 
 
