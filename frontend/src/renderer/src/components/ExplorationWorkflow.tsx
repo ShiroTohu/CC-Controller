@@ -74,11 +74,13 @@ import type {
   ExplorationRegion
 } from '../lib/explorationRegion'
 import { PATHFINDING_COLOR } from '../lib/viewportMode'
+import type { BlockSource } from '../lib/blockStore'
 import { SEA_LEVEL } from './WorldGrid'
 
 export interface SharedExplorationEditor {
   job: SharedPathfindingJob
   computers: readonly ComputerData[]
+  blocks: BlockSource
   canControl: (computer: ComputerData) => boolean
   saveRegion: (jobId: number, region: ExplorationRegion | null, surveyMode?: PathfindingSurveyMode) => Promise<unknown>
   setGeoScanner: (jobId: number, enabled: boolean) => Promise<unknown>
@@ -873,7 +875,7 @@ function ExplorationEditor(props: ExplorationWorkflowProps & { namespace: string
             busy={busy}
             unapplied={panelUnapplied}
             preview={
-              <PathfindingRegionPreview shapes={previewShapes} runs={explorationRuns(previewRegion)}
+              <PathfindingRegionPreview blocks={shared.blocks} shapes={previewShapes} runs={explorationRuns(previewRegion)}
                 selectedId={previewSelection} turtle={target}
                 summary={previewRegion ? regionSummary(previewRegion) : ''}
                 onSelect={usingFill || busy || gestureOpen ? undefined : selectPreviewShape} />

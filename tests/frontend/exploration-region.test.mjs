@@ -3,6 +3,8 @@ import test from 'node:test'
 import { editExplorationGeometry, explorationDraftRegion, fillBounds } from '../../frontend/src/renderer/src/lib/explorationRegion.ts'
 import { geometryFromChunks } from '../../frontend/src/renderer/src/lib/miningChunks.ts'
 import { boxToMesh, miningRunVolume, validateMiningGeometry } from '../../frontend/src/renderer/src/lib/miningGeometry.ts'
+import { blockIndex, BlockEdits } from '../../frontend/src/renderer/src/lib/blockStore.ts'
+import { projectTerrainPreview } from '../../frontend/src/renderer/src/lib/terrainPreview.ts'
 
 const box = { kind: 'box', lower: { x: -4, y: 60, z: -4 }, upper: { x: 3, y: 67, z: 3 } }
 const shape = (geometry) => [{ id: 'exploration', geometry, block_types: null }]
@@ -48,4 +50,30 @@ test('Fill defaults are explicit, bounded and clamped to world height', () => {
   assert.equal(data.lower.y, -64)
   const volume = ['x', 'y', 'z'].reduce((v, axis) => v * (data.upper[axis] - data.lower[axis] + 1), 1)
   assert.ok(volume <= 65536)
+})
+
+test('region preview shows the highest known block and updates when it becomes air', () => {
+  const stone = { name: 'minecraft:stone', x: -1, y: 15, z: -1, direction: null }
+  const grass = { ...stone, name: 'minecraft:grass_block', y: 17 }
+  const distant = { ...stone, x: 100 }
+  const edits = new BlockEdits(blockIndex([stone, distant]))
+  edits.replaceChunk('-1,1,-1', [grass])
+  const packed = edits.commit()
+  const view = { left: -1.5, top: -1.5, scale: 4, width: 12, height: 12 }
+  assert.deepEqual(projectTerrainPreview(packed, view), [{ x: 2, z: 2, block: grass }])
+
+  const removeGrass = new BlockEdits(packed)
+  removeGrass.set({ ...grass, name: 'minecraft:air' })
+  assert.deepEqual(projectTerrainPreview(removeGrass.commit(), view), [{ x: 2, z: 2, block: stone }])
+})
+
+test('zoomed-out region previews collapse nearby columns to one pixel without filling gaps', () => {
+  const stone = { name: 'minecraft:stone', x: 0, y: 60, z: 0, direction: null }
+  const canopy = { ...stone, name: 'minecraft:oak_leaves', x: 1, y: 72 }
+  const sand = { ...stone, name: 'minecraft:sand', x: 31 }
+  const view = { left: -8, top: -8, scale: 0.125, width: 6, height: 6 }
+  assert.deepEqual(projectTerrainPreview([stone, canopy, sand], view), [
+    { x: 1, z: 1, block: canopy },
+    { x: 4, z: 1, block: sand }
+  ])
 })

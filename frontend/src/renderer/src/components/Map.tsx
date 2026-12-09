@@ -2050,6 +2050,7 @@ function Map({
                   shared={{
                     job: sharedExploration,
                     computers: turtles,
+                    blocks: world.blocks,
                     canControl: (computer) => world.status === 'live' &&
                       (computer.owner_id === controlUserId || sharedControl),
                     saveRegion: pathfinding.saveRegion,

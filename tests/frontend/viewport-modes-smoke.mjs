@@ -1115,6 +1115,11 @@ try {
     sessionStorage.setItem(key, JSON.stringify(jobs));
   })()`)
   await wait(`${pathfindingPanel}.textContent.includes('2 cubes applied')`)
+  assert.equal(await evaluate(`(() => {
+    const canvas = ${pathfindingPanel}.querySelector('.pathfinding-preview-terrain');
+    const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+    return pixels[3] === 0 && pixels.some((value, i) => i % 4 === 3 && value === 255);
+  })()`), true, 'The region preview displays mapped terrain and leaves unknown areas transparent')
   await expectFrameJob(westSurvey, [4, 64, 4], 'distance < 30')
   await clickAt(await evaluate(`modeFixture.project(7, 64, 4)`), 'right')
   const splitMenu = `document.querySelector('[role="menu"][aria-label="Pathfinding cube actions"]')`
