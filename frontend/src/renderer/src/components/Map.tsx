@@ -1944,12 +1944,13 @@ function Map({
   useEffect(() => {
     if (manualMode) navigate({ type: 'begin' })
   }, [manualMode, navigate])
+  const { x: manualX, y: manualY, z: manualZ } = controlledTurtle ?? {}
   const manualFaded = useMemo(
     () =>
-      manualMode && controlledTurtle
-        ? manualOcclusionCells(world.blocks, controlledTurtle)
+      manualMode && manualX !== undefined && manualY !== undefined && manualZ !== undefined
+        ? manualOcclusionCells(world.blocks, { x: manualX, y: manualY, z: manualZ })
         : undefined,
-    [manualMode, controlledTurtle, world.blocks]
+    [manualMode, manualX, manualY, manualZ, world.blocks]
   )
 
   const showFps = appearance.settings.showFps && workspaceView === 'viewport'

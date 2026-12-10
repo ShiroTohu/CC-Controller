@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { filterBlockTypes, worldBlockTypes, sortBlockTypes } from '../../frontend/src/renderer/src/lib/blockTypeFilter.ts'
+import { BlockEdits, blockIndex, indexedBlock } from '../../frontend/src/renderer/src/lib/blockStore.ts'
+import { filterBlockTypes, worldBlockTypes, sortBlockTypes, terrainTypeFilter } from '../../frontend/src/renderer/src/lib/blockTypeFilter.ts'
 import { meshTerrain, terrainChunks } from '../../frontend/src/renderer/src/lib/terrainMeshing.ts'
 
 const blocks = [
@@ -48,4 +49,37 @@ test('filter exposes selected faces previously hidden behind faded neighbors acr
   assert.equal(quadCount(solid),6,'Selected block gains the face behind the faded block')
   assert.equal(quadCount(faded),6)
   assert.equal(quadCount(filterBlockTypes(adjacent,[]).solid),10,'Clearing restores ordinary neighbor culling')
+})
+
+test('changing manual occlusion repartitions only affected terrain sections', () => {
+  const stone = { name: 'minecraft:stone', x: -1, y: 63, z: 0 }
+  const adjacent = { ...stone, x: 0 }
+  const distant = { ...stone, x: 64 }
+  const dirt = { ...distant, x: 65, name: 'minecraft:dirt' }
+  const edits = new BlockEdits(blockIndex([]))
+  edits.replaceChunk('-1,3,0', [stone])
+  edits.replaceChunk('0,3,0', [adjacent])
+  edits.replaceChunk('4,3,0', [distant, dirt])
+  const world = edits.commit()
+  const split = terrainTypeFilter(['minecraft:stone'])
+
+  const first = split(world, new Set(['-1,63,0']))
+  const before = terrainChunks(first.solid)
+  assert.equal(split(world, new Set(['-1,63,0'])).solid, first.solid)
+  const next = split(world, new Set(['0,63,0']))
+  assert.deepEqual([...next.solid.changed].sort(), ['-1,3,0', '0,3,0'])
+  assert.equal(next.solid.parentVersion, first.solid.version)
+  assert.equal(terrainChunks(next.solid, before).get('4,3,0'), before.get('4,3,0'))
+  assert.equal(indexedBlock(first.faded, stone)?.name, stone.name)
+  assert.equal(indexedBlock(next.faded, stone), undefined)
+  assert.equal(indexedBlock(next.solid, stone)?.name, stone.name)
+  assert.equal(indexedBlock(next.faded, adjacent)?.name, adjacent.name)
+  assert.equal(indexedBlock(next.faded, dirt)?.name, dirt.name)
+  assert.equal(next.solid.size + next.faded.size, world.size)
+
+  const update = new BlockEdits(world)
+  update.delete(adjacent)
+  const cleared = split(update.commit())
+  assert.equal(indexedBlock(cleared.faded, adjacent), undefined)
+  assert.equal(cleared.faded.chunks.get('4,3,0'), next.faded.chunks.get('4,3,0'))
 })

@@ -1,7 +1,8 @@
 import type { BlockData } from '../components/BlockData'
 import { blockCellKey } from './manualView.ts'
+import { blockChunkKey, blockIndex } from './blockStore.ts'
 import type { BlockIndex, BlockSource, Cells } from './blockStore.ts'
-import { cellPosition, PackedSection } from './packedTerrain.ts'
+import { localCell, PackedSection } from './packedTerrain.ts'
 
 export type BlockTypeSort = 'name-asc' | 'name-desc' | 'count-desc' | 'count-asc'
 
@@ -36,34 +37,78 @@ export function filterBlockTypes(
   return { solid, faded }
 }
 
-/** Keep one compact filtered view per section and reuse it until the section changes. */
-export function terrainTypeFilter(selected: readonly string[], fadedCells?: ReadonlySet<string>) {
+function fadedSections(fadedCells?: ReadonlySet<string>): Map<string, Set<number>> {
+  const sections = new Map<string, Set<number>>()
+  for (const key of fadedCells ?? []) {
+    const [x, y, z] = key.split(',').map(Number)
+    const point = { x, y, z }
+    const id = blockChunkKey(point)
+    let cells = sections.get(id)
+    if (!cells) sections.set(id, (cells = new Set()))
+    cells.add(localCell(point))
+  }
+  return sections
+}
+
+/** Repartition only sections whose terrain or manual fade mask changed. */
+export function terrainTypeFilter(selected: readonly string[]) {
   const names = new Set(selected)
-  const sections = new WeakMap<PackedSection, [PackedSection?, PackedSection?]>()
-  let previous: { source: BlockIndex; solid: BlockIndex; faded: BlockIndex } | undefined
-  return (blocks: BlockSource): { solid: BlockSource; faded: BlockSource } => {
-    if (!names.size && !fadedCells?.size) return { solid: blocks, faded: [] }
-    if (Array.isArray(blocks)) return filterBlockTypes(blocks, selected, fadedCells)
-    const solid = new Map<string, Cells>()
-    const faded = new Map<string, Cells>()
-    let solidSize = 0
-    for (const [id, cells] of blocks.chunks) {
-      const section = cells instanceof PackedSection ? cells : PackedSection.from(id, cells)
-      let parts = sections.get(section)
-      if (!parts) {
-        parts = section.partition(
-          (name, cell) =>
-            (!names.size || names.has(name)) &&
-            (!fadedCells?.size || !fadedCells.has(blockCellKey(cellPosition(section.origin, cell))))
-        )
-        sections.set(section, parts)
+  const byType = new WeakMap<Cells, [PackedSection?, PackedSection?]>()
+  let previous:
+    | { source: BlockIndex; masks: Map<string, Set<number>>; solid: BlockIndex; faded: BlockIndex }
+    | undefined
+  return (
+    blocks: BlockSource,
+    fadedCells?: ReadonlySet<string>
+  ): { solid: BlockSource; faded: BlockSource } => {
+    if (!names.size && !fadedCells?.size) {
+      previous = undefined
+      return { solid: blocks, faded: [] }
+    }
+    const source = blockIndex(blocks)
+    const masks = fadedSections(fadedCells)
+    const prior =
+      previous && (source === previous.source || source.parentVersion === previous.source.version)
+        ? previous
+        : undefined
+    const changed = new Set(
+      prior ? (source === prior.source ? [] : source.changed) : source.chunks.keys()
+    )
+    if (prior) {
+      for (const id of new Set([...masks.keys(), ...prior.masks.keys()])) {
+        const mask = masks.get(id)
+        const oldMask = prior.masks.get(id)
+        if (mask?.size !== oldMask?.size || (mask && [...mask].some((cell) => !oldMask?.has(cell))))
+          changed.add(id)
       }
-      const [visible, translucent] = parts
-      if (visible) {
-        solid.set(id, visible)
-        solidSize += visible.size
+      if (source === prior.source && !changed.size) return prior
+    }
+
+    const solid = new Map(prior?.solid.chunks)
+    const faded = new Map(prior?.faded.chunks)
+    let solidSize = prior?.solid.size ?? 0
+    for (const id of changed) {
+      const cells = source.chunks.get(id)
+      const mask = masks.get(id)
+      let visible: Cells | undefined = cells
+      let translucent: Cells | undefined
+      if (cells && (names.size || mask)) {
+        let parts = mask ? undefined : byType.get(cells)
+        if (!parts) {
+          const section = cells instanceof PackedSection ? cells : PackedSection.from(id, cells)
+          parts = section.partition(
+            (name, cell) => (!names.size || names.has(name)) && !mask?.has(cell)
+          )
+          if (!mask) byType.set(cells, parts)
+        }
+        visible = parts[0]
+        translucent = parts[1]
       }
+      solidSize += (visible?.size ?? 0) - (solid.get(id)?.size ?? 0)
+      if (visible) solid.set(id, visible)
+      else solid.delete(id)
       if (translucent) faded.set(id, translucent)
+      else faded.delete(id)
     }
     const filtered = (
       chunks: ReadonlyMap<string, Cells>,
@@ -72,15 +117,16 @@ export function terrainTypeFilter(selected: readonly string[], fadedCells?: Read
     ): BlockIndex => ({
       chunks,
       size,
-      air: blocks.air,
-      changed: blocks.changed,
+      air: source.air,
+      changed,
       version: {},
-      parentVersion: blocks.parentVersion === previous?.source.version ? parent?.version : undefined
+      parentVersion: parent?.version
     })
     previous = {
-      source: blocks,
-      solid: filtered(solid, solidSize, previous?.solid),
-      faded: filtered(faded, blocks.size - solidSize, previous?.faded)
+      source,
+      masks,
+      solid: filtered(solid, solidSize, prior?.solid),
+      faded: filtered(faded, source.size - solidSize, prior?.faded)
     }
     return previous
   }

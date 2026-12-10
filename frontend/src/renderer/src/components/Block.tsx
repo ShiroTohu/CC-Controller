@@ -34,6 +34,8 @@ import { blockColor } from '../lib/terrainMeshData'
 import type { TerrainMeshData } from '../lib/terrainMeshData'
 import { selectWebGPUMaterials } from '../lib/viewportRenderer'
 
+const ALL_BLOCK_TYPES: readonly string[] = []
+
 // Single block component with instanced rendering support
 const Block = memo(function Block({ name, x, y, z }: BlockData): React.JSX.Element {
   const color = useMemo(() => blockColor(name, new Color()), [name])
@@ -51,7 +53,7 @@ const Block = memo(function Block({ name, x, y, z }: BlockData): React.JSX.Eleme
 
 export const TerrainBlocks = memo(function TerrainBlocks({
   blocks,
-  selectedTypes = [],
+  selectedTypes = ALL_BLOCK_TYPES,
   fadedCells,
   textured = true,
   animateFluids = true,
@@ -62,7 +64,7 @@ export const TerrainBlocks = memo(function TerrainBlocks({
   onShadowChange
 }: {
   blocks: BlockSource
-  selectedTypes?: string[]
+  selectedTypes?: readonly string[]
   fadedCells?: ReadonlySet<string>
   textured?: boolean
   animateFluids?: boolean
@@ -82,8 +84,11 @@ export const TerrainBlocks = memo(function TerrainBlocks({
     [get]
   )
   useLayoutEffect(() => () => mesher.dispose(), [mesher])
-  const partition = useMemo(() => terrainTypeFilter(selectedTypes, fadedCells), [selectedTypes, fadedCells])
-  const { solid, faded } = useMemo(() => partition(blocks), [blocks, partition])
+  const partition = useMemo(() => terrainTypeFilter(selectedTypes), [selectedTypes])
+  const { solid, faded } = useMemo(
+    () => partition(blocks, fadedCells),
+    [blocks, fadedCells, partition]
+  )
   const previousSkylight = useRef<TerrainSkylight>(null)
   const skylight = useMemo(() => {
     const next = caveShading
