@@ -12,11 +12,29 @@ type Result = {
   position?: ComputerData
   observations?: { x: number; y: number; z: number; name: string }[]
 }
+type ManualSession = {
+  id: number
+  scope: string
+  contextKey: string
+  generation: number
+  token?: string
+  action?: Promise<Result>
+  scanning?: boolean
+  release: boolean
+  endpoint: string
+}
 const moves: ManualMove[] = ['forward', 'back', 'turnLeft', 'turnRight', 'up', 'down']
 const MOVEMENT_INTERVAL_MS = 100 // 600 actions/minute device budget
 const manualHelp = (): string =>
   moves.map((move) => `${bindingLabel(getBinding(`manual.${move}`))} ${move}`).join(' · ') +
   ' · Escape exits'
+
+function focusViewport(): void {
+  const canvas = document.querySelector<HTMLCanvasElement>('.world-viewport canvas')
+  if (!canvas) return
+  canvas.tabIndex = 0
+  canvas.focus({ preventScroll: true })
+}
 
 /** One acknowledged action at a time. Key repeats never create a network queue. */
 export function useManualControl({
@@ -41,22 +59,14 @@ export function useManualControl({
   exit: () => void
   finish: () => Promise<void>
   step: (action: ManualMove | 'inspect') => Promise<Result>
+  scan: () => Promise<{ radius: number }>
 } {
   const [phase, setPhase] = useState<'off' | 'stopping' | 'active'>('off')
   const keybinds = useKeybinds()
   const [message, setMessage] = useState('')
   const latest = useRef({ computer, available, scope, enabled, contextKey })
   latest.current = { computer, available, scope, enabled, contextKey }
-  const run = useRef<{
-    id: number
-    scope: string
-    contextKey: string
-    generation: number
-    token?: string
-    busy: boolean
-    release: boolean
-    endpoint: string
-  } | null>(null)
+  const run = useRef<ManualSession | null>(null)
   const generation = useRef(0)
   const held = useRef(new Map<string, ManualMove>())
   const pendingMove = useRef<ManualMove | undefined>(undefined)
@@ -66,10 +76,11 @@ export function useManualControl({
   }, [])
   const release = useCallback(async (): Promise<void> => {
     const current = run.current
-    if (!current || current.busy || !current.token) return
-    current.busy = true
+    if (!current?.token || current.action || current.scanning) return
+    const token = current.token
+    current.token = undefined
     try {
-      await api(current.endpoint, 'POST', { action: 'end', session_id: current.token })
+      await api(current.endpoint, 'POST', { action: 'end', session_id: token })
     } catch {
       /* Device lease expires without movement if release cannot be delivered. */
     }
@@ -97,15 +108,13 @@ export function useManualControl({
   const enter = useCallback((): void => {
     const state = latest.current
     if (!state.computer || !state.available || !state.enabled || run.current) return
-    const current = {
+    const current: ManualSession = {
       id: state.computer.id,
       scope: state.scope,
       contextKey,
       generation: ++generation.current,
-      busy: true,
       release: false,
-      endpoint: `/computers/${state.computer.id}/manual?${state.scope}`,
-      token: undefined as string | undefined
+      endpoint: `/computers/${state.computer.id}/manual?${state.scope}`
     }
     run.current = current
     setPhase('stopping')
@@ -138,7 +147,6 @@ export function useManualControl({
           throw new Error('Manual control cancelled.')
         const result = await api<Result>(current.endpoint, 'POST', { action: 'begin' })
         current.token = result.session_id
-        current.busy = false
         if (
           current.release ||
           current.generation !== generation.current ||
@@ -152,13 +160,8 @@ export function useManualControl({
         }
         setPhase('active')
         setMessage(manualHelp())
-        const canvas = document.querySelector<HTMLCanvasElement>('.world-viewport canvas')
-        if (canvas) {
-          canvas.tabIndex = 0
-          canvas.focus({ preventScroll: true })
-        }
+        focusViewport()
       } catch (error) {
-        current.busy = false
         if (current.token) {
           current.release = true
           void release()
@@ -171,28 +174,71 @@ export function useManualControl({
     })()
   }, [release, contextKey])
 
-  const step = useCallback(
-    async (action: ManualMove | 'inspect'): Promise<Result> => {
-      const current = run.current
-      if (!current?.token || current.busy || current.release)
-        throw new Error('Route control is no longer available.')
-      current.busy = true
+  const sendAction = useCallback(
+    async (
+      current: ManualSession,
+      token: string,
+      action: ManualMove | 'inspect' | 'ping'
+    ): Promise<Result> => {
+      current.action = api<Result>(current.endpoint, 'POST', { action, session_id: token }).then(
+        (result) => {
+          if (result.status !== 'ok' && result.status !== 'blocked')
+            throw new Error(result.detail || 'Manual action was rejected.')
+          return result
+        }
+      )
       try {
-        const result = await api<Result>(current.endpoint, 'POST', {
-          action,
-          session_id: current.token
-        })
-        if (result.status !== 'ok' && result.status !== 'blocked')
-          throw new Error(result.detail || 'Route stopped.')
-        if (current.release) throw new Error('Route stopped.')
-        return result
+        return await current.action
       } finally {
-        current.busy = false
+        current.action = undefined
         if (current.release) void release()
       }
     },
     [release]
   )
+
+  const step = useCallback(
+    async (action: ManualMove | 'inspect'): Promise<Result> => {
+      const current = run.current
+      if (!current?.token || current.action || current.scanning || current.release)
+        throw new Error('Route control is no longer available.')
+      const result = await sendAction(current, current.token, action)
+      if (current.release) throw new Error('Route stopped.')
+      return result
+    },
+    [sendAction]
+  )
+
+  const scan = useCallback(async (): Promise<{ radius: number }> => {
+    const current = run.current
+    if (!current?.token || current.scanning || current.release)
+      throw new Error('Manual control is no longer available.')
+    const token = current.token
+    current.scanning = true
+    clearInput()
+    focusViewport()
+    try {
+      await current.action
+      const state = latest.current
+      if (
+        current.release ||
+        !state.available ||
+        !state.enabled ||
+        state.computer?.id !== current.id ||
+        state.scope !== current.scope ||
+        state.contextKey !== current.contextKey
+      )
+        throw new Error('Manual control ended before scanning.')
+      return await api<{ radius: number }>(
+        `/computers/${current.id}/geo-scan?${current.scope}`,
+        'POST',
+        { session_id: token }
+      )
+    } finally {
+      current.scanning = false
+      if (current.release) void release()
+    }
+  }, [clearInput, release])
 
   useEffect(() => {
     if (
@@ -254,7 +300,7 @@ export function useManualControl({
       }
       event.preventDefault()
       event.stopImmediatePropagation()
-      if (event.repeat) return
+      if (event.repeat || run.current?.scanning) return
       held.current.set(event.code, movement)
       // Retain the latest real press until it can be sent, even after keyup.
       pendingMove.current = movement
@@ -267,7 +313,7 @@ export function useManualControl({
     }
     const tick = async (): Promise<void> => {
       const current = run.current
-      if (!alive || !current || current.release || current.busy || !current.token) return
+      if (!alive || !current?.token || current.release || current.action || current.scanning) return
       if (document.hidden || blockedByUI()) clear()
       const movement = pendingMove.current ?? [...held.current.values()].at(-1)
       const now = performance.now()
@@ -282,30 +328,23 @@ export function useManualControl({
       }
       cancelScheduled()
       pendingMove.current = undefined
-      current.busy = true
       if (movement) lastMovement = now
       try {
-        const result = await api<Result>(current.endpoint, 'POST', {
-          action: movement || 'ping',
-          session_id: current.token
-        })
+        const result = await sendAction(current, current.token, movement ?? 'ping')
+        if (!alive || current.release) return
         lastPing = performance.now()
         if (result.status === 'blocked') {
           clear()
-          if (alive)
-            setMessage(result.detail || 'Movement blocked; release and try another direction.')
-        } else if (alive && movement) setMessage(manualHelp())
+          setMessage(result.detail || 'Movement blocked; release and try another direction.')
+        } else if (movement) setMessage(manualHelp())
       } catch (error) {
-        clear()
-        if (alive) {
+        if (alive && !current.release) {
           exit()
           setMessage(error instanceof Error ? error.message : 'Manual action unconfirmed.')
         }
-      } finally {
-        current.busy = false
-        if (current.release) void release()
-        else if (pendingMove.current || held.current.size) void tick()
+        return
       }
+      if (pendingMove.current || held.current.size) void tick()
     }
     // Idle lease maintenance only; movement is keydown/acknowledgement driven.
     const timer = window.setInterval(() => void tick(), 1000)
@@ -326,6 +365,6 @@ export function useManualControl({
       document.removeEventListener('visibilitychange', clear)
       window.removeEventListener('focusin', clear)
     }
-  }, [phase, exit, release, clearInput, keybinds, keyboard])
-  return { phase, message, controlledId: run.current?.id, enter, exit, finish, step }
+  }, [phase, exit, sendAction, clearInput, keybinds, keyboard])
+  return { phase, message, controlledId: run.current?.id, enter, exit, finish, step, scan }
 }

@@ -69,10 +69,16 @@ Holding a key continues after each acknowledgement, with a 10-actions/second cap
 for fast-tick servers. Completed poses publish immediately rather than waiting for
 background telemetry. One sent action may finish after exit; unconfirmed actions
 are never retried. Blocked movement, typing in fields, opening menus/dialogs,
-clicking away, window blur, and page hiding clear movement input. Selecting another device, switching
-workspace, losing authorization/connection, or exiting ends the session. The
-explorer remains stopped; it is never automatically restarted. Movement does not
-dig or attack obstacles.
+clicking away, window blur, and page hiding clear movement input. Selecting another
+device, switching workspace, losing authorization/connection, or exiting ends the
+session. The explorer remains stopped; it is never automatically restarted.
+Movement does not dig or attack obstacles.
+
+Use **Scan with Geo Scanner** in the viewport toolbar while driving a turtle
+equipped with a scanner. It finishes the current movement, scans from the
+confirmed position, and keeps the same manual session. Movement input is cleared
+while scanning; press a movement key again when the sweep finishes. Results upload
+in the background. Scanning during manual control requires an updated controller.
 
 ## Protocol and safety
 

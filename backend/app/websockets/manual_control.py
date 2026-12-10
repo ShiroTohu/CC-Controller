@@ -39,6 +39,28 @@ class ManualControl:
             lease = None
         return lease is not None
 
+    def _require_lease(self, computer_id, user_id, session_id):
+        lease = self._leases.get(computer_id) if self.active(computer_id) else None
+        if (
+            lease is None
+            or lease[1] != user_id
+            or not compare_digest(lease[2], session_id)
+        ):
+            raise HTTPException(
+                409, "Manual control session expired or belongs to another controller"
+            )
+        return lease
+
+    def _renew_lease(self, computer_id, websocket, user_id, token):
+        lease = (websocket, user_id, token, monotonic() + LEASE_SECONDS)
+        self._leases[computer_id] = lease
+        return lease, int((time() + LEASE_SECONDS) * 1000)
+
+    def renew_for_scan(self, computer_id, user_id, session_id):
+        websocket, _, token, _ = self._require_lease(computer_id, user_id, session_id)
+        _, expires_at_ms = self._renew_lease(computer_id, websocket, user_id, token)
+        return expires_at_ms
+
     def cancel(self, computer_id):
         self._supported.discard(computer_id)
         self._leases.pop(computer_id, None)
@@ -78,9 +100,8 @@ class ManualControl:
             raise HTTPException(409, "Wait for the stationary Geo Scanner request to finish")
         if self.manager.terminal.active(computer_id):
             raise HTTPException(409, "Wait for the terminal command to finish")
-        active = self.active(computer_id)
         if request.action == "begin":
-            if active:
+            if self.active(computer_id):
                 raise HTTPException(409, "This turtle already has a manual controller")
             if self.manager.program_info(computer_id)["program_status"] != "idle":
                 raise HTTPException(
@@ -88,23 +109,14 @@ class ManualControl:
                 )
             token = uuid4().hex
         else:
-            lease = self._leases.get(computer_id)
-            if (
-                not active
-                or lease[1] != user_id
-                or not compare_digest(lease[2], request.session_id)
-            ):
-                raise HTTPException(
-                    409,
-                    "Manual control session expired or belongs to another controller",
-                )
-            token = lease[2]
+            token = self._require_lease(computer_id, user_id, request.session_id)[2]
         if computer_id in self._pending or computer_id in self.manager._program_pending:
             raise HTTPException(
                 409, "A turtle action is still awaiting acknowledgement"
             )
-        lease = (websocket, user_id, token, monotonic() + LEASE_SECONDS)
-        self._leases[computer_id] = lease
+        lease, lease_expires_at_ms = self._renew_lease(
+            computer_id, websocket, user_id, token
+        )
         request_id = uuid4().hex
         future = asyncio.get_running_loop().create_future()
         pending = (websocket, request_id, future, request.action)
@@ -134,7 +146,7 @@ class ManualControl:
                                 )
                                 * 1000
                             ),
-                            "lease_expires_at_ms": int((time() + LEASE_SECONDS) * 1000),
+                            "lease_expires_at_ms": lease_expires_at_ms,
                         },
                     }
                 ),

@@ -58,6 +58,7 @@ class StationaryScan:
         self._supported = set()
         self._supports_runs = set()
         self._supports_full = set()
+        self._supports_manual_control = set()
         self._pending: dict[int, PendingScan] = {}
         self._uploads: dict[int, ScanUpload] = {}
 
@@ -67,6 +68,9 @@ class StationaryScan:
     def supports_full(self, computer_id: int) -> bool:
         return computer_id in self._supports_full
 
+    def supports_manual_control(self, computer_id: int) -> bool:
+        return computer_id in self._supports_manual_control
+
     def register(
         self,
         computer_id: int,
@@ -74,6 +78,7 @@ class StationaryScan:
         supported: bool,
         supports_runs: bool,
         supports_full: bool,
+        supports_manual_control: bool,
     ):
         if self.manager.get_connection(computer_id) is socket:
             self.disconnect(computer_id)
@@ -83,11 +88,14 @@ class StationaryScan:
                     self._supports_runs.add(computer_id)
                 if supports_full:
                     self._supports_full.add(computer_id)
+                    if supports_manual_control:
+                        self._supports_manual_control.add(computer_id)
 
     def disconnect(self, computer_id: int):
         self._supported.discard(computer_id)
         self._supports_runs.discard(computer_id)
         self._supports_full.discard(computer_id)
+        self._supports_manual_control.discard(computer_id)
         self._uploads.pop(computer_id, None)
         pending = self._pending.pop(computer_id, None)
         if pending and not pending.future.done():
@@ -135,6 +143,7 @@ class StationaryScan:
         arguments: dict,
         *,
         upload_scope: ScanUploadScope | None = None,
+        manual_session_id: str | None = None,
     ):
         full = upload_scope is not None
         socket = self.manager.get_connection(computer_id)
@@ -158,7 +167,24 @@ class StationaryScan:
             )
         if self.active(computer_id):
             raise HTTPException(409, "A Geo Scanner request is already pending")
-        if not self.manager.mining_executor_idle(computer_id):
+        if manual_session_id is not None:
+            if upload_scope is None or not self.supports_manual_control(computer_id):
+                raise HTTPException(
+                    409, "Update the turtle controller to scan during manual control"
+                )
+            if self.manager.action_pending(computer_id):
+                raise HTTPException(
+                    409, "A turtle action is still awaiting acknowledgement"
+                )
+            expires_at_ms = self.manager.manual.renew_for_scan(
+                computer_id, upload_scope.operator_id, manual_session_id
+            )
+            arguments = {
+                **arguments,
+                "session_id": manual_session_id,
+                "lease_expires_at_ms": expires_at_ms,
+            }
+        elif not self.manager.mining_executor_idle(computer_id):
             raise HTTPException(409, "Turtle is busy")
         future = asyncio.get_running_loop().create_future()
         pending = PendingScan(

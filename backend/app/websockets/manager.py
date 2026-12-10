@@ -83,13 +83,18 @@ class ComputerConnectionManager:
         received, tick = self._mining.get(computer_id, (0, None))
         return tick if monotonic() - received < 4 else None
 
+    def action_pending(self, computer_id):
+        return (
+            computer_id in self.manual._pending
+            or computer_id in self._program_pending
+            or self.stationary_scan.active(computer_id)
+            or self.terminal.active(computer_id)
+        )
+
     def mining_executor_idle(self, computer_id):
         return (
             not self.manual.active(computer_id)
-            and computer_id not in self.manual._pending
-            and computer_id not in self._program_pending
-            and not self.stationary_scan.active(computer_id)
-            and not self.terminal.active(computer_id)
+            and not self.action_pending(computer_id)
             and self.program_info(computer_id)["program_status"] == "idle"
         )
 

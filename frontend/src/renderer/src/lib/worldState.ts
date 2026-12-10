@@ -25,6 +25,7 @@ export interface ComputerData {
   equipped?: { left?: string; right?: string }
   geo_scanner_equipped?: boolean
   geo_scan_control?: boolean
+  geo_scan_in_manual?: boolean
   equipment_locks?: { left?: boolean; right?: boolean }
   equipment_equip?: boolean
   owner_id?: number

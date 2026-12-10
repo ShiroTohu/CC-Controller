@@ -59,8 +59,10 @@ local manual = require("controller/manual").new({
 })
 network.set_manual_handler(manual.handle)
 
-local function launch(action, connection, set_home)
-    if busy or quitting or manual.active() or mine.active() or build.active() then return false end
+local function launch(action, connection, set_home, under_manual_control)
+    if busy or quitting or (manual.active() and not under_manual_control) or mine.active() or build.active() then
+        return false
+    end
     if mine.reserved() and (action == "scan" or action == "equip" or action == "stationary_scan") then return false end
     if build.reserved() and (action == "scan" or action == "equip" or action == "stationary_scan" or action == "update") then return false end
     busy, stopping, active_action = true, false, action
@@ -125,7 +127,11 @@ local stationary_scan = require("controller/stationary_scan").new({
     refuel = controller.refuel,
 }, (require("controller/config").planner or {}).geo_radius)
 network.set_stationary_scan_handler(function(command)
-    if not launch("stationary_scan", network.connection_token()) then
+    local under_manual_control = command.session_id ~= nil
+    if under_manual_control and (command.full ~= true or not manual.owns(command.session_id)) then
+        return { request_id = command.request_id, status = "expired" }
+    end
+    if not launch("stationary_scan", network.connection_token(), nil, under_manual_control) then
         return { request_id = command.request_id, status = "busy" }
     end
     active_stationary_scan = command
@@ -264,9 +270,17 @@ local function worker()
                     return stopping or quitting or active_connection ~= network.connection_token()
                 end)
             elseif action == "stationary_scan" then
-                return stationary_scan(active_stationary_scan, function()
-                    return not stopping and not quitting and not mine.reserved()
+                local command = active_stationary_scan
+                local function alive()
+                    return not stopping and not quitting and not mine.reserved() and not build.reserved()
                         and active_connection == network.connection_token()
+                end
+                if command.session_id ~= nil and (not alive()
+                    or not manual.renew(command.session_id, command.lease_expires_at_ms)) then
+                    return { request_id = command.request_id, status = "expired" }
+                end
+                return stationary_scan(command, function()
+                    return alive() and (command.session_id == nil or manual.owns(command.session_id))
                 end)
             else
                 if controller.refuel and (action == "forward" or action == "back"

@@ -9,7 +9,8 @@ export function TurtleGeoScanButton({
   scope,
   live,
   canManage,
-  manualActive,
+  manualPhase,
+  scanInManual,
   reserved,
   notify
 }: {
@@ -17,11 +18,18 @@ export function TurtleGeoScanButton({
   scope: string
   live: boolean
   canManage: boolean
-  manualActive: boolean
+  manualPhase: 'off' | 'stopping' | 'active'
+  scanInManual: () => Promise<{ radius: number }>
   reserved: boolean
   notify: (message: string) => void
 }): React.JSX.Element {
   const request = useAuthRequest()
+  const activity =
+    manualPhase === 'active'
+      ? !computer.geo_scan_in_manual && 'Update this turtle’s controller to scan during manual control.'
+      : manualPhase === 'stopping'
+        ? 'Wait for manual control to be ready.'
+        : computer.program_status !== 'idle' && 'The turtle must be idle to scan.'
   const unavailable =
     !live || !computer.online
       ? 'The selected turtle must be online.'
@@ -33,16 +41,14 @@ export function TurtleGeoScanButton({
             ? 'Update this turtle’s controller to enable manual Geo Scanner scans.'
             : reserved
               ? 'Finish or cancel the turtle’s Mine or Build before scanning.'
-              : manualActive || computer.program_status !== 'idle'
-                ? 'The turtle must be idle to scan.'
-                : ''
+              : activity
 
   const scan = async (): Promise<void> => {
     try {
-      const result = await api<{ radius: number }>(
-        `/computers/${computer.id}/geo-scan?${scope}`,
-        'POST'
-      )
+      const result =
+        manualPhase === 'active'
+          ? await scanInManual()
+          : await api<{ radius: number }>(`/computers/${computer.id}/geo-scan?${scope}`, 'POST')
       if (request.active())
         notify(`Geo Scanner: ${result.radius}-block radius. Map updates as results upload.`)
     } catch (error) {
@@ -61,11 +67,11 @@ export function TurtleGeoScanButton({
       aria-label="Scan with Geo Scanner"
       title={
         request.pending
-          ? 'Scanning at the largest available radius…'
+          ? 'Waiting for the current action or scanning…'
           : unavailable || 'Scan from the turtle’s position at the largest available radius'
       }
       aria-busy={request.pending}
-      disabled={!!unavailable || request.pending}
+      disabled={Boolean(unavailable) || request.pending}
       onClick={() => void request.run(scan)}
     >
       <IconRadar size={28} aria-hidden="true" />

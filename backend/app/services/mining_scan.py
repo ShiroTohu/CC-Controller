@@ -336,7 +336,9 @@ def _prepare_manual_scan(scope: Scope, computer_id: int):
         return pose, _fuel_reserve(session, device, pose), upload_scope
 
 
-async def manual_geo_scan(scope: Scope, computer_id: int) -> ManualScanSummary:
+async def manual_geo_scan(
+    scope: Scope, computer_id: int, session_id: str | None = None
+) -> ManualScanSummary:
     _limit_scan(scope)
     pose, fuel_reserve, upload_scope = await run_in_threadpool(
         _prepare_manual_scan, scope, computer_id
@@ -346,6 +348,7 @@ async def manual_geo_scan(scope: Scope, computer_id: int) -> ManualScanSummary:
         pose,
         {"full": True, "fuel_reserve": fuel_reserve},
         upload_scope=upload_scope,
+        manual_session_id=session_id,
     )
     return ManualScanSummary(
         radius=result.radius,

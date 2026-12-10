@@ -16,10 +16,11 @@
       import { WorldEnvironment, WorldGrid } from '../src/components/WorldGrid'
       import { ViewportOrientation } from '../src/components/ViewportOrientation'
       import { CompassCamera } from '../src/components/ViewportCompass'
+      import { TurtleGeoScanButton } from '../src/components/TurtleGeoScanButton'
       import { useManualControl } from '../src/hooks/useManualControl'
       import { manualOcclusionCells } from '../src/lib/manualView'
       import '../src/assets/app.css'
-      window.manualFixture = { requests: [], moves: [], keydownAt: {} }
+      window.manualFixture = { requests: [], moves: [], scans: [], notices: [], keydownAt: {} }
       window.addEventListener(
         'keydown',
         (event) => {
@@ -30,9 +31,13 @@
       const response = (value) =>
         new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } })
       window.fetch = (url, options) => {
-        const body = JSON.parse(options.body),
+        const body = options.body && JSON.parse(options.body),
           fixture = window.manualFixture
         fixture.requests.push({ url, body, at: performance.now() })
+        if (String(url).includes('/geo-scan?'))
+          return new Promise((resolve) => {
+            fixture.scans.push({ body, reply: () => resolve(response({ radius: 12 })) })
+          })
         if (String(url).includes('/program?'))
           return new Promise((resolve) => {
             fixture.replyPause = (status) => {
@@ -80,6 +85,9 @@
         owner_id: 1,
         program_control: true,
         manual_control: true,
+        geo_scanner_equipped: true,
+        geo_scan_control: true,
+        geo_scan_in_manual: true,
         program_status: 'exploring',
         last_online: new Date().toISOString()
       }
@@ -159,7 +167,17 @@
             orthographic,
             onManualControl: selected ? () => (active ? manual.exit() : manual.enter()) : undefined,
             manualActive: active,
-            manualDisabled: !live || !allowed
+            manualDisabled: !live || !allowed,
+            turtleTools: selected && React.createElement(TurtleGeoScanButton, {
+              computer,
+              scope: 'world_id=1&dimension=minecraft:overworld',
+              live,
+              canManage: allowed,
+              manualPhase: manual.phase,
+              scanInManual: manual.scan,
+              reserved: false,
+              notify: (message) => window.manualFixture.notices.push(message)
+            })
           }),
           React.createElement(
             'section',

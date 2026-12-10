@@ -2455,7 +2455,8 @@ function Map({
                        scope={scope}
                        live={world.status === 'live'}
                        canManage={canManageDevice(manualTurtle.id)}
-                       manualActive={manualMode}
+                        manualPhase={manual.phase}
+                        scanInManual={manual.scan}
                        reserved={
                          building.jobs.some((job) => job.computer_id === manualTurtle.id && !buildJobFinished(job)) ||
                          !!mining.jobs?.some((job) =>

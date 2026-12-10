@@ -319,6 +319,67 @@ def test_manual_scan_maps_the_full_radius_without_an_exploration_job(client, ses
     assert client.post(MANUAL_UPLOAD, headers=headers, json=batch).status_code == 409
 
 
+def test_full_scan_runs_between_actions_in_the_same_manual_session(client):
+    manual_url = MANUAL_SCAN.replace("/geo-scan?", "/manual?")
+
+    def manual_ack(socket, command, status, pose=POSE):
+        socket.send_json(
+            {
+                "message": "manual_result",
+                "data": {
+                    "request_id": command["request_id"],
+                    "status": status,
+                    "position": pose,
+                },
+            }
+        )
+
+    with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:
+        register(socket, stationary_scan_full=1, stationary_scan_manual_control=1)
+        begun = executor.submit(client.post, manual_url, json={"action": "begin"})
+        command = socket.receive_json()["data"]
+        assert command["action"] == "begin"
+        manual_ack(socket, command, "ready")
+        session = {"session_id": begun.result(timeout=5).json()["session_id"]}
+        socket.send_json(
+            {"message": "position", "data": {**POSE, "program_status": "manual"}}
+        )
+
+        assert client.post(MANUAL_SCAN).status_code == 409
+        wrong_session = client.post(MANUAL_SCAN, json={"session_id": "0" * 32})
+        assert wrong_session.status_code == 409 and "session expired" in error(wrong_session)
+
+        move = executor.submit(client.post, manual_url, json={"action": "forward", **session})
+        command = socket.receive_json()["data"]
+        assert command["action"] == "forward"
+        conflict = client.post(MANUAL_SCAN, json=session)
+        assert conflict.status_code == 409 and "acknowledgement" in error(conflict)
+        moved_pose = POSE | {"z": -1}
+        manual_ack(socket, command, "ok", moved_pose)
+        assert move.result(timeout=5).status_code == 200
+
+        scan = executor.submit(client.post, MANUAL_SCAN, json=session)
+        frame = socket.receive_json()
+        assert frame["message"] == "stationary_scan"
+        command = frame["data"]
+        assert command["full"] is True and command["expected"] == moved_pose
+        assert command["session_id"] == session["session_id"]
+        assert command["lease_expires_at_ms"] > command["expires_at_ms"]
+        for action in ("forward", "ping", "end"):
+            conflict = client.post(manual_url, json={"action": action, **session})
+            assert conflict.status_code == 409 and "Geo Scanner" in error(conflict)
+        ack(socket, command, pose=moved_pose)
+        response = scan.result(timeout=5)
+        assert response.status_code == 200
+        assert response.json() == {"radius": 4, "center": CENTER | {"z": -1}}
+
+        move = executor.submit(client.post, manual_url, json={"action": "back", **session})
+        command = socket.receive_json()["data"]
+        assert command["action"] == "back"
+        manual_ack(socket, command, "ok")
+        assert move.result(timeout=5).status_code == 200
+
+
 def test_legacy_controller_keeps_map_search_and_legacy_scan(client):
     data = exact_scan(run(63, 0, -6, -6))
     with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:

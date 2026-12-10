@@ -71,6 +71,12 @@ class StationaryScanSummary(BaseModel):
     center: MinePoint
 
 
+class ManualScanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
 class ManualScanSummary(BaseModel):
     """The sweep has finished; observations are uploaded in the background."""
 

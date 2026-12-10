@@ -402,6 +402,7 @@ function network.run()
                     data.stationary_scan = stationary_scan_handler and 1 or nil
                     data.stationary_scan_runs = stationary_scan_handler and 1 or nil
                     data.stationary_scan_full = stationary_scan_handler and 1 or nil
+                    data.stationary_scan_manual_control = stationary_scan_handler and manual_handler and 1 or nil
                     data.terminal_control = terminal_handler and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1

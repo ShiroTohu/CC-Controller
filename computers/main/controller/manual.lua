@@ -9,6 +9,18 @@ function manual.new(services)
         if token and (services.now() >= deadline or services.connection() ~= connection) then clear() end
         return token ~= nil
     end
+    local function owns(session_id)
+        return active() and token == session_id
+    end
+    local function valid_deadline(expires, now)
+        return type(expires) == "number" and expires > now and expires <= now + 30000
+    end
+    local function renew(session_id, expires)
+        local now = services.now()
+        if not owns(session_id) or not valid_deadline(expires, now) then return false end
+        deadline = math.min(expires, now + 15000)
+        return true
+    end
     local function handle(command)
         if type(command) ~= "table" or type(command.request_id) ~= "string"
             or #command.request_id ~= 32 or not command.request_id:match("^[a-f0-9]+$") then return nil end
@@ -16,19 +28,17 @@ function manual.new(services)
         local now = services.now()
         local status, detail = "unsupported", ""
         local observations
-        if type(command.expires_at_ms) ~= "number" or command.expires_at_ms <= now
-            or command.expires_at_ms > now + 30000 then status = "expired"
+        if not valid_deadline(command.expires_at_ms, now) then status = "expired"
         elseif type(command.session_id) ~= "string" or #command.session_id ~= 32
             or not command.session_id:match("^[a-f0-9]+$") then status = "error"
-        elseif type(command.lease_expires_at_ms) ~= "number" or command.lease_expires_at_ms <= now
-            or command.lease_expires_at_ms > now + 30000 then status = "expired"
+        elseif not valid_deadline(command.lease_expires_at_ms, now) then status = "expired"
         elseif command.action == "begin" then
             if active() or not services.available() or not services.connection() then status = "busy"
             else
                 token, connection, deadline = command.session_id, services.connection(), math.min(command.lease_expires_at_ms, now + 15000)
                 status = "ready"
             end
-        elseif not active() or token ~= command.session_id then status = "expired"
+        elseif not owns(command.session_id) then status = "expired"
         elseif command.action == "end" then clear(); status = "released"
         elseif command.action == "ping" then deadline = math.min(command.lease_expires_at_ms, now + 15000); status = "ok"
         elseif command.action == "inspect" and services.inspect then
@@ -61,6 +71,6 @@ function manual.new(services)
         if #order > 32 then results[table.remove(order, 1)] = nil end
         return result
     end
-    return { handle=handle, active=active, clear=clear }
+    return { handle=handle, active=active, owns=owns, renew=renew, clear=clear }
 end
 return manual

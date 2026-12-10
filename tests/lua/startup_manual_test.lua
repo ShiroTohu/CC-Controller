@@ -81,6 +81,27 @@ parallel={waitForAny=function(...)
     assert(calls==1 and recorded==1 and program_state()=="idle","Queued manual movement must be fenced by connection identity")
     send("remote_manual",command("begin","c"))
     assert(results[#results].status=="ready")
+    local geo = {
+        request_id = "lease-scan", full = true, session_id = string.rep("c", 32),
+        lease_expires_at_ms = now + 15000,
+    }
+    geo.session_id = string.rep("b", 32)
+    assert(scan_handler(geo).status == "expired", "A scan must use the current manual session")
+    geo.session_id = string.rep("c", 32)
+    geo.full = false
+    assert(scan_handler(geo).status == "expired", "Search scans cannot use a manual session")
+    geo.full = true
+    now = now + 14000
+    geo.lease_expires_at_ms, geo.expires_at_ms = now + 15000, now + 10000
+    scan_waiter = coroutine.create(function() scan_result = scan_handler(geo) end)
+    assert(coroutine.resume(scan_waiter))
+    drain()
+    assert(scans == 1 and program_state() == "manual")
+    send("remote_manual", command("forward", "c")); drain()
+    assert(results[#results].status == "busy" and calls == 1, "Movement cannot overlap a manual scan")
+    now = now + 2000
+    send("geo_complete"); drain()
+    assert(scan_result.status == "ok" and program_state() == "manual", "A scan keeps the manual lease alive")
     send("remote_manual",command("end","c"))
     assert(results[#results].status=="released" and program_state()=="idle")
     local installs,reboots=0,0
@@ -99,7 +120,7 @@ parallel={waitForAny=function(...)
     scan_waiter = coroutine.create(function() scan_result = scan_handler({ request_id = "live" }) end)
     assert(coroutine.resume(scan_waiter))
     drain()
-    assert(scans == 1 and program_handler("start") == "busy")
+    assert(scans == 2 and program_handler("start") == "busy")
     send("key", keys.w); drain()
     send("remote_manual", command("begin", "d"))
     assert(results[#results].status == "busy" and calls == 1, "Stationary scan holds the action worker")
@@ -109,7 +130,7 @@ parallel={waitForAny=function(...)
     scan_waiter = coroutine.create(function() scan_result = scan_handler({ request_id = "stale" }) end)
     assert(coroutine.resume(scan_waiter))
     connection = 5; drain()
-    assert(scan_result.status == "expired" and scans == 1)
+    assert(scan_result.status == "expired" and scans == 2)
 end}
 dofile("computers/main/startup.lua")
 print("Lua startup manual passed: safe scanner handoff, exclusive worker, and movement completion after socket loss")
