@@ -9,7 +9,6 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
-import * as Popover from '@radix-ui/react-popover'
 import { Tree } from 'react-arborist'
 import type { NodeRendererProps, RowRendererProps, TreeApi } from 'react-arborist'
 import type { ComputerData } from '../lib/worldState'
@@ -37,7 +36,9 @@ import { ExplorerVisibilityButton } from './ExplorerVisibilityButton'
 import { matchesKeybind } from '../lib/keybinds'
 import { ViewportVisibilityContext } from '../lib/viewportVisibility'
 import { MODE_LABELS } from '../lib/viewportMode'
-import type { JobMode } from '../lib/viewportMode'
+import type { BuildJob } from '../hooks/useBuildWorkflow'
+import type { MiningJob } from '../hooks/useMiningJobs'
+import { BuildJobControls } from './BuildPanel'
 import { gpsExplorerReady } from '../lib/gpsHealth'
 import { TurtleUpdateButton } from './TurtleUpdateButton'
 import { controllerUpdateBlocker, hasControllerUpdate, useControllerUpdates } from '../hooks/useControllerUpdates'
@@ -128,7 +129,11 @@ export type BuildExplorerRow = {
   | { kind: 'job'; id: number; details: ReactNode }
 )
 
-export type ExplorerRunningJob = { mode: JobMode; name: string }
+export type ExplorerRunningJob = { id: number; name: string } & (
+  | { mode: 'mining'; progress: Pick<MiningJob, 'mined' | 'skipped' | 'total'> }
+  | { mode: 'build'; progress: Pick<BuildJob, 'placed' | 'total'> }
+  | { mode: 'pathfinding' }
+)
 
 const runningJobIcons = { mining: IconPick, pathfinding: IconRouteSquare2, build: IconCube }
 
@@ -638,35 +643,18 @@ function DeviceNodeContent({
         <span className="device-tree-name">{build.name}</span>
         <small className="device-tree-job-detail">{build.detail}</small>
         {build.kind === 'job' && (
-          <Popover.Root>
-            <Popover.Trigger asChild>
-              <button
-                type="button"
-                className="build-job-controls"
-                aria-label={`Build controls for ${build.name}`}
-                title="Build controls"
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <IconDots size={18} aria-hidden="true" />
-              </button>
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content
-                className="explorer-view-menu build-job-details"
-                aria-label={`Build controls for ${build.name}`}
-                side="left"
-                align="start"
-                sideOffset={6}
-                collisionPadding={8}
-                onClick={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => event.stopPropagation()}
-              >
-                {build.details}
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
+          <BuildJobControls name={build.name} details={build.details}>
+            <button
+              type="button"
+              className="build-job-controls"
+              aria-label={`Build controls for ${build.name}`}
+              title="Build controls"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <IconDots size={18} aria-hidden="true" />
+            </button>
+          </BuildJobControls>
         )}
         <ExplorerVisibilityButton
           name={build.name}

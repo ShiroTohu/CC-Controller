@@ -50,6 +50,8 @@ async function reload() {
   await wait(`document.querySelector('[data-device-id="7"]') && document.querySelector('[data-mining-job-id="42"]')`)
 }
 const mode = () => evaluate(`document.querySelector('.viewport-scene').dataset.interactionMode`)
+const currentJob = `document.querySelector('.turtle-current-job')`
+const openCurrentJob = `${currentJob}?.querySelector('.turtle-job-open')`
 const radialMenu = `document.querySelector('[data-viewport-mode-menu]')`
 const dropdown = `document.querySelector('[aria-label="Viewport mode choices"]')`
 const addJobs = `document.querySelector('[role="menu"][aria-label="Viewport add menu"]')`
@@ -299,10 +301,31 @@ try {
     'Exploration status and old local turtle drafts do not create Pathfinding jobs')
   await expectRunningJob(7, 'mining', 'Mine job #42', { hover: true })
   assert.equal(await evaluate(`!!${runningJobIcon(8)}`), false, 'Idle turtles have no job icon')
-  await evaluate(`modeFixture.updateComputer(7, { online: false })`)
-  await wait(`!${runningJobIcon(7)}`)
-  await evaluate(`modeFixture.updateComputer(7, { online: true })`)
   assert.equal(await evaluate(`document.querySelectorAll('.viewport-quick-block-tool').length`), 0)
+  await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
+  await wait(`${currentJob}?.textContent.includes('No current job reported.')`)
+  assert.equal(await evaluate(`!!${openCurrentJob}`), false)
+  await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
+  await wait(`${openCurrentJob}?.textContent.trim() === 'Open current job'`)
+  assert.equal(await evaluate(`${currentJob}.querySelector('progress').max`), 2)
+  assert.equal(await evaluate(`${currentJob}.nextElementSibling.querySelector('h3 button > span').textContent`), 'Assignments')
+  await evaluate(`modeFixture.updateComputer(7, { online: false })`)
+  await wait(`!${runningJobIcon(7)} && ${openCurrentJob}?.textContent.trim() === 'Open last job'`)
+  assert.match(await evaluate(`${currentJob}.textContent`), /Last reported.*Mine job #42/)
+  await evaluate(`modeFixture.updateComputer(7, { online: true })`)
+  await wait(`${openCurrentJob}?.textContent.trim() === 'Open current job'`)
+  await evaluate(`(() => {
+    const input = document.querySelector('[aria-label="Search devices"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Fixture turtle');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`)
+  await wait(`!document.querySelector('[data-mining-job-id="42"]')`)
+  await evaluate(`${openCurrentJob}.click()`)
+  await wait(`document.querySelector('.mining-focus-host:not([hidden]) h2')?.textContent === 'Mine job #42'`)
+  assert.equal(await evaluate(`document.querySelector('[data-mining-job-id="42"]')?.getAttribute('aria-selected')`), 'true')
+  assert.equal(await evaluate(`document.querySelector('[data-device-id="7"]')?.getAttribute('aria-selected')`), 'true')
+  assert.equal(await evaluate(`${executions}.length`), 0, 'Opening the current job does not run it')
+  await reload()
 
   const dimensionTrigger = `document.querySelector('.viewport-dimension-trigger')`
   const dimensionMenu = `document.querySelector('[role="menu"][aria-label="Viewport dimensions"]')`
@@ -613,6 +636,14 @@ try {
   assert.equal(await evaluate(`${surveyAction}.textContent.trim()`), 'Pause survey')
   assert.equal(await evaluate(`${pathfindingPanel}.querySelector('.mining-focus-status').textContent`), 'Surveying')
   await expectRunningJob(7, 'pathfinding', 'Pathfinding job #101')
+  await choose('object')
+  await wait(`${openCurrentJob}?.textContent.trim() === 'Open current job'`)
+  assert.match(await evaluate(`${currentJob}.textContent`), /Surveying.*Pathfinding job #101/)
+  assert.equal(await evaluate(`!!${currentJob}.querySelector('button[data-action]')`), false)
+  await evaluate(`${openCurrentJob}.click()`)
+  await wait(`${pathfindingPanel}?.getClientRects().length && ${surveyAction}.textContent.trim() === 'Pause survey'`)
+  assert.equal(await mode(), 'pathfinding')
+  assert.equal(await evaluate(`${pathfindingPanel}.querySelector('h2').textContent`), 'Pathfinding job #101')
   await setPathfindingStatus('paused')
   await wait(`${explorationCube} && !${explorationCube}.disabled && !${runningJobIcon(7)} &&
     ${surveyAction}.textContent.trim() === 'Resume survey'`)
@@ -909,6 +940,13 @@ try {
   assert.deepEqual(build.blocks, [{ x: 3, y: 63, z: 2, block_type: 'minecraft:stone' }])
   await renameExplorerRow(`document.querySelector('[data-build-job-id="19"]')`, 'Harbor wall')
   await expectRunningJob(8, 'build', 'Harbor wall')
+  await wait(`${openCurrentJob}?.textContent.trim() === 'Open current job'`)
+  assert.match(await evaluate(`${currentJob}.textContent`), /Harbor wall/)
+  assert.equal(await evaluate(`${currentJob}.querySelector('progress').max`), 1)
+  await evaluate(`${openCurrentJob}.click()`)
+  await wait(`document.querySelector('.build-job-details[aria-label="Build controls for Harbor wall"]')?.textContent.includes('Turtle #8 · 0/1 · running')`)
+  await evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+  await wait(`!document.querySelector('.build-job-details')`)
   const submittedBuildEye = `${submittedBuild}.querySelector('.device-visibility-toggle')`
   const submittedBuildOverlay = `modeFixture.canvasState().scene.getObjectByName('Harbor wall')`
   await wait(`${submittedBuildEye}.getAttribute('aria-pressed') === 'false' && !${submittedBuildOverlay}`)

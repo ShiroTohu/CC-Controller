@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import type { ReactElement, ReactNode } from 'react'
+import * as Popover from '@radix-ui/react-popover'
 import { buildJobFinished, buildJobName } from '../hooks/useBuildWorkflow'
 import type { BuildJob, BuildWorkflow } from '../hooks/useBuildWorkflow'
 import { buildKey, validBuildPoint } from '../lib/buildPlan'
@@ -89,6 +91,37 @@ export function BuildPanel({ service, live, visible = true, material, onMaterial
         Live world edits can race native Minecraft placement; keep the area clear.</small>
       {service.error && <p role="alert">{service.error}</p>}
     </section>
+  )
+}
+
+export function BuildJobControls({
+  name,
+  details,
+  children
+}: {
+  name: string
+  details: ReactNode
+  children: ReactElement
+}): React.JSX.Element {
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>{children}</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          className="explorer-view-menu build-job-details"
+          aria-label={`Build controls for ${name}`}
+          side="left"
+          align="start"
+          sideOffset={6}
+          collisionPadding={8}
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          {details}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }
 

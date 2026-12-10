@@ -13,6 +13,7 @@ import { MiningFootprint } from './MiningAreaFields'
 import { MiningAccessReview } from './MiningAccessReview'
 import { MiningRecoveryControls } from './MiningRecoveryControls'
 import { MiningPanelSection } from './MiningPanelSection'
+import { MiningJobProgress } from './JobProgress'
 import { miningJobName } from '../hooks/useMiningJobs'
 import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import type {
@@ -698,27 +699,6 @@ function MiningDepositSection({
       )}
       {children}
     </MiningPanelSection>
-  )
-}
-
-function MiningJobProgress({ job }: { job: MiningJob }): React.JSX.Element {
-  const resolved = Math.min(job.total, job.mined + job.skipped)
-  const percent = job.total ? Math.floor((100 * resolved) / job.total) : 0
-  return (
-    <section className="mining-focus-progress" aria-label="Mining progress">
-      <div className="mining-focus-progress-label">
-        <span>
-          <strong>{resolved.toLocaleString()}</strong> / {job.total.toLocaleString()} blocks
-        </span>
-        <strong>{percent}%</strong>
-      </div>
-      <progress aria-label="Resolved blocks" max={Math.max(1, job.total)} value={resolved} />
-      {!!job.skipped && (
-        <small>
-          {job.mined.toLocaleString()} mined · {job.skipped.toLocaleString()} skipped
-        </small>
-      )}
-    </section>
   )
 }
 

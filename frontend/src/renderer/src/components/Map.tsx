@@ -946,15 +946,29 @@ function Map({
     const jobs = new globalThis.Map<number, ExplorerRunningJob>()
     for (const job of building.jobs) {
       if (job.status === 'running')
-        jobs.set(job.computer_id, { mode: 'build', name: buildJobName(job) })
+        jobs.set(job.computer_id, {
+          mode: 'build',
+          id: job.id,
+          name: buildJobName(job),
+          progress: job
+        })
     }
     for (const job of mining.jobs ?? []) {
       if (job.status === 'running')
-        jobs.set(job.computer_id, { mode: 'mining', name: miningJobName(job) })
+        jobs.set(job.computer_id, {
+          mode: 'mining',
+          id: job.id,
+          name: miningJobName(job),
+          progress: job
+        })
     }
     for (const job of pathfinding.jobs) {
       if (job.active && job.active_computer_id != null)
-        jobs.set(job.active_computer_id, { mode: 'pathfinding', name: pathfindingJobName(job) })
+        jobs.set(job.active_computer_id, {
+          mode: 'pathfinding',
+          id: job.id,
+          name: pathfindingJobName(job)
+        })
     }
     return jobs
   }, [building.jobs, mining.jobs, pathfinding.jobs])
@@ -1437,6 +1451,7 @@ function Map({
     if (!changeInteractionMode('pathfinding')) return false
     setPathfindingSelection((selection) => selection?.id === id ? selection : { id })
     setBlockSelection(null)
+    setSelectedGeometryMode(null)
     setPathfindingPanelRequest((request) => request + 1)
     return true
   }
@@ -1541,7 +1556,6 @@ function Map({
       if (!createMiningDraft()) return
     } else if (mode === 'pathfinding') {
       void pathfinding.create().then((job) => {
-        setSelectedGeometryMode(null)
         openCurrentPathfindingJob.current(job.id)
       }, (error: unknown) => {
         if (!(error instanceof Error && error.name === 'AbortError'))
@@ -1566,6 +1580,55 @@ function Map({
       setArea(null)
     }
     setMiningSelection(keys)
+  }
+  const changeMiningSelection = (
+    pickedKeys: string[],
+    deviceIds: number[],
+    otherJobCount: number
+  ): boolean => {
+    const keys =
+      !otherJobCount && !pickedKeys.length && deviceIds.length === 1 && inMiningMode && activeDraftKey
+        ? [activeDraftKey]
+        : pickedKeys
+    const nextDraft = editableDraftId(keys)
+    const enterMining = !!nextDraft && keys.length === 1 && !otherJobCount && canEditJobs
+    const devicesChanged =
+      deviceIds.length !== selection.ids.length ||
+      deviceIds.some((id) => !selection.ids.includes(id))
+    if (
+      (nextDraft !== draft.selectedId || devicesChanged) &&
+      (draft.previewOpen ||
+        previewOpening.current ||
+        gesturePreview.current ||
+        (!nextDraft && inMiningMode && !canLeaveMining()))
+    )
+      return false
+    selection.selectMany(
+      nextDraft && manualTurtle && !deviceIds.length ? [manualTurtle.id] : deviceIds
+    )
+    setBlockSelection(null)
+    turtleMining.depositMarker?.select(false)
+    selectMiningRows(keys, enterMining)
+    if (keys.length && !otherJobCount) {
+      manual.exit()
+      setMiningPanelDismissed(false)
+      setWorkflowMode(null)
+      setTool('mine')
+      setSelectedGeometryMode(null)
+    } else if (!inMiningMode && miningTool) setTool('cursor')
+    return true
+  }
+  const openRunningJob = ({ mode, id, name }: ExplorerRunningJob): boolean => {
+    if (!canEditJobs) return false
+    if (mode === 'pathfinding') return openPathfindingJob(id)
+    if (
+      mode !== 'mining' ||
+      !canLeaveMining() ||
+      !changeMiningSelection([`mining-job:${id}`], selection.ids, 0)
+    )
+      return false
+    if (!matchesExplorerName(name, explorerSearch)) setExplorerSearch('')
+    return true
   }
   const applyMiningRemoval = useRef<(rows: readonly MiningExplorerRow[]) => void>(() => {})
   applyMiningRemoval.current = (rows) => {
@@ -2606,6 +2669,7 @@ function Map({
            buildRows={buildRows}
            buildError={building.error}
           runningJobs={runningJobs}
+          onOpenRunningJob={canEditJobs ? openRunningJob : undefined}
           renameTurtle={(computer) => canManageDevice(computer.id) ? () => setRenaming({
             kind: 'turtle',
             name: deviceName(computer),
@@ -2621,9 +2685,7 @@ function Map({
             activeKey: sharedExploration
               ? pathfindingExplorerKey(sharedExploration.id)
               : undefined,
-            onOpen: (row) => {
-              if (openPathfindingJob(row.id)) setSelectedGeometryMode(null)
-            },
+            onOpen: ({ id }) => openPathfindingJob(id),
             onRename: (row) => setRenaming({
               kind: 'job',
               name: row.name,
@@ -2655,39 +2717,7 @@ function Map({
             selectedRemovableRows: selectedMining.filter(
               ({ name, removable }) => removable && matchesExplorerName(name, explorerSearch)
             ),
-            onChange: (pickedKeys, deviceIds, otherJobCount) => {
-              const keys =
-                !otherJobCount && !pickedKeys.length && deviceIds.length === 1 && inMiningMode && activeDraftKey
-                  ? [activeDraftKey]
-                  : pickedKeys
-              const nextDraft = editableDraftId(keys)
-              const enterMining = !!nextDraft && keys.length === 1 && !otherJobCount && canEditJobs
-              const devicesChanged =
-                deviceIds.length !== selection.ids.length ||
-                deviceIds.some((id) => !selection.ids.includes(id))
-              if (
-                (nextDraft !== draft.selectedId || devicesChanged) &&
-                (draft.previewOpen ||
-                  previewOpening.current ||
-                  gesturePreview.current ||
-                  (!nextDraft && inMiningMode && !canLeaveMining()))
-              )
-                return false
-              selection.selectMany(
-                nextDraft && manualTurtle && !deviceIds.length ? [manualTurtle.id] : deviceIds
-              )
-              setBlockSelection(null)
-              turtleMining.depositMarker?.select(false)
-              selectMiningRows(keys, enterMining)
-              if (keys.length && !otherJobCount) {
-                manual.exit()
-                setMiningPanelDismissed(false)
-                setWorkflowMode(null)
-                setTool('mine')
-                setSelectedGeometryMode(null)
-              } else if (!inMiningMode && miningTool) setTool('cursor')
-              return true
-            },
+            onChange: changeMiningSelection,
               onRemove: (keys) => void removeMiningRows(keys),
              deleteJob: (row) => row.kind === 'job' && row.canRename ? {
                unavailable: !row.removable ? 'Finish or cancel Mine before deleting this job.'

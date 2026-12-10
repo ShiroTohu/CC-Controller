@@ -37,6 +37,12 @@ async function act(expression) {
   await evaluate(`${expression}; new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`)
 }
 const details = () => evaluate(`document.querySelector('.selected-device-diagnostics').innerText`)
+const turtleSection = (title) => `[...document.querySelectorAll('.turtle-details-body h3 > button')]
+  .find(button => button.firstElementChild.textContent === ${JSON.stringify(title)})`
+const openTurtleSection = (title) => act(`{
+  const button = ${turtleSection(title)};
+  if (button.getAttribute('aria-expanded') === 'false') button.click();
+}`)
 const selected = () => evaluate(`document.querySelector('[data-device-id][aria-selected="true"]')?.dataset.deviceId || null`)
 const visibleDevices = () => evaluate(`[...document.querySelectorAll('[data-device-id]')].map(el=>el.dataset.deviceId)`)
 const searchDevices = query => act(`(() => {const input=document.querySelector('input[aria-label="Search devices"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(query)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`)
@@ -346,13 +352,15 @@ try {
   assert.match(await details(),/Fuel\s+Unknown/)
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial.map(c => c.id===2 ? {...c,fuel:1200,last_online:new Date().toISOString()} : c))`)
   assert.match(await details(),/Fuel\s+1[,.]?200/)
+  await openTurtleSection('Fuel')
   assert.match(await details(),/Estimating/)
   assert.equal(await evaluate(`!!document.querySelector('.turtle-preview canvas')`),true)
+  await act(`document.querySelector('.selected-device-diagnostics').scrollTop = 0`)
   await waitFor(`document.querySelector('.turtle-preview')?.dataset.spinning==='true'`)
   await pauseForPreview()
   const clip=await evaluate(`(() => {const r=document.querySelector('.turtle-preview').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`)
   assert.ok(clip.width>=56 && clip.width<=96)
-  assert.ok(await evaluate(`(() => {const info=document.querySelector('.device-details').getBoundingClientRect(),preview=document.querySelector('.turtle-preview').getBoundingClientRect();return preview.left>=info.right && preview.top<info.bottom})()`),'Preview should sit beside the information')
+  assert.ok(await evaluate(`(() => {const info=document.querySelector('.turtle-details-heading').getBoundingClientRect(),preview=document.querySelector('.turtle-preview').getBoundingClientRect();return preview.left>=info.right && preview.top<info.bottom})()`),'Preview should sit beside the turtle heading')
   const firstPreview=await command('Page.captureScreenshot',{format:'png',clip})
   await pauseForPreview()
   const rotatedPreview=await command('Page.captureScreenshot',{format:'png',clip})
@@ -372,9 +380,18 @@ try {
   const sidebarWidth=await evaluate(`document.querySelector('.world-layout').style.getPropertyValue('--diagnostics-size')`)
   await act(`document.querySelector('.world-layout').style.setProperty('--diagnostics-size','200px')`)
   assert.ok(await fullWidthRows(),'Narrow sidebars must keep edge-to-edge row backgrounds')
-  assert.ok(await evaluate(`(() => {const p=document.querySelector('.turtle-preview').getBoundingClientRect(),info=document.querySelector('.device-details').getBoundingClientRect();return p.width>=56 && p.width<=96 && p.left>=info.right})()`),'Narrow sidebar should keep a compact preview beside the details')
+  assert.ok(await evaluate(`(() => {const p=document.querySelector('.turtle-preview').getBoundingClientRect(),info=document.querySelector('.turtle-details-heading').getBoundingClientRect();return p.width>=56 && p.width<=96 && p.left>=info.right})()`),'Narrow sidebar should keep a compact preview beside the turtle heading')
+  assert.ok(await evaluate(`(() => {
+    const row = document.querySelector('.position-row');
+    const context = document.createElement('canvas').getContext('2d');
+    return row.scrollWidth <= row.clientWidth && [...row.querySelectorAll('input')].every(field => {
+      const style = getComputedStyle(field);
+      context.font = \`\${style.fontSize} \${style.fontFamily}\`;
+      return field.clientWidth >= context.measureText(field.value).width;
+    });
+  })()`), 'Coordinates stay readable in the compact row at the minimum sidebar width')
   await act(`document.querySelector('.world-layout').style.setProperty('--diagnostics-size',${JSON.stringify(sidebarWidth)})`)
-  await waitFor(`document.querySelector('.turtle-preview').getBoundingClientRect().left>=document.querySelector('.device-details').getBoundingClientRect().right`)
+  await waitFor(`document.querySelector('.turtle-preview').getBoundingClientRect().left>=document.querySelector('.turtle-details-heading').getBoundingClientRect().right`)
   assert.match(await details(),/Planner: running/)
   const beforeFocus=await evaluate('window.deviceCamera.position.toArray()')
   await act(`document.querySelector('[data-device-id="2"]').click()`)
@@ -404,11 +421,11 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('[data-device-id]').length`),0)
   await key('ArrowRight'); await key('ArrowRight'); assert.equal(await selected(),'2')
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial.map(c => c.id===2 ? {...c,x:20,direction:'west'} : c))`)
-   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.position-coordinate-fields input')].map(input => input.value)`), ['20', '63', '2'])
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.position-coordinate-fields input')].map(input => input.value)`), ['20', '63', '2'])
   assert.equal(await evaluate(`document.querySelector('.turtle-teleport-command input').value`),'/tp @s 20 63 2')
   await act(`document.querySelector('[aria-label="Copy teleport to turtle"]').click()`)
   assert.equal(await evaluate(`window.copiedTeleportCommand`),'/tp @s 20 63 2','Copy uses the latest reported coordinates, not a stale command')
-   assert.equal(await evaluate(`document.querySelector('[aria-label="Direction"]').value`), 'west')
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Direction"]').value`), 'west')
   await act(`document.querySelector('[data-device-id="2"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`)
   await evaluate('new Promise(resolve => setTimeout(resolve,150))')
   const viewportPoint=await evaluate(`(() => {const r=document.querySelector('.world-viewport').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)
@@ -490,6 +507,7 @@ try {
   await act(`window.deviceFixture.setComputers(Array.from({length:100},(_,i) => ({...window.deviceFixture.initial[0],id:100+i,label:'Long device name '.repeat(30)+i})))`)
   assert.ok(await evaluate(`(() => {const tree=document.querySelector('.device-tree');return tree.scrollWidth<=tree.clientWidth+1})()`),'Long device labels should truncate instead of widening rows')
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial);window.deviceFixture.onSelect(2)`)
+  await openTurtleSection('Fuel')
   await act(`window.realFuelClock=Date.now;window.fuelClock=Date.now();Date.now=()=>window.fuelClock`)
   for(let step=0;step<=12;step++) {
     await act(`window.fuelClock+=1000;window.deviceFixture.setComputers(window.deviceFixture.initial.map(c=>c.id===2?{...c,fuel:${1200-step*10},last_online:new Date(window.fuelClock).toISOString()}:c))`)
@@ -498,7 +516,7 @@ try {
   await act(`window.fuelClock+=1000;window.deviceFixture.setComputers(window.deviceFixture.initial.map(c=>c.id===2?{...c,fuel:2000,last_online:new Date(window.fuelClock).toISOString()}:c))`)
   await waitFor(`document.querySelector('.device-details').innerText.includes('Estimating')`)
   await act(`window.deviceFixture.setComputers(window.deviceFixture.initial.map(c=>c.id===2?{...c,fuel:'unlimited'}:c))`)
-  assert.match(await details(),/Fuel\s+Unlimited\s+Time left\s+Unlimited/)
+  assert.match(await details(),/Fuel remaining\s+Unlimited\s+Time left\s+Unlimited/)
   await act(`window.deviceFixture.setStatus('reconnecting')`)
   assert.match(await details(),/Unavailable while offline/)
   await act(`window.deviceFixture.setStatus('live');window.deviceFixture.setComputers(window.deviceFixture.initial.map(c=>c.id===2?{...c,fuel:0}:c))`)
@@ -516,6 +534,7 @@ try {
     picker.dispatchEvent(new Event('change',{bubbles:true}));
   })()`)
   assert.equal(await evaluate(`!!document.querySelector('[aria-label="Run turtle program"]')`),false)
+  await openTurtleSection('Device settings')
   assert.match(await details(),/Program\s+idle/)
   assert.match(await details(),/Assigned: Build · Bridge/)
   assert.deepEqual(await evaluate(`[...${jobPicker}.options].slice(1).map(option=>option.textContent)`),
@@ -904,7 +923,8 @@ try {
   await waitFor(`document.querySelector('.device-selector-rail [aria-label="Turtle details"][aria-pressed="true"]')`)
   assert.deepEqual(await deviceDetailsButtons(),[['Turtle details','true'],['Turtle inventory','false']],'Selecting a turtle opens its details and offers inventory')
   assert.ok(await evaluate(`document.querySelector('.turtle-preview') && !document.querySelector('.gps-rotation-panel')`))
-  await act(`document.querySelector('.device-selector-rail [aria-label="Turtle inventory"]').click()`)
+  await openTurtleSection('Equipment & inventory')
+  await act(`document.querySelector('.turtle-inventory-open').click()`)
   assert.deepEqual(await deviceDetailsButtons(),[['Turtle details','false'],['Turtle inventory','true']])
   assert.match(await details(),/Waiting for an inventory report from Scout/)
   assert.match(await details(),/Equipment reports require CC: Tweaked 1\.116\.0/)
@@ -995,6 +1015,7 @@ try {
   assert.equal(await evaluate(`document.documentElement.dataset.theme`),'kanagawa-lotus','Theme must survive reload')
   await chooseTheme('Kanagawa Dragon')
   await act(`deviceFixture.setControlAllowed(true);deviceFixture.setComputers(rows=>[{...rows[0],id:999,type:'turtle',label:'Delete fixture',owner_id:1,x:12,y:63,z:14}]);deviceFixture.onSelect(999);window.deleteRequests=[];window.beforeDeleteFetch=window.fetch;window.fetch=(url,options)=>{if(options?.method==='DELETE'&&String(url).includes('/computers/999?')){window.deleteRequests.push({url,method:options.method});return new Promise(resolve=>{window.replyDelete=(status)=>resolve(status===204?new Response(null,{status:204}):Response.json({detail:'Cannot delete fixture'},{status}))})}return window.beforeDeleteFetch(url,options)}`)
+  await openTurtleSection('Device settings')
   await waitFor(`document.querySelector('[data-device-id="999"]') && document.querySelector('.turtle-panel-delete')`)
   await act(`document.querySelector('[data-device-id="999"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:900,clientY:200}))`)
   await waitFor(`document.querySelector('[role="menuitem"].delete-turtle-action')`)

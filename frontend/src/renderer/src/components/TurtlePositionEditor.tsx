@@ -7,8 +7,6 @@ import { api } from '../lib/api'
 import { useAuthRequest } from '../hooks/useAuthRequest'
 import { CopyInput } from './CopyInput'
 import { MiningPanelSection } from './MiningPanelSection'
-import '../assets/mining-focus-panel.css'
-import '../assets/turtle-details-panel.css'
 
 type Position = Pick<ComputerData, 'x' | 'y' | 'z' | 'direction'>
 type ManualResult = { status: string; session_id: string; position?: Position | null }
@@ -80,7 +78,8 @@ export function TurtlePositionEditor({
       : 'Unlock position'
   const blocked = !!unavailable || request.pending
   const lockTitle =
-    (!request.pending && unavailable) || (editing && !blocked ? `${lockLabel} (Esc to cancel)` : lockLabel)
+    (!request.pending && unavailable) ||
+    (editing && !blocked ? `${lockLabel} (Esc to cancel)` : lockLabel)
   const LockIcon = editing ? IconLockOpen : IconLock
 
   const unlock = (): void => {
@@ -253,9 +252,7 @@ export function TurtlePositionEditor({
             <LockIcon size={16} aria-hidden="true" />
           </button>
         </form>
-        {editing && !blocked && (
-          <small>Correct stored coordinates only. Esc to cancel.</small>
-        )}
+        {editing && !blocked && <small>Correct stored coordinates only. Esc to cancel.</small>}
         {unavailable && !request.pending && <small role="status">{unavailable}</small>}
         {draft?.submitted && request.error && <small role="alert">{request.error}</small>}
         {message && <small role="status">{message}</small>}

@@ -4,16 +4,16 @@ import { IconCheck, IconChevronDown, IconWorld } from '@tabler/icons-react'
 import { useStoredPreference } from '../hooks/useStoredPreference'
 import { FullscreenViewportContext } from '../hooks/useViewportFullscreen'
 import { api } from '../lib/api'
-import { isDimensionId } from '../lib/worldDimensions'
+import { dimensionName, isDimensionId } from '../lib/worldDimensions'
 import grassBlock from '../assets/dimensions/grass-block.svg'
 import netherite from '../assets/dimensions/netherite.svg'
 import endStone from '../assets/dimensions/end-stone.svg'
 import { DropdownSurface } from './DropdownSurface'
 
-const standardDimensions = new Map<string, { name: string; icon: string }>([
-  ['minecraft:overworld', { name: 'Overworld', icon: grassBlock }],
-  ['minecraft:the_nether', { name: 'Nether', icon: netherite }],
-  ['minecraft:the_end', { name: 'The End', icon: endStone }]
+const standardDimensions = new Map([
+  ['minecraft:overworld', grassBlock],
+  ['minecraft:the_nether', netherite],
+  ['minecraft:the_end', endStone]
 ])
 
 type Availability = Record<string, boolean>
@@ -28,7 +28,7 @@ function readDimensions(raw: string | null): string[] {
 }
 
 function DimensionIcon({ dimension }: { dimension: string }): React.JSX.Element {
-  const icon = standardDimensions.get(dimension)?.icon
+  const icon = standardDimensions.get(dimension)
   return icon
     ? <img className="viewport-dimension-icon" src={icon} alt="" />
     : <IconWorld className="viewport-dimension-icon" aria-hidden="true" />
@@ -77,7 +77,7 @@ export function ViewportDimensionDropdown({
   const custom = [...new Set([dimension, ...remembered, ...Object.keys(availability ?? {})])]
     .filter(isCustomDimension).sort()
   const dimensions = [...standardDimensions.keys(), ...custom]
-  const currentName = standardDimensions.get(dimension)?.name ?? dimension
+  const currentName = dimensionName(dimension)
 
   return (
     <DropdownMenu.Root
@@ -117,7 +117,7 @@ export function ViewportDimensionDropdown({
           )}
           <DropdownMenu.RadioGroup value={dimension} onValueChange={onChange}>
             {dimensions.map((id) => {
-              const name = standardDimensions.get(id)?.name ?? id
+              const name = dimensionName(id)
               const available = availability?.[id] === true
               return (
                 <DropdownMenu.RadioItem

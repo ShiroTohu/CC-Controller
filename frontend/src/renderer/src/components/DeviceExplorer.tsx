@@ -13,22 +13,24 @@ import {
 import type { ComputerData } from '../lib/worldState'
 import type { StreamStatus } from '../hooks/useWorldStream'
 import { DevicePanelSplit } from './DevicePanelSplit'
-import { TurtlePreview } from './TurtlePreview'
+import { TurtleDetailsPanel } from './TurtleDetailsPanel'
 import { TurtleInventory } from './TurtleInventory'
-import { FuelBurnEstimator, formatFuelTime } from '../lib/fuelEstimate'
 import { DeviceTree } from './DeviceTree'
-import type { BuildExplorerRow, MiningExplorerSelection, PathfindingExplorerSelection } from './DeviceTree'
+import type {
+  BuildExplorerRow,
+  ExplorerRunningJob,
+  MiningExplorerSelection,
+  PathfindingExplorerSelection
+} from './DeviceTree'
 import { deviceName, deviceType, connection } from '../lib/devicePresentation'
 import { TurtleJobAssignmentPanel } from './TurtleJobAssignment'
 import type { TurtleJobAssignment } from './TurtleJobAssignment'
-import { TurtlePositionEditor } from './TurtlePositionEditor'
 import { ExplorerViewMenu } from './ExplorerViewMenu'
 import { ExplorerAddMenu } from './ExplorerAddMenu'
 import { useExplorerFolders } from '../hooks/useExplorerFolders'
 import type { ExplorerFolderItem, FolderControls } from '../hooks/useExplorerFolders'
 import { WorldPullupPanel } from './WorldPullupPanel'
 import type { Account } from '../lib/api'
-import { api } from '../lib/api'
 import { TurtleEnrollmentModal } from './TurtleEnrollmentModal'
 import { GpsSetupModal } from './GpsSetupModal'
 import { GpsRotationPanel } from './GpsRotationPanel'
@@ -42,160 +44,44 @@ import type { BlockData, BlockState } from './BlockData'
 import type { BlockSource } from '../lib/blockStore'
 import { BlockPropertyEditor } from './BlockPropertyEditor'
 import { blockCoordinates } from './blockEditorProperties'
-import { useAuthRequest } from '../hooks/useAuthRequest'
 import type { EditableBlockData } from './blockEditorProperties'
 
 const noBlocks: BlockData[] = []
 
 function SelectedDeviceDiagnostics({
   computer,
-  status,
-  onFocus,
-  canControl,
-  canConfigureFuel,
-  worldId,
-  dimension,
-  jobAssignment
+  status
 }: {
   computer: ComputerData
   status: StreamStatus
-  onFocus: (computer: ComputerData) => void
-  canControl: boolean
-  canConfigureFuel: boolean
-  worldId: number
-  dimension: string
-  jobAssignment?: TurtleJobAssignment
 }): React.JSX.Element {
-  const [now, setNow] = useState(Date.now())
-  const refuelRequest = useAuthRequest()
-  const online = status === 'live' && computer.online
-  const fuelHistory = useMemo(() => new FuelBurnEstimator(), [computer.id])
-  useEffect(() => {
-    if (status === 'live' && computer.online && typeof computer.fuel === 'number')
-      fuelHistory.observe(computer.fuel, Date.now())
-    else fuelHistory.reset()
-  }, [fuelHistory, computer.fuel, computer.last_online, computer.online, status])
+  const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
   const age = Math.max(0, Math.floor((now - Date.parse(computer.last_online)) / 1000))
-  const assignmentUnavailable = !canControl
-    ? 'You do not have permission to change this turtle’s job assignments.'
-    : online && computer.program_status === 'manual'
-      ? 'Exit manual control before changing job assignments.'
-      : online && ['busy', 'exploring', 'pausing'].includes(computer.program_status ?? '')
-        ? 'This turtle is busy. Wait until it is idle to change job assignments.'
-        : undefined
   return (
     <>
       <header>
         <strong>{deviceName(computer)}</strong>
-        {computer.type === 'turtle' && (
-          <button onClick={() => onFocus(computer)} aria-label={`Focus ${deviceName(computer)}`}>
-            Focus
-          </button>
-        )}
       </header>
-      <div className="device-diagnostics-summary">
-        <dl className="device-details">
-          <dt>Device</dt>
-          <dd>
-            #{computer.id} · {deviceType(computer)}
-          </dd>
-          <dt>Status</dt>
-          <dd>{connection(computer, status)}</dd>
-          {computer.type !== 'turtle' && (
-            <>
-              <dt>Position</dt>
-              <dd>{computer.x}, {computer.y}, {computer.z}</dd>
-              <dt>Facing</dt>
-              <dd>{computer.direction || 'Unknown'}</dd>
-            </>
-          )}
-          <dt>Last seen</dt>
-          <dd>{Number.isFinite(age) ? `${age}s ago` : 'Unknown'}</dd>
-          {computer.type === 'turtle' && (
-            <>
-              <dt>Program</dt>
-              <dd>{computer.program_status || 'Unknown state'}</dd>
-              <dt>Fuel</dt>
-              <dd>
-                {computer.fuel === 'unlimited'
-                  ? 'Unlimited'
-                  : typeof computer.fuel === 'number'
-                    ? computer.fuel.toLocaleString()
-                    : 'Unknown'}
-              </dd>
-              <dt>Time left</dt>
-              <dd title="Approximate time at recent fuel-use rate. Pausing or returning home may stop fuel use earlier.">
-                {status !== 'live' || !computer.online
-                  ? 'Unavailable while offline'
-                  : computer.fuel === 'unlimited'
-                    ? 'Unlimited'
-                    : typeof computer.fuel !== 'number'
-                      ? 'Unknown'
-                      : formatFuelTime(fuelHistory.estimate(now))}
-              </dd>
-            </>
-          )}
-        </dl>
-        {computer.type === 'turtle' && <TurtlePreview />}
-      </div>
-      {computer.type === 'turtle' && (
-        <div>
-          <label className="world-lighting-checkbox">
-            <input
-              type="checkbox"
-              checked={computer.auto_refuel ?? true}
-              disabled={
-                !online ||
-                !canConfigureFuel ||
-                refuelRequest.pending ||
-                computer.auto_refuel === undefined ||
-                computer.fuel === 'unlimited'
-              }
-              onChange={(event) => {
-                const enabled = event.currentTarget.checked
-                const scope = new URLSearchParams({ world_id: String(worldId), dimension })
-                void refuelRequest.run(async () => {
-                  await api(`/computers/${computer.id}/auto-refuel?${scope}`, 'POST', { enabled })
-                })
-              }}
-            />
-            Auto refuel
-          </label>
-          {computer.fuel !== 'unlimited' && online && computer.auto_refuel === undefined && (
-            <small>Update this turtle’s controller to enable auto refuel.</small>
-          )}
-          {refuelRequest.error && <p role="alert">{refuelRequest.error}</p>}
-        </div>
-      )}
-      {computer.type === 'turtle' && computer.exploration_status && (
-        <p>Planner: {computer.exploration_status}</p>
-      )}
-      {computer.type === 'turtle' && computer.exploration_reason && (
-        <p className="exploration-notice" data-status={computer.exploration_status} role="status">
-          {computer.exploration_reason}
-        </p>
-      )}
-      {computer.type === 'turtle' && (
-        <TurtlePositionEditor
-          key={`position:${computer.id}`}
-          computer={computer}
-          status={status}
-          canControl={canControl}
-          worldId={worldId}
-          dimension={dimension}
-        />
-      )}
-      {computer.type === 'turtle' && (
-        <TurtleJobAssignmentPanel
-          turtleIds={[computer.id]}
-          assignment={jobAssignment}
-          unavailable={assignmentUnavailable}
-        />
-      )}
+      <dl className="device-details">
+        <dt>Device</dt>
+        <dd>
+          #{computer.id} · {deviceType(computer)}
+        </dd>
+        <dt>Status</dt>
+        <dd>{connection(computer, status)}</dd>
+        <dt>Position</dt>
+        <dd>
+          {computer.x}, {computer.y}, {computer.z}
+        </dd>
+        <dt>Facing</dt>
+        <dd>{computer.direction || 'Unknown'}</dd>
+        <dt>Last seen</dt>
+        <dd>{Number.isFinite(age) ? `${age}s ago` : 'Unknown'}</dd>
+      </dl>
     </>
   )
 }
@@ -237,6 +123,7 @@ export function DeviceExplorer({
   pathfindingPanelRequest,
   pathfindingJobs,
   runningJobs,
+  onOpenRunningJob,
   renameTurtle,
   miningNotice,
   buildRows,
@@ -284,6 +171,7 @@ export function DeviceExplorer({
   pathfindingPanelRequest?: number
   pathfindingJobs?: PathfindingExplorerSelection
   runningJobs?: ComponentProps<typeof DeviceTree>['runningJobs']
+  onOpenRunningJob?: (job: ExplorerRunningJob) => boolean
   renameTurtle?: ComponentProps<typeof DeviceTree>['renameTurtle']
   miningNotice?: ReactNode
   buildRows?: readonly BuildExplorerRow[]
@@ -305,6 +193,12 @@ export function DeviceExplorer({
   const deviceDetailsLabel = gpsSelected ? 'GPS details' : 'Turtle details'
   const selected = selectedDevices.find((row) => row.id === selectedId)
   const turtleSelected = selected?.type === 'turtle'
+  const singleTurtle = selectedDevices.length === 1 && turtleSelected ? selected : undefined
+  const currentJob = singleTurtle && runningJobs?.get(singleTurtle.id)
+  const currentBuild =
+    currentJob?.mode === 'build'
+      ? buildRows?.find((row) => row.kind === 'job' && row.id === currentJob.id)
+      : undefined
   const [localSearch, setLocalSearch] = useState('')
   const search = explorerSearch?.value ?? localSearch
   const setSearch = explorerSearch?.onChange ?? setLocalSearch
@@ -324,9 +218,12 @@ export function DeviceExplorer({
     setDetailsView(view)
     if (miningOpen) onMiningChange?.(false)
   }
+  const focusDetails = (): void => {
+    explorer.current?.querySelector<HTMLElement>('.selected-device-diagnostics')?.focus()
+  }
   const openDevicePanel = (view: 'device' | 'inventory' | 'pathfinding'): void => {
     showDetails(view)
-    explorer.current?.querySelector<HTMLElement>('.selected-device-diagnostics')?.focus()
+    focusDetails()
   }
   const [worldPanelOpen, setWorldPanelOpen] = useState(false)
   const [enrollment, setEnrollment] = useState<{ worldId: number; dimension: string } | null>(null)
@@ -440,6 +337,47 @@ export function DeviceExplorer({
       setCreatingFolder(false)
     }
   }
+
+  const selectionActions = selectedDevices.length > 0 && (
+    <div className="device-selection-actions">
+      <MoveToFolderMenu
+        folders={folders.folders}
+        count={selectedDevices.length}
+        disabled={
+          folders.loading ||
+          !!folders.error ||
+          worldId <= 0 ||
+          creatingFolder ||
+          !!editingFolder ||
+          selectedDevices.some((row) => row.type === 'gps')
+        }
+        onMove={(id) =>
+          void moveSelection(
+            id,
+            selectedDevices.map(({ id }) => ({ kind: 'device', id }))
+          )
+        }
+      />
+      <TurtleUpdateButton
+        key={selection.join(',')}
+        computers={selectedDevices}
+        ownerId={ownerId}
+        live={status === 'live'}
+        worldId={worldId}
+        dimension={dimension}
+      />
+    </div>
+  )
+  const deleteDeviceAction = selected && canDeleteTurtle(selected) && (
+    <button
+      type="button"
+      className="delete-turtle-action turtle-panel-delete"
+      onClick={() => askDeleteTurtle(selected)}
+    >
+      <IconTrash size={18} aria-hidden="true" />{' '}
+      {selected.type === 'gps' ? 'Delete GPS host' : 'Delete turtle'}
+    </button>
+  )
 
   return (
     <aside
@@ -733,36 +671,41 @@ export function DeviceExplorer({
               worldId={worldId}
               dimension={dimension}
             />
+          ) : singleTurtle ? (
+            <TurtleDetailsPanel
+              key={`${ownerId}:${worldId}:${dimension}:${singleTurtle.id}`}
+              computer={singleTurtle}
+              status={status}
+              worldId={worldId}
+              dimension={dimension}
+              canControl={!!canControl?.(singleTurtle)}
+              canConfigureFuel={
+                ownerId === undefined
+                  ? !!canControl?.(singleTurtle)
+                  : singleTurtle.owner_id === ownerId
+              }
+              currentJob={currentJob}
+              jobAssignment={jobAssignment}
+              onOpenJob={
+                onOpenRunningJob &&
+                ((job) => {
+                  if (onOpenRunningJob(job)) focusDetails()
+                })
+              }
+              buildDetails={currentBuild?.kind === 'job' ? currentBuild.details : undefined}
+              onFocus={() => onFocus(singleTurtle)}
+              onOpenInventory={() => openDevicePanel('inventory')}
+              deviceActions={
+                <>
+                  {selectionActions}
+                  {deleteDeviceAction}
+                </>
+              }
+            />
           ) : (
             <>
               {gpsSelected && <strong>{deviceDetailsLabel}</strong>}
-              {selectedDevices.length > 0 && (
-                <div className="device-selection-actions">
-                  <MoveToFolderMenu
-                    folders={folders.folders}
-                    count={selectedDevices.length}
-                    disabled={
-                      folders.loading ||
-                      !!folders.error ||
-                      worldId <= 0 ||
-                      creatingFolder ||
-                      !!editingFolder ||
-                      selectedDevices.some((row) => row.type === 'gps')
-                    }
-                    onMove={(id) => void moveSelection(
-                      id, selectedDevices.map(({ id }) => ({ kind: 'device', id }))
-                    )}
-                  />
-                  <TurtleUpdateButton
-                    key={selection.join(',')}
-                    computers={selectedDevices}
-                    ownerId={ownerId}
-                    live={status === 'live'}
-                    worldId={worldId}
-                    dimension={dimension}
-                  />
-                </div>
-              )}
+              {selectionActions}
               {selectedDevices.length > 1 ? (
                 <section className="device-selection-summary" aria-label="Selected devices">
                   <header>
@@ -826,27 +769,8 @@ export function DeviceExplorer({
                     key={`${ownerId}:${worldId}:${dimension}:${selected.id}`}
                     computer={selected}
                     status={status}
-                    onFocus={onFocus}
-                    canControl={canControl?.(selected) || false}
-                    canConfigureFuel={
-                      ownerId === undefined
-                        ? !!canControl?.(selected)
-                        : selected.owner_id === ownerId
-                    }
-                    worldId={worldId}
-                    dimension={dimension}
-                    jobAssignment={jobAssignment}
                   />
-                  {canDeleteTurtle(selected) && (
-                    <button
-                      type="button"
-                      className="delete-turtle-action turtle-panel-delete"
-                      onClick={() => askDeleteTurtle(selected)}
-                    >
-                      <IconTrash size={18} aria-hidden="true" />{' '}
-                      {selected.type === 'gps' ? 'Delete GPS host' : 'Delete turtle'}
-                    </button>
-                  )}
+                  {deleteDeviceAction}
                   {selected.type === 'gps' && selected.gps_setup_id && (
                     <GpsRotationPanel
                       key={`${worldId}:${dimension}:${selected.gps_setup_id}`}

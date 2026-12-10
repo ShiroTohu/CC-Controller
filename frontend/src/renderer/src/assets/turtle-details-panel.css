@@ -1,3 +1,184 @@
+.selected-device-diagnostics:has(> .turtle-details-panel) {
+  padding: 0;
+}
+
+.turtle-details-panel {
+  container: turtle-details / inline-size;
+}
+
+.turtle-details-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.turtle-details-heading {
+  min-width: 0;
+}
+
+.turtle-details-meta {
+  margin: 4px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.turtle-details-meta > span {
+  text-transform: capitalize;
+}
+
+.turtle-details-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 6px;
+}
+
+.turtle-diagnostics .turtle-details-header-actions button {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.turtle-details-panel .mining-focus-status:is([data-status='online'], [data-status='surveying']) {
+  color: var(--success);
+}
+
+.turtle-details-panel .mining-focus-status:is([data-status='offline'], [data-status='pausing']) {
+  color: var(--warning);
+}
+
+.turtle-details-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+
+.turtle-details-body :is(.settings-section-content, .turtle-job-assignment) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.turtle-details-body .mining-section-summary small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.turtle-details-body :is(.device-details, p) {
+  margin: 0;
+}
+
+.turtle-details-body .device-details {
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+}
+
+.turtle-details-body .turtle-job-assignment {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.turtle-details-body .device-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.turtle-details-body .move-to-folder-trigger {
+  margin: 0;
+}
+
+.turtle-details-body .turtle-update-control p {
+  flex-basis: 100%;
+}
+
+.turtle-details-body [role='alert'] {
+  color: var(--error);
+}
+
+.turtle-details-muted,
+.turtle-current-job-name small {
+  color: var(--muted);
+}
+
+.turtle-current-job {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--interaction-color, var(--border));
+  border-radius: 6px;
+  background: var(--surface-bg);
+}
+
+.turtle-current-job-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+}
+
+.turtle-current-job-heading h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.turtle-current-job-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.turtle-current-job-name strong,
+.turtle-current-job-name small {
+  display: block;
+}
+
+.turtle-current-job-name strong {
+  font-size: 14px;
+}
+
+.turtle-job-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--button-bg);
+}
+
+.turtle-current-job .mining-focus-progress {
+  --accent: var(--interaction-color);
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.turtle-job-open,
+.turtle-inventory-open {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+}
+
+.turtle-inventory-open {
+  justify-self: start;
+}
+
+.turtle-position-editor {
+  container-type: inline-size;
+}
+
 .turtle-position-editor button[data-state='open'] .position-summary {
   display: none;
 }
@@ -57,6 +238,10 @@
   appearance: none;
 }
 
+.position-direction svg {
+  flex: none;
+}
+
 .position-direction select:disabled {
   opacity: 1;
 }
@@ -86,6 +271,69 @@
   overflow-wrap: anywhere;
 }
 
-.turtle-position-editor [role='alert'] {
-  color: var(--error);
+@container (max-width: 200px) {
+  .turtle-position-editor .settings-section-content {
+    padding-inline: 6px;
+  }
+
+  .position-coordinate-fields label {
+    display: grid;
+    align-content: center;
+    gap: 0;
+    padding-inline: 2px;
+    text-align: center;
+  }
+
+  .position-coordinate-fields input {
+    text-align: center;
+  }
+
+  .position-direction {
+    padding-inline: 3px;
+  }
+
+  .turtle-diagnostics .position-lock {
+    width: 24px;
+  }
+}
+
+@container turtle-details (max-width: 180px) {
+  .turtle-details-body {
+    padding-inline: 5px;
+  }
+
+  .turtle-details-header,
+  .turtle-current-job,
+  .turtle-details-body .mining-focus-section h3 > button,
+  .turtle-details-body .settings-section-content {
+    padding-inline: 6px;
+  }
+
+  .turtle-details-body .turtle-job-assignment-picker {
+    flex-direction: column;
+  }
+
+  .position-row,
+  .position-coordinate-fields {
+    gap: 2px;
+  }
+
+  .position-coordinate-fields label {
+    padding-inline: 1px;
+  }
+
+  .position-direction {
+    display: grid;
+    grid-template-columns: 11px 1ch;
+    gap: 1px;
+    padding-inline: 2px;
+  }
+
+  .position-direction svg {
+    width: 11px;
+  }
+
+  .turtle-diagnostics .position-lock {
+    width: 22px;
+  }
 }

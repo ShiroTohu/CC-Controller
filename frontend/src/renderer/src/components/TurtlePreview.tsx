@@ -78,11 +78,13 @@ export const TurtlePreview = memo(function TurtlePreview(): React.JSX.Element {
       data-spinning={visible && pageVisible && !reducedMotion}
     >
       <PreviewBoundary>
+        {/* The decorative preview may unmount before the canvas can attach pointer listeners. */}
         <Canvas
           frameloop="demand"
           dpr={1}
           camera={TURTLE_PREVIEW_CAMERA}
           gl={{ antialias: false, alpha: true, powerPreference: 'low-power' }}
+          events={() => ({ enabled: false, priority: 1 })}
           fallback={<span>Preview unavailable</span>}
           onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
         >
