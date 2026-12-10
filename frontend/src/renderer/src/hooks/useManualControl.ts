@@ -13,6 +13,7 @@ type Result = {
   observations?: { x: number; y: number; z: number; name: string }[]
 }
 const moves: ManualMove[] = ['forward', 'back', 'turnLeft', 'turnRight', 'up', 'down']
+const MOVEMENT_INTERVAL_MS = 100 // 600 actions/minute device budget
 const manualHelp = (): string =>
   moves.map((move) => `${bindingLabel(getBinding(`manual.${move}`))} ${move}`).join(' · ') +
   ' · Escape exits'
@@ -58,6 +59,11 @@ export function useManualControl({
   } | null>(null)
   const generation = useRef(0)
   const held = useRef(new Map<string, ManualMove>())
+  const pendingMove = useRef<ManualMove | undefined>(undefined)
+  const clearInput = useCallback((): void => {
+    held.current.clear()
+    pendingMove.current = undefined
+  }, [])
   const release = useCallback(async (): Promise<void> => {
     const current = run.current
     if (!current || current.busy || !current.token) return
@@ -70,7 +76,7 @@ export function useManualControl({
     if (run.current === current) run.current = null
   }, [])
   const exit = useCallback((): void => {
-    held.current.clear()
+    clearInput()
     generation.current++
     setPhase('off')
     setMessage('')
@@ -78,7 +84,7 @@ export function useManualControl({
       run.current.release = true
       void release()
     }
-  }, [release])
+  }, [clearInput, release])
   const finish = useCallback(async (): Promise<void> => {
     exit()
     const deadline = Date.now() + 10000
@@ -201,17 +207,17 @@ export function useManualControl({
   }, [available, enabled, computer?.id, scope, contextKey, exit])
   useEffect(
     () => () => {
-      held.current.clear()
+      clearInput()
       generation.current++
       if (run.current) {
         run.current.release = true
         void release()
       }
     },
-    [release]
+    [clearInput, release]
   )
   useEffect(() => {
-    if (phase !== 'active') return
+    if (phase !== 'active' || !keyboard) return
     let alive = true,
       lastPing = performance.now(),
       lastMovement = -Infinity
@@ -220,15 +226,9 @@ export function useManualControl({
       if (movementTimer !== undefined) window.clearTimeout(movementTimer)
       movementTimer = undefined
     }
-    const scheduleMovement = (): void => {
+    const clear = (): void => {
+      clearInput()
       cancelScheduled()
-      if (!alive || !held.current.size) return
-      // Cap fast-tick servers at the existing 600 actions/minute device budget.
-      const delay = Math.max(0, 100 - (performance.now() - lastMovement))
-      movementTimer = window.setTimeout(() => {
-        movementTimer = undefined
-        void tick()
-      }, delay)
     }
     const blockedByUI = (): boolean =>
       Boolean(
@@ -238,51 +238,52 @@ export function useManualControl({
           )
       )
     const down = (event: KeyboardEvent): void => {
-      if (!keyboard) return
       if (event.key === 'Escape') {
         event.preventDefault()
-        held.current.clear()
         exit()
         return
       }
+      if (event.isComposing || document.hidden || blockedByUI()) {
+        clear()
+        return
+      }
       const movement = moves.find((move) => matchesKeybind(`manual.${move}`, event))
-      if (!movement || event.isComposing || blockedByUI()) {
-        held.current.clear()
+      if (!movement) {
+        if (modifierCode(event.code)) clear()
         return
       }
       event.preventDefault()
       event.stopImmediatePropagation()
       if (event.repeat) return
       held.current.set(event.code, movement)
-      cancelScheduled()
+      // Retain the latest real press until it can be sent, even after keyup.
+      pendingMove.current = movement
       void tick()
     }
     const up = (event: KeyboardEvent): void => {
-      if (held.current.has(event.code) || modifierCode(event.code)) {
-        event.preventDefault()
-        if (modifierCode(event.code)) held.current.clear()
-        else held.current.delete(event.code)
-        cancelScheduled()
-        if (held.current.size) void tick()
-      }
-    }
-    const clear = (): void => {
-      held.current.clear()
-      cancelScheduled()
+      if (held.current.delete(event.code)) event.preventDefault()
+      if (modifierCode(event.code)) held.current.clear()
+      if (!pendingMove.current && !held.current.size) cancelScheduled()
     }
     const tick = async (): Promise<void> => {
       const current = run.current
       if (!alive || !current || current.release || current.busy || !current.token) return
-      if (document.hidden || blockedByUI()) held.current.clear()
-      const movement = [...held.current.values()].at(-1)
-      if (!movement && performance.now() - lastPing < 4000) return
-      if (movement && performance.now() - lastMovement < 100) {
-        scheduleMovement()
+      if (document.hidden || blockedByUI()) clear()
+      const movement = pendingMove.current ?? [...held.current.values()].at(-1)
+      const now = performance.now()
+      if (!movement && now - lastPing < 4000) return
+      const delay = MOVEMENT_INTERVAL_MS - (now - lastMovement)
+      if (movement && delay > 0) {
+        movementTimer ??= window.setTimeout(() => {
+          movementTimer = undefined
+          void tick()
+        }, Math.ceil(delay))
         return
       }
       cancelScheduled()
+      pendingMove.current = undefined
       current.busy = true
-      if (movement) lastMovement = performance.now()
+      if (movement) lastMovement = now
       try {
         const result = await api<Result>(current.endpoint, 'POST', {
           action: movement || 'ping',
@@ -290,12 +291,12 @@ export function useManualControl({
         })
         lastPing = performance.now()
         if (result.status === 'blocked') {
-          held.current.clear()
+          clear()
           if (alive)
             setMessage(result.detail || 'Movement blocked; release and try another direction.')
         } else if (alive && movement) setMessage(manualHelp())
       } catch (error) {
-        held.current.clear()
+        clear()
         if (alive) {
           exit()
           setMessage(error instanceof Error ? error.message : 'Manual action unconfirmed.')
@@ -303,13 +304,11 @@ export function useManualControl({
       } finally {
         current.busy = false
         if (current.release) void release()
-        else if (alive) scheduleMovement()
+        else if (pendingMove.current || held.current.size) void tick()
       }
     }
     // Idle lease maintenance only; movement is keydown/acknowledgement driven.
-    const timer = window.setInterval(() => {
-      if (keyboard) void tick()
-    }, 1000)
+    const timer = window.setInterval(() => void tick(), 1000)
     window.addEventListener('keydown', down, true)
     window.addEventListener('keyup', up, true)
     window.addEventListener('blur', clear)
@@ -327,6 +326,6 @@ export function useManualControl({
       document.removeEventListener('visibilitychange', clear)
       window.removeEventListener('focusin', clear)
     }
-  }, [phase, exit, release, keybinds, keyboard])
+  }, [phase, exit, release, clearInput, keybinds, keyboard])
   return { phase, message, controlledId: run.current?.id, enter, exit, finish, step }
 }

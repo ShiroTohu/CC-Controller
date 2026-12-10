@@ -76,13 +76,38 @@ try{
  await settle()
  await evaluate(`manualFixture.moves[2].reply()`);await wait(`manualFixture.moves.length===4`)
  assert.ok(await evaluate(`manualFixture.moves[3].at-manualFixture.moves[2].ackAt<50`),'Normal-duration held actions continue immediately after acknowledgement')
- await key('KeyA',false);await evaluate(`manualFixture.moves[3].reply()`);await settle()
+  await key('KeyA',false);await evaluate(`manualFixture.moves[3].reply()`);await settle()
+  let count=await moveCount()
+  await key('KeyW');await wait(`manualFixture.moves.length===${count+1}`);await key('KeyW',false)
+  await key('KeyD');await key('KeyD',false)
+  assert.equal(await moveCount(),count+1,'A tap during a pending movement does not send a second request')
+  await evaluate(`manualFixture.moves[${count}].reply()`)
+  await wait(`manualFixture.moves.length===${count+2}`)
+  assert.equal(await evaluate(`manualFixture.moves[${count+1}].action`),'turnRight','A tap released before acknowledgement still moves once')
+  await evaluate(`manualFixture.moves[${count+1}].reply()`);await settle()
+  assert.equal(await moveCount(),count+2,'A released tap never repeats')
+  count=await moveCount()
+  // Run both key events in one browser task so the second tap is inside the rate cap.
+  await evaluate(`(async () => {
+    const tap = (code, key) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code, key, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code, key, cancelable: true }));
+    };
+    tap('KeyW', 'w');
+    manualFixture.moves[${count}].reply();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    tap('KeyA', 'a');
+  })()`)
+  await wait(`manualFixture.moves.length===${count+2}`)
+  assert.equal(await evaluate(`manualFixture.moves[${count+1}].action`),'turnLeft','A tap inside the rate cap is retained')
+  assert.ok(await evaluate(`manualFixture.moves[${count+1}].at-manualFixture.moves[${count}].at>=95`))
+  await evaluate(`manualFixture.moves[${count+1}].reply()`);await settle()
  for(const [code,action]of[['KeyS','back'],['KeyD','turnRight'],['Space','up'],['ShiftLeft','down']]){
   const count=await moveCount();await key(code);await wait(`manualFixture.moves.length===${count+1}`)
   assert.equal(await evaluate(`manualFixture.moves[${count}].action`),action)
   await key(code,false);await evaluate(`manualFixture.moves[${count}].reply()`);await settle()
  }
- let count=await moveCount();await key('KeyW');await wait(`manualFixture.moves.length===${count+1}`)
+  count=await moveCount();await key('KeyW');await wait(`manualFixture.moves.length===${count+1}`)
  await evaluate(`manualFixture.moves[${count}].reply('blocked')`);await wait(`document.body.textContent.includes('Movement obstructed')`)
  await key('KeyW',true,true);await settle()
  assert.equal(await moveCount(),count+1,'Blocked movement is not endlessly retried by OS key-repeat')
@@ -95,10 +120,11 @@ try{
  await evaluate(`const input=document.createElement('input');input.id='typing';document.body.append(input);input.focus()`)
  count=await moveCount();await key('KeyW');await settle();await key('KeyW',false)
  assert.equal(await moveCount(),count,'Typing in a field never moves the turtle')
- await evaluate(`document.getElementById('typing').remove();document.querySelector('canvas').focus()`)
- count=await moveCount();await key('KeyW');await wait(`manualFixture.moves.length===${count+1}`)
- await evaluate(`window.dispatchEvent(new Event('blur'));manualFixture.moves[${count}].reply()`);await key('KeyW',false);await settle()
- assert.equal(await moveCount(),count+1,'Blur clears held movement')
+  await evaluate(`document.getElementById('typing').remove();document.querySelector('canvas').focus()`)
+  count=await moveCount();await key('KeyW');await wait(`manualFixture.moves.length===${count+1}`)
+  await key('KeyA');await key('KeyA',false)
+  await evaluate(`window.dispatchEvent(new Event('blur'));manualFixture.moves[${count}].reply()`);await key('KeyW',false);await settle()
+  assert.equal(await moveCount(),count+1,'Blur clears held movement and pending taps')
  await evaluate(`manualFixture.setLive(false)`);await wait(`manualFixture.phase==='off'`);await frame()
  nearArray((await pose()).position,original.position);nearArray((await pose()).target,original.target)
  assert.equal((await pose()).ortho,original.ortho,'Exit restores the previous projection')

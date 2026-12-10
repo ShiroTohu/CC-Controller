@@ -63,13 +63,13 @@ previous camera and normal opacity, while preserving the user's block-type filte
 | Shift | Down |
 | Escape | Exit manual control |
 
-The first action sends immediately on keydown. Holding a key continues immediately
-after each acknowledgement, with a 10-actions/second cap for fast-tick servers.
-Completed poses publish immediately rather than waiting for background telemetry.
-One action may
-finish after key release or exit; no backlog or automatic retry is created. Blocked
-movement clears held keys. Typing in fields, opening menus/dialogs, clicking away,
-window blur, and page hiding clear held input. Selecting another device, switching
+The first action sends on keydown when the turtle is ready. If an action is in
+flight or rate-limited, the latest press is kept for one step even if released.
+Holding a key continues after each acknowledgement, with a 10-actions/second cap
+for fast-tick servers. Completed poses publish immediately rather than waiting for
+background telemetry. One sent action may finish after exit; unconfirmed actions
+are never retried. Blocked movement, typing in fields, opening menus/dialogs,
+clicking away, window blur, and page hiding clear movement input. Selecting another device, switching
 workspace, losing authorization/connection, or exiting ends the session. The
 explorer remains stopped; it is never automatically restarted. Movement does not
 dig or attack obstacles.
