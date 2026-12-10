@@ -53,6 +53,7 @@ local function fixture()
                 send=function(packet)
                     if packet.message=="register" then incoming[#incoming+1]={message="registered"} end
                     if packet.message=="heartbeat" then incoming[#incoming+1]={message="heartbeat"} end
+                    if packet.message=="stationary_scan_result" then f.scan_receipt=packet.data end
                 end,
                 receive=function()
                     while #incoming==0 do coroutine.yield() end
@@ -63,8 +64,8 @@ local function fixture()
         end,
         post=function(request)
             local outcome
-            if request.url:match("/scan$") then
-                f.uploads[#f.uploads+1]={at=f.now,body=request.body}
+            if request.url:match("/scan$") or request.url:match("/manual%-scan$") then
+                f.uploads[#f.uploads+1]={at=f.now,body=request.body,url=request.url}
                 outcome=f.upload and f.upload(#f.uploads,request.body) or {body={accepted=#request.body.observations}}
             else
                 f.planner_calls[#f.planner_calls+1]=request.body
@@ -94,6 +95,9 @@ local function fixture()
     f.task=coroutine.create(f.network.run)
     assert(coroutine.resume(f.task))
     assert(f.network.connected())
+    function f.receive(message, data)
+        incoming[#incoming + 1] = {message=message,data=data}
+    end
     function f.tick(count)
         for _=1,count or 1 do
             f.now=f.now+250
@@ -198,6 +202,27 @@ end
 cancelled.queue("old",0); cancelled.until_count(1); cancelled.tick(30)
 assert(#cancelled.uploads==1 and cancelled.has("info","cancelled: new exploration run"))
 assert(not cancelled.has("warning","Geo Scanner upload stopped"),"Ignore intentionally replaced in-flight replies")
+
+local manual = fixture()
+local manual_id = string.rep("a", 32)
+local center = {x=0,y=63,z=0}
+local rows = {}
+for index = 1, 66 do
+    rows[index] = {x=1,y=60 + math.floor((index - 1) / 16),z=index % 16,name="minecraft:stone"}
+end
+manual.network.set_stationary_scan_handler(function(command)
+    return {request_id=command.request_id,status="ok",radius=16}, {center=center,radius=16,rows=rows}
+end)
+manual.upload = function(_, batch)
+    assert(manual.scan_receipt.request_id == manual_id, "Send the receipt before uploading observations")
+    assert(batch.run == manual_id and batch.center == center and batch.radius == 16)
+    return {body={accepted=#batch.observations}}
+end
+manual.receive("stationary_scan", {request_id=manual_id,full=true})
+manual.until_count(2)
+assert(manual.uploads[1].url:match("/manual%-scan$"))
+assert(#manual.uploads[1].body.observations == 64 and #manual.uploads[2].body.observations == 2)
+assert(not manual.network.geoscan_pending() and #manual.planner_calls == 0)
 
 -- Exercise the real executor and HTTP transport together. A rejected background
 -- /scan cannot undo acknowledged planner occupancy or prevent its next safe step.

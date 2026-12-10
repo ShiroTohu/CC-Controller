@@ -24,6 +24,23 @@ REJECTION_DETAILS = {
 }
 
 
+@dataclass(frozen=True)
+class ScanUploadScope:
+    operator_id: int
+    owner_id: int
+    org_id: int
+    world_id: int
+    dimension: str
+
+
+@dataclass(frozen=True)
+class ScanUpload:
+    request_id: str
+    scope: ScanUploadScope
+    pose: ScanPose
+    radius: int
+
+
 @dataclass
 class PendingScan:
     socket: WebSocket
@@ -31,6 +48,7 @@ class PendingScan:
     expected: ScanPose
     deadline: float
     future: asyncio.Future[StationaryScanResult | None]
+    full: bool = False
     stale: bool = False
 
 
@@ -39,13 +57,23 @@ class StationaryScan:
         self.manager = manager
         self._supported = set()
         self._supports_runs = set()
+        self._supports_full = set()
         self._pending: dict[int, PendingScan] = {}
+        self._uploads: dict[int, ScanUpload] = {}
 
     def active(self, computer_id: int) -> bool:
         return computer_id in self._pending
 
+    def supports_full(self, computer_id: int) -> bool:
+        return computer_id in self._supports_full
+
     def register(
-        self, computer_id: int, socket: WebSocket, supported: bool, supports_runs: bool
+        self,
+        computer_id: int,
+        socket: WebSocket,
+        supported: bool,
+        supports_runs: bool,
+        supports_full: bool,
     ):
         if self.manager.get_connection(computer_id) is socket:
             self.disconnect(computer_id)
@@ -53,10 +81,14 @@ class StationaryScan:
                 self._supported.add(computer_id)
                 if supports_runs:
                     self._supports_runs.add(computer_id)
+                if supports_full:
+                    self._supports_full.add(computer_id)
 
     def disconnect(self, computer_id: int):
         self._supported.discard(computer_id)
         self._supports_runs.discard(computer_id)
+        self._supports_full.discard(computer_id)
+        self._uploads.pop(computer_id, None)
         pending = self._pending.pop(computer_id, None)
         if pending and not pending.future.done():
             pending.future.set_result(None)
@@ -85,15 +117,42 @@ class StationaryScan:
         ):
             pending.future.set_result(result)
 
-    async def request(self, computer_id: int, expected: ScanPose, arguments: dict):
+    def upload_permit(self, computer_id: int, request_id: str) -> ScanUpload:
+        upload = self._uploads.get(computer_id)
+        if upload and upload.request_id == request_id:
+            return upload
+        pending = self._pending.get(computer_id)
+        if pending and pending.full and pending.id == request_id and not pending.stale:
+            raise HTTPException(503, "Waiting for Geo Scanner acknowledgement")
+        raise HTTPException(
+            409, "Geo Scanner upload was superseded or the turtle disconnected"
+        )
+
+    async def request(
+        self,
+        computer_id: int,
+        expected: ScanPose,
+        arguments: dict,
+        *,
+        upload_scope: ScanUploadScope | None = None,
+    ):
+        full = upload_scope is not None
         socket = self.manager.get_connection(computer_id)
         if socket is None:
             raise HTTPException(409, "Turtle is offline; scans are not queued")
-        if computer_id not in self._supported:
+        if full and not self.supports_full(computer_id):
+            raise HTTPException(
+                409, "Update the turtle controller for manual Geo Scanner scans"
+            )
+        if not full and computer_id not in self._supported:
             raise HTTPException(
                 409, "Update the turtle controller to enable Geo Scanner Search"
             )
-        if "mask" in arguments["selection"] and computer_id not in self._supports_runs:
+        if (
+            not full
+            and "mask" in arguments["selection"]
+            and computer_id not in self._supports_runs
+        ):
             raise HTTPException(
                 409, "Update the turtle controller to scan exact Search areas"
             )
@@ -103,7 +162,12 @@ class StationaryScan:
             raise HTTPException(409, "Turtle is busy")
         future = asyncio.get_running_loop().create_future()
         pending = PendingScan(
-            socket, uuid4().hex, expected, monotonic() + SCAN_ACK_SECONDS, future
+            socket,
+            uuid4().hex,
+            expected,
+            monotonic() + SCAN_ACK_SECONDS,
+            future,
+            full=full,
         )
         self._pending[computer_id] = pending
         try:
@@ -135,6 +199,12 @@ class StationaryScan:
                 )
             if result.status != "ok":
                 raise HTTPException(409, REJECTION_DETAILS[result.status])
+            if upload_scope is not None:
+                if result.radius is None or result.observations:
+                    raise HTTPException(502, "Invalid manual Geo Scanner acknowledgement")
+                self._uploads[computer_id] = ScanUpload(
+                    pending.id, upload_scope, expected, result.radius
+                )
             return result
         except TimeoutError as error:
             raise HTTPException(

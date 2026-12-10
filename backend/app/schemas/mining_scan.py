@@ -69,3 +69,10 @@ class StationaryScanSummary(BaseModel):
     observed_ore: int
     radius: int
     center: MinePoint
+
+
+class ManualScanSummary(BaseModel):
+    """The sweep has finished; observations are uploaded in the background."""
+
+    radius: int
+    center: MinePoint

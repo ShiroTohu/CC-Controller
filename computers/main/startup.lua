@@ -130,8 +130,8 @@ network.set_stationary_scan_handler(function(command)
     end
     active_stationary_scan = command
     while true do
-        local _, request_id, result = os.pullEvent("controller_stationary_scan_done")
-        if request_id == command.request_id then return result end
+        local _, request_id, result, snapshot = os.pullEvent("controller_stationary_scan_done")
+        if request_id == command.request_id then return result, snapshot end
     end
 end)
 
@@ -299,7 +299,7 @@ local function worker()
         if completed_scan then
             local id = completed_scan.request_id
             os.queueEvent("controller_stationary_scan_done", id,
-                ok and success or { request_id = id, status = "error" })
+                ok and success or { request_id = id, status = "error" }, ok and reason or nil)
         end
     end
 end

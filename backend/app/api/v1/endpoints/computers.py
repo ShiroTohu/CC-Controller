@@ -42,7 +42,9 @@ from app.websockets.manager import computer_manager
 from app.schemas.manual_control import ManualRequest
 from app.schemas.route import RouteRequest
 from app.schemas.gps import GPSLayout, GPSRotationRequest
+from app.schemas.mining_scan import ManualScanSummary
 from app.schemas.terminal import TerminalRequest, TerminalResult
+from app.services.mining_scan import manual_geo_scan
 
 router = APIRouter(prefix="/computers", tags=["computers"])
 
@@ -312,6 +314,11 @@ async def manual_control(
         pause_for_manual(row.id, row.org_id)
         pause_build_for_manual(row.id, row.org_id)
     return await computer_manager.manual.request(row.id, scope.user.id, data)
+
+
+@router.post("/{computer_id}/geo-scan", response_model=ManualScanSummary)
+async def scan_with_geo_scanner(computer_id: int, scope: RequestScope):
+    return await manual_geo_scan(scope, computer_id)
 
 
 async def send_explorer_control(session, row, action, pathfinding_job_id=None):

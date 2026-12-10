@@ -167,6 +167,17 @@ assert(result.status == "ok" and result.radius == 16 and #result.observations ==
 assert(result.observations[1].x == -30000000 and result.observations[1].y == -64)
 assert(result.observations[2].z == 30000000 and result.observations[2].x == -29999968)
 
+now = now + 2000
+local manual = command()
+manual.full, manual.selection = true, nil
+scan_rows[#scan_rows + 1] = { x = 1, y = 0, z = 0, name = "minecraft:air" }
+local sweep
+result, sweep = full_scan(manual, alive)
+assert(result.status == "ok" and result.radius == 16 and result.observations == nil)
+assert(#sweep.rows == 3, "Upload the full unfiltered solid sweep rather than the Search sample")
+local replay, duplicate_sweep = full_scan(manual, alive)
+assert(replay == result and duplicate_sweep == nil)
+
 -- Exercise the same fuel module wired into the stationary action worker.
 local coal, selected, auto_refuel = 3, 5, true
 settings = { get = function() return auto_refuel end }
@@ -220,4 +231,13 @@ fuel = 30
 scanner.scanBlocks = function() return nil, "Not enough fuel for operation" end
 assert(funded_scan(command(), alive).status == "fuel" and coal == 2, "Propagate a native fuel rejection")
 
-print("Lua stationary scan passed: exact mask, legacy samples, fuel, cooldown, replay, expiry and pose")
+now = now + 2000
+install(false)
+fuel = 24 -- Can already afford a small radius, but a manual sweep should top up to the cap.
+local maximal = command()
+maximal.full = true
+result, sweep = funded_scan(maximal, alive)
+assert(result.status == "ok" and result.radius == 4 and fuel == maximal.fuel_reserve)
+assert(coal == 1 and selected == 5)
+
+print("Lua stationary scan passed: full manual sweep, exact mask, legacy samples, fuel, cooldown, replay, expiry and pose")

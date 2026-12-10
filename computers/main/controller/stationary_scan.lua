@@ -1,4 +1,4 @@
--- One authenticated Search request; no movement, equipment swap or inferred air.
+-- An authenticated Search sample or full manual sweep, without turtle movement.
 local stationary = {}
 local geoscanner = require("controller/geoscanner")
 local max_radius = 16
@@ -84,13 +84,18 @@ function stationary.new(services, radius)
         local function budget_for(level)
             return type(level) == "number" and type(reserve) == "number" and math.max(0, level - reserve) or 0
         end
-        if type(command.min_radius) ~= "number" or command.min_radius < 1 or command.min_radius > max_radius
-            or type(command.max_rows) ~= "number" or command.max_rows < 1 or command.max_rows > 64
-            or type(command.selection) ~= "table" or type(command.selection.ore_types) ~= "table" then
-            return finish(rejection("error"))
+        local full = command.full == true
+        local minimum, contains = 1, nil
+        if not full then
+            minimum = command.min_radius
+            if type(minimum) ~= "number" or minimum < 1 or minimum > max_radius
+                or type(command.max_rows) ~= "number" or command.max_rows < 1 or command.max_rows > 64
+                or type(command.selection) ~= "table" or type(command.selection.ore_types) ~= "table" then
+                return finish(rejection("error"))
+            end
+            contains = membership(command.selection)
+            if not contains then return finish(rejection("error")) end
         end
-        local contains = membership(command.selection)
-        if not contains then return finish(rejection("error")) end
         local fund
         if services.refuel and type(reserve) == "number" then
             fund = function(cost)
@@ -99,7 +104,7 @@ function stationary.new(services, radius)
                 return level, budget_for(level)
             end
         end
-        local snapshot, wait, failure = scan(command.expected, fuel, budget_for(fuel), now, command.min_radius, check, fund)
+        local snapshot, wait, failure = scan(command.expected, fuel, budget_for(fuel), now, minimum, check, fund, full)
         stopped = check()
         if stopped then return finish(rejection(stopped)) end
         if not snapshot then
@@ -107,11 +112,15 @@ function stationary.new(services, radius)
             if wait then result.cooldown_ms = math.ceil(math.min(3600000, wait)) end
             return finish(result)
         end
-        local observations = subset(snapshot, contains, command.selection, command.max_rows)
-        return finish({
+        local result = {
             request_id = id, status = "ok", pose = command.expected, radius = snapshot.radius,
-            observations = #observations > 0 and observations or nil,
-        })
+        }
+        if full then
+            return finish(result), #snapshot.rows > 0 and snapshot or nil
+        end
+        local observations = subset(snapshot, contains, command.selection, command.max_rows)
+        result.observations = #observations > 0 and observations or nil
+        return finish(result)
     end
 end
 

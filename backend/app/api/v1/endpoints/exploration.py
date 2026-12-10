@@ -356,16 +356,25 @@ async def exploration_control(data: ExplorationRequest, request: Request):
     return response
 
 
-@router.post("/device/exploration/scan")
-async def exploration_scan(data: GeoScanBatch, request: Request):
+async def _upload_scan(data: GeoScanBatch, request: Request, *, manual: bool = False):
     try:
         count, blocks = await run_in_threadpool(
-            upload_geoscan, request.headers.get("authorization"), data
+            upload_geoscan, request.headers.get("authorization"), data, manual=manual
         )
     except IntegrityError:
         raise HTTPException(503, "Terrain changed during scan upload; retry the batch")
     await client_events.publish_batch("block", blocks)
     return {"accepted": count}
+
+
+@router.post("/device/exploration/scan")
+async def exploration_scan(data: GeoScanBatch, request: Request):
+    return await _upload_scan(data, request)
+
+
+@router.post("/device/exploration/manual-scan")
+async def manual_scan_upload(data: GeoScanBatch, request: Request):
+    return await _upload_scan(data, request, manual=True)
 
 
 @router.get("/exploration/{computer_id}")

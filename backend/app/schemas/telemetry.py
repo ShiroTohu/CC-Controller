@@ -63,6 +63,7 @@ class TurtleTelemetry(PositionMessage):
     auto_refuel: bool | None = Field(default=None, strict=True)
     inventory: dict[InventorySlot, InventoryItem] | None = None
     equipped: dict[EquipmentSide, ItemName] | None = None
+    geo_scanner_equipped: bool | None = Field(default=None, strict=True)
     equipment_locks: dict[EquipmentSide, Annotated[bool, Field(strict=True)]] | None = (
         None
     )
@@ -78,6 +79,7 @@ class RegisterMessage(TurtleTelemetry):
     build_control: int | None = Field(default=None, strict=True, ge=1, le=1)
     stationary_scan: int | None = Field(default=None, strict=True, ge=1, le=1)
     stationary_scan_runs: int | None = Field(default=None, strict=True, ge=1, le=1)
+    stationary_scan_full: int | None = Field(default=None, strict=True, ge=1, le=1)
     filesystem: int | None = Field(default=None, strict=True, ge=1, le=1)
     file_read: int | None = Field(default=None, strict=True, ge=1, le=1)
     file_edit: int | None = Field(default=None, strict=True, ge=1, le=1)

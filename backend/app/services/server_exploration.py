@@ -15,6 +15,7 @@ from app.core.config import get_settings
 from app.core.database import get_engine
 from app.core.rate_limits import block_upload_burst, rate_limits
 from app.core.security import policy
+from app.models.auth import User
 from app.models.exploration import (
     ExplorationJob,
     ExplorationScan,
@@ -22,7 +23,7 @@ from app.models.exploration import (
     PathfindingJob,
 )
 from app.schemas.exploration import ExplorationRequest, GeoScanBatch
-from app.services.access import get_scope
+from app.services.access import can_manage_device, get_scope
 from app.services.device_service import authenticate_device, observation_limits
 from app.services.exploration_planner import (
     WorldMap,
@@ -43,6 +44,7 @@ from app.services.exploration_region import (
     terrain_scan_targets,
 )
 from app.services.pathfinding_jobs import STOPPED, job_region, startable_job
+from app.websockets.manager import computer_manager
 
 _locks = weakref.WeakValueDictionary()
 _registry_lock = threading.Lock()
@@ -658,42 +660,65 @@ def control(authorization: str | None, request: ExplorationRequest):
         return response, request.pose.model_dump(), observations, change
 
 
-def upload_geoscan(authorization: str | None, data: GeoScanBatch):
-    """Fill terrain from a previously visited scanning position, without advancing the planner."""
+def _authorize_manual_scan_upload(session, computer, center, data: GeoScanBatch):
+    upload = computer_manager.stationary_scan.upload_permit(computer.id, data.run)
+    scope = upload.scope
+    if (
+        computer.type != "turtle"
+        or any(
+            getattr(computer, key) != getattr(scope, key)
+            for key in ("owner_id", "org_id", "world_id", "dimension")
+        )
+        or upload.pose.cell() != center
+        or upload.radius != data.radius
+        or data.command_id is not None
+    ):
+        raise HTTPException(409, "Geo Scanner upload does not match the acknowledged scan")
+    operator = session.get(User, scope.operator_id)
+    if operator is None or not operator.enabled:
+        raise HTTPException(403, "Scan operator no longer has access")
+    can_manage_device(operator, computer)
+
+
+def upload_geoscan(authorization: str | None, data: GeoScanBatch, *, manual=False):
+    """Fill terrain from an acknowledged scan without advancing the planner."""
     with Session(get_engine()) as session:
         computer, _ = authenticate_device(session, authorization)
         computer_id = computer.id
     with device_lock(computer_id), Session(get_engine()) as session:
         computer, _ = authenticate_device(session, authorization)
-        job = session.get(ExplorationJob, computer.id)
         center = point(data.center.model_dump())
-        if (
-            computer.type != "turtle"
-            or not job
-            or job.run != data.run
-            or any(
-                getattr(job, key) != getattr(computer, key)
-                for key in ("owner_id", "org_id", "world_id", "dimension")
-            )
-            or session.get(ExplorationVisit, (computer.id, *center)) is None
-        ):
-            raise HTTPException(
-                409, "Geo Scanner upload no longer belongs to this exploration run"
-            )
         scoped_scan = None
-        if data.command_id is not None:
-            scoped_scan = session.get(ExplorationScan, (computer.id, data.command_id))
+        if manual:
+            _authorize_manual_scan_upload(session, computer, center, data)
+        else:
+            job = session.get(ExplorationJob, computer.id)
             if (
-                scoped_scan is None
-                or scoped_scan.coverage is None
-                or (scoped_scan.x, scoped_scan.y, scoped_scan.z) != center
-                or scoped_scan.radius != data.radius
+                computer.type != "turtle"
+                or not job
+                or job.run != data.run
+                or any(
+                    getattr(job, key) != getattr(computer, key)
+                    for key in ("owner_id", "org_id", "world_id", "dimension")
+                )
+                or session.get(ExplorationVisit, (computer.id, *center)) is None
             ):
                 raise HTTPException(
-                    409, "Scoped Geo Scanner upload no longer belongs to this exploration run"
+                    409, "Geo Scanner upload no longer belongs to this exploration run"
                 )
-        elif job.pathfinding_job_id is not None or load_region(session, computer) is not None:
-            raise HTTPException(409, "A scoped Geo Scanner upload needs an acknowledged sweep")
+            if data.command_id is not None:
+                scoped_scan = session.get(ExplorationScan, (computer.id, data.command_id))
+                if (
+                    scoped_scan is None
+                    or scoped_scan.coverage is None
+                    or (scoped_scan.x, scoped_scan.y, scoped_scan.z) != center
+                    or scoped_scan.radius != data.radius
+                ):
+                    raise HTTPException(
+                        409, "Scoped Geo Scanner upload no longer belongs to this exploration run"
+                    )
+            elif job.pathfinding_job_id is not None or load_region(session, computer) is not None:
+                raise HTTPException(409, "A scoped Geo Scanner upload needs an acknowledged sweep")
         cells = {point(row.model_dump()) for row in data.observations}
         if (
             len(cells) != len(data.observations)

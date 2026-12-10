@@ -32,6 +32,7 @@ def serialize_computer(session, computer):
     result.update(computer_manager.game_time_info(computer.id))
     if computer.type == "turtle":
         result.update(computer_manager.turtle_items(computer.id))
+        result["geo_scan_control"] = computer_manager.stationary_scan.supports_full(computer.id)
     if computer.type == "gps":
         layout = session.get(GPSHost, computer.id)
         if layout:

@@ -50,7 +50,14 @@ logger = get_logger(__name__)
 def take_turtle_items(data: dict) -> dict:
     items = {
         key: data.pop(key, None)
-        for key in ("inventory", "equipped", "equipment_locks", "equipment_equip", "auto_refuel")
+        for key in (
+            "inventory",
+            "equipped",
+            "equipment_locks",
+            "equipment_equip",
+            "auto_refuel",
+            "geo_scanner_equipped",
+        )
     }
     return {key: value for key, value in items.items() if value is not None}
 
@@ -74,6 +81,7 @@ def update_computer(computer_id: int, data: dict | None = None, *, online=True):
                 "build_control",
                 "stationary_scan",
                 "stationary_scan_runs",
+                "stationary_scan_full",
                 "filesystem",
                 "file_read",
                 "file_edit",
@@ -260,6 +268,7 @@ async def computer_websocket_endpoint(websocket: WebSocket):
                         websocket,
                         registration.type == "turtle" and registration.stationary_scan == 1,
                         registration.stationary_scan_runs == 1,
+                        registration.stationary_scan_full == 1,
                     )
                     computer_manager.set_file_read(
                         id, websocket, registration.file_read == 1

@@ -17,8 +17,8 @@ def Block(**values):
     return BlockModel(**{**{"org_id": 1, "owner_id": 1, "world_id": 1}, **values})
 
 
-def device_connect(client, computer_id):
-    secret = secrets.token_urlsafe(32)
+def device_connect(client, computer_id, *, secret=None):
+    secret = secret or secrets.token_urlsafe(32)
     with Session(get_engine()) as session:
         computer = session.get(ComputerModel, computer_id)
         if computer is None:

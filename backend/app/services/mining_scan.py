@@ -1,4 +1,4 @@
-"""Plan paid stationary scans and merge samples newer than scoped terrain."""
+"""Plan paid stationary scans and merge Search samples newer than scoped terrain."""
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -21,6 +21,7 @@ from app.schemas.mining_region import MiningRunRegion
 from app.schemas.mining_scan import (
     MAX_SCAN_RADIUS,
     MAX_SCAN_ROWS,
+    ManualScanSummary,
     ScanObservation,
     ScanPose,
     StationaryScanRequest,
@@ -29,6 +30,7 @@ from app.schemas.mining_scan import (
 )
 from app.schemas.mining_search import SearchSelection
 from app.services.access import Scope, get_scope
+from app.services.build_runtime import unfinished_build
 from app.services.device_service import lock_terrain_writes, observation_limits
 from app.services.exploration_planner import PlanningLimit, WorldMap, search
 from app.services.mine_runtime import unfinished_mine
@@ -38,6 +40,7 @@ from app.services.telemetry_service import serialize
 from app.services.terrain import chunk_versions
 from app.websockets.events import client_events
 from app.websockets.manager import computer_manager
+from app.websockets.stationary_scan import ScanUploadScope
 
 
 def _pose(device) -> ScanPose:
@@ -295,9 +298,13 @@ def _store(
     return summary, changed
 
 
-async def stationary_scan(scope: Scope, data: StationaryScanRequest):
+def _limit_scan(scope: Scope):
     rate_limits.consume(("stationary-scan-user", scope.user.id), 30, burst=4)
     rate_limits.consume(("stationary-scan-org", scope.user.org_id), 120, burst=12)
+
+
+async def stationary_scan(scope: Scope, data: StationaryScanRequest):
+    _limit_scan(scope)
     owner_id, expected, arguments, versions = await run_in_threadpool(
         _prepare, scope, data
     )
@@ -309,3 +316,38 @@ async def stationary_scan(scope: Scope, data: StationaryScanRequest):
     )
     await client_events.publish_batch("block", changed)
     return summary
+
+
+def _prepare_manual_scan(scope: Scope, computer_id: int):
+    with Session(get_engine()) as session:
+        device = require_mining_device(session, scope, computer_id)
+        if unfinished_mine(session, device.id) or unfinished_build(session, device.id):
+            raise HTTPException(
+                409, "Finish or cancel the turtle’s Mine or Build before scanning"
+            )
+        pose = _pose(device)
+        upload_scope = ScanUploadScope(
+            operator_id=scope.user.id,
+            owner_id=device.owner_id,
+            org_id=device.org_id,
+            world_id=device.world_id,
+            dimension=device.dimension,
+        )
+        return pose, _fuel_reserve(session, device, pose), upload_scope
+
+
+async def manual_geo_scan(scope: Scope, computer_id: int) -> ManualScanSummary:
+    _limit_scan(scope)
+    pose, fuel_reserve, upload_scope = await run_in_threadpool(
+        _prepare_manual_scan, scope, computer_id
+    )
+    result = await computer_manager.stationary_scan.request(
+        computer_id,
+        pose,
+        {"full": True, "fuel_reserve": fuel_reserve},
+        upload_scope=upload_scope,
+    )
+    return ManualScanSummary(
+        radius=result.radius,
+        center=MinePoint(x=pose.x, y=pose.y, z=pose.z),
+    )

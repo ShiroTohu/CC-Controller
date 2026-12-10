@@ -10,6 +10,11 @@ local function equipped_scanner()
     end
 end
 
+function geoscanner.equipped()
+    local ok, scanner = pcall(equipped_scanner)
+    return ok and scanner ~= nil
+end
+
 local function operation(scanner)
     if type(scanner.scanBlocks) == "function" and type(scanner.getConfiguration) == "function" then
         local config = scanner.getConfiguration()
@@ -76,7 +81,7 @@ function geoscanner.new(configured_radius, stationary)
     local cap = math.max(1, math.min(maximum_radius, math.floor(tonumber(configured_radius) or maximum_radius)))
     local last, next_attempt = nil, 0
     local cooling_until = 0
-    return function(origin, fuel, budget, now, minimum, guard, fund)
+    return function(origin, fuel, budget, now, minimum, guard, fund, full)
         minimum = minimum or 1
         if not stationary and last and math.max(math.abs(origin.x - last.x), math.abs(origin.y - last.y),
             math.abs(origin.z - last.z)) < math.max(4, last.radius) then return nil end
@@ -98,8 +103,11 @@ function geoscanner.new(configured_radius, stationary)
             end
         end
         local radius = radius_for(estimate, cap, fuel, budget, minimum)
-        if not radius and fund and fuel ~= "unlimited" then
-            local cost = cost_at(estimate, minimum)
+        if fund and fuel ~= "unlimited" and (full or not radius) then
+            -- A manual sweep can top up to the largest supported radius. Search
+            -- only tops up if the existing fuel can't reach the selected area.
+            local preferred = full and radius_for(estimate, cap, "unlimited", 0, minimum) or minimum
+            local cost = preferred > (radius or 0) and cost_at(estimate, preferred)
             if cost and cost > 0 then
                 local stopped = guard and guard()
                 if stopped then return nil, nil, stopped end
@@ -132,7 +140,7 @@ function geoscanner.new(configured_radius, stationary)
                 or not offset(block.x, radius) or not offset(block.y, radius) or not offset(block.z, radius)
                 or type(block.name) ~= "string" then
                 complete = false
-            elseif stationary or not air[block.name] then
+            elseif (stationary and not full) or not air[block.name] then
                 local dx, dy, dz = block.x, block.y, block.z
                 if dx == 0 and dy == 0 and dz == 0 then
                     origin_found = true -- Exclude the turtle's own cell from the obstacle mask.

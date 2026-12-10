@@ -1,5 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from itertools import product
 from uuid import uuid4
 
@@ -17,6 +18,8 @@ from tests.conftest import TEST_HASH, TEST_PASSWORD
 SCAN = "/api/v1/mining/search/scan?world_id=1&dimension=minecraft:overworld"
 SEARCH = SCAN.replace("/scan?", "?")
 SCOUT_ID = 77
+MANUAL_SCAN = f"/api/v1/computers/{SCOUT_ID}/geo-scan?world_id=1&dimension=minecraft:overworld"
+MANUAL_UPLOAD = "/api/v1/device/exploration/manual-scan"
 POSE = {"x": -7, "y": 63, "z": 0, "direction": "north"}
 CENTER = {"x": -7, "y": 63, "z": 0}
 IRON = "minecraft:iron_ore"
@@ -193,13 +196,13 @@ def test_busy_and_idempotent_requests_do_not_dispatch_a_second_scan(client):
     with device_connect(client, SCOUT_ID) as socket, ThreadPoolExecutor() as executor:
         register(socket)
         future, command = start(client, executor, socket, headers=headers)
-        joined = executor.submit(client.post, SCAN, json=DATA, headers=headers)
         response = client.post(SCAN, json=DATA)
         assert response.status_code == 409 and "pending" in error(response)
         manual = client.post(
             f"/api/v1/computers/{SCOUT_ID}/manual", json={"action": "begin"}
         )
         assert manual.status_code == 409 and "Geo Scanner" in error(manual)
+        joined = executor.submit(client.post, SCAN, json=DATA, headers=headers)
         ack(socket, command)
         first = future.result(timeout=5)
         assert first.status_code == 200, first.text
@@ -259,6 +262,61 @@ def test_busy_or_unupdated_turtle_is_rejected_before_dispatch(client):
         register(socket, stationary_scan=None)
         old = client.post(SCAN, json=DATA)
         assert old.status_code == 409 and "Update" in error(old)
+        register(socket)
+        old = client.post(MANUAL_SCAN)
+        assert old.status_code == 409 and "Update" in error(old)
+
+
+def test_manual_scan_maps_the_full_radius_without_an_exploration_job(client, session):
+    secret = uuid4().hex
+    headers = {"Authorization": f"Bearer {secret}"}
+    known_cell = (POSE["x"] + 1, POSE["y"], POSE["z"])
+    edge_cell = (POSE["x"] + 16, POSE["y"], POSE["z"] - 16)
+    session.add(observation(known_cell))
+    session.commit()
+
+    with ExitStack() as connections, ThreadPoolExecutor() as executor:
+        browser = connections.enter_context(client.websocket_connect("/client/ws"))
+        assert browser.receive_json()["message"] == "snapshot"
+        socket = connections.enter_context(device_connect(client, SCOUT_ID, secret=secret))
+        register(socket, stationary_scan_full=1, geo_scanner_equipped=True)
+        device = browser.receive_json()["data"]
+        assert device["geo_scan_control"] is True
+        assert device["geo_scanner_equipped"] is True
+
+        future = executor.submit(client.post, MANUAL_SCAN)
+        frame = socket.receive_json()
+        assert frame["message"] == "stationary_scan"
+        command = frame["data"]
+        assert command["expected"] == POSE
+        assert command["full"] is True and "selection" not in command
+        assert command["fuel_reserve"] == get_settings().exploration_fuel_reserve + 2
+        batch = {
+            "run": command["request_id"],
+            "center": CENTER,
+            "radius": 16,
+            "observations": [scan_ore(known_cell), scan_ore(edge_cell)],
+        }
+        assert client.post(MANUAL_UPLOAD, json=batch).status_code == 401
+        assert client.post(MANUAL_UPLOAD, headers=headers, json=batch).status_code == 503
+        pending = client.post(MANUAL_SCAN)
+        assert pending.status_code == 409 and "pending" in error(pending)
+
+        ack(socket, command, radius=16)
+        response = future.result(timeout=5)
+        assert response.status_code == 200 and response.json() == {"radius": 16, "center": CENTER}
+        invalid = batch | {"observations": [scan_ore((edge_cell[0] + 1, *edge_cell[1:]))]}
+        assert client.post(MANUAL_UPLOAD, headers=headers, json=invalid).status_code == 422
+        uploaded = client.post(MANUAL_UPLOAD, headers=headers, json=batch)
+        assert uploaded.status_code == 200 and uploaded.json() == {"accepted": 2}
+        event = browser.receive_json()
+        assert event["message"] == "block"
+        assert event["data"]["name"] == IRON
+        assert (event["data"]["x"], event["data"]["y"], event["data"]["z"]) == edge_cell
+        assert session.exec(select(ExplorationJob)).all() == []
+        assert {row.name for row in session.exec(select(Block)).all()} == {STONE, IRON}
+
+    assert client.post(MANUAL_UPLOAD, headers=headers, json=batch).status_code == 409
 
 
 def test_legacy_controller_keeps_map_search_and_legacy_scan(client):
@@ -453,4 +511,6 @@ def test_scan_enforces_owner_admin_and_exact_world(client, session):
         assert signed_in.status_code == 200
         client.headers["X-CSRF-Token"] = client.cookies["cc_csrf"]
         forbidden = client.post(SCAN, json=DATA)
+        assert forbidden.status_code == 403 and "owner" in error(forbidden)
+        forbidden = client.post(MANUAL_SCAN)
         assert forbidden.status_code == 403 and "owner" in error(forbidden)

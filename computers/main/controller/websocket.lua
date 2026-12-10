@@ -4,6 +4,7 @@ local positioning = require("controller/positioning")
 local filesystem = require("controller/filesystem")
 local equipment = require("controller/equipment")
 local refuel = require("controller/refuel")
+local geoscanner = require("controller/geoscanner")
 local network = { enrollment_required = false }
 local socket, credentials
 local loaded = false
@@ -95,8 +96,10 @@ function network.exploration(request)
     return response, failure
 end
 
-function network.queue_geoscan(run, snapshot)
+function network.queue_geoscan(run, snapshot, manual)
     snapshot.run, snapshot.scope = run, network.identity()
+    snapshot.connection = manual and network.connection_token() or nil
+    snapshot.manual = manual
     snapshot.next, snapshot.failures = 1, 0
     geo_scan = snapshot
 end
@@ -111,7 +114,8 @@ local function upload_geoscans()
         sleep(0.25)
         local scan, now = geo_scan, os.epoch("utc")
         if registered and scan and now >= geo_retry_at then
-            if scan.scope ~= network.identity() then
+            if scan.scope ~= network.identity()
+                or (scan.connection and scan.connection ~= network.connection_token()) then
                 geo_scan = nil
             else
                 local batch = {}
@@ -121,7 +125,7 @@ local function upload_geoscans()
                 local response, failure = planner_request({
                     run = scan.run, center = scan.center, radius = scan.radius,
                     command_id = scan.command_id, observations = batch,
-                }, "/scan")
+                }, scan.manual and "/manual-scan" or "/scan")
                 if failure and failure.status == 429 and scan.scope == network.identity() then
                     local retry_after = math.max(1, math.min(3600, tonumber(failure.retry_after) or 2))
                     geo_retry_at = os.epoch("utc") + retry_after * 1000
@@ -353,6 +357,7 @@ function network.run()
                     if revision ~= equip_revision then return end
                     data.inventory, data.equipped = inventory_snapshot(), equipped
                     data.equipment_locks = equipment.locks()
+                    if stationary_scan_handler then data.geo_scanner_equipped = geoscanner.equipped() end
                 end
                 local last_error, last_error_at
                 local function observe_notice(message)
@@ -396,6 +401,7 @@ function network.run()
                     data.build_control = build_tick and 1 or nil
                     data.stationary_scan = stationary_scan_handler and 1 or nil
                     data.stationary_scan_runs = stationary_scan_handler and 1 or nil
+                    data.stationary_scan_full = stationary_scan_handler and 1 or nil
                     data.terminal_control = terminal_handler and 1 or nil
                     data.filesystem = 1
                     data.file_read = 1
@@ -479,8 +485,9 @@ function network.run()
                                     if registered and stationary_scan_handler and type(command) == "table"
                                         and type(command.request_id) == "string" and #command.request_id == 32
                                         and command.request_id:match("^[a-f0-9]+$") then
-                                        local result = stationary_scan_handler(command)
+                                        local result, snapshot = stationary_scan_handler(command)
                                         send("stationary_scan_result", result)
+                                        if snapshot then network.queue_geoscan(command.request_id, snapshot, true) end
                                     end
                                 elseif message.message == "mine_state" then
                                     if registered and mine_state and type(message.data) == "table" then
