@@ -1,6 +1,6 @@
 """Browser account flows and administrator-managed policy."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete
@@ -83,14 +83,17 @@ class OrgSettings(BaseModel):
     share_control: bool
 
 
+UnlimitedQuota = Annotated[int, Field(strict=True, ge=0, le=0)]
+
+
 class PolicySettings(BaseModel):
     registration_mode: Literal["admin", "invite", "public"]
     login_mode: Literal["password", "both", "oidc"]
     blocks_per_minute: int = Field(ge=1, le=600000)
     devices_per_user: int = Field(ge=1, le=256)
     devices_per_org: int = Field(ge=1, le=4096)
-    blocks_per_user: int = Field(ge=100, le=10000000)
-    blocks_per_org: int = Field(ge=100, le=100000000)
+    blocks_per_user: UnlimitedQuota | Annotated[int, Field(ge=100, le=10_000_000)]
+    blocks_per_org: UnlimitedQuota | Annotated[int, Field(ge=100, le=100_000_000)]
 
 
 class MemberUpdate(BaseModel):

@@ -1,7 +1,7 @@
 """Identity, tenancy and revocable credentials. Secrets are never serialized."""
 
 from time import time
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import UniqueConstraint, false
 from sqlmodel import Field, SQLModel
 
 
@@ -83,10 +83,13 @@ class ServerPolicy(SQLModel, table=True):
     blocks_per_minute: int = 300
     devices_per_user: int = 32
     devices_per_org: int = 256
-    blocks_per_user: int = 1000000
-    blocks_per_org: int = 5000000
+    blocks_per_user: int = 0
+    blocks_per_org: int = 0
     exploration_run_minutes: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
     exploration_cube_cells: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
+    terrain_quota_defaults_migrated: bool = Field(
+        default=True, exclude=True, sa_column_kwargs={"server_default": false()}
+    )
 
 
 class AuditEvent(SQLModel, table=True):

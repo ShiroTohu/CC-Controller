@@ -188,14 +188,18 @@ def lock_terrain_writes(session: Session, org_id: int):
 
 def check_block_quota(session: Session, owner_id: int, org_id: int, *, count: int = 1):
     config = policy(session)
-    owned = session.exec(
-        select(func.count()).select_from(Block).where(Block.owner_id == owner_id)
-    ).one()
-    total = session.exec(
-        select(func.count()).select_from(Block).where(Block.org_id == org_id)
-    ).one()
-    if owned + count > config.blocks_per_user or total + count > config.blocks_per_org:
-        raise HTTPException(409, "Terrain storage quota reached")
+    if config.blocks_per_user:
+        owned = session.exec(
+            select(func.count()).select_from(Block).where(Block.owner_id == owner_id)
+        ).one()
+        if owned + count > config.blocks_per_user:
+            raise HTTPException(409, "Terrain storage quota reached")
+    if config.blocks_per_org:
+        total = session.exec(
+            select(func.count()).select_from(Block).where(Block.org_id == org_id)
+        ).one()
+        if total + count > config.blocks_per_org:
+            raise HTTPException(409, "Terrain storage quota reached")
 
 
 async def disconnect_device(computer_id: int):

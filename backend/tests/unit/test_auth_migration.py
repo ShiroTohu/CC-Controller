@@ -5,8 +5,9 @@ from sqlalchemy import text
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.cli import bootstrap
+from app.core.database import initialize_schema
 from app.core.migrations import migrate_ownership
-from app.models.auth import DeviceCredential
+from app.models.auth import DeviceCredential, ServerPolicy
 from app.models.blocks import Block
 from app.models.computers import Computer
 from app.services.auth_service import new_token
@@ -47,6 +48,49 @@ def test_legacy_migration_backup_and_adoption(tmp_path):
         assert session.get(Block, 8).owner_id == user.id
         with pytest.raises(ValueError):
             bootstrap(session, "intruder", "another-safe-password", "Other")
+
+
+@pytest.mark.parametrize(
+    ("previous", "expected"),
+    [
+        ((1_000_000, 5_000_000), (0, 0)),
+        ((1_000_000, 80_000), (0, 80_000)),
+        ((20_000, 5_000_000), (20_000, 0)),
+        ((20_000, 80_000), (20_000, 80_000)),
+    ],
+)
+def test_terrain_default_upgrade_runs_once_and_keeps_custom_limits(previous, expected):
+    engine = create_engine("sqlite://")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        session.add(
+            ServerPolicy(
+                blocks_per_user=previous[0],
+                blocks_per_org=previous[1],
+                blocks_per_minute=30_000,
+                exploration_run_minutes=60,
+            )
+        )
+        session.commit()
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "ALTER TABLE serverpolicy DROP COLUMN terrain_quota_defaults_migrated"
+        )
+
+    initialize_schema(engine)
+    with Session(engine) as session:
+        settings = session.get(ServerPolicy, 1)
+        assert (settings.blocks_per_user, settings.blocks_per_org) == expected
+        assert settings.blocks_per_minute == 30_000
+        assert settings.exploration_run_minutes == 60
+        settings.blocks_per_user = 1_000_000
+        settings.blocks_per_org = 5_000_000
+        session.commit()
+
+    initialize_schema(engine)
+    with Session(engine) as session:
+        settings = session.get(ServerPolicy, 1)
+        assert (settings.blocks_per_user, settings.blocks_per_org) == (1_000_000, 5_000_000)
 
 
 def test_enrollment_claim_is_atomic(tmp_path):

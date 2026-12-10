@@ -1,3 +1,5 @@
+import pytest
+
 from app.core.config import get_settings
 from app.core.security import digest
 from app.models.auth import DeviceCredential
@@ -557,8 +559,9 @@ def test_stop_at_home_logs_reported_fuel_and_exact_minimum(client, session, monk
     assert resumed["command"]["kind"] == "move"
 
 
+@pytest.mark.parametrize("limit", ["blocks_per_user", "blocks_per_org"])
 def test_terrain_quota_pauses_explicitly_and_resumes_after_policy_change(
-    client, session, monkeypatch
+    client, session, monkeypatch, limit
 ):
     from app.core.security import policy
 
@@ -567,7 +570,7 @@ def test_terrain_quota_pauses_explicitly_and_resumes_after_policy_change(
     headers = device(session)
     ready(client, headers)
     config = policy(session)
-    config.blocks_per_user = 1
+    setattr(config, limit, 1)
     session.add(config)
     session.commit()
     result = {"command_id": 1, "success": True, "observations": observations(POSE)}
@@ -576,7 +579,7 @@ def test_terrain_quota_pauses_explicitly_and_resumes_after_policy_change(
         response["status"] == "paused" and "Terrain storage quota" in response["reason"]
     )
     assert response["command"] is None
-    config.blocks_per_user = 1000
+    setattr(config, limit, 0)
     session.add(config)
     session.commit()
     clock[0] += 2

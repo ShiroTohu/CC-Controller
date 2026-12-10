@@ -5,12 +5,27 @@ from app.core.rate_limits import RateLimits, block_upload_burst
 
 def test_admin_can_raise_block_rate_for_fast_tick_servers(client):
     settings = client.get("/api/v1/auth/server").json()
+    assert (settings["blocks_per_user"], settings["blocks_per_org"]) == (0, 0)
     settings["blocks_per_minute"] = 30000
     response = client.put("/api/v1/auth/server", json=settings)
     assert response.status_code == 200, response.text
     assert client.get("/api/v1/auth/server").json()["blocks_per_minute"] == 30000
     settings["blocks_per_minute"] = 600001
     assert client.put("/api/v1/auth/server", json=settings).status_code == 422
+
+
+def test_admin_can_change_terrain_caps_independently(client):
+    url = "/api/v1/auth/server"
+    settings = client.get(url).json()
+    for caps in ((100, 0), (0, 500), (0, 0)):
+        settings["blocks_per_user"], settings["blocks_per_org"] = caps
+        response = client.put(url, json=settings)
+        assert response.status_code == 200, response.text
+        saved = client.get(url).json()
+        assert (saved["blocks_per_user"], saved["blocks_per_org"]) == caps
+    for invalid in (-1, 99, False):
+        response = client.put(url, json=settings | {"blocks_per_user": invalid})
+        assert response.status_code == 422
 
 
 def test_fast_tick_observation_batches_have_sufficient_burst_capacity(monkeypatch):

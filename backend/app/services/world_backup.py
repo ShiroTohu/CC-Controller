@@ -111,19 +111,22 @@ def target_world(session, user, backup):
 
 def check_quota(session, user, backup, target=None):
     config = policy(session)
+    if not (config.blocks_per_user or config.blocks_per_org):
+        return
     replacing = (
         count_rows(session, Block, **owned(user, target.id, backup.dimension))
         if target
         else 0
     )
+    added = len(backup.blocks) - replacing
     if (
-        count_rows(session, Block, owner_id=user.id) - replacing + len(backup.blocks)
-        > config.blocks_per_user
+        config.blocks_per_user
+        and count_rows(session, Block, owner_id=user.id) + added > config.blocks_per_user
     ):
         raise HTTPException(409, "Import would exceed your block quota")
     if (
-        count_rows(session, Block, org_id=user.org_id) - replacing + len(backup.blocks)
-        > config.blocks_per_org
+        config.blocks_per_org
+        and count_rows(session, Block, org_id=user.org_id) + added > config.blocks_per_org
     ):
         raise HTTPException(409, "Import would exceed the organisation block quota")
 

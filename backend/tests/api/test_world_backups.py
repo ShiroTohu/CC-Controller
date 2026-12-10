@@ -352,10 +352,11 @@ def test_quota_validation_precedes_any_replacement(client, session):
     assert session.exec(select(ExplorerFolder)).one().name == "Old folder"
 
 
-def test_overwrite_and_copy_use_different_quota_accounting(client, session):
+@pytest.mark.parametrize("limit", ["blocks_per_user", "blocks_per_org"])
+def test_overwrite_and_copy_use_different_quota_accounting(client, session, limit):
     block(session)
     config = policy(session)
-    config.blocks_per_user = 1
+    setattr(config, limit, 1)
     session.add(config)
     session.commit()
     data = archive(1)

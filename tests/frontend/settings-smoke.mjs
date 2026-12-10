@@ -68,8 +68,14 @@ try{
  assert.equal(await evaluate(`document.querySelector('input[name="password"]').value`),'','Passwords are cleared after submission')
  await section('Bind an OIDC subject to user');await submit('Bind identity',{user:'2',subject:'synthetic-subject'})
  assert.equal(JSON.parse((await requests()).findLast(row=>row.url==='/api/v1/auth/oidc/users/2').body).subject,'synthetic-subject')
-  await section('Server policy');await submit('Save server policy',{blocks_per_minute:'40000'})
-  assert.equal(JSON.parse((await requests()).findLast(row=>row.url==='/api/v1/auth/server'&&row.method==='PUT').body).blocks_per_minute,40000)
+   await section('Server policy');await submit('Save server policy',{blocks_per_minute:'40000'})
+   const policyRequest = (await requests()).findLast(
+     row => row.url === '/api/v1/auth/server' && row.method === 'PUT'
+   )
+   const savedPolicy = JSON.parse(policyRequest.body)
+   assert.equal(savedPolicy.blocks_per_minute, 40000)
+   assert.equal(savedPolicy.blocks_per_user, 0)
+   assert.equal(savedPolicy.blocks_per_org, 0)
   await evaluate(`accountFixture.legacyExplorationSettings=true;${adminTab}.click()`)
   const limitsError = `document.querySelector('#admin-main-view [role="alert"]')`
   await wait(`${limitsError}?.textContent.includes('backend doesn’t support exploration limits yet')`)

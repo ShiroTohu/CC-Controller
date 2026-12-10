@@ -219,6 +219,32 @@ def migrate_exploration_limits(engine):
                 )
 
 
+def migrate_terrain_quota_defaults(engine):
+    """Convert the former default caps once; preserve caps chosen after upgrade."""
+    with engine.begin() as connection:
+        sqlite = engine.dialect.name == "sqlite"
+        if sqlite:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        columns = {
+            column["name"] for column in inspect(connection).get_columns("serverpolicy")
+        }
+        if "terrain_quota_defaults_migrated" not in columns:
+            if_missing = "" if sqlite else " IF NOT EXISTS"
+            connection.exec_driver_sql(
+                f"ALTER TABLE serverpolicy ADD COLUMN{if_missing}"
+                " terrain_quota_defaults_migrated BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        connection.exec_driver_sql(
+            """
+            UPDATE serverpolicy
+            SET blocks_per_user = CASE blocks_per_user WHEN 1000000 THEN 0 ELSE blocks_per_user END,
+                blocks_per_org = CASE blocks_per_org WHEN 5000000 THEN 0 ELSE blocks_per_org END,
+                terrain_quota_defaults_migrated = TRUE
+            WHERE NOT terrain_quota_defaults_migrated
+            """
+        )
+
+
 def migrate_computer_fuel(engine):
     """Add last-reported fuel without rewriting existing accounts/maps/devices."""
     inspector = inspect(engine)

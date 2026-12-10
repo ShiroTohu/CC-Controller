@@ -245,8 +245,10 @@ application logout revokes the application session, not the provider's SSO sessi
   heartbeats. Repeated invalid/excessive uploads close the device connection.
 - Independent telemetry/frame limits, 16 KiB request/frame limits, and bounded
   HTTP-body read time. Login, registration, enrollment and key issuance are limited.
-- Devices: 32/user and 256/organisation; terrain: 1,000,000 rows/user and
-  5,000,000 rows/organisation. Server administrators can adjust these limits.
+- Devices: 32/user and 256/organisation. Terrain storage is unlimited by default.
+  Server administrators can set per-user and per-organisation terrain caps in
+  Server policy (`0` means unlimited). On upgrade, caps matching the former
+  defaults (1,000,000/user and 5,000,000/organisation) become unlimited once.
 - At most 100 active single-use keys of each kind per issuing user. Expired and
   consumed token rows are pruned. Turtle diagnostic retention remains 1,000/device;
   security audit retention defaults to 10,000 global events (`AUDIT_RETENTION`).

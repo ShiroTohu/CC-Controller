@@ -84,6 +84,7 @@ def initialize_schema(target):
         migrate_mine_job_kind,
         migrate_mine_protocol_identity,
         migrate_ownership,
+        migrate_terrain_quota_defaults,
         migrate_world_server,
         migrate_world_tick_speed,
     )
@@ -103,6 +104,7 @@ def initialize_schema(target):
     migrate_explorer_fields(target)
     migrate_exploration_jobs(target)
     migrate_exploration_limits(target)
+    migrate_terrain_quota_defaults(target)
 
 
 def get_session():

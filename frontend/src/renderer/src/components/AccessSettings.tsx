@@ -670,18 +670,14 @@ export function AccessSettings({
                 form(
                   'Save server policy',
                   async (data) => {
-                    const body = {
+                    const body: Policy = {
                       registration_mode: text(data, 'registration_mode'),
                       login_mode: text(data, 'login_mode'),
-                      ...Object.fromEntries(
-                        [
-                          'blocks_per_minute',
-                          'devices_per_user',
-                          'devices_per_org',
-                          'blocks_per_user',
-                          'blocks_per_org'
-                        ].map((key) => [key, number(data, key)])
-                      )
+                      blocks_per_minute: number(data, 'blocks_per_minute'),
+                      devices_per_user: number(data, 'devices_per_user'),
+                      devices_per_org: number(data, 'devices_per_org'),
+                      blocks_per_user: number(data, 'blocks_per_user', 0),
+                      blocks_per_org: number(data, 'blocks_per_org', 0)
                     }
                     await api('/auth/server', 'PUT', body)
                     await refresh()
@@ -711,30 +707,39 @@ export function AccessSettings({
                       Upload rate, not map size. User/organisation rates are 5×/20× this value. Save
                       to apply without restarting.
                     </p>
-                    {(
-                      [
-                        'devices_per_user',
-                        'devices_per_org',
-                        'blocks_per_user',
-                        'blocks_per_org'
-                      ] as const
-                    ).map((key, index) => (
-                      <Field
-                        key={key}
-                        name={key}
-                        label={
-                          [
-                            'Devices per user',
-                            'Devices per organisation',
-                            'Blocks per user',
-                            'Blocks per organisation'
-                          ][index]
-                        }
-                        type="number"
-                        value={policy[key]}
-                        min={key.startsWith('blocks_') ? 100 : 1}
-                      />
-                    ))}
+                    <Field
+                      name="devices_per_user"
+                      label="Devices per user"
+                      type="number"
+                      value={policy.devices_per_user}
+                      min={1}
+                    />
+                    <Field
+                      name="devices_per_org"
+                      label="Devices per organisation"
+                      type="number"
+                      value={policy.devices_per_org}
+                      min={1}
+                    />
+                    <Field
+                      name="blocks_per_user"
+                      label="Blocks per user"
+                      type="number"
+                      value={policy.blocks_per_user}
+                      min={0}
+                      max={10000000}
+                    />
+                    <Field
+                      name="blocks_per_org"
+                      label="Blocks per organisation"
+                      type="number"
+                      value={policy.blocks_per_org}
+                      min={0}
+                      max={100000000}
+                    />
+                    <p>
+                      Use 0 for unlimited terrain storage, or enter a cap of at least 100 blocks.
+                    </p>
                   </>
                 )}
             </Section>
