@@ -50,6 +50,7 @@ import { MiningDraftPanel } from './MiningDraftPanel'
 import type { MiningBoxEditor } from './MiningDraftPanel'
 import { MiningBlockMenu, MiningBlockPicker, MiningDepositFields } from './TurtleMiningWorkflow'
 import { ObjectBlockActions, ObjectBlockTools } from './ObjectBlockActions'
+import { TurtleGeoScanButton } from './TurtleGeoScanButton'
 import { useQuickBuild } from '../hooks/useQuickBuild'
 import type { QuickBlockTool } from '../hooks/useQuickBuild'
 import { useTurtleMiningWorkflow } from '../hooks/useTurtleMiningWorkflow'
@@ -2445,17 +2446,38 @@ function Map({
                   ? { elements: setExplorationElements, tools: setExplorationTools }
                   : undefined
               }
-              quickBlockTools={quickActionsVisible && (
-                <ObjectBlockTools
-                  activeTool={activeQuickTool}
-                  unavailable={quickToolUnavailable}
-                  onChoose={(tool) => {
-                    quickBuild.close()
-                    quickBuild.dismissStatus()
-                    setQuickToolSelection(activeQuickTool === tool ? undefined : { tool, scope: quickToolScope })
-                  }}
-                />
-              )}
+               turtleTools={
+                 <>
+                   {manualTurtle && (
+                     <TurtleGeoScanButton
+                       key={quickToolScope}
+                       computer={manualTurtle}
+                       scope={scope}
+                       live={world.status === 'live'}
+                       canManage={canManageDevice(manualTurtle.id)}
+                       manualActive={manualMode}
+                       reserved={
+                         building.jobs.some((job) => job.computer_id === manualTurtle.id && !buildJobFinished(job)) ||
+                         !!mining.jobs?.some((job) =>
+                           job.computer_id === manualTurtle.id && !canRemoveMiningJob(job.status)
+                         )
+                       }
+                       notify={notifications.notify}
+                     />
+                   )}
+                   {quickActionsVisible && (
+                     <ObjectBlockTools
+                       activeTool={activeQuickTool}
+                       unavailable={quickToolUnavailable}
+                       onChoose={(tool) => {
+                         quickBuild.close()
+                         quickBuild.dismissStatus()
+                         setQuickToolSelection(activeQuickTool === tool ? undefined : { tool, scope: quickToolScope })
+                       }}
+                     />
+                   )}
+                 </>
+               }
                viewDropdowns={
                  <>
                    <ViewportModeDropdown

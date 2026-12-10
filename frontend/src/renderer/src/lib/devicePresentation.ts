@@ -18,6 +18,14 @@ export const deviceType = (computer: ComputerData): string =>
 export const connection = (computer: ComputerData, status: StreamStatus): string =>
   status !== 'live' ? 'Unknown' : computer.online ? 'Online' : 'Offline'
 
+export function hasGeoScanner(computer: ComputerData): boolean {
+  const item = 'advancedperipherals:geo_scanner'
+  return (
+    computer.geo_scanner_equipped ??
+    (computer.equipped?.left === item || computer.equipped?.right === item)
+  )
+}
+
 export function connectionDescription(computer: ComputerData, status: StreamStatus): string {
   if (status === 'connecting') return 'Unknown — Connecting to the world stream.'
   if (status === 'syncing') return 'Unknown — Synchronizing world data.'

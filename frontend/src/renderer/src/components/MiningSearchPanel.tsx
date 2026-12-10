@@ -4,7 +4,7 @@ import { worldBlocks } from '../lib/blockStore'
 import type { BlockSource } from '../lib/blockStore'
 import type { BlockData } from './BlockData'
 import { api, APIError } from '../lib/api'
-import { deviceName } from '../lib/devicePresentation'
+import { deviceName, hasGeoScanner } from '../lib/devicePresentation'
 import { areaVolumeError, mergeExactTargets } from '../lib/miningArea'
 import type {
   MiningAreaVolume,
@@ -18,8 +18,6 @@ import type {
 import { formatMinePoint, MINE_LIMITS, minePointKey, validBlockId } from '../lib/mineSelection'
 import type { PaintedBlock } from '../lib/mineSelection'
 import type { ComputerData } from '../lib/worldState'
-
-const scanner = 'advancedperipherals:geo_scanner'
 
 type SearchPanelProps = {
   scope: string
@@ -86,12 +84,7 @@ export function MiningSearchPanel(props: SearchPanelProps): React.JSX.Element {
     oreTypes.length > 0 && oreTypes.length <= MINE_LIMITS.points && oreTypes.every(validBlockId)
   const canSearch = !previewOpen && !busy && !errorInRange && typesValid
   const scoutOptions = live
-    ? turtles.filter(
-        (row) =>
-          row.online &&
-          row.program_status === 'idle' &&
-          (row.equipped?.left === scanner || row.equipped?.right === scanner)
-      )
+    ? turtles.filter((row) => row.online && row.program_status === 'idle' && hasGeoScanner(row))
     : []
   const scout = scoutOptions.find((row) => row.id === scoutId)
   const currentSearch =

@@ -302,9 +302,30 @@ try {
   await expectRunningJob(7, 'mining', 'Mine job #42', { hover: true })
   assert.equal(await evaluate(`!!${runningJobIcon(8)}`), false, 'Idle turtles have no job icon')
   assert.equal(await evaluate(`document.querySelectorAll('.viewport-quick-block-tool').length`), 0)
+  const scanButton = `document.querySelector('.viewport-turtle-tools [aria-label="Scan with Geo Scanner"]')`
+  const scanRequests = `modeFixture.requests.filter(request => request.path.endsWith('/geo-scan'))`
+  assert.equal(await evaluate(`!!${scanButton}`), false, 'Geo Scanner needs a selected turtle')
   await evaluate(`document.querySelector('[data-device-id="8"]').click()`)
   await wait(`${currentJob}?.textContent.includes('No current job reported.')`)
   assert.equal(await evaluate(`!!${openCurrentJob}`), false)
+  await evaluate(`modeFixture.updateComputer(8, {
+    geo_scan_control: true,
+    inventory: { 1: {name: 'advancedperipherals:geo_scanner', count: 1} }
+  })`)
+  await wait(`${scanButton}?.disabled && ${scanButton}.title.includes('Equip')`)
+  await evaluate(`${scanButton}.click()`)
+  assert.equal(await evaluate(`${scanRequests}.length`), 0, 'A scanner in inventory is not equipped')
+  await evaluate(`modeFixture.updateComputer(8, { geo_scanner_equipped: true, geo_scan_control: true })`)
+  await wait(`${scanButton} && !${scanButton}.disabled`)
+  await clickAtCenter(scanButton)
+  await wait(`${scanButton}.disabled && modeFixture.finishGeoScan`)
+  await evaluate(`${scanButton}.click()`)
+  assert.deepEqual(await evaluate(scanRequests), [{ path: '/api/v1/computers/8/geo-scan', method: 'POST' }])
+  assert.deepEqual(await evaluate(`modeFixture.geoScanScope`), { world_id: '1', dimension: 'minecraft:overworld' })
+  await evaluate(`modeFixture.finishGeoScan()`)
+  await wait(`!${scanButton}.disabled && document.querySelector('.application-notice')?.textContent.includes('16-block radius')`)
+  await evaluate(`modeFixture.updateComputer(8, {geo_scanner_equipped: false})`)
+  await wait(`${scanButton}.disabled && ${scanButton}.title.includes('Equip')`)
   await evaluate(`document.querySelector('[data-device-id="7"]').click()`)
   await wait(`${openCurrentJob}?.textContent.trim() === 'Open current job'`)
   assert.equal(await evaluate(`${currentJob}.querySelector('progress').max`), 2)

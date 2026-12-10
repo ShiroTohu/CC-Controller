@@ -23,6 +23,8 @@ export interface ComputerData {
   auto_refuel?: boolean
   inventory?: Record<string, { name: string; count: number }>
   equipped?: { left?: string; right?: string }
+  geo_scanner_equipped?: boolean
+  geo_scan_control?: boolean
   equipment_locks?: { left?: boolean; right?: boolean }
   equipment_equip?: boolean
   owner_id?: number

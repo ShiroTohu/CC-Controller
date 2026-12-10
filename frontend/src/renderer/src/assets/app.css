@@ -1738,6 +1738,10 @@ button.turtle-file-row {
 .viewport-icon-menu-left .viewport-turtle-tools button.viewport-quick-block-tool {
   color: var(--interaction-color, var(--fg));
 }
+.viewport-icon-menu-left .viewport-turtle-tools button.viewport-geo-scan:disabled {
+  color: var(--muted);
+}
+.viewport-geo-scan:not(:disabled),
 .viewport-quick-block-tool:not(:disabled) {
   cursor: pointer;
 }
