@@ -30,7 +30,6 @@ import { WorldPullupPanel } from './WorldPullupPanel'
 import type { Account } from '../lib/api'
 import { api } from '../lib/api'
 import { TurtleEnrollmentModal } from './TurtleEnrollmentModal'
-import { CopyInput } from './CopyInput'
 import { GpsSetupModal } from './GpsSetupModal'
 import { GpsRotationPanel } from './GpsRotationPanel'
 import { DeleteTurtleDialog } from './DeleteTurtleDialog'
@@ -106,12 +105,14 @@ function SelectedDeviceDiagnostics({
           </dd>
           <dt>Status</dt>
           <dd>{connection(computer, status)}</dd>
-          <dt>Position</dt>
-          <dd>
-            {computer.x}, {computer.y}, {computer.z}
-          </dd>
-          <dt>Facing</dt>
-          <dd>{computer.direction || 'Unknown'}</dd>
+          {computer.type !== 'turtle' && (
+            <>
+              <dt>Position</dt>
+              <dd>{computer.x}, {computer.y}, {computer.z}</dd>
+              <dt>Facing</dt>
+              <dd>{computer.direction || 'Unknown'}</dd>
+            </>
+          )}
           <dt>Last seen</dt>
           <dd>{Number.isFinite(age) ? `${age}s ago` : 'Unknown'}</dd>
           {computer.type === 'turtle' && (
@@ -168,15 +169,6 @@ function SelectedDeviceDiagnostics({
             <small>Update this turtle’s controller to enable auto refuel.</small>
           )}
           {refuelRequest.error && <p role="alert">{refuelRequest.error}</p>}
-        </div>
-      )}
-      {computer.type === 'turtle' && (
-        <div className="turtle-teleport-command">
-          <CopyInput
-            label="Teleport to turtle"
-            value={`/tp @s ${computer.x} ${computer.y} ${computer.z}`}
-            title="Run in Minecraft in the turtle's dimension."
-          />
         </div>
       )}
       {computer.type === 'turtle' && computer.exploration_status && (

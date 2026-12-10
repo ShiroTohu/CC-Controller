@@ -1,0 +1,91 @@
+.turtle-position-editor button[data-state='open'] .position-summary {
+  display: none;
+}
+
+.position-row,
+.position-coordinate-fields {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.position-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: stretch;
+}
+
+.position-coordinate-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr);
+}
+
+.position-coordinate-fields label,
+.position-direction {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 28px;
+  padding-inline: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.position-coordinate-fields input,
+.position-direction select {
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.position-coordinate-fields input {
+  appearance: textfield;
+}
+
+.position-coordinate-fields input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.position-direction select {
+  appearance: none;
+}
+
+.position-direction select:disabled {
+  opacity: 1;
+}
+
+.position-direction select option {
+  background: var(--input-bg);
+}
+
+.turtle-diagnostics .position-lock {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+}
+
+.position-row[data-editing='true'] :is(.position-coordinate-fields label, .position-direction, .position-lock) {
+  border-color: var(--accent);
+}
+
+.position-lock:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.turtle-position-editor small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.turtle-position-editor [role='alert'] {
+  color: var(--error);
+}

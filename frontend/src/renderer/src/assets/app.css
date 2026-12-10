@@ -3219,7 +3219,6 @@ canvas[data-mining-gesture] {
 .turtle-teleport-command {
   display: grid;
   gap: 5px;
-  margin: 8px 0 12px;
   font-size: 11px;
 }
 .turtle-program-controls {
@@ -3324,45 +3323,6 @@ canvas[data-mining-gesture] {
   color: var(--warning);
   border-left: 3px solid var(--warning);
   padding-left: 8px;
-}
-.turtle-position-editor {
-  margin: 12px 0;
-}
-.turtle-position-editor > div,
-.turtle-position-editor fieldset {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-.turtle-position-editor fieldset {
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-.turtle-position-editor label {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-.position-coordinate-fields {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-.turtle-position-editor input,
-.turtle-position-editor select {
-  min-width: 0;
-  width: 100%;
-  box-sizing: border-box;
-  font: inherit;
-  color: var(--fg);
-  background: var(--input-bg);
-  border: 1px solid var(--border);
-  padding: 6px;
-  border-radius: 4px;
-}
-.turtle-position-editor [role='alert'] {
-  color: var(--error);
 }
 .log-error {
   color: var(--error);
