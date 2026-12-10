@@ -66,6 +66,32 @@ try {
   assert.ok(result.retained >= result.initialMeshes - 7, JSON.stringify(result))
   assert.equal(result.blocks, '50000')
   assert.ok(result.vertices < 50000 * 24 / 10, JSON.stringify(result))
+  const appliedPose = await evaluate(`new Promise((resolve) => {
+    const status = document.querySelector('#test-status')
+    const timeout = window.setTimeout
+    // Hold the ordinary world-event batch so this checks the pose path, independent of FPS.
+    window.setTimeout = (callback, delay) => timeout(callback, delay === 100 ? 10000 : delay)
+    try {
+      const turtle = { id: 1, type: 'turtle', x: 400, y: 63, z: 0 }
+      window.testSocket.sendEvent({ message: 'computer', data: { ...turtle, program_status: 'idle' } })
+      window.testSocket.sendEvent({ message: 'computer', data: { ...turtle, program_status: 'manual', z: -1 } })
+    } finally {
+      window.setTimeout = timeout
+    }
+    const observer = new MutationObserver(() => {
+      if (status.dataset.turtleZ === '-1') {
+        observer.disconnect()
+        clearTimeout(deadline)
+        resolve(status.dataset.turtleZ)
+      }
+    })
+    const deadline = timeout(() => {
+      observer.disconnect()
+      resolve(status.dataset.turtleZ)
+    }, 2000)
+    observer.observe(status, { attributes: true })
+  })`)
+  assert.equal(appliedPose, '-1', 'Manual poses render without waiting on the ordinary world batch')
   // Overflow must reconnect for a snapshot rather than accumulating a stale queue.
   await evaluate(`window.testOverloadedSocket=window.testSocket; for(let i=0;i<5000;i++) window.testSocket.sendEvent({message:'block',data:{x:0,y:62,z:0,name:'stone'}}); true`)
   assert.ok((await evaluate('window.testCloses')).includes(4000))

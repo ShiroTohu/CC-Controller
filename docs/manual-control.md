@@ -66,9 +66,9 @@ previous camera and normal opacity, while preserving the user's block-type filte
 The first action sends on keydown when the turtle is ready. If an action is in
 flight or rate-limited, the latest press is kept for one step even if released.
 Holding a key continues after each acknowledgement, with a 10-actions/second cap
-for fast-tick servers. Completed poses publish immediately rather than waiting for
-background telemetry. One sent action may finish after exit; unconfirmed actions
-are never retried. Blocked movement, typing in fields, opening menus/dialogs,
+for fast-tick servers. Completed poses publish immediately, and the viewport
+applies them on the next frame. One sent action may finish after exit; unconfirmed
+actions are never retried. Blocked movement, typing in fields, opening menus/dialogs,
 clicking away, window blur, and page hiding clear movement input. Selecting another
 device, switching workspace, losing authorization/connection, or exiting ends the
 session. The explorer remains stopped; it is never automatically restarted.

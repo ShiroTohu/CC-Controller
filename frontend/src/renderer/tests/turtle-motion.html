@@ -27,12 +27,18 @@
       }
       function Rig({ computer, tickSpeed, manual, live, positions }) {
         const state = useThree()
+        // WorldCamera keeps one OrbitControls instance when ManualCamera swaps the projection.
+        const perspective = React.useRef(state.camera)
         window.motionRig = () => state
         return React.createElement(
           React.Fragment,
           null,
           React.createElement('ambientLight', { intensity: 2 }),
-          React.createElement(OrbitControls, { makeDefault: true, target: [0, 63, 0] }),
+          React.createElement(OrbitControls, {
+            camera: perspective.current,
+            makeDefault: true,
+            target: [0, 63, 0]
+          }),
           React.createElement(Turtle, {
             computer,
             tickSpeed,

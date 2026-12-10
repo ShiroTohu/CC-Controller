@@ -44,7 +44,7 @@ try{
      manualRig().scene.traverse(mesh => { if (mesh.userData.terrainChunk) meshes.push(mesh) });
      const hasCell = (x, opacity) => meshes.some(mesh =>
        [mesh.material].flat().every(material => material.opacity === opacity) &&
-       mesh.userData.blocks.some(block => block.x === x));
+       [...mesh.userData.blocks].some(block => block.x === x));
      return hasCell(6, 0.1) && hasCell(30, 1);
    })()`)
   await command('Input.dispatchMouseEvent',{type:'mousePressed',x:300,y:300,button:'middle',buttons:4,clickCount:1})
@@ -150,7 +150,7 @@ try{
   await wait(`(() => {
     const meshes = [];
     manualRig().scene.traverse(mesh => { if (mesh.userData.terrainChunk) meshes.push(mesh) });
-    return meshes.some(mesh => mesh.userData.blocks.some(block => block.x === 6)) &&
+    return meshes.some(mesh => [...mesh.userData.blocks].some(block => block.x === 6)) &&
       meshes.every(mesh => [mesh.material].flat().every(material => material.opacity === 1));
   })()`)
  await evaluate(`manualFixture.setLive(true)`);await frame();await enter()

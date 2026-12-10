@@ -89,15 +89,18 @@ export function useWorldStream(
     }
     let pending: WorldEvent[] = []
     let batchTimer: ReturnType<typeof setTimeout> | undefined
+    let batchFrame: number | undefined
     const clearBatch = (): void => {
-      if (batchTimer) clearTimeout(batchTimer)
+      if (batchTimer !== undefined) clearTimeout(batchTimer)
+      if (batchFrame !== undefined) cancelAnimationFrame(batchFrame)
       batchTimer = undefined
+      batchFrame = undefined
       pending = []
     }
     const flush = (): void => {
-      batchTimer = undefined
-      if (pending.length && !stopped) dispatch(pending)
-      pending = []
+      const batch = pending
+      clearBatch()
+      if (batch.length && !stopped) dispatch(batch)
     }
 
     const resetVisibility = (): void => {
@@ -180,7 +183,10 @@ export function useWorldStream(
               connection.close(4000, 'Resync after live update backlog')
               return
             }
-            if (!batchTimer) batchTimer = setTimeout(flush, 100)
+            // Apply manual poses on the next frame, preserving order with queued observations.
+            if (event.message === 'computer' && event.data?.program_status === 'manual')
+              batchFrame ??= requestAnimationFrame(flush)
+            batchTimer ??= setTimeout(flush, 100)
           }
         } catch (error) {
           console.error('Invalid world stream event', error)
